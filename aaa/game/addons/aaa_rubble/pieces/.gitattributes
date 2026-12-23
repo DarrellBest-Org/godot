@@ -13,3 +13,9 @@ timber.glb filter=lfs diff=lfs merge=lfs -text
 timber_albedo.jpg filter=lfs diff=lfs merge=lfs -text
 timber_normal.jpg filter=lfs diff=lfs merge=lfs -text
 timber_orm.jpg filter=lfs diff=lfs merge=lfs -text
+
+# Litter rubble set (SOURCES_litter.md).
+litter.glb filter=lfs diff=lfs merge=lfs -text
+litter_albedo.jpg filter=lfs diff=lfs merge=lfs -text
+litter_normal.jpg filter=lfs diff=lfs merge=lfs -text
+litter_orm.jpg filter=lfs diff=lfs merge=lfs -text

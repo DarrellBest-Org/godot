@@ -21,7 +21,13 @@ extends Node3D
 ## hidden until all of it is in.
 ##
 ## With an AaaFloatingOrigin beside it, tiles are placed from their cell in 64 bits after each shift, so they gather no
-## error.
+## error. Moving a tile costs time for each mesh instance in it, so a shift moves at once only the tiles that matter in
+## that frame, and the others under the budget in the frames after (`late` in `stats()`). A tile may be late only while
+##   - it is farther than `shift_near` from every focus, and its old place, where it still is, farther than any loaded tile;
+##   - no camera that draws this world, mirrors and split screens included, has either place in its frustum. This is
+##     checked again each frame, and once more right before drawing.
+## So `AaaFloatingOrigin.threshold` must be large, or old places come too close and all tiles move at once: at least
+## `unload_radius` twice and three `cell_size`. `tile_at` puts a late tile in place first.
 
 signal tile_loaded(cell: Vector2i, root: Node)  ## All in the tree and visible. `root` is null for an empty cell.
 signal tile_unloading(cell: Vector2i, root: Node)  ## Still whole: the moment to save its state.
@@ -32,6 +38,11 @@ enum State { LOADING, BUILDING, ATTACHING, LOADED, DETACHING }
 
 ## Unloading is sure of this much of the budget, or a camera that never stops would let old tiles pile up.
 const UNLOAD_SHARE := 0.25
+## A moved tile costs this many times what setting its position does: the rest falls due after `_process`, when Godot tells
+## each node below it and the rendering server takes in each instance (measured by slices/world/shift_profile.gd).
+const MOVE_SHARE := 5.5
+## Metres above and below a camera in which a tile's contents are looked for.
+const TILE_HEIGHT := 512.0
 ## A step's time is guessed from its nodes; this much is added for a guess that is too low.
 const GUESS_MARGIN := 1.5
 
@@ -55,6 +66,11 @@ const GUESS_MARGIN := 1.5
 @export var instantiate_on_worker := true
 ## Metres a focus moves before the set of wanted tiles is worked out again: tiles may come this much late.
 @export_range(0.0, 100.0, 0.1, "suffix:m") var update_distance := 4.0
+## An origin shift moves tiles this near to a focus at once, whether seen or not: what the player may touch, and what may
+## cast a shadow into view. INF: all tiles, always.
+@export_range(0.0, 65536.0, 1.0, "or_greater", "suffix:m") var shift_near := 192.0
+## Metres by which a tile's contents may stick out of its cell.
+@export_range(0.0, 1024.0, 1.0, "or_greater", "suffix:m") var overhang := 16.0
 ## Where in its cell a tile's scene has its origin: (0, 0) the corner with the least x and z, (0.5, 0.5) the middle.
 @export var anchor := Vector2.ZERO
 
@@ -78,16 +94,20 @@ var _detaching: Array[Tile] = []
 var _leaving: Dictionary[Vector2i, float] = {}  # cell -> when it goes
 var _failed: Dictionary[Vector2i, String] = {}
 var _pool: Array[Tile] = []  # the oldest first
+var _late: Array[Tile] = []  # still where they were before the last origin shift
+var _late_by := Vector3.ZERO  # from where they belong to where they are
+var _just_shifted := false
 var _node_ms := 0.02  # what a node costs to add, to remove and to show, learned as it goes
 var _free_ms := 0.02
 var _show_ms := 0.002
 var _frame_began := 0
+var _owed_ms := 0.0  # falls due later in this frame, for the tiles moved in it: the streaming leaves room
 var _steps_this_frame := 0
 var _attach_usec := 0
 var _loaded := 0
 var _stats := {
 	"last_instantiate_ms": 0.0, "worst_instantiate_ms": 0.0, "last_frame_ms": 0.0, "worst_frame_ms": 0.0,
-	"over_budget_steps": 0, "loads": 0, "unloads": 0, "pool_hits": 0,
+	"over_budget_steps": 0, "moved_at_once": 0, "loads": 0, "unloads": 0, "pool_hits": 0,
 }
 
 
@@ -193,6 +213,7 @@ func stats() -> Dictionary:
 	report.merge({
 		"loaded": _loaded, "loading": _loads.size() + _jobs.size(), "attaching": _attaching.size(),
 		"unloading": _detaching.size(), "queue": _queue.size(), "pooled": _pool.size(), "failed": _failed.size(),
+		"late": _late.size(),
 	})
 	return report
 
@@ -207,7 +228,7 @@ func reset_worst() -> void:
 func is_settled() -> bool:
 	return (
 		not _dirty and _queue.is_empty() and _loads.is_empty() and _jobs.is_empty() and _attaching.is_empty()
-		and _detaching.is_empty() and _leaving.is_empty()
+		and _detaching.is_empty() and _leaving.is_empty() and _late.is_empty()
 	)
 
 
@@ -222,7 +243,12 @@ func loaded_cells() -> Array[Vector2i]:
 ## The root of a loaded tile, or null.
 func tile_at(cell: Vector2i) -> Node:
 	var tile: Tile = _tiles.get(cell)
-	return tile.root if tile != null and tile.state == State.LOADED else null
+	if tile == null or tile.state != State.LOADED:
+		return null
+	if tile in _late:
+		_late.erase(tile)
+		_place(tile)
+	return tile.root
 
 
 func failures() -> Dictionary[Vector2i, String]:
@@ -259,13 +285,29 @@ func cell_position(cell: Vector2i) -> Vector3:
 	)
 
 
-## AaaFloatingOrigin calls this at each shift.
+## AaaFloatingOrigin calls this at each shift, once everything else has moved.
 func aaa_origin_shifted(offset: PackedFloat64Array) -> void:
+	var by := Vector3(offset[0] - _offset[0], offset[1] - _offset[1], offset[2] - _offset[2])
+	var lagging := not _late.is_empty()  # from a shift just before: they must not fall two behind
 	_offset = offset
+	if is_inside_tree():
+		_read_foci(0.0)
+	_late.clear()
+	_late_by = by
+	_just_shifted = true
+	var tiles: Array[Tile] = []
+	for tile in _detaching:  # the first here is the last to be moved later, and has gone by then, with luck
+		if tile.in_tree:
+			tiles.append(tile)
 	for cell in _tiles:
-		_place(_tiles[cell])
-	for tile in _detaching:
+		if _tiles[cell].in_tree:
+			tiles.append(_tiles[cell])
+	var needed := tiles if lagging else _needed_now(tiles, _late)
+	for tile in needed:
 		_place(tile)
+	_stats["moved_at_once"] = needed.size()
+	if not _late.is_empty() and not RenderingServer.frame_pre_draw.is_connected(_before_drawing):
+		RenderingServer.frame_pre_draw.connect(_before_drawing)
 
 
 # --- the frame ----------------------------------------------------------------------------------------------------
@@ -275,10 +317,20 @@ func _process(delta: float) -> void:
 	if source == null:
 		return
 	_frame_began = Time.get_ticks_usec()
+	_owed_ms = 0.0
 	_steps_this_frame = 0
 	_attach_usec = 0
 	_now += delta
 	_read_foci(delta)
+	if _just_shifted:
+		# The shift has had this frame's time, and more: the rest waits for the next. A camera that has turned since is
+		# seen to by _before_drawing.
+		_just_shifted = false
+		_stats["last_frame_ms"] = (Time.get_ticks_usec() - _frame_began) / 1000.0
+		_stats["last_instantiate_ms"] = 0.0
+		return
+	if not _late.is_empty():
+		_catch_up(budget_ms)
 	if _dirty or _has_moved():
 		_plan()
 	for cell: Vector2i in _leaving.keys():
@@ -334,6 +386,98 @@ func _read_foci(delta: float) -> void:
 		point[0] = x
 		point[1] = z
 		_points[index] = point
+
+
+# --- after an origin shift ------------------------------------------------------------------------------------
+
+
+## Moves the late tiles that have come to matter, and as many others as fit into `limit_ms`.
+func _catch_up(limit_ms: float) -> void:
+	_move_needed()
+	var due := 0.0
+	while not _late.is_empty() and (limit_ms > 0.0 or budget_ms <= 0.0):
+		var began := Time.get_ticks_usec()
+		_place(_late.pop_back())
+		_steps_this_frame += 1
+		due += (Time.get_ticks_usec() - began) / 1000.0 * MOVE_SHARE
+		if budget_ms > 0.0 and due >= limit_ms:
+			break
+	_owed_ms = due * (1.0 - 1.0 / MOVE_SHARE)
+	if _late.is_empty() and RenderingServer.frame_pre_draw.is_connected(_before_drawing):
+		RenderingServer.frame_pre_draw.disconnect(_before_drawing)
+
+
+## A camera may have turned after `_process`. Godot has sent this frame's transforms by now, so these are sent by hand.
+func _before_drawing() -> void:
+	if _late.is_empty() or not is_inside_tree():
+		return
+	for tile in _move_needed():
+		if is_instance_valid(tile.root):
+			tile.root.propagate_call(&"force_update_transform")
+
+
+func _move_needed() -> Array[Tile]:
+	var rest: Array[Tile] = []
+	var needed := _needed_now(_late, rest)
+	_late = rest
+	for tile in needed:
+		_place(tile)
+	return needed
+
+
+## Which of these tiles cannot be late (see the top of this file); the others are added to `rest`.
+func _needed_now(tiles: Array[Tile], rest: Array[Tile]) -> Array[Tile]:
+	if tiles.is_empty() or is_inf(shift_near) or _points.is_empty():
+		return tiles.duplicate()
+	var half := Vector3(cell_size * 0.5 + overhang, TILE_HEIGHT, cell_size * 0.5 + overhang)
+	# A frustum as [normal, limit, ...]: a tile is outside if its centre is beyond the limit of any plane. The limit has the
+	# tile's size in it, the same for all.
+	var frusta: Array[Array] = []
+	for camera in _cameras():
+		var planes := []
+		for plane: Plane in camera.get_frustum():
+			planes.append([plane.normal, plane.d + plane.normal.abs().dot(half)])
+		frusta.append([camera.global_position.y, planes])
+	var clear := maxf(unload_radius, load_radius) + 2.0 * cell_size
+	var needed: Array[Tile] = []
+	for tile in tiles:
+		var centre := cell_position(tile.cell) + Vector3(0.5 - anchor.x, 0.0, 0.5 - anchor.y) * cell_size
+		var old := centre + _late_by
+		var matters := _distance(tile.cell) <= shift_near
+		if not matters:
+			for point in _points:
+				if Vector2(old.x + _offset[0] - point[0], old.z + _offset[2] - point[1]).length() <= clear:
+					matters = true
+		if not matters:
+			for frustum in frusta:
+				centre.y = frustum[0]
+				old.y = frustum[0]
+				if _meets(centre, frustum[1]) or _meets(old, frustum[1]):
+					matters = true
+					break
+		if matters:
+			needed.append(tile)
+		else:
+			rest.append(tile)
+	return needed
+
+
+static func _meets(centre: Vector3, planes: Array) -> bool:
+	for plane: Array in planes:
+		if centre.dot(plane[0]) > plane[1]:
+			return false
+	return true
+
+
+## The current cameras of all viewports that show this node's world. Every Viewport is in Godot's group `_viewports`.
+func _cameras() -> Array[Camera3D]:
+	var cameras: Array[Camera3D] = []
+	var world := get_world_3d()
+	for viewport: Viewport in get_tree().get_nodes_in_group(&"_viewports"):
+		var camera := viewport.get_camera_3d()
+		if camera != null and viewport.find_world_3d() == world:
+			cameras.append(camera)
+	return cameras
 
 
 func _has_moved() -> bool:
@@ -493,16 +637,19 @@ func _fail(tile: Tile, reason: String) -> void:
 # --- into the tree and out of it ------------------------------------------------------------------------------
 
 
+func _spent_ms() -> float:
+	return (Time.get_ticks_usec() - _frame_began) / 1000.0 + _owed_ms
+
+
 func _over_budget(next_ms: float) -> bool:
-	return budget_ms > 0.0 and (Time.get_ticks_usec() - _frame_began) / 1000.0 + next_ms > budget_ms
+	return budget_ms > 0.0 and _spent_ms() + next_ms > budget_ms
 
 
 ## Before a step: whether it may still go into this frame. The first of a frame always may, or a step longer than the
 ## budget would never happen.
 func _may_step(guess_ms: float, limit_ms: float) -> bool:
 	if _steps_this_frame > 0 and budget_ms > 0.0:
-		var spent := (Time.get_ticks_usec() - _frame_began) / 1000.0
-		if spent + guess_ms * GUESS_MARGIN > limit_ms:
+		if _spent_ms() + guess_ms * GUESS_MARGIN > limit_ms:
 			return false
 	_steps_this_frame += 1
 	return true
@@ -558,6 +705,9 @@ func _attach(tile: Tile) -> bool:
 		if not _may_step(_show_ms * tile.node_count, budget_ms):
 			return false
 		var began := Time.get_ticks_usec()
+		if tile in _late:
+			_late.erase(tile)
+			_place(tile)
 		spatial.visible = true
 		_show_ms = _learned(_show_ms, Time.get_ticks_usec() - began, tile.node_count)
 	_attaching.erase(tile)
@@ -579,6 +729,10 @@ func _place(tile: Tile) -> void:
 		return
 	if not spatial.is_inside_tree():
 		spatial.position = cell_position(tile.cell)
+	elif tile.bodies.is_empty():
+		spatial.position = cell_position(tile.cell)
+		if spatial.is_physics_interpolated_and_enabled():
+			spatial.reset_physics_interpolation()
 	else:
 		tile.bodies.assign(tile.bodies.filter(func(node: Variant) -> bool: return is_instance_valid(node)))
 		var platforms := AaaFloatingOrigin.release_platforms(tile.bodies)
@@ -619,6 +773,7 @@ func _detach_some(limit_ms: float) -> void:
 
 
 func _gone(tile: Tile) -> void:
+	_late.erase(tile)
 	_dirty = true  # it may have been wanted again meanwhile
 	if tile.announced:
 		tile.announced = false

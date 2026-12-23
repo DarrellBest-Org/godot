@@ -24,6 +24,7 @@ var _columns: int
 var _rows: int
 var _floor: PackedFloat32Array  # the least height of the fines, 0: bare floor
 var _tops: PackedFloat32Array
+var _level: PackedFloat32Array  # the height of the fines
 var _colors: PackedColorArray  # by cell of the map, of the highest piece there
 
 
@@ -43,6 +44,28 @@ func _init(footprint: Vector2, surface: Callable) -> void:
 
 ## Lets the pieces down, lowest first. `box_of` gives the size (m) of a key's shape before it is scaled.
 func settle(buffers: Dictionary[Vector3i, PackedFloat32Array], box_of: Callable) -> void:
+	_lay_all(buffers, box_of)
+	_fill()
+
+
+## The pieces where they are.
+func add(buffers: Dictionary[Vector3i, PackedFloat32Array], box_of: Callable) -> void:
+	for key in buffers:
+		var box: Vector3 = box_of.call(key)
+		for at in range(0, buffers[key].size(), STRIDE):
+			_lay(buffers[key], at, box, false)
+	_fill()
+
+
+## How high the fines stand among the pieces.
+func _fill() -> void:
+	var span := maxi(roundi(FINES_REACH / CELL), 1)
+	_level = _blurred(_blurred(_tops, span), span)
+	for i in _level.size():
+		_level[i] = maxf(_level[i] - FINES_BELOW, _floor[i])
+
+
+func _lay_all(buffers: Dictionary[Vector3i, PackedFloat32Array], box_of: Callable) -> void:
 	var keys := buffers.keys()
 	keys.sort()
 	var boxes: Array[Vector3] = []
@@ -61,19 +84,31 @@ func settle(buffers: Dictionary[Vector3i, PackedFloat32Array], box_of: Callable)
 			buffers[key][at + 19] -= drop
 
 
-## The pieces where they are.
-func add(buffers: Dictionary[Vector3i, PackedFloat32Array], box_of: Callable) -> void:
-	for key in buffers:
-		var box: Vector3 = box_of.call(key)
-		for at in range(0, buffers[key].size(), STRIDE):
-			_lay(buffers[key], at, box, false)
+## A place for something flat `reach` (m) to each side that lies on the heap or the floor at (x, z), on whatever is highest
+## there, the fines too when the heap has a body of them: where it lies, which way is up, and how far what is under it is
+## from flat (m).
+func rest_at(x: float, z: float, reach: float, on_fines: bool) -> Array:
+	var around: Array[float] = []
+	for way: Vector2 in [Vector2.ZERO, Vector2(reach, 0), Vector2(-reach, 0), Vector2(0, reach), Vector2(0, -reach)]:
+		around.append(_top_at(x + way.x, z + way.y, on_fines))
+	var slope := Vector2(around[1] - around[2], around[3] - around[4]) / (2.0 * reach)
+	var middle := (around[1] + around[2] + around[3] + around[4]) * 0.25
+	var rough := absf(around[0] - middle) + absf(around[1] + around[2] - around[3] - around[4]) * 0.5
+	return [Vector3(x, maxf(around[0], middle), z), Vector3(-slope.x, 1.0, -slope.y).normalized(), rough]
+
+
+func _top_at(x: float, z: float, on_fines: bool) -> float:
+	var column := floori((x + _half.x) / CELL)
+	var row := floori((z + _half.y) / CELL)
+	if column < 0 or row < 0 or column >= _columns or row >= _rows:
+		return 0.0
+	var index := row * _columns + column
+	return maxf(_tops[index], _level[index]) if on_fines else _tops[index]
 
 
 ## Puts the points of a grid at the height of the fines. `colors` gets the colour of the pieces round each, most of it that
 ## of the whole heap's.
 func fines(points: PackedVector3Array, colors: PackedColorArray) -> void:
-	var span := maxi(roundi(FINES_REACH / CELL), 1)
-	var level := _blurred(_blurred(_tops, span), span)
 	var whole := Color(0, 0, 0, 0)
 	for color in _colors:
 		whole += color
@@ -81,7 +116,7 @@ func fines(points: PackedVector3Array, colors: PackedColorArray) -> void:
 	for i in points.size():
 		var column := clampi(floori((points[i].x + _half.x) / CELL), 0, _columns - 1)
 		var row := clampi(floori((points[i].z + _half.y) / CELL), 0, _rows - 1)
-		points[i].y = maxf(level[row * _columns + column] - FINES_BELOW, _floor[row * _columns + column])
+		points[i].y = _level[row * _columns + column]
 		var sum := Color(0, 0, 0, 0)
 		for y in range(maxi(row - 5, 0), mini(row + 6, _rows), 2):
 			for x in range(maxi(column - 5, 0), mini(column + 6, _columns), 2):

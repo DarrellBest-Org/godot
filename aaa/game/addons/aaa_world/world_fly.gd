@@ -4,16 +4,31 @@ extends SceneTree
 ##
 ## The request: manifest, out, path ([[x, y, z], ...] in world metres), speed (m/s), laps, frame_ms (the pace: a frame
 ## that is done sooner waits), view_distance, settle_seconds (the longest wait), origin_threshold (0: no floating
-## origin) and streamer (properties by name).
+## origin), shift_every (seconds of flight between origin shifts of `origin_threshold` metres, back and forth, that come
+## on top of those the threshold asks for; 0: none) and streamer (properties by name).
 ##
-## A frame's `work` is all the main thread did between two waits: streaming, the engine's own upkeep of what was added,
-## physics, and drawing when there is a renderer.
+## A frame's `work` is all the main thread did between two waits. The wait comes after the last `_process`, so a frame is
+## the drawing of the one before (when there is a renderer), physics with any origin shift, and streaming, in that order,
+## each with the engine's own upkeep of what was added and moved.
 
 const COLUMNS := [
 	"t", "work_ms", "streamer_ms", "instantiate_ms", "loaded", "in_flight", "queue", "clear_m", "objects",
-	"memory_mb", "shift_ms", "lap",
+	"memory_mb", "shift_ms", "lap", "late", "moved",
 ]
 
+
+class Tail:
+	extends Node
+	signal reached
+
+	func _init() -> void:
+		process_priority = 1 << 20
+
+	func _process(_delta: float) -> void:
+		reached.emit()
+
+
+var _tail := Tail.new()
 var _request: Dictionary
 var _world: Node3D
 var _camera: Camera3D
@@ -27,6 +42,8 @@ var _resumed := 0
 var _shift_ms := 0.0
 var _at := PackedFloat64Array([0.0, 0.0, 0.0])
 var _lap := 0
+var _next_shift := 0.0
+var _shift_way := 1.0
 var _headless := DisplayServer.get_name() == "headless"
 
 
@@ -41,8 +58,11 @@ func _run() -> void:
 		push_error(source.error)
 		quit(1)
 		return
-	if not _headless:
+	if _headless:
+		root.size = Vector2i(1280, 720)  # the camera's frustum: the headless window is a small square
+	else:
 		DisplayServer.window_set_size(Vector2i(320, 180))  # the pixels are not what is measured
+	root.add_child(_tail)
 	_world = Node3D.new()
 	root.add_child(_world)
 	var sun := DirectionalLight3D.new()
@@ -65,6 +85,9 @@ func _run() -> void:
 		_origin.shifted.connect(func(_shift: Vector3, _offset: PackedFloat64Array) -> void:
 			_shift_ms += _origin.last_shift_ms)
 		_world.add_child(_origin)
+		if _request["shift_every"] > 0:
+			_origin.shift_by(Vector3(-0.5 * _origin.threshold, 0, 0))  # so that the shifts stay within the threshold
+			physics_frame.connect(_shift_on_time)
 
 	var path: Array = _request["path"]
 	_put(path[0])
@@ -106,7 +129,7 @@ func _run() -> void:
 
 ## One frame, then the wait for the next; the wait is not counted.
 func _frame() -> float:
-	await process_frame
+	await _tail.reached
 	if _headless:
 		# Without drawing, the rendering server puts off its upkeep of new instances until the next one is freed, and
 		# that tile would seem to cost 10 ms. Freeing one here does it every frame, as drawing would.
@@ -118,7 +141,7 @@ func _frame() -> float:
 		(done - _began) / 1.0e6, (done - _resumed) / 1000.0, stats["last_frame_ms"], stats["last_instantiate_ms"],
 		stats["loaded"], stats["loading"] + stats["attaching"], stats["queue"], clear if is_finite(clear) else -1.0,
 		Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
-		_shift_ms, _lap,
+		_shift_ms, _lap, stats.get("late", 0), stats.get("moved_at_once", 0) if _shift_ms > 0.0 else 0,
 	]))
 	_shift_ms = 0.0
 	var spare := int(_request["frame_ms"] * 1000.0) - (done - _resumed)
@@ -128,6 +151,16 @@ func _frame() -> float:
 	var delta := (now - _resumed) / 1.0e6
 	_resumed = now
 	return delta
+
+
+func _shift_on_time() -> void:
+	var now := Time.get_ticks_usec() / 1.0e6
+	if _lap == 0:
+		_next_shift = now + float(_request["shift_every"])
+	elif now >= _next_shift:
+		_next_shift = now + float(_request["shift_every"])
+		_origin.shift_by(Vector3(_origin.threshold * _shift_way, 0, 0))
+		_shift_way = -_shift_way
 
 
 func _settle() -> void:

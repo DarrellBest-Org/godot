@@ -71,6 +71,12 @@ extends Node3D
 		for pieces in value:  # made here, on the main thread, so `prepare_offline_data` finds them ready
 			if pieces != null:
 				pieces.pieces()
+## How many handfuls of fine litter (grit, splinters, paper, and a rag here and there) lie on a square meter of the heap, with
+## a set of them in `piece_sets` (`pieces/litter.tres`). They thin out on the floor round it.
+@export_range(0.0, 100.0, 0.5, "or_greater") var litter_density := 20.0
+## What the rags were.
+@export var cloth_colors := PackedColorArray([Color(0.25, 0.32, 0.43), Color(0.62, 0.58, 0.5), Color(0.5, 0.2, 0.17),
+		Color(0.2, 0.2, 0.21), Color(0.72, 0.71, 0.68), Color(0.36, 0.4, 0.3)])
 ## A soft dark blot under each piece from this size (meters) that lies on the floor. 0: none.
 @export_range(0.0, 1.0, 0.005) var contact_min_size := 0.02
 ## What the pile is made of: shares of concrete chunks, plaster slabs, ceramic tile shards, bricks, timber and clay roof tile
@@ -133,8 +139,8 @@ const FINES_STEPS := 96  # they are seen close, so a wide heap gets a finer grid
 ## never shows through.
 const FAR_FADE := 0.1
 const CLASSES: Array[String] = ["large", "medium", "small"]
-enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER, ROOF_TILE }
-const KINDS := 4  # the first ones have cut shapes, the rest come only from `piece_sets`
+enum Kind { CONCRETE, PLASTER, TILE, BRICK, TIMBER, ROOF_TILE, LITTER }
+const KINDS := 4  # the first ones have cut shapes, the rest come only from `piece_sets`, litter by `litter_density`
 ## Detail of the scanned lumps per class (CLASSES), as a share of `scan_triangles`.
 const SCAN_DETAIL: Array[float] = [1.0, 0.3, 0.12]
 ## Face tags in the meshes' UV.x: broken (a fracture), finished front, back, finished side.
@@ -154,6 +160,11 @@ const CONTACT_SHADER := "res://addons/aaa_rubble/rubble_contact.gdshader"
 const FINES_ALBEDO := "res://addons/aaa_rubble/pieces/fines_albedo.jpg"
 const FINES_NORMAL := "res://addons/aaa_rubble/pieces/fines_normal.jpg"
 const FINES_SIZE := 1.2  # meters the fines' scan covers: its stones shrunk to crumbs
+## Litter lies as far as this many times the footprint, on the flattest of LITTER_TRIES places (rags look at more),
+## never over a gap of LITTER_GAP (m).
+const LITTER_REACH := 1.15
+const LITTER_TRIES := 3
+const LITTER_GAP := 0.09
 const KIT_SHADER := "res://addons/aaa_rubble/rubble_kit.gdshader"
 ## Resolution of the pile's collision surface: rings from the middle out, and segments around.
 const SURFACE_RINGS := 10
@@ -228,7 +239,7 @@ func prepare_offline_data() -> Dictionary:
 		"buffers": buffers, "batches": batches, "shades": shades, "keys": keys,
 		"fingerprint": fingerprint, "counts": heap["counts"],
 		"kind_counts": heap["kind_counts"], "hidden": heap["hidden"], "thinned": heap["thinned"],
-		"contacts": heap["contacts"], "dust_image": dust_img,
+		"litter": heap["litter"], "contacts": heap["contacts"], "dust_image": dust_img,
 		"collision_faces": col_faces, "loose_hulls": loose_hulls,
 	}
 
@@ -363,6 +374,7 @@ func _finish_prepared_stats(data: Dictionary, triangles: int, col_tris: int, col
 		"multimeshes": (data["keys"] as Array).size(),
 		"triangles": triangles,
 		"far_triangles": 0,
+		"litter": int(data["litter"]),
 		"contacts": (data["contacts"] as PackedFloat32Array).size() / 16,
 		"scans": 0,
 		"pieces": _pieces.size(),
@@ -520,10 +532,67 @@ func _scatter(rng: RandomNumberGenerator, shape_noise: FastNoiseLite, bank: Node
 		counts[CLASSES[key.z / shapes]] -= dropped
 		@warning_ignore("integer_division")
 		kind_counts[_kind_of(key.z % shapes)] -= dropped
+	var litter := _strew_litter(buffers, fill, rng) if fill != null and bank == null else 0
 	return {
-		"count": count, "buffers": buffers, "counts": counts, "kind_counts": kind_counts, "hidden": hidden,
+		"count": count, "litter": litter, "buffers": buffers, "counts": counts, "kind_counts": kind_counts, "hidden": hidden,
 		"thinned": thinned, "contacts": contacts, "loose_large": loose_large, "fill": fill,
 	}
+
+
+## Whether the heap has a body of dust and grit under its pieces, and a distant version.
+func _has_body() -> bool:
+	return far_range > 0.0 and peak_height >= 0.1
+
+
+## Lays the litter on the heap and round it. Returns how many handfuls. They are small pieces, and the rags medium ones.
+func _strew_litter(buffers: Dictionary[Vector3i, PackedFloat32Array], fill: HeapFill, rng: RandomNumberGenerator) -> int:
+	var handfuls: Array[int] = []
+	var large: Array[int] = []
+	for i in _pieces.size():
+		if _pieces[i]["kind"] == Kind.LITTER:
+			(large if _pieces[i]["clump"] else handfuls).append(i)
+	if handfuls.is_empty():
+		return 0
+	var half := footprint * 0.5 * LITTER_REACH
+	var share := float(OS.get_environment("AAA_RUBBLE_SCALE")) if OS.has_environment("AAA_RUBBLE_SCALE") else 1.0
+	var wanted := roundi(litter_density * PI * half.x * half.y * clampf(share, 0.0, 1.0))
+	var strewn := 0
+	for i in wanted:
+		var picked := handfuls[rng.randi() % handfuls.size()]
+		if not large.is_empty() and rng.randf() < float(_pieces[large[0]]["clump_share"]):
+			picked = large[rng.randi() % large.size()]
+		var piece := _pieces[picked]
+		var stretch: Vector2 = piece["stretch"]
+		var scale := rng.randf_range(stretch.x, stretch.y)
+		var box: Vector3 = piece["box"] * scale
+		var yaw := rng.randf() * TAU
+		var place := []
+		var reach := 0.35 * maxf(box.x, box.z)
+		for attempt in LITTER_TRIES * (5 if piece["clump"] else 1):  # the flattest of a few places: nothing bridges a gap
+			var angle := rng.randf() * TAU
+			var radius := sqrt(rng.randf())
+			var other := fill.rest_at(cos(angle) * radius * half.x, sin(angle) * radius * half.y, reach, _has_body())
+			if place.is_empty() or other[2] < place[2]:
+				place = other
+		var up: Vector3 = place[1]
+		var at: Vector3 = place[0]
+		if up.y < 0.6 or place[2] > maxf(LITTER_GAP, 0.6 * reach) or (banked and at.z < 0.5 * box.length() - 0.5 * footprint.y):
+			continue
+		var basis := Basis(Quaternion(Vector3.UP, up)) * Basis.from_euler(Vector3(0.0, yaw, 0.0)) * Basis.from_scale(Vector3.ONE * scale)
+		at += up * 0.35 * box.y  # a little sunk in
+		var color := Color.WHITE if cloth_colors.is_empty() else cloth_colors[rng.randi() % cloth_colors.size()]
+		color *= rng.randf_range(0.8, 1.1)
+		var key := Vector3i(0, 0, (1 if piece["clump"] else 2) * _shape_count() + KINDS * VARIANTS + picked)
+		if cell_size > 0.0:
+			key.x = roundi(at.x / maxf(cell_size, 0.1))
+			key.y = roundi(at.z / maxf(cell_size, 0.1))
+		if not buffers.has(key):
+			buffers[key] = PackedFloat32Array()
+		buffers[key].append_array(PackedFloat32Array([
+			basis.x.x, basis.y.x, basis.z.x, at.x, basis.x.y, basis.y.y, basis.z.y, at.y, basis.x.z, basis.y.z, basis.z.z, at.z,
+			color.r, color.g, color.b, 1.0, float(piece["shape"]), rng.randf(), 0.0, 0.05]))
+		strewn += 1
+	return strewn
 
 
 ## Rebuilds the fragments from the settings. Returns the stats also kept in `stats`.
@@ -551,7 +620,7 @@ func generate() -> Dictionary:
 	var counts: Dictionary = heap["counts"]
 	var kind_counts: PackedInt32Array = heap["kind_counts"]
 	var contacts: PackedFloat32Array = heap["contacts"]
-	var far := _body_mesh(buffers, heap["fill"]) if far_range > 0.0 and peak_height >= 0.1 else null
+	var far := _body_mesh(buffers, heap["fill"]) if _has_body() else null
 	var far_triangles := 0
 	if far != null:
 		add_child(_body_node(far))
@@ -601,6 +670,7 @@ func generate() -> Dictionary:
 		"multimeshes": instances,
 		"triangles": triangles,
 		"far_triangles": far_triangles,
+		"litter": heap["litter"],
 		"contacts": contacts.size() / 16,
 		"scans": scanned_lumps,
 		"pieces": _pieces.size(),
@@ -827,7 +897,7 @@ func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: 
 	var sizes := PackedVector2Array()  # size, index into `places`
 	var places: Array[Vector4i] = []  # a buffer's key and where in it
 	for key in buffers:
-		if key.z / _shape_count() == CLASSES.size() - 1:
+		if key.z / _shape_count() == CLASSES.size() - 1 or _kind_of(key.z % _shape_count()) == Kind.LITTER:
 			continue
 		for at in range(0, buffers[key].size(), 20):
 			if buffers[key][at + 18] > 0.15:  # deep in the heap: it would show as a corner at most
@@ -860,7 +930,7 @@ func _add_far_pieces(buffers: Dictionary[Vector3i, PackedFloat32Array], meshes: 
 
 ## The dirt the distant mesh is tinted with, matching the film the pieces' shaders give them (sRGB).
 static func soil_tint() -> Color:
-	return Color(0.27, 0.23, 0.18)
+	return Color(0.39, 0.34, 0.27)
 
 
 func _body_node(mesh: ArrayMesh) -> MeshInstance3D:
