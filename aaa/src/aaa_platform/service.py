@@ -285,12 +285,12 @@ class Platform:
         ``out`` is a path prefix."""
         return foliage.build(self._path(recipe), self._path(out, write=True))
 
-    def grow_tree(self, recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+    def grow_tree(self, recipe: str, out: str, seed: int = 0, mid: bool = False) -> dict[str, Any]:
         """Grows a tree of a species nobody has scanned from a JSON recipe (treegrow.py) and writes it as a .glb."""
         target = self._path(out, write=True)
         if target.suffix != ".glb":
             raise AaaError("bad_request", "out must be a .glb path.")
-        return treegrow.build(self._path(recipe), target, seed)
+        return treegrow.build(self._path(recipe), target, seed, mid=mid)
 
     def impostor(
         self,

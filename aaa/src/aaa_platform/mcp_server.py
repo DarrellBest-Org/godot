@@ -235,12 +235,13 @@ async def make_leaf_atlas(recipe: str, out: str) -> dict[str, Any]:
 
 
 @server.tool()
-async def grow_tree(recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+async def grow_tree(recipe: str, out: str, seed: int = 0, mid: bool = False) -> dict[str, Any]:
     """Grows a tree of a species nobody has scanned and writes it as a .glb. The JSON recipe (format in treegrow.py,
     examples in sources/trees/) gives the trunk, the crown's envelope, how branches compete for light, a Poly Haven
-    bark scan and photographs of the leaves with their outlines. Another seed is another tree of the species. Place it
-    with AaaTreeStand; make its distance version with the impostor tool."""
-    return await _call(lambda: platform().grow_tree(recipe, out, seed))
+    bark scan and photographs of the leaves with their outlines. Another seed is another tree of the species; set
+    mid=True for a lighter middle-distance version from the same skeleton. Place it with AaaTreeStand; make its
+    distance version with the impostor tool."""
+    return await _call(lambda: platform().grow_tree(recipe, out, seed, mid))
 
 
 @server.tool()

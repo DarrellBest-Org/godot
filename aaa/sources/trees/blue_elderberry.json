@@ -53,9 +53,24 @@
   "bends": 1,
   "scatter": 0.5,
   "round": 0.65,
+  "bare_inner": 0.62,
   "most": 6000,
   "grid": [2, 2],
   "bunch": 0.55
+ },
+ "fruit": {
+  "kind": "umbel",
+  "size": 512,
+  "grid": [2, 2],
+  "span": 0.135,
+  "berry_radius": 0.003,
+  "berries": 95,
+  "colour": [0.27, 0.37, 0.54],
+  "bloom": 0.4,
+  "stem_colour": [0.34, 0.28, 0.22],
+  "roughness": 0.62,
+  "min_shell": 0.56,
+  "most": 260
  },
  "bark": {
   "polyhaven": "bark_willow_02",

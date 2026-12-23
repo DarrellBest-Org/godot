@@ -76,6 +76,7 @@ func _run() -> void:
 	stats["white"] = _white_colours()
 	stats["thinning"] = _thinning()
 	stats["presets"] = await _presets()
+	stats["mid_lod"] = await _mid_lod()
 	print("BUILD STAND " + JSON.stringify(stats))
 	quit(0)
 
@@ -203,6 +204,86 @@ func _presets() -> Dictionary:
 	stand.queue_free()
 	vine.queue_free()
 	return out
+
+
+## Three-tier LOD (near -> mid -> far) and realistic 100-tree stand CPU + memory check (zero per-frame work).
+func _mid_lod() -> Dictionary:
+	var stand := AaaTreeStand.new()
+	stand.models = [_model("leaves_near")] as Array[PackedScene]
+	stand.mid_models = [_model("leaves_mid")] as Array[PackedScene]
+	stand.far_models = [load("res://foliage/trees/searsia_lucida_a_far.tscn")] as Array[PackedScene]
+	stand.region = Vector2.ZERO
+	stand.count = 1
+	stand.mid_radii = 5.0
+	stand.far_radii = 12.0
+	root.add_child(stand)
+	var mid_d := stand.mid_distance(0)
+	var far_d := stand.swap_distance(0)
+	var center := stand.swap_point(0)
+	var out := {
+		"mid_distance": mid_d,
+		"far_distance": far_d,
+		"processing": stand.is_processing() or stand.is_physics_processing(),
+		"anywhere": _mid_count(stand),
+	}
+	# Viewers strictly inside mid_distance: mid mesh is not instantiated.
+	stand.viewers = AABB(center - Vector3.ONE * 0.5, Vector3(mid_d * 0.4, 1.0, 1.0))
+	await process_frame
+	await process_frame
+	out["near_only"] = _mid_count(stand)
+	# Viewers spanning the mid band: mid mesh is built.
+	stand.viewers = AABB(center + Vector3(mid_d * 1.1, -0.5, -0.5), Vector3(1.0, 1.0, 1.0))
+	await process_frame
+	await process_frame
+	out["mid_band"] = _mid_count(stand)
+	# Preset scaling: LOW shortens mid_distance below HIGH.
+	AaaQuality.apply("low", root, null)
+	await process_frame
+	out["low_mid_distance"] = stand.mid_distance(0)
+	AaaQuality.apply("high", root, null)
+	await process_frame
+	stand.queue_free()
+	await process_frame
+
+	# Realistic load: 100 trees with 3-tier LOD, measuring build time, memory delta, and 60 idle frames.
+	var mem_before := OS.get_static_memory_usage()
+	var t0 := Time.get_ticks_usec()
+	var grove := AaaTreeStand.new()
+	grove.models = [_model("leaves_near"), _model("bark_near")] as Array[PackedScene]
+	grove.mid_models = [_model("leaves_mid"), _model("bark_mid")] as Array[PackedScene]
+	grove.far_models = [
+		load("res://foliage/trees/searsia_lucida_a_far.tscn"),
+		load("res://foliage/trees/searsia_lucida_a_far.tscn"),
+	] as Array[PackedScene]
+	grove.region = Vector2(120.0, 120.0)
+	grove.count = 100
+	grove.spacing = 4.0
+	root.add_child(grove)
+	var build_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	var mem_after := OS.get_static_memory_usage()
+	var f0 := Time.get_ticks_usec()
+	for _i in 60:
+		await process_frame
+	var frame_ms := float(Time.get_ticks_usec() - f0) / 60000.0
+	var mem_idle := OS.get_static_memory_usage()
+	out["load_100"] = {
+		"trees": grove.placements().size(),
+		"build_ms": snappedf(build_ms, 0.01),
+		"idle_ms_per_frame": snappedf(frame_ms, 0.001),
+		"mem_kb": int((mem_after - mem_before) / 1024),
+		"idle_mem_delta_kb": int((mem_idle - mem_after) / 1024),
+		"processing": grove.is_processing() or grove.is_physics_processing(),
+	}
+	grove.queue_free()
+	return out
+
+
+func _mid_count(stand: AaaTreeStand) -> int:
+	return stand.get_children(true).filter(func(node: Node) -> bool:
+		if node is not MeshInstance3D or node.is_queued_for_deletion():
+			return false
+		var m := (node as MeshInstance3D).mesh
+		return m != null and m.get_surface_count() > 0 and m.surface_get_material(0).resource_name == "leaves_mid").size()
 
 
 func _swap(model: String, impostor: String, folder: String, radii: float, sun_yaw: float) -> void:

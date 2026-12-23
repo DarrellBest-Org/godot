@@ -36,7 +36,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
-| `aaa grow-tree RECIPE.json --out OUT.glb [--seed N]` | Grows a tree of a species nobody has scanned: branches that compete for light, a bark scan, leaves cut from photographs. See "Grown trees" |
+| `aaa grow-tree RECIPE.json --out OUT.glb [--seed N] [--mid]` | Grows a tree of a species nobody has scanned: branches that compete for light, a bark scan, leaves from photographs or botanical shapes, optional fruit clusters, standing dead snags, and `--mid` for a lighter middle-distance LOD from the same skeleton. See "Grown trees" |
 | `aaa leaf-atlas RECIPE.json --out PREFIX` | Leaf atlas (albedo with alpha, normal) cut from scanned plant sheets by a recipe: `sources/foliage/*.json` |
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
@@ -345,6 +345,7 @@ along twigs in an atlas of sprigs, their photographs' light evened out, and shad
 and seed give the same bytes; another seed is another tree. Then:
 
     aaa grow-tree sources/trees/white_alder.json --out game/foliage/trees/white_alder.glb
+    aaa grow-tree sources/trees/white_alder.json --out game/foliage/trees/white_alder_mid.glb --mid
     aaa import
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
@@ -368,6 +369,7 @@ nine views. Another `--seed` is another tree of the same species: grow two or th
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
 `AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
+Give it `mid_models` (from `aaa grow-tree --mid`, empty by default and free when unused) to hand over to a lighter middle-distance mesh at `mid_radii` times the tree's bounding sphere before the far impostor, with zero per-frame GDScript work or allocation.
 Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
 times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
 (`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike and in the shadow map too: Godot's own range fades multiply alpha, so

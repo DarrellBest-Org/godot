@@ -1,0 +1,54 @@
+{
+ "trunk": {
+  "radius": 0.44,
+  "clear": 2.1,
+  "lean": 9,
+  "wander": 0.1,
+  "rise": 0.02,
+  "flare": 0.85,
+  "flare_height": 0.55,
+  "roots": 6,
+  "leaders": 4,
+  "leader_angle": [34, 64],
+  "leader_length": 3.8,
+  "leader_wander": 0.17,
+  "leader_rise": 0.03
+ },
+ "crown": {
+  "base": 2.2,
+  "top": 12.8,
+  "radius": 6.4,
+  "profile": [0.65, 0.92, 1.0, 0.92, 0.72, 0.42, 0.15],
+  "points": 3800,
+  "clumps": 34,
+  "clumped": 0.85,
+  "clump_radius": 0.24,
+  "shell": 0.5,
+  "uneven": 0.28
+ },
+ "branching": {
+  "step": 0.28,
+  "influence": 2.8,
+  "kill": 0.48,
+  "stiffness": 0.36,
+  "gnarl": 0.22,
+  "lift": 0.02,
+  "twig_radius": 0.006,
+  "smooth": 2
+ },
+ "bark": {
+  "polyhaven": "bark_brown_02",
+  "width": 1.3,
+  "height": 1.3,
+  "saturation": 0.18,
+  "gain": [0.9, 0.88, 0.84]
+ },
+ "dead": {
+  "min_radius": 0.028,
+  "break_chance": 0.78,
+  "broken_top": true,
+  "bark_loss": 0.46,
+  "peel_flaps": 32,
+  "wood_colour": [0.56, 0.52, 0.46]
+ }
+}

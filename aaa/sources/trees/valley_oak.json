@@ -1,0 +1,84 @@
+{
+ "trunk": {
+  "radius": 0.62,
+  "clear": 3.2,
+  "lean": 6,
+  "wander": 0.08,
+  "rise": 0.02,
+  "flare": 0.85,
+  "flare_height": 0.65,
+  "roots": 7,
+  "leaders": 4,
+  "leader_angle": [28, 56],
+  "leader_length": 5.5,
+  "leader_wander": 0.15,
+  "leader_rise": 0.04
+ },
+ "crown": {
+  "base": 3.4,
+  "top": 20.5,
+  "radius": 8.8,
+  "profile": [0.58, 0.88, 1.0, 0.96, 0.82, 0.56, 0.2],
+  "points": 7200,
+  "clumps": 48,
+  "clumped": 0.92,
+  "clump_radius": 0.22,
+  "shell": 0.58,
+  "uneven": 0.3
+ },
+ "branching": {
+  "step": 0.36,
+  "influence": 3.6,
+  "kill": 0.6,
+  "stiffness": 0.4,
+  "gnarl": 0.19,
+  "lift": 0.03,
+  "outer_droop": 0.45,
+  "outer_weeps": 2,
+  "twig_radius": 0.0045,
+  "smooth": 2
+ },
+ "detail": 0.82,
+ "thinnest": 0.0055,
+ "sprigs": {
+  "bearing_radius": 0.014,
+  "spacing": 0.11,
+  "length": 0.96,
+  "aspect": 1.0,
+  "angle": [25, 78],
+  "lift": -0.1,
+  "sky": 0.65,
+  "droop": 0.48,
+  "cup": 0.1,
+  "bends": 1,
+  "scatter": 0.5,
+  "round": 0.68,
+  "bare_inner": 0.4,
+  "most": 13000,
+  "grid": [2, 2],
+  "bunch": 0.72
+ },
+ "bark": {
+  "polyhaven": "bark_brown_02",
+  "width": 1.6,
+  "height": 1.6,
+  "saturation": 0.25,
+  "gain": [0.92, 0.89, 0.84]
+ },
+ "leaves": {
+  "size": 2048,
+  "colour": [0.255, 0.315, 0.145],
+  "length": [0.06, 0.10],
+  "spacing": 0.014,
+  "stalk": 0.012,
+  "twig_width": 0.0028,
+  "twig_colour": [0.42, 0.38, 0.32],
+  "side_twigs": 11,
+  "angle": [35, 80],
+  "shapes": [
+   {"kind": "lobed", "lobes": 9, "sinus": 0.74, "width": 0.62, "asymmetry": 0.04, "seed": 1},
+   {"kind": "lobed", "lobes": 7, "sinus": 0.72, "width": 0.58, "asymmetry": 0.05, "seed": 2},
+   {"kind": "lobed", "lobes": 11, "sinus": 0.75, "width": 0.60, "asymmetry": 0.04, "seed": 3}
+  ]
+ }
+}

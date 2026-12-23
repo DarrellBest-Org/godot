@@ -37,7 +37,9 @@ def compose(recipe: dict[str, Any], folder: Path, seed: int = 0) -> tuple[Image.
     columns, rows = rules["grid"]
     size = int(look.get("size", 2048))
     cell = size // columns
-    leaves = [_cut(entry, look, folder) for entry in look["photos"]]
+    leaves = [_cut(entry, look, folder) for entry in look.get("photos", [])] + [
+        _shape_leaf(entry, look, index) for index, entry in enumerate(look.get("shapes", []))
+    ]
     colour = np.zeros((cell * rows, size, 4), np.float32)
     normal = np.zeros((cell * rows, size, 3), np.float32)
     for index in range(columns * rows):
@@ -50,6 +52,63 @@ def compose(recipe: dict[str, Any], folder: Path, seed: int = 0) -> tuple[Image.
         Image.fromarray((np.clip(colour, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA"),
         Image.fromarray(((np.clip(normal, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8), "RGB"),
     )
+
+
+def _shape_leaf(entry: dict[str, Any], look: dict[str, Any], index: int = 0) -> Leaf:
+    """A botanical leaf blade drawn from measurements instead of a photograph (e.g. deeply lobed *Quercus lobata*)."""
+    kind = str(entry.get("kind", "lobed"))
+    if kind != "lobed":
+        raise AaaError("bad_recipe", f"Unknown leaf shape kind {kind!r}.")
+    side = LEAF * 3 // 2
+    rng = np.random.default_rng(int(entry.get("seed", index)) + 101)
+    lobes = max(5, int(entry.get("lobes", 9)))
+    pairs = (lobes - 1) // 2
+    sinus = float(np.clip(entry.get("sinus", 0.72), 0.2, 0.9))
+    width = float(entry.get("width", 0.62))
+    skew = float(entry.get("asymmetry", 0.03))
+    yy, xx = np.mgrid[0:side, 0:side].astype(np.float32)
+    v = (side - 1 - yy) / LEAF  # 0 at stalk, 1 at tip
+    u = (xx - side * 0.5) / LEAF
+    # Obovate outer envelope (widest near v = 0.6, cuneate base): half-width as a share of leaf length.
+    t = np.clip(v, 0.0, 1.0)
+    env = width * 0.5 * np.maximum(np.sin(np.pi * t**0.78), 0.0) ** 0.72
+    core_w = np.maximum(0.022, env * (1.0 - sinus))
+    dist = np.maximum(np.abs(u) - core_w, np.maximum(0.04 - v, v - 0.92))
+    # Rounded terminal lobe at the tip.
+    term_r = width * 0.14
+    dist = np.minimum(dist, np.hypot(u / (term_r * 0.85), (v - (1.0 - term_r)) / term_r) * term_r - term_r)
+    veins = np.exp(-((u / np.maximum(0.011 * (1.05 - 0.7 * t), 0.002)) ** 2)) * ((v > 0.01) & (v < 0.94))
+    for k in range(pairs):
+        frac = (k + 0.55) / (pairs + 0.35)
+        for sign in (-1.0, 1.0):
+            v0 = float(np.clip(0.11 + 0.64 * frac + sign * skew * 0.5 + rng.uniform(-0.015, 0.015), 0.08, 0.78))
+            env_tip = float(width * 0.5 * max(np.sin(np.pi * min(v0 + 0.14, 0.95) ** 0.78), 0.0) ** 0.72)
+            tip_cap = 0.056 * (0.75 + 0.45 * np.sin(np.pi * frac)) * (width / 0.62)
+            r_lobe = max(0.04, env_tip * float(rng.uniform(0.92, 1.04)) - tip_cap)
+            v1 = min(0.90, v0 + r_lobe * float(rng.uniform(0.42, 0.58)))
+            dx, dy = sign * r_lobe, v1 - v0
+            seg_len2 = max(dx * dx + dy * dy, 1e-6)
+            proj = np.clip((u * dx + (v - v0) * dy) / seg_len2, 0.0, 1.0)
+            px, py = u - proj * dx, (v - v0) - proj * dy
+            seg_d = np.hypot(px, py)
+            # Slightly clubbed rounded lobe, wider near its tip like white oak lobes.
+            cap_r = (0.032 + 0.024 * proj) * (0.75 + 0.45 * np.sin(np.pi * frac)) * (width / 0.62)
+            # Smooth union creates organic rounded U-sinuses between adjacent lobes.
+            h = np.clip(0.5 + 0.5 * ((seg_d - cap_r) - dist) / 0.02, 0.0, 1.0)
+            dist = (seg_d - cap_r) * (1.0 - h) + dist * h - 0.02 * h * (1.0 - h)
+            veins = np.maximum(veins, np.exp(-((seg_d / 0.0055) ** 2)) * (proj < 0.92) * 0.75)
+    mask = np.clip(0.5 - dist * LEAF / 1.8, 0.0, 1.0).astype(np.float32)
+    coarse = Image.fromarray((rng.random((24, 24)) * 255).astype(np.uint8))
+    mottle = np.asarray(coarse.resize((side, side), Image.Resampling.BICUBIC), np.float32) / 255.0 - 0.5
+    wanted = np.asarray(look["colour"], np.float32)
+    tone = (1.0 + 0.14 * mottle + 0.16 * veins)[..., None]
+    vein_tint = np.array([1.08, 1.12, 0.92], np.float32)
+    colour = np.clip(wanted * tone * (1.0 + (vein_tint - 1.0) * veins[..., None]), 0.0, 1.0)
+    inside = mask > 0.6
+    colour = np.clip(colour * wanted / np.maximum(colour[inside].mean(axis=0), 0.01), 0.0, 1.0)
+    colour = _bleed(colour.astype(np.float32), (mask * 255).astype(np.uint8))
+    height = np.clip(0.5 + 0.24 * veins + 0.08 * mottle, 0.0, 1.0) * mask + 0.5 * (1.0 - mask)
+    return Leaf(colour, mask, height.astype(np.float32))
 
 
 def _cut(entry: dict[str, Any], look: dict[str, Any], folder: Path) -> Leaf:
@@ -220,3 +279,151 @@ def _along(twig: tuple[np.ndarray, float, float], share: float, bend: float) -> 
     start, heading, length = twig
     angle = heading + bend * share
     return np.asarray(start + np.array([np.cos(angle), np.sin(angle)]) * length * share)
+
+
+def compose_fruit(recipe: dict[str, Any], seed: int = 0) -> tuple[Image.Image, Image.Image]:
+    """Fruit cluster atlas: hanging berry panicles (e.g. toyon) or flat-topped umbel heads (e.g. blue elderberry)."""
+    rules = recipe["fruit"]
+    columns, rows = rules.get("grid", [2, 2])
+    size = int(rules.get("size", 512))
+    cell = size // columns
+    colour = np.zeros((cell * rows, size, 4), np.float32)
+    normal = np.zeros((cell * rows, size, 3), np.float32)
+    for index in range(columns * rows):
+        rng = np.random.default_rng([seed, 700 + index])
+        picture, facing = _fruit_cell(rules, cell, rng)
+        y, x = index // columns * cell, index % columns * cell
+        colour[y : y + cell, x : x + cell] = picture
+        normal[y : y + cell, x : x + cell] = facing
+    return (
+        Image.fromarray((np.clip(colour, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA"),
+        Image.fromarray(((np.clip(normal, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8), "RGB"),
+    )
+
+
+def _fruit_cell(rules: dict[str, Any], cell: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    kind = str(rules["kind"])
+    span = float(rules["span"])
+    radius_px = max(2.2, float(rules["berry_radius"]) / span * cell * 0.85)
+    count = int(rules["berries"])
+    base_rgb = np.asarray(rules["colour"], np.float32)
+    stem_rgb = np.asarray(rules.get("stem_colour", [0.32, 0.28, 0.18]), np.float32)
+    bloom = float(rules.get("bloom", 0.0))
+
+    canvas = Image.new("L", (cell, cell))
+    draw = ImageDraw.Draw(canvas)
+    berries = []
+    if kind == "panicle":
+        origin = (cell * 0.5, cell * 0.06)
+        draw.line([origin, (cell * 0.5, cell * 0.58)], fill=255, width=max(2, round(cell * 0.012)))
+        for _ in range(count):
+            t = float(rng.uniform(0.14, 0.90))
+            width_t = 0.36 * np.sin(np.pi * ((t - 0.10) / 0.85)) ** 0.7
+            cx = (0.5 + float(rng.uniform(-width_t, width_t))) * cell
+            cy = t * cell
+            depth = float(rng.uniform(-1.0, 1.0))
+            branch_y = max(cell * 0.08, cy - cell * float(rng.uniform(0.06, 0.16)))
+            draw.line([(cell * 0.5, branch_y), (cx, cy)], fill=255, width=max(1, round(cell * 0.006)))
+            berries.append((depth, cx, cy, radius_px * float(rng.uniform(0.86, 1.14))))
+    else:  # "umbel": flat-topped circular corymb/cyme seen from above and oblique angles
+        origin = (cell * 0.5, cell * 0.5)
+        rays = [
+            (origin[0] + np.cos(a) * cell * 0.22, origin[1] + np.sin(a) * cell * 0.22)
+            for a in np.linspace(0.0, 2 * np.pi, 7, endpoint=False) + float(rng.uniform(0.0, 0.9))
+        ]
+        for ray in rays:
+            draw.line([origin, ray], fill=255, width=max(1, round(cell * 0.006)))
+        for k in range(count):
+            angle = float(rng.uniform(0.0, 2 * np.pi))
+            rad = float(np.sqrt(rng.uniform(0.01, 0.86))) * cell * 0.41
+            cx, cy = origin[0] + np.cos(angle) * rad, origin[1] + np.sin(angle) * rad
+            depth = float(rng.uniform(-1.0, 1.0))
+            hub = min(rays, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
+            if k % 2 == 0:
+                draw.line([hub, (cx, cy)], fill=255, width=1)
+            berries.append((depth, cx, cy, radius_px * float(rng.uniform(0.88, 1.14))))
+
+    stems = np.asarray(canvas, np.float32) / 255.0
+    picture = np.broadcast_to(stem_rgb, (cell, cell, 3)).copy()
+    cover = stems.copy()
+    normal = np.zeros((cell, cell, 3), np.float32)
+    normal[..., 2] = 1.0
+    yy, xx = np.mgrid[0:cell, 0:cell].astype(np.float32)
+    for _depth, cx, cy, r in sorted(berries, key=lambda b: b[0]):
+        pad = int(np.ceil(r + 2.5))
+        x0, x1 = max(0, int(cx) - pad), min(cell, int(cx) + pad + 1)
+        y0, y1 = max(0, int(cy) - pad), min(cell, int(cy) + pad + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        dx = (xx[y0:y1, x0:x1] - cx) / r
+        dy = (yy[y0:y1, x0:x1] - cy) / r
+        r2 = dx * dx + dy * dy
+        mask = np.clip((1.0 - np.sqrt(np.maximum(r2, 0.0))) * r * 1.4, 0.0, 1.0)
+        shadow = np.clip((1.35 - np.sqrt(np.maximum(r2, 0.0))) * 0.7, 0.0, 1.0) * (1.0 - mask)
+        nz = np.sqrt(np.maximum(1.0 - np.minimum(r2, 1.0), 0.02))
+        tint = base_rgb * rng.uniform(0.84, 1.14) * (1.0 + rng.normal(0.0, 0.03, 3)).astype(np.float32)
+        # Subtle self-shading + powdery glaucous waxy bloom on grazing edges (elderberry) + tiny dark calyx spot.
+        shade = 0.72 + 0.28 * nz
+        wax = bloom * ((1.0 - nz) ** 1.4)
+        berry_rgb = np.clip(
+            tint * shade[..., None] * (1.0 - wax[..., None])
+            + np.array([0.52, 0.62, 0.76], np.float32) * wax[..., None],
+            0.0,
+            1.0,
+        )
+        calyx = np.exp(-((dx * dx + (dy - 0.35) ** 2) / 0.04)) * 0.45
+        berry_rgb *= 1.0 - calyx[..., None]
+        win = np.s_[y0:y1, x0:x1]
+        picture[win] = (
+            picture[win] * (1.0 - 0.38 * shadow)[..., None] * (1.0 - mask[..., None]) + berry_rgb * mask[..., None]
+        )
+        cover[win] = np.maximum(cover[win], mask)
+        facing = np.dstack([dx, -dy, nz])
+        normal[win] = normal[win] * (1.0 - mask[..., None]) + facing * mask[..., None]
+
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-4)
+    normal = np.where(cover[..., None] > 0.3, normal, np.array([0.0, 0.0, 1.0], np.float32))
+    rim = np.minimum(np.minimum(xx, yy), np.minimum(cell - 1 - xx, cell - 1 - yy))
+    cover = cover * np.clip(rim / 4.0 - 0.5, 0.0, 1.0)
+    picture = _bleed(np.clip(picture, 0.0, 1.0), (cover * 255).astype(np.uint8))
+    return np.dstack([picture, cover]), normal
+
+
+def bare_wood_textures(rules: dict[str, Any], size: int = 512, seed: int = 0) -> tuple[Image.Image, Image.Image]:
+    """Weathered silver-tan checked sapwood/heartwood exposed where a dead tree's bark has peeled away."""
+    rng = np.random.default_rng(seed + 909)
+    base = np.asarray(rules.get("wood_colour", [0.56, 0.52, 0.46]), np.float32)
+    # Vertical wood fibers and longitudinal drying checks (seamless across u and v).
+    cols = rng.normal(0.0, 1.0, (16, size // 2)).astype(np.float32)
+    grain = (
+        np.asarray(
+            Image.fromarray(((np.clip(cols * 0.25 + 0.5, 0, 1)) * 255).astype(np.uint8)).resize(
+                (size, size), Image.Resampling.BICUBIC
+            ),
+            np.float32,
+        )
+        / 255.0
+        - 0.5
+    )
+    fine = (
+        np.asarray(
+            Image.fromarray((rng.random((64, size)) * 255).astype(np.uint8)).resize(
+                (size, size), Image.Resampling.BILINEAR
+            ),
+            np.float32,
+        )
+        / 255.0
+        - 0.5
+    )
+    # Deep narrow drying checks along the grain.
+    checks = np.clip((grain + 0.35 * fine - 0.24) * 5.0, 0.0, 1.0)
+    height = np.clip(0.55 + 0.32 * grain + 0.14 * fine - 0.45 * checks, 0.0, 1.0)
+    tone = (0.86 + 0.36 * grain + 0.12 * fine - 0.42 * checks)[..., None]
+    albedo = np.clip(base * tone, 0.0, 1.0)
+    sy, sx = np.gradient(height * 4.5)
+    normal = np.dstack([-sx, sy, np.ones_like(sx)])
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-4)
+    return (
+        Image.fromarray((albedo * 255 + 0.5).astype(np.uint8), "RGB"),
+        Image.fromarray(((normal * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8), "RGB"),
+    )

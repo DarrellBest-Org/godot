@@ -24,11 +24,11 @@
    0.25
   ],
   "points": 3000,
-  "clumps": 36,
-  "clumped": 0.65,
+  "clumps": 30,
+  "clumped": 0.8,
   "clump_radius": 0.25,
   "shell": 0.6,
-  "uneven": 0.2
+  "uneven": 0.28
  },
  "branching": {
   "step": 0.16,
@@ -53,9 +53,23 @@
   "bends": 1,
   "scatter": 0.5,
   "round": 0.7,
+  "bare_inner": 0.62,
   "most": 6000,
   "grid": [2, 2],
   "bunch": 0.4
+ },
+ "fruit": {
+  "kind": "panicle",
+  "size": 512,
+  "grid": [2, 2],
+  "span": 0.095,
+  "berry_radius": 0.0035,
+  "berries": 28,
+  "colour": [0.76, 0.08, 0.06],
+  "stem_colour": [0.36, 0.25, 0.16],
+  "roughness": 0.32,
+  "min_shell": 0.56,
+  "most": 320
  },
  "bark": {
   "polyhaven": "chinese_hackberry_bark",

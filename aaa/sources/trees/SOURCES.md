@@ -28,8 +28,13 @@ from iNaturalist's open data set (`photos` and `observers` tables, 2026-12-22).
 > changed: cropped, leaves cut out, light evened, recoloured, arranged into sprigs on a grown tree.
 
 Bark is from Poly Haven (CC0 1.0), the nearest scan to each species, nudged in colour by the recipe. None is the species
-itself: [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (Rob Tuytel) for the oak,
+itself: [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (Rob Tuytel) for the oaks and dead oak,
 [Japanese Sycamore](https://polyhaven.com/a/japanese_sycamore) (Charlotte Baglioni) for the sycamore,
 [Chinese Hackberry Bark](https://polyhaven.com/a/chinese_hackberry_bark) (Charlotte Baglioni) for the
 alder, the toyon, the redbud and the hollyleaf cherry, [Bark Willow 02](https://polyhaven.com/a/bark_willow_02) (Charlotte Baglioni) for the
-cottonwood, the elderberry and the walnut.
+cottonwood, the elderberry, the walnut and the dead pine.
+
+Procedural botanical generators in `sprigs.py` (CC0 / original code, no third-party photographs):
+- *Quercus lobata* (`valley_oak.json`): deeply pinnately lobed leaves (7–11 lobes, 5.5–10 cm), open spreading crown (18–22 m height, 18–23 m spread, DBH ~1.24 m), and weeping outer twigs — dimensions from Jepson eFlora, CalFlora, USDA FEIS, and Pavlik et al., *Oaks of California*.
+- Fruit clusters on *Heteromeles arbutifolia* (`toyon.json`: hanging crimson berry panicles, 5–8 mm berries in 6–12 cm clusters) and *Sambucus cerulea* (`blue_elderberry.json`: flat-topped glaucous-blue umbel heads, 4–6 mm berries in 8–20 cm cymes) — dimensions from Jepson eFlora and CalFlora.
+- Standing dead oak (`dead_oak.json`) and dead pine (`dead_pine.json`): weathered checked bare wood textures, peeling bark flaps, splintered broken limbs, and no fine twigs (< 2.6–2.8 cm radius) — forms from USDA FEIS and Jepson eFlora.

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import struct
+import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +15,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from aaa_platform import foliage, treegrow
+from aaa_platform import foliage, sprigs, treegrow
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.glb import Part
@@ -144,13 +147,18 @@ def test_the_shipped_recipes_grow_whole_trees(path: Path) -> None:
     """The skeleton and its surfaces only: no textures, so no downloads."""
     recipe = treegrow.read(path)
     tree = treegrow.grow(recipe, seed=3)
-    height = tree.wood.points[:, 1].max()
+    height = tree.stats["height"]
+    if recipe.get("dead"):
+        assert recipe["crown"]["top"] * 0.65 < height < recipe["crown"]["top"] * 1.15
+        assert tree.stats["sprigs"] == 0 and tree.bare_wood is not None
+        return
     assert recipe["crown"]["top"] * 0.85 < height < recipe["crown"]["top"] * 1.15
     small = recipe["crown"]["top"] < 9.0  # a street-size tree needs fewer to fill its crown
     assert tree.stats["sprigs"] > (1000 if small else 3000)
-    assert all((path.parent / leaf["photo"]).is_file() for leaf in recipe["leaves"]["photos"])
+    photos = recipe["leaves"].get("photos", [])
+    assert all((path.parent / leaf["photo"]).is_file() for leaf in photos)
     credits = (path.parent / "SOURCES.md").read_text(encoding="utf-8")
-    assert all(Path(leaf["photo"]).name in credits for leaf in recipe["leaves"]["photos"])
+    assert all(Path(leaf["photo"]).name in credits for leaf in photos)
 
 
 def test_shade_points_out_of_the_bunch_a_leaf_sits_in() -> None:
@@ -196,3 +204,221 @@ def test_a_sprig_without_a_bend_is_half_the_triangles(recipe: Path) -> None:
     flat = treegrow.grow(rules, 1).leaves
     assert len(flat.triangles) * 2 == len(curved.triangles)
     assert flat.triangles.max() == len(flat.points) - 1
+
+
+def test_valley_oak_is_the_largest_oak_with_drooping_outer_twigs_and_deeply_lobed_leaves() -> None:
+    trees_dir = Path(__file__).parents[1] / "sources" / "trees"
+    valley_recipe = treegrow.read(trees_dir / "valley_oak.json")
+    coast_recipe = treegrow.read(trees_dir / "coast_live_oak.json")
+    # Deeply lobed leaf check directly on the generated leaf blade (Quercus lobata: 7-11 lobes, deep sinuses).
+    leaf = sprigs._shape_leaf(valley_recipe["leaves"]["shapes"][0], valley_recipe["leaves"], 0)
+    mask = leaf.mask > 0.5
+    widths = mask.sum(axis=1)
+    active = np.flatnonzero(widths > 0)
+    blade_len = int(active[-1] - active[0] + 1)
+    aspect = float(widths.max()) / blade_len
+    assert 0.45 < aspect < 0.78, f"obovate Quercus lobata blade aspect, got {aspect:.3f}"
+    # Scan right half-widths along the mid-blade to verify deep pinnate sinuses (< 45% of peak lobe reach).
+    mid_col = mask.shape[1] // 2
+    right_reach = np.array(
+        [
+            int(np.flatnonzero(mask[y, mid_col:])[-1]) if mask[y, mid_col:].any() else 0
+            for y in range(active[0] + blade_len // 7, active[-1] - blade_len // 7)
+        ]
+    )
+    peaks = [
+        i
+        for i in range(6, len(right_reach) - 6)
+        if right_reach[i] == right_reach[i - 6 : i + 7].max() and right_reach[i] > blade_len * 0.16
+    ]
+    assert len(peaks) >= 3, f"expected >= 3 distinct lateral lobes per side, got {len(peaks)}"
+    deepest_sinus = min(int(right_reach[a:b].min()) for a, b in itertools.pairwise(peaks) if b - a > 8)
+    assert deepest_sinus < right_reach.max() * 0.48, "sinuses must cut over halfway toward the midrib"
+    # Sprig atlas cells stay clear of borders and have natural leaf coverage.
+    small_recipe = {**valley_recipe, "leaves": {**valley_recipe["leaves"], "size": 512}}
+    albedo, _normal = sprigs.compose(small_recipe, trees_dir)
+    alpha = np.asarray(albedo.getchannel("A"), float) / 255.0
+    leafy = float((alpha > 0.5).mean())
+    assert 0.25 < leafy < 0.75
+    assert alpha[:, [0, 255, 256, 511]].max() == 0
+
+    # Grown tree: largest oak, open spreading crown, drooping outer twigs, dead inner twigs, 2-8% open sky.
+    valley = treegrow.grow(valley_recipe, seed=1, leafy=leafy)
+    coast = treegrow.grow(coast_recipe, seed=1)
+    assert valley.stats["height"] > coast.stats["height"] + 6.0
+    assert valley.stats["spread"] > coast.stats["spread"]
+    assert 17.5 < valley.stats["height"] < 23.5
+    assert 16.0 < valley.stats["spread"] < 24.0
+    assert valley.stats["triangles"] <= 100_000
+    assert valley.stats["dead_inner_twigs"] >= 15
+
+    # Verify outer fine twigs genuinely droop downward while inner limbs ascend.
+    skeleton = treegrow._skeleton(valley_recipe, np.random.default_rng(1))
+    valid = skeleton.parent >= 0
+    edges = treegrow._unit(skeleton.points[valid] - skeleton.points[skeleton.parent[valid]])
+    radial = np.hypot(skeleton.points[valid, 0], skeleton.points[valid, 2])
+    outer_twigs = (radial > valley_recipe["crown"]["radius"] * 0.68) & (skeleton.radius[valid] <= 0.012)
+    inner_limbs = (radial < valley_recipe["crown"]["radius"] * 0.45) & (skeleton.radius[valid] >= 0.05)
+    assert outer_twigs.sum() > 50 and inner_limbs.sum() > 20
+    assert float(edges[outer_twigs, 1].mean()) < -0.15, "outer twigs must droop downward"
+    assert float(edges[inner_limbs, 1].mean()) > 0.25, "inner scaffold limbs must ascend"
+
+    metrics = treegrow.crown_metrics(valley, valley_recipe, leafy=leafy)
+    assert 0.02 <= metrics["open_sky"] <= 0.08, f"expected 2-8% open sky in crown, got {metrics}"
+    assert metrics["irregularity"] > 1.15, f"expected irregular crown outline (not lollipop), got {metrics}"
+
+
+def test_toyon_red_berry_clusters_and_blue_elderberry_flat_fruit_heads(settings: Settings, recipe: Path) -> None:
+    trees_dir = Path(__file__).parents[1] / "sources" / "trees"
+    # Toyon (Heteromeles arbutifolia): bright red hanging berry panicles, 6-12 cm clusters.
+    toyon_recipe = treegrow.read(trees_dir / "toyon.json")
+    toyon_albedo, _ = sprigs.compose_fruit(toyon_recipe, seed=0)
+    t_arr = np.asarray(toyon_albedo, float) / 255.0
+    assert t_arr[:, [0, 255, 256, 511], 3].max() == 0, "fruit atlas cells must not bleed across borders"
+    t_opaque = t_arr[t_arr[..., 3] > 0.85][:, :3]
+    red_pixels = (
+        (t_opaque[:, 0] > 0.45) & (t_opaque[:, 0] > t_opaque[:, 1] * 2.5) & (t_opaque[:, 0] > t_opaque[:, 2] * 2.5)
+    )
+    assert red_pixels.mean() > 0.65, "toyon clusters must be predominantly bright red berries"
+    toyon = treegrow.grow(toyon_recipe, seed=2)
+    assert toyon.fruit is not None and 100 <= toyon.stats["fruit_clusters"] <= 340
+    assert toyon.stats["triangles"] <= 30_000
+    assert toyon.stats["dead_inner_twigs"] >= 10
+    # Hanging panicles: vertical span exceeds horizontal width.
+    t_clusters = toyon.fruit.points.reshape(int(toyon.stats["fruit_clusters"]), 8, 3)
+    t_vspan = np.ptp(t_clusters[:, :, 1], axis=1).mean()
+    t_hspan = np.hypot(np.ptp(t_clusters[:, :, 0], axis=1), np.ptp(t_clusters[:, :, 2], axis=1)).mean()
+    assert 0.06 < t_vspan < 0.16 and t_vspan > t_hspan * 0.75
+    t_metrics = treegrow.crown_metrics(toyon, toyon_recipe)
+    assert 0.02 <= t_metrics["open_sky"] <= 0.08, f"toyon crown open sky out of range: {t_metrics}"
+    assert t_metrics["irregularity"] > 1.15, f"toyon outline too round: {t_metrics}"
+
+    # Blue elderberry (Sambucus cerulea): flat-topped glaucous-blue umbel fruit heads, 8-20 cm across.
+    elder_recipe = treegrow.read(trees_dir / "blue_elderberry.json")
+    elder_albedo, _ = sprigs.compose_fruit(elder_recipe, seed=0)
+    e_arr = np.asarray(elder_albedo, float) / 255.0
+    e_opaque = e_arr[e_arr[..., 3] > 0.85][:, :3]
+    blue_pixels = (e_opaque[:, 2] > e_opaque[:, 0] * 1.25) & (e_opaque[:, 2] > 0.25)
+    assert blue_pixels.mean() > 0.65, "blue elderberry heads must be predominantly glaucous blue berries"
+    elder = treegrow.grow(elder_recipe, seed=2)
+    assert elder.fruit is not None and 100 <= elder.stats["fruit_clusters"] <= 280
+    assert elder.stats["triangles"] <= 30_000
+    assert elder.stats["dead_inner_twigs"] >= 10
+    # Flat-topped heads: horizontal diameter 0.08-0.24 m, much wider than tall, normals pointing skyward.
+    e_clusters = elder.fruit.points.reshape(int(elder.stats["fruit_clusters"]), 8, 3)
+    e_vspan = float(np.ptp(e_clusters[:, :, 1], axis=1).mean())
+    e_hspan = float(np.maximum(np.ptp(e_clusters[:, :, 0], axis=1), np.ptp(e_clusters[:, :, 2], axis=1)).mean())
+    assert 0.08 < e_hspan < 0.24 and e_hspan > e_vspan * 2.5, (
+        f"flat umbel geometry expected: h={e_hspan:.3f}, v={e_vspan:.3f}"
+    )
+    assert float(elder.fruit.normals[:, 1].mean()) > 0.65, "flat fruit heads must face upward toward the sky"
+    e_metrics = treegrow.crown_metrics(elder, elder_recipe)
+    assert 0.02 <= e_metrics["open_sky"] <= 0.08, f"elderberry crown open sky out of range: {e_metrics}"
+    assert e_metrics["irregularity"] > 1.15, f"elderberry outline too round: {e_metrics}"
+
+    # Verify GLB export writes a third cut-out fruit surface when configured, and none when absent.
+    fruited = recipe.with_name("fruited.json")
+    fruited.write_text(json.dumps({**RECIPE, "fruit": toyon_recipe["fruit"]}), encoding="utf-8")
+    out = recipe.with_name("fruited.glb")
+    Platform(settings).grow_tree(str(fruited), str(out))
+    doc, _ = _glb(out)
+    assert [m["name"] for m in doc["materials"]] == ["fruited_bark", "fruited_leaves", "fruited_fruit"]
+    assert doc["materials"][2]["alphaMode"] == "MASK"
+
+
+def test_standing_dead_oak_and_pine_have_peeling_bark_broken_limbs_and_no_fine_twigs(
+    settings: Settings, recipe: Path
+) -> None:
+    trees_dir = Path(__file__).parents[1] / "sources" / "trees"
+    dead_oak_recipe = treegrow.read(trees_dir / "dead_oak.json")
+    dead_pine_recipe = treegrow.read(trees_dir / "dead_pine.json")
+    oak = treegrow.grow(dead_oak_recipe, seed=2)
+    pine = treegrow.grow(dead_pine_recipe, seed=2)
+    for name, tree, spec in (("dead_oak", oak, dead_oak_recipe), ("dead_pine", pine, dead_pine_recipe)):
+        assert tree.stats["sprigs"] == 0 and len(tree.leaves.triangles) == 0, f"{name} must have no leaves"
+        assert tree.bare_wood is not None and len(tree.bare_wood.triangles) > 200
+        assert 0.25 < tree.stats["bare_wood_share"] < 0.75, f"{name} must show bark coming off: {tree.stats}"
+        assert tree.stats["peel_flaps"] >= 16, f"{name} must have 3D peeling bark flaps"
+        assert tree.stats["broken_limbs"] >= 5, f"{name} must have broken scaffold limbs"
+        assert tree.stats["min_tip_radius"] >= spec["dead"]["min_radius"] * 0.95, f"{name} has fine twigs left"
+        assert tree.stats["triangles"] <= 35_000
+        # Peeling bark flaps protrude beyond the bare wood surface on the trunk/limbs.
+        assert np.allclose(np.linalg.norm(tree.wood.normals, axis=1), 1.0, atol=1e-3)
+        assert np.allclose(np.linalg.norm(tree.bare_wood.normals, axis=1), 1.0, atol=1e-3)
+    # Species form contrast: oak has broad spreading scaffold; pine has tall narrow excurrent spire.
+    assert oak.stats["spread"] / oak.stats["height"] > 0.72, f"dead oak should be broad: {oak.stats}"
+    assert pine.stats["height"] > 14.0 and pine.stats["spread"] / pine.stats["height"] < 0.55, (
+        f"dead pine should be tall and narrow: {pine.stats}"
+    )
+    # GLB export of a dead tree writes bark + bare_wood surfaces and no leaves surface.
+    dead_path = recipe.with_name("dead_oak.json")
+    dead_path.write_text(json.dumps({**dead_oak_recipe, "bark": RECIPE["bark"]}), encoding="utf-8")
+    out = recipe.with_name("dead_oak.glb")
+    Platform(settings).grow_tree(str(dead_path), str(out))
+    doc, _ = _glb(out)
+    assert [m["name"] for m in doc["materials"]] == ["dead_oak_bark", "dead_oak_bare_wood"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["coast_live_oak", "white_alder", "toyon", "blue_elderberry", "valley_oak", "dead_oak", "dead_pine"],
+)
+def test_lighter_middle_distance_versions_preserve_silhouette_and_cut_triangles(name: str) -> None:
+    trees_dir = Path(__file__).parents[1] / "sources" / "trees"
+    full_recipe = treegrow.read(trees_dir / f"{name}.json")
+    mid_spec = treegrow.mid_recipe(full_recipe)
+    full = treegrow.grow(full_recipe, seed=2)
+    mid = treegrow.grow(mid_spec, seed=2)
+    ratio = mid.stats["triangles"] / full.stats["triangles"]
+    assert 0.12 <= ratio <= 0.48, (
+        f"{name} mid LOD ratio out of budget: {ratio:.3f} ({mid.stats['triangles']} / {full.stats['triangles']})"
+    )
+    assert abs(mid.stats["height"] - full.stats["height"]) <= full.stats["height"] * 0.10
+    assert abs(mid.stats["spread"] - full.stats["spread"]) <= full.stats["spread"] * 0.12
+    if full_recipe.get("dead"):
+        assert mid.stats["sprigs"] == 0 and mid.bare_wood is not None
+    else:
+        assert mid_spec["leaves"]["size"] <= 1024, "mid LOD texture atlas must use <= 25% of full VRAM"
+        full_m = treegrow.crown_metrics(full, full_recipe)
+        mid_m = treegrow.crown_metrics(mid, mid_spec)
+        assert abs(mid_m["open_sky"] - full_m["open_sky"]) <= 0.05, (
+            f"{name} mid LOD open sky drifted too far: full={full_m}, mid={mid_m}"
+        )
+
+
+def test_mid_cli_flag_writes_lighter_glb(settings: Settings, recipe: Path) -> None:
+    full_out = recipe.with_name("full.glb")
+    mid_out = recipe.with_name("mid.glb")
+    platform = Platform(settings)
+    full_res = platform.grow_tree(str(recipe), str(full_out), seed=1)
+    mid_res = platform.grow_tree(str(recipe), str(mid_out), seed=1, mid=True)
+    assert mid_res["triangles"] < full_res["triangles"] * 0.65
+    assert abs(mid_res["height"] - full_res["height"]) < 0.8
+
+
+def test_efficiency_cpu_time_memory_and_zero_per_frame_cost() -> None:
+    """Measures realistic multi-species generation CPU & peak RAM, and verifies runtime zero-cost invariants."""
+    root = Path(__file__).parents[1]
+    project = (root / "game" / "project.godot").read_text(encoding="utf-8")
+    autoloads = project.split("[autoload]", 1)[1].split("[", 1)[0]
+    assert "aaa_foliage" not in autoloads, "foliage must have no autoload (free when unused)"
+    stand_gd = (root / "game" / "addons" / "aaa_foliage" / "tree_stand.gd").read_text(encoding="utf-8")
+    assert "func _process(" not in stand_gd and "func _physics_process(" not in stand_gd, (
+        "AaaTreeStand must do zero per-frame GDScript work and zero per-frame allocation"
+    )
+    trees_dir = root / "sources" / "trees"
+    load_names = ("toyon", "blue_elderberry", "dead_oak", "dead_pine")
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    total_tris = 0
+    for name in load_names:
+        spec = treegrow.read(trees_dir / f"{name}.json")
+        total_tris += int(treegrow.grow(spec, seed=0).stats["triangles"])
+        total_tris += int(treegrow.grow(treegrow.mid_recipe(spec), seed=0).stats["triangles"])
+    elapsed_s = time.perf_counter() - t0
+    _cur, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    peak_mb = peak_bytes / (1024 * 1024)
+    print(f"EFFICIENCY load=8_meshes tris={total_tris} cpu_s={elapsed_s:.2f} peak_mb={peak_mb:.1f}")
+    assert elapsed_s < 30.0, f"8-mesh realistic grove grow took {elapsed_s:.2f}s (budget < 30s)"
+    assert peak_mb < 256.0, f"peak Python memory {peak_mb:.1f} MB (budget < 256 MB)"

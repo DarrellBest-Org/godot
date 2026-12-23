@@ -176,6 +176,16 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     assert presets["low"]["distance"] < presets["medium"]["distance"] < presets["high"]["distance"]
     assert presets["high"]["drawn"] == 1000 and presets["low"]["drawn"] < presets["medium"]["drawn"] < 1000
 
+    # Three-tier LOD (near -> mid -> far): viewer culling, quality scaling, zero per-frame work and bounded cost.
+    mid = stats["mid_lod"]
+    assert mid["mid_distance"] < mid["far_distance"]
+    assert mid["low_mid_distance"] < mid["mid_distance"]
+    assert mid["anywhere"] == 1 and mid["near_only"] == 0 and mid["mid_band"] == 1
+    assert not mid["processing"]
+    load = mid["load_100"]
+    assert load["trees"] == 100 and not load["processing"]
+    assert load["build_ms"] < 2000.0 and load["mem_kb"] < 64 * 1024
+
 
 @pytest.mark.render
 def test_a_scanned_bush_hands_over_to_its_impostor_without_a_pop(settings: Settings, tmp_path: Path) -> None:

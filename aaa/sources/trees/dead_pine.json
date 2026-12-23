@@ -1,0 +1,49 @@
+{
+ "trunk": {
+  "radius": 0.36,
+  "clear": 16.5,
+  "lean": 3,
+  "wander": 0.03,
+  "rise": 0.05,
+  "flare": 0.55,
+  "flare_height": 0.45,
+  "roots": 5
+ },
+ "crown": {
+  "base": 5.5,
+  "top": 20.5,
+  "radius": 3.5,
+  "profile": [0.75, 1.0, 0.92, 0.78, 0.6, 0.38, 0.14],
+  "points": 3200,
+  "clumps": 28,
+  "clumped": 0.82,
+  "clump_radius": 0.22,
+  "shell": 0.45,
+  "uneven": 0.26
+ },
+ "branching": {
+  "step": 0.28,
+  "influence": 2.8,
+  "kill": 0.48,
+  "stiffness": 0.55,
+  "gnarl": 0.14,
+  "lift": -0.1,
+  "twig_radius": 0.006,
+  "smooth": 2
+ },
+ "bark": {
+  "polyhaven": "bark_willow_02",
+  "width": 1.2,
+  "height": 1.4,
+  "saturation": 0.22,
+  "gain": [0.88, 0.84, 0.78]
+ },
+ "dead": {
+  "min_radius": 0.026,
+  "break_chance": 0.82,
+  "broken_top": true,
+  "bark_loss": 0.44,
+  "peel_flaps": 36,
+  "wood_colour": [0.58, 0.54, 0.45]
+ }
+}

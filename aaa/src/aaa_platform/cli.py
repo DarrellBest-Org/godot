@@ -208,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     grown.add_argument("recipe", help="JSON recipe (see treegrow.py), e.g. sources/trees/white_alder.json")
     grown.add_argument("--out", required=True, help="the .glb to write")
     grown.add_argument("--seed", type=int, default=0, help="another seed is another tree of the species")
+    grown.add_argument("--mid", action="store_true", help="lighter middle-distance LOD from the same skeleton")
 
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
@@ -480,7 +481,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
-        "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
+        "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed, args.mid),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size, args.shade_density),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
