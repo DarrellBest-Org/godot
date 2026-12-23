@@ -816,6 +816,9 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 		if (rb_data->sun_shadow_data.light_index >= 0) {
 			scene_state.ubo.ss_effects_flags |= (1 << 4) | (uint32_t(rb_data->sun_shadow_data.light_index) << 5);
 		}
+		if (rb_data->gather_data.active) {
+			scene_state.ubo.ss_effects_flags |= 1 << 8;
+		}
 	}
 
 	if (uniform_buffer_index >= scene_state.implementation_uniform_buffers.size()) {
@@ -1662,6 +1665,7 @@ void RenderForwardClustered::_process_final_gather(const RenderDataRD *p_render_
 	}
 
 	final_gather.process(params, probe_volume_uniforms, p_mode == FINAL_GATHER_SCENE ? &ray_tracing_scene : nullptr);
+	data.active = true;
 }
 
 int RenderForwardClustered::_find_ray_traced_sun(const RenderDataRD *p_render_data, RID &r_light_instance) const {
@@ -1846,6 +1850,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	}
 
 	if (rb_data.is_valid()) {
+		rb_data->gather_data.active = false;
 		if (gather_mode != FINAL_GATHER_NONE) {
 			_process_final_gather(p_render_data, p_normal_roughness_slices[0], gather_mode);
 		}

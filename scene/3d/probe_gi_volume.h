@@ -59,6 +59,7 @@ class ProbeGIVolume : public Node3D {
 	// Automatic rebuilds (the volume moved or resized) run at most this often, in seconds; rebuild_geometry() is immediate.
 	static constexpr double REBUILD_INTERVAL = 0.5;
 	double rebuild_cooldown = 0.0;
+	float geometry_margin = 10.0f; // A roof or wall outside the box still keeps the sky out.
 
 	// Set by set_custom_geometry(): traced instead of the meshes under scene_root. In the volume's local space.
 	bool custom_geometry = false;
@@ -90,6 +91,8 @@ public:
 	Vector3 get_size() const;
 	void set_probe_counts(const Vector3i &p_counts);
 	Vector3i get_probe_counts() const;
+	void set_geometry_margin(float p_margin);
+	float get_geometry_margin() const;
 	void set_energy(float p_energy);
 	float get_energy() const;
 	void set_normal_bias(float p_bias);
@@ -120,7 +123,7 @@ public:
 	void set_debug_draw_probes(bool p_enable);
 	bool is_debug_draw_probes() const;
 
-	// Collects the static meshes inside the box (GI mode Static) and sends them to the GPU. Call after walls change.
+	// Collects the static meshes in and around the box (GI mode Static) and sends them to the GPU. Call after walls change.
 	void rebuild_geometry();
 	// Forgets what the probes learned (after a teleport or a large change, so the history does not lag).
 	void reset();

@@ -201,6 +201,8 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 // 3 bits: the index of the directional light that rt_sun_shadow_buffer belongs to.
 #define SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_SHIFT 5
 #define SCREEN_SPACE_EFFECTS_FLAGS_RT_SUN_SHADOW_LIGHT_MASK 0x7
+// The ambient light in the GI buffers was gathered per pixel, and holds what SSAO and SSIL approximate.
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_FINAL_GATHER (1 << 8)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];

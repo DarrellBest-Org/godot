@@ -129,6 +129,7 @@ public:
 			uint64_t last_drawn = 0; // Render frame number.
 			RID last_scenario;
 			RID last_frame; // The lit color that screen space rays read.
+			bool active = false; // Whether the ambient buffer holds gathered light this frame.
 		} gather_data;
 
 		struct SunShadowData : ScreenPassHistory {

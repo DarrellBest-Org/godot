@@ -145,7 +145,22 @@ TEST_CASE("[SceneTree][ProbeGIVolume] Geometry collection") {
 		scene->add_child(hidden);
 
 		volume->rebuild_geometry();
-		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Two static boxes inside; outside, dynamic, see-through and hidden ones are left out.");
+		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Two static boxes inside; far away, dynamic, see-through and hidden ones are left out.");
+	}
+
+	SUBCASE("Meshes near the box are traced too") {
+		MeshInstance3D *roof = memnew(MeshInstance3D);
+		roof->set_mesh(box);
+		roof->set_position(Vector3(0, 8, 0)); // The box ends at 5 m.
+		scene->add_child(roof);
+
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_triangle_count() == 12, "A roof above the box keeps the sky out.");
+
+		volume->set_geometry_margin(-1.0);
+		CHECK(volume->get_geometry_margin() == 0.0);
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_triangle_count() == 0, "Without a margin only the box counts.");
 	}
 
 	SUBCASE("MultiMesh instances are traced") {
