@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_class_db)
 #include "core/object/class_db.h"
 #include "core/os/semaphore.h"
 #include "core/os/thread.h"
+#include "tests/test_tools.h"
 
 namespace TestClassDB {
 
@@ -887,6 +888,16 @@ TEST_SUITE("[ClassDB]") {
 				validate_class(context, E.value);
 			}
 		}
+	}
+
+	TEST_CASE("[ClassDB] Registered default values are used without calling the getter") {
+		// The getter of this property has to be overridden, so it prints an error on a plain instance.
+		ErrorDetector errors;
+		bool valid = false;
+		const Variant value = ClassDB::class_get_default_property_value("MultiplayerPeerExtension", "transfer_channel", &valid);
+		CHECK(valid);
+		CHECK(value == Variant(0));
+		CHECK_FALSE(errors.has_error);
 	}
 
 	// Importing resources saves them on many threads at once, and saving looks up the default values.

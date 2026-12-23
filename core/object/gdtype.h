@@ -67,6 +67,11 @@ protected:
 	AHashMap<StringName, const MethodInfo *> signal_map;
 	AHashMap<StringName, const MethodInfo *> self_signal_map;
 
+	friend class ClassDB;
+	/// The type's `ClassDB::ClassInfo`, or null while it is not registered. Only `ClassDB` writes it, before an
+	/// instance exists, so an object's info can be read without looking up its name and without a lock.
+	const void *class_info = nullptr;
+
 public:
 	GDType(const GDType *p_super_type, StringName p_name);
 	~GDType();
