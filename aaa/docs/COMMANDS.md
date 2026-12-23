@@ -33,6 +33,8 @@ review), 2 usage error or missing tool.
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
+| `aaa data check MANIFEST.json` | Validates CSV and JSON game data tables against their schema (types, finiteness, ranges, enums, duplicate keys, cross-table `ref` links); every error names `file`, `row` and `column`; exit 1 on any error. See "Data tables" |
+| `aaa data build MANIFEST.json [--out res://FILE.aaatab]` | Validates every table in `MANIFEST.json` and compiles them atomically into one deterministic `ATAB` v1 binary pack for `AaaTable`; leaves any existing output untouched on validation errors. See "Data tables" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
@@ -1936,3 +1938,31 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Data tables (`addons/aaa_data`, `aaa data check|build`)
+
+Typed game data authored in spreadsheets (CSV, RFC 4180 with UTF-8 BOM support) or JSON (`[{...}]` or `{"rows": [...]}`),
+validated offline and compiled into one deterministic columnar binary (`*.aaatab`, magic `ATAB` v1) with a trailing SHA-256
+checksum.
+
+- **Manifest (`MANIFEST.json`)**: `{"tables": [{"name": "items", "source": "items.csv", "key": "id", "columns": [...]}]}`.
+  Column types: `int` (signed 64-bit, optional `min`/`max`), `float` (finite IEEE-754 float64, optional `min`/`max`),
+  `bool`, `string` (optional `min_length`/`max_length`), `enum` (`values: [...]`), and `ref` (`target: "<table_name>"`,
+  pre-resolved to target row indices at build time). Keys are `string` or `int`.
+- **Validation (`aaa data check MANIFEST.json`)**: reports every error with `file`, `table`, `row` (CSV header = 1,
+  first data row = 2; JSON 1-based), `column`, `code` (`wrong_type`, `non_finite`, `out_of_range`, `missing_value`,
+  `empty_key`, `duplicate_key`, `invalid_enum`, `missing_ref`, `missing_column`, `unknown_column`, `empty_file`), and
+  `message`. `aaa data build` refuses to write or overwrite `--out` if any error exists.
+- **Runtime (`addons/aaa_data/table_schema.gd` `AaaTableSchema`, `addons/aaa_data/table.gd` `AaaTable`)**: plain
+  `RefCounted` classes with zero idle cost (no autoload, no `_process`, no per-frame allocation). String keys use a
+  pre-built open-addressing 31-bit DJB2 hash index matching Godot's `String.hash() & 0x7FFFFFFF`; integer keys use
+  sorted `PackedInt64Array.bsearch()`. Sibling tables in the same pack (`get_table(name)`, `resolve_ref(key, col)`)
+  share storage without reference cycles (`WeakRef`).
+- **Live reload**: `reload()` and `reload_if_changed()` verify the SHA-256 trailer, schema, bounds and float finiteness
+  into temporary stores before swapping `self` and all sibling handles atomically and emitting `reloaded(generation)`.
+  Any failure keeps the previous table and generation intact and emits nothing; recursive reloads from inside a
+  `reloaded` listener are refused as `reload_in_progress`.
+- **Exports**: include `*.aaatab` in the export preset's non-resource filters.
+- **Limits & check**: target 100,000 rows loaded in <= 100 ms and key lookup in <= 1 us (tests allow 2x for slower
+  machines). Headless check:
+  `godot --headless --path game --script res://addons/aaa_data/aaa_data_check.gd -- <work_dir>` (`tests/test_tables.py`).

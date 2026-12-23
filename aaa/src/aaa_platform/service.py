@@ -26,6 +26,7 @@ from aaa_platform import (
     posefit,
     scan,
     splats,
+    tables,
     tilewear,
     treegrow,
     wear,
@@ -367,6 +368,21 @@ class Platform:
         return splats.convert_ply(
             ply_path, destination, min_opacity=min_opacity, source=source, author=author, licence=licence
         )
+
+    def data_check(self, manifest: str) -> dict[str, Any]:
+        """Validates every CSV/JSON game data table in ``manifest`` against its schema and cross-table links."""
+        manifest_path = self._path(manifest)
+        return tables.check_tables(manifest_path, readable=self.settings.readable)
+
+    def data_build(self, manifest: str, out: str | None = None) -> dict[str, Any]:
+        """Validates every table in ``manifest`` and compiles them into one compact ``.aaatab`` binary."""
+        manifest_path = self._path(manifest)
+        destination = (
+            self._path(out, write=True)
+            if out
+            else self.settings.writable(self.settings.artifacts / "tables" / f"{manifest_path.stem}.aaatab")
+        )
+        return tables.build_tables(manifest_path, destination, readable=self.settings.readable)
 
     def foliage_reduce(
         self,

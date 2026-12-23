@@ -278,6 +278,14 @@ def build_parser() -> argparse.ArgumentParser:
     splat.add_argument("--author", default="", help="author credit recorded in metadata")
     splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
 
+    data = commands.add_parser("data", help="typed game data tables: check CSV/JSON and build .aaatab binaries")
+    data_commands = data.add_subparsers(dest="data_command", required=True)
+    data_check = data_commands.add_parser("check", help="validate tables against their schema and cross-table refs")
+    data_check.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build = data_commands.add_parser("build", help="validate and compile tables into one compact .aaatab binary")
+    data_build.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build.add_argument("--out", help="res:// or file path (default: artifacts/tables/<name>.aaatab)")
+
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
@@ -581,6 +589,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
         return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "data":
+        if args.data_command == "check":
+            return platform.data_check(args.manifest)
+        return platform.data_build(args.manifest, args.out)
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
