@@ -405,7 +405,11 @@ up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (spl
 boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
 stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
 those sets. From code: `field.piece_sets = [load(...)]`,
-before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
+before `prepare_offline_data()` where that is used. `litter.tres` is not rubble but what lies on it: handfuls of splinters,
+crumbs and paper scraps, single sheets and rags. With it in `piece_sets` a heap gets `litter_density` handfuls a square meter
+(20), laid on the highest thing under them, never over a gap, and thinning out on the floor round the heap; `cloth_colors`
+colours the rags, and the `litter` count in the state is apart from the fragments. Not on a `soil` bank, where
+`aaa_litter` does it. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
 `brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
@@ -418,7 +422,7 @@ frame draws. All shapes of a set about as long are one draw a cell: the mesh onl
 of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
 A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
 that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
-`rubble_timber.py` and `rubble_rooftile.py`; sources are in
+`rubble_timber.py`, `rubble_rooftile.py` and `rubble_litter.py`; sources are in
 `pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
 do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
