@@ -110,6 +110,68 @@ TEST_CASE("[RID] 'get_local_index'") {
 // Additionally, on purely weakly ordered architectures, it would detect synchronization issues
 // if RID_Alloc failed to impose proper memory ordering and the test's threads are distributed
 // among multiple L1 caches.
+// Resources are allocated on the thread that asks for them and initialized later, often on another one.
+TEST_CASE("[RID_Owner] Allocated RIDs are listed once they are initialized") {
+	RID_Owner<uint64_t, true> owner;
+	const RID ready = owner.make_rid(1);
+	const RID pending = owner.allocate_rid();
+
+	LocalVector<RID> owned = owner.get_owned_list();
+	REQUIRE(owned.size() == 1);
+	CHECK(owned[0] == ready);
+
+	owner.initialize_rid(pending, 2);
+	owned = owner.get_owned_list();
+	REQUIRE(owned.size() == 2);
+	CHECK(*owner.get_or_null(pending) == 2);
+
+	owner.free(ready);
+	owner.free(pending);
+	CHECK(owner.get_owned_list().is_empty());
+}
+
+TEST_CASE("[RID_Owner] Listing while another thread creates RIDs") {
+	struct Data {
+		uint64_t values[64];
+		Data() {
+			for (uint64_t &value : values) {
+				value = 42;
+			}
+		}
+	};
+	struct Creator {
+		RID_Owner<Data, true> owner;
+		SafeFlag done;
+
+		static void run(void *p_creator) {
+			Creator *creator = static_cast<Creator *>(p_creator);
+			for (int i = 0; i < 2000; i++) {
+				const RID rid = creator->owner.allocate_rid();
+				Thread::yield();
+				creator->owner.initialize_rid(rid);
+			}
+			creator->done.set();
+		}
+	};
+
+	Creator creator;
+	Thread thread;
+	thread.start(&Creator::run, &creator);
+	int unfinished = 0;
+	while (!creator.done.is_set()) {
+		for (const RID &rid : creator.owner.get_owned_list()) {
+			const Data *data = creator.owner.get_or_null(rid);
+			unfinished += data == nullptr || data->values[63] != 42;
+		}
+	}
+	thread.wait_to_finish();
+	CHECK(unfinished == 0);
+
+	for (const RID &rid : creator.owner.get_owned_list()) {
+		creator.owner.free(rid);
+	}
+}
+
 TEST_CASE("[RID_Owner] Thread safety") {
 	struct DataHolder {
 		char data[Thread::CACHE_LINE_BYTES];
