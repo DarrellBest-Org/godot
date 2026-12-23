@@ -8,6 +8,9 @@ extends Node3D
 ## pieces, linked in one `AaaSupportGraph`: by the cut faces inside a wall, and by the area two sides share between
 ## walls. Static bodies that are not breakable walls are the ground.
 ##
+## The first hit adds the walls to the graph, `WALLS_PER_TICK` in each physics tick, so a large building does not stop
+## the game. Hits that land meanwhile wait until all walls are in, and then count together.
+##
 ## A whole wall that loses `open_share` of what held it is cut into held pieces too, so that the part over a hole can
 ## come down and the rest stay. A whole wall with nothing left under it is cut and dropped.
 ##
@@ -18,6 +21,14 @@ extends Node3D
 signal collapsed(point: Vector3, count: int)
 
 const SupportGraph := preload("res://addons/aaa_destruction/support_graph.gd")
+## A number and not a time budget, so the same hits give the same collapse on a slow and on a fast machine.
+const WALLS_PER_TICK := 16
+## Side of the cells that walls are looked up by, in metres, and how many cells a wall may lie in. A larger one is
+## compared with every wall instead.
+const CELL := 4.0
+const MOST_CELLS := 64
+
+enum Ground { NO, YES, UNSURE }
 
 ## How far apart two sides, or a side and the ground, may be and still touch, in metres.
 @export_range(0.001, 0.5, 0.001) var joint_gap := 0.08
@@ -29,16 +40,23 @@ const SupportGraph := preload("res://addons/aaa_destruction/support_graph.gd")
 ## Share of its support a whole wall may lose before it is cut into held pieces.
 @export_range(0.01, 1.0, 0.01) var open_share := 0.15
 
-## Main-thread milliseconds of the last solve, of the last wall added to the graph (ground, joints and links), and of the
-## most expensive round of letting pieces go.
+## Main-thread milliseconds of the last solve, of the last broken wall whose pieces went into the graph (ground, joints
+## and links), of the most expensive round of letting pieces go, and of the most expensive physics tick in all.
 var solve_ms := 0.0
 var attach_ms := 0.0
 var drop_ms := 0.0
+var tick_ms := 0.0
 
 var _solo: AaaFractureBody
 var _graph: AaaSupportGraph
 var _entries: Dictionary[AaaFractureBody, Dictionary] = {}
 var _touched: Dictionary[AaaFractureBody, bool] = {}
+var _adding: Array[Dictionary] = []  # every wall there was at the first hit, until all are in the graph
+var _added := 0
+var _gone: Array[Dictionary] = []  # walls that left the tree meanwhile
+var _cells: Dictionary[Vector3i, Array] = {}  # the entries in the graph by where they are
+var _wide: Array[Dictionary] = []  # those too large for that
+var _made := 0
 var _wait := 0.0
 
 
@@ -76,14 +94,33 @@ func forget(body: AaaFractureBody) -> void:
 		body.collapsed.disconnect(collapsed.emit)
 	if _entries.is_empty():
 		_graph = null
+		_adding.clear()
+		_gone.clear()
+		_cells.clear()
+		_wide.clear()
 		return
-	for v in range(int(entry["first"]), int(entry["first"]) + int(entry["count"])):
-		_graph.kill(v)
 	set_physics_process(true)
+	if _adding.is_empty():
+		_take_out(entry)
+	else:
+		_gone.append(entry)  # it still held others up when the first hit came
 
 
 func _physics_process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_tick(delta)
+	tick_ms = maxf(tick_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+
+
+func _tick(delta: float) -> void:
 	_wait = maxf(_wait - delta, 0.0)
+	if _graph == null and not _touched.is_empty():
+		_graph = SupportGraph.new()
+		for wall in _walls():
+			_adding.append(_note(wall))
+		_added = 0
+	if not _adding.is_empty() and not _add_some():
+		return
 	for body: AaaFractureBody in _touched.keys():
 		if _sync(body):
 			_touched.erase(body)
@@ -101,13 +138,8 @@ func _sync(body: AaaFractureBody) -> bool:
 	if held and not (known and bool(_entries[body]["open"])) and not body.support_block_ready():
 		return false
 	var t0 := Time.get_ticks_usec()
-	if _graph == null:
-		_graph = SupportGraph.new()
-		for wall in _walls():
-			_add_whole(wall)
-		_note_untouched()
-	elif not known:
-		_add_whole(body)
+	if not known:
+		_add_whole(_note(body))
 	var entry := _entries[body]
 	if bool(entry["open"]):
 		for i in body.take_lost_pieces():
@@ -125,18 +157,33 @@ func _sync(body: AaaFractureBody) -> bool:
 	return true
 
 
+## Adds the next few of the walls there were at the first hit. True once all are in and the hits can count.
+func _add_some() -> bool:
+	var to := mini(_added + WALLS_PER_TICK, _adding.size())
+	while _added < to:
+		_add_whole(_adding[_added])
+		_added += 1
+	if _added < _adding.size():
+		return false
+	_note_untouched()
+	_adding.clear()
+	for entry in _gone:
+		_take_out(entry)
+	_gone.clear()
+	return true
+
+
 ## Before anything is taken out: what holds each whole wall, to tell later how much of it is gone. A wall nothing holds,
 ## or that is too heavy for what does, was put there on purpose, so it is left alone until it is hit itself.
 func _note_untouched() -> void:
+	# Every wall is one piece still, numbered in the order they were added.
 	while _graph.is_dirty():
 		var odd := _graph.solve()
 		for v: int in odd["fallen"] + odd["cracked"]:
 			_graph.fix(v)
-			for wall: AaaFractureBody in _entries:
-				if int(_entries[wall]["first"]) == v:
-					_entries[wall]["grounded"] = true
-	for wall: AaaFractureBody in _entries:
-		_entries[wall]["held"] = _graph.held_by_neighbours(int(_entries[wall]["first"]))
+			_adding[v]["grounded"] = true
+	for entry in _adding:
+		entry["held"] = _graph.held_by_neighbours(int(entry["first"]))
 
 
 func _walls() -> Array[AaaFractureBody]:
@@ -154,23 +201,99 @@ func _walls() -> Array[AaaFractureBody]:
 	return out
 
 
-## One wall as a single piece, joined to the walls already in the graph.
-func _add_whole(body: AaaFractureBody) -> void:
+## All the graph needs to know about a whole wall, so that it can be added after the wall itself is gone.
+func _note(body: AaaFractureBody) -> Dictionary:
 	var xform := global_transform.affine_inverse() * body.global_transform
+	_made += 1
 	var entry := {
-		"first": _graph.add_piece(maxf(body.size.x * body.size.y * body.size.z * body.density, 0.001)
-				* SupportGraph.GRAVITY),
-		"count": 1, "open": false, "opening": false, "held": 0.0, "grounded": false,
+		"first": -1, "count": 1, "open": false, "opening": false, "held": 0.0, "grounded": false,
+		"number": _made, "body": body.get_instance_id(), "size": body.size, "global": body.global_transform,
+		"mask": body.collision_mask, "strength": body.link_strength,
+		"fixed": not body.needs_support or body.has_anchors(),
+		"weight": maxf(body.size.x * body.size.y * body.size.z * body.density, 0.001) * SupportGraph.GRAVITY,
 		"xform": xform, "box": (xform * AABB(-body.size * 0.5, body.size)).grow(joint_gap),
-		"skins": [SupportGraph.box_skins(body.size)],
 	}
-	if not body.needs_support or body.has_anchors() or not _ground_sides(body, []).is_empty():
-		_graph.set_ground(int(entry["first"]))
-		entry["grounded"] = true
 	_entries[body] = entry
 	if _solo == null:
 		body.collapsed.connect(collapsed.emit)
-	_join(body, entry)
+	return entry
+
+
+## One wall as a single piece, joined to the walls already in the graph.
+func _add_whole(entry: Dictionary) -> void:
+	entry["first"] = _graph.add_piece(entry["weight"])
+	entry["skins"] = [SupportGraph.box_skins(entry["size"])]
+	entry["sides"] = SupportGraph.box_sides(entry["size"], entry["xform"])
+	if bool(entry["fixed"]) or _touches_ground(entry):
+		_graph.set_ground(int(entry["first"]))
+		entry["grounded"] = true
+	_join(entry)
+	var cells := _cells_of(entry["box"])
+	if cells.is_empty():
+		_wide.append(entry)
+	for cell in cells:
+		if not _cells.has(cell):
+			_cells[cell] = []
+		_cells[cell].append(entry)
+
+
+## Takes a wall that is gone out of the graph.
+func _take_out(entry: Dictionary) -> void:
+	for v in range(int(entry["first"]), int(entry["first"]) + int(entry["count"])):
+		_graph.kill(v)
+	var cells := _cells_of(entry["box"])
+	if cells.is_empty():
+		_erase(_wide, entry)
+	for cell in cells:
+		_erase(_cells[cell], entry)
+		if _cells[cell].is_empty():
+			_cells.erase(cell)
+
+
+static func _erase(list: Array, entry: Dictionary) -> void:
+	for i in list.size():
+		if is_same(list[i], entry):
+			list.remove_at(i)
+			return
+
+
+## The cells a box lies in, or none when it lies in more than `MOST_CELLS`.
+static func _cells_of(box: AABB) -> Array[Vector3i]:
+	var out: Array[Vector3i] = []
+	var from := (box.position / CELL).floor()
+	var to := (box.end / CELL).floor()
+	var span := to - from + Vector3.ONE
+	if span.x * span.y * span.z > MOST_CELLS:
+		return out
+	for x in range(int(from.x), int(to.x) + 1):
+		for y in range(int(from.y), int(to.y) + 1):
+			for z in range(int(from.z), int(to.z) + 1):
+				out.append(Vector3i(x, y, z))
+	return out
+
+
+## The other walls in the graph whose boxes meet this one's, in the order they were added.
+func _near(entry: Dictionary) -> Array[Dictionary]:
+	var box: AABB = entry["box"]
+	var found: Dictionary[int, Dictionary] = {}
+	var cells := _cells_of(box)
+	var lists: Array = [_wide]
+	if cells.is_empty():
+		lists.append_array(_cells.values())
+	for cell in cells:
+		if _cells.has(cell):
+			lists.append(_cells[cell])
+	for list: Array in lists:
+		for other: Dictionary in list:
+			if box.intersects(other["box"] as AABB):
+				found[int(other["number"])] = other
+	found.erase(int(entry["number"]))
+	var numbers := found.keys()
+	numbers.sort()
+	var out: Array[Dictionary] = []
+	for number: int in numbers:
+		out.append(found[number])
+	return out
 
 
 ## Swaps a wall's single piece in the graph for all the pieces it was cut into.
@@ -183,6 +306,7 @@ func _open(body: AaaFractureBody, entry: Dictionary) -> void:
 	entry["count"] = count
 	entry["skins"] = block["skins"]
 	entry["open"] = true
+	entry["global"] = body.global_transform
 	if not body.needs_support:
 		for i in count:
 			_graph.set_ground(base + i)
@@ -192,27 +316,26 @@ func _open(body: AaaFractureBody, entry: Dictionary) -> void:
 		var own: Array[RID] = []
 		for piece in body.live_chunks():
 			own.append(piece.get_rid())
-		var sides := _ground_sides(body, own)
+		var sides := _ground_sides(entry, own)
 		if not sides.is_empty():
 			for i in count:
-				if body.is_piece_held(i) and _piece_on_ground(body, block["skins"][i], sides, own):
+				if body.is_piece_held(i) and _piece_on_ground(entry, block["skins"][i], sides, own):
 					_graph.set_ground(base + i)
-	_join(body, entry)
+	_join(entry)
 	for i in count:
 		if not body.is_piece_held(i):
 			_graph.kill(base + i)
 
 
 ## Links a wall to every wall in the graph whose side lies against one of its own.
-func _join(body: AaaFractureBody, entry: Dictionary) -> void:
+func _join(entry: Dictionary) -> void:
 	var joints: Array = []
 	var up := global_basis.orthonormalized().inverse() * Vector3.UP
-	for other: AaaFractureBody in _entries:
-		var against := _entries[other]
-		if other == body or int(against["count"]) == 0 or not (entry["box"] as AABB).intersects(against["box"] as AABB):
+	for against in _near(entry):
+		if int(against["count"]) == 0:
 			continue
-		var strength := minf(body.link_strength, other.link_strength)
-		for pair: Array in SupportGraph.touching_sides(body.size, entry["xform"], other.size, against["xform"], joint_gap):
+		var strength := minf(entry["strength"], against["strength"])
+		for pair: Array in SupportGraph.flat_sides(entry["sides"], against["sides"], joint_gap):
 			var normal: Vector3 = pair[2]
 			for shared: Array in SupportGraph.shared_areas(entry["skins"], entry["xform"], pair[0], against["skins"],
 					against["xform"], pair[1], normal):
@@ -279,49 +402,67 @@ func _round() -> void:
 # --- the ground -----------------------------------------------------------------------------------------------------
 
 
+## True when anything static lies against a whole wall. One look at all of its surroundings is enough for most walls.
+func _touches_ground(entry: Dictionary) -> bool:
+	var around: Vector3 = entry["size"] + Vector3.ONE * 2.0 * (joint_gap + 0.05)
+	if _ground_in(entry, Vector3.ZERO, around, [], 32) == Ground.NO:
+		return false
+	for side: int in [5, 4, 3, 2, 1, 0]:  # most stand on something
+		if _on_ground(entry, entry["skins"][0][side], []):
+			return true
+	return false
+
+
 ## Sides of the wall with something static against them.
-func _ground_sides(body: AaaFractureBody, own: Array[RID]) -> PackedInt32Array:
+func _ground_sides(entry: Dictionary, own: Array[RID]) -> PackedInt32Array:
 	var out := PackedInt32Array()
-	for skin: Array in SupportGraph.box_skins(body.size):
-		if _on_ground(body, skin, own):
+	for skin: Array in SupportGraph.box_skins(entry["size"]):
+		if _on_ground(entry, skin, own):
 			out.append(int(skin[0]))
 	return out
 
 
-func _piece_on_ground(body: AaaFractureBody, skins: Array, sides: PackedInt32Array, own: Array[RID]) -> bool:
+func _piece_on_ground(entry: Dictionary, skins: Array, sides: PackedInt32Array, own: Array[RID]) -> bool:
 	for skin: Array in skins:
-		if sides.has(int(skin[0])) and _on_ground(body, skin, own):
+		if sides.has(int(skin[0])) and _on_ground(entry, skin, own):
 			return true
 	return false
 
 
 ## True when static ground lies within `joint_gap` outside a skin, or up to 0.25 m inside it: walls are often sunk in.
-func _on_ground(body: AaaFractureBody, skin: Array, own: Array[RID]) -> bool:
+func _on_ground(entry: Dictionary, skin: Array, own: Array[RID]) -> bool:
 	var side := int(skin[0])
 	var normal := SupportGraph.side_normal(side)
 	var box := AABB((skin[1] as PackedVector3Array)[0], Vector3.ZERO)
 	for p in skin[1] as PackedVector3Array:
 		box = box.expand(p)
-	var inward := minf(0.25, SupportGraph.side_reach(side, body.size))
+	var inward := minf(0.25, SupportGraph.side_reach(side, entry["size"]))
 	# Pulled in at the edges, so the floor does not count as touching the front of a wall that stands on it.
 	var across := Vector3.ONE - normal.abs()
 	box.size = (box.size - across * 0.04).max(across * 0.01)
 	box.position += across * 0.02
+	var middle := box.get_center() + normal * (joint_gap - inward) * 0.5
+	var full := box.size + normal.abs() * (inward + joint_gap)
+	return _ground_in(entry, middle, full, own, 16) == Ground.YES
+
+
+## Looks for static ground in a box in the wall's own space. UNSURE: there is more in it than the `most` looked at.
+func _ground_in(entry: Dictionary, middle: Vector3, full: Vector3, own: Array[RID], most: int) -> Ground:
 	var shape := BoxShape3D.new()
-	shape.size = box.size + normal.abs() * (inward + joint_gap)
+	shape.size = full
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
-	query.transform = body.global_transform * Transform3D(Basis.IDENTITY,
-			box.get_center() + normal * (joint_gap - inward) * 0.5)
-	query.collision_mask = body.collision_mask
+	query.transform = (entry["global"] as Transform3D) * Transform3D(Basis.IDENTITY, middle)
+	query.collision_mask = entry["mask"]
 	query.exclude = own
-	for hit in get_world_3d().direct_space_state.intersect_shape(query, 16):
-		if _is_ground(hit["collider"] as Node, body):
-			return true
-	return false
+	var hits := get_world_3d().direct_space_state.intersect_shape(query, most)
+	for hit in hits:
+		if _is_ground(hit["collider"] as Node, int(entry["body"])):
+			return Ground.YES
+	return Ground.UNSURE if hits.size() == most else Ground.NO
 
 
-func _is_ground(node: Node, body: AaaFractureBody) -> bool:
+func _is_ground(node: Node, wall: int) -> bool:
 	if node == null or node is CharacterBody3D or node.has_method(&"surface_at"):
 		return false
 	var parent := node.get_parent()
@@ -329,7 +470,7 @@ func _is_ground(node: Node, body: AaaFractureBody) -> bool:
 		return false  # a rubble heap at the wall's foot
 	if parent is AaaFractureBody:
 		# Walls of this structure are joined in the graph. Walls outside it hold like ground while they stand.
-		return parent != body and not _entries.has(parent as AaaFractureBody) \
+		return parent.get_instance_id() != wall and not _entries.has(parent as AaaFractureBody) \
 				and not (_solo == null and is_ancestor_of(parent)) \
 				and (not node is RigidBody3D or bool(node.get_meta(&"aaa_held", false)))
 	return not node is RigidBody3D

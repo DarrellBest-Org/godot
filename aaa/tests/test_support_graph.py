@@ -14,6 +14,7 @@ from aaa_platform.service import Platform
 BUILD_200_MS = 5.0
 HIT_200_MS = 0.5
 HIT_5000_MS = 5.0
+FIRST_HIT_MS = 5.0  # the most expensive physics tick after the first hit on a building of 96 or 294 walls
 
 
 @pytest.mark.godot
@@ -85,3 +86,22 @@ def test_pieces_without_support_come_down(settings: Settings) -> None:
     assert cost["hit_200_ms"]["p90"] < 2 * HIT_200_MS
     assert cost["hit_5000_ms"]["p90"] < 2 * HIT_5000_MS
     assert cost["memory_bytes_per_piece"] < 400
+
+    # A large building goes into the graph over several ticks, with the joints that comparing all its walls gives.
+    for walls, joints in (("96", 148), ("294", 469)):
+        large = report["large"][walls]
+        print(
+            walls, "walls", large["ticks"], "ticks", {key: round(value, 3) for key, value in large["tick_ms"].items()}
+        )
+        assert large["different"] == 0 and large["joints"] == joints, large
+        assert large["tick_ms"]["median"] < 2 * FIRST_HIT_MS, large
+    mixed = report["mixed"]
+    assert mixed["different"] == 0 and mixed["joints"] > 100 and mixed["wide"] == 3, mixed
+    # Hits and freed walls count in the same way while it is still being added.
+    assert report["while_adding"] == {
+        "in_time": True,
+        "high_down": [0, 20, 39],
+        "high_held": 0,
+        "low_broken": [10, 20],
+        "quiet_again": True,
+    }

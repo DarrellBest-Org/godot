@@ -36,6 +36,8 @@ func _run() -> void:
 	await _check_left_alone(report)
 	await _check_second_hit(report)
 	await _check_frame_cost(report)
+	await _check_large(report)
+	await _check_while_adding(report)
 	FractureBody.clear_live_bodies()
 	FractureBody.clear_settled_bodies()
 	await process_frame
@@ -622,3 +624,166 @@ func _check_frame_cost(report: Dictionary) -> void:
 		await process_frame
 	report["cost"]["attach_200_ms"] = _spread(attach)
 	report["cost"]["drop_200_ms"] = _spread(drop)
+
+
+## The first hit on a large building: the most expensive physics tick, and the same joints as from comparing every wall
+## with every other.
+func _check_large(report: Dictionary) -> void:
+	const WIDE := Vector3(3.7, 3.0, 0.3)
+	var rows := {}
+	for along: int in [8, 14]:
+		var ticks: Array[float] = []
+		var different := 0
+		var joints := 0
+		var waited := 0
+		for run in 3:
+			var arena := _arena()
+			var building := Structure.new()
+			arena.add_child(building)
+			var walls: Array[AaaFractureBody] = []
+			for y in 3:
+				for x in along:
+					@warning_ignore("integer_division")
+					for z in along / 2:
+						walls.append(_wall(building, WIDE, 40, x + z * 20, Vector3(x * 3.7, 1.5 + y * 3.0, z * 4.0)))
+			await _steps(5)
+			await _hit(walls[0], walls[0].global_position + Vector3(0.0, 0.0, 0.2))
+			waited = 0
+			while building.graph() == null or not building._adding.is_empty():
+				await physics_frame
+				waited += 1
+			await _steps(20)
+			ticks.append(building.tick_ms)
+			var brute := _join_all(building, walls)
+			for v in walls.size():
+				joints += _links(brute, v, walls.size()).size()
+				different += int(_links(building.graph(), v, walls.size()) != _links(brute, v, walls.size())
+						or building.graph().ground[v] != int(walls[v].position.y < 2.0))
+			arena.queue_free()
+			await process_frame
+		@warning_ignore("integer_division")
+		rows[str(along * (along / 2) * 3)] = {
+			"tick_ms": _spread(ticks), "ticks": waited, "joints": joints / 6, "different": different,
+		}
+	report["large"] = rows
+	# Storeys turned and shifted against each other, on and under slabs too wide for the grid.
+	var arena := _arena()
+	var building := Structure.new()
+	arena.add_child(building)
+	building.rotation.y = 0.4
+	var walls: Array[AaaFractureBody] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	for y in 3:
+		for i in 25:
+			@warning_ignore("integer_division")
+			var at := Vector3((i % 5) * 4.3 + rng.randf(), 1.5 + y * 3.2, (i / 5) * 4.3 + rng.randf())
+			walls.append(_wall(building, WALL, 12, i, at))
+			walls[-1].rotation.y = [0.0, PI * 0.5, rng.randf() * PI][i % 3]
+		var slab := Vector3(60.0 if y == 1 else 22.0, 0.2, 40.0)
+		walls.append(_wall(building, slab, 12, y, Vector3(9.0, 3.1 + y * 3.2, 9.0)))
+	await _steps(2)
+	walls[7].hold_radius = 1.0
+	await _hit(walls[7], walls[7].global_position)
+	while building.graph() == null or not building._adding.is_empty():
+		await physics_frame
+	var brute := _join_all(building, walls)
+	var mixed := {"joints": 0, "different": 0, "wide": building._wide.size()}
+	for v in walls.size():
+		mixed["joints"] += _links(brute, v, walls.size()).size()
+		mixed["different"] += int(_links(building.graph(), v, walls.size()) != _links(brute, v, walls.size()))
+	@warning_ignore("integer_division")
+	mixed["joints"] /= 2
+	report["mixed"] = mixed
+	arena.queue_free()
+	await process_frame
+
+
+## Whole walls as single pieces, each compared with all before it.
+func _join_all(building: AaaStructure, walls: Array[AaaFractureBody]) -> AaaSupportGraph:
+	var graph := SupportGraph.new()
+	var xforms: Array[Transform3D] = []
+	for wall in walls:
+		xforms.append(building.global_transform.affine_inverse() * wall.global_transform)
+	for i in walls.size():
+		var a := walls[i]
+		graph.add_piece(1.0)
+		var joints := []
+		for j in i:
+			var b := walls[j]
+			for side: Array in SupportGraph.touching_sides(a.size, xforms[i], b.size, xforms[j], building.joint_gap):
+				for shared: Array in SupportGraph.shared_areas([SupportGraph.box_skins(a.size)], xforms[i], side[0],
+						[SupportGraph.box_skins(b.size)], xforms[j], side[1], side[2]):
+					var newtons := float(shared[2]) * a.link_strength
+					joints.append([i, j, newtons * building.joint_strength, newtons * SupportGraph.BEARING,
+							(side[2] as Vector3).y])
+		graph.add_joints(joints)
+	return graph
+
+
+## A piece's links to the first `count` pieces, with what they hold.
+func _links(graph: AaaSupportGraph, v: int, count: int) -> Array:
+	var out := []
+	for j in range(graph._first[v], graph._last[v]):
+		if graph._nb[j] < count:
+			out.append([graph._nb[j], graph._hold[j], graph._lean[j]])
+	return out
+
+
+## While a building is still being added to the graph, a ground wall is shot away, two are freed (one that is in already
+## and one that is not), and in the end a second building is freed. What stood on those walls comes down, the rest stays.
+func _check_while_adding(report: Dictionary) -> void:
+	FractureBody.clear_live_bodies()
+	FractureBody.clear_settled_bodies()
+	var arena := _arena()
+	var building := Structure.new()
+	arena.add_child(building)
+	var low: Array[AaaFractureBody] = []
+	var high: Array[AaaFractureBody] = []
+	for i in 40:
+		var at := Vector3((i % 8) * 6.0 - 21.0, 1.5, floorf(i / 8.0) * 6.0 - 12.0)
+		low.append(_wall(building, WALL, 12, i, at))
+		high.append(_wall(building, WALL, 12, i + 40, at + Vector3(0.0, 3.0, 0.0)))
+	var other := Structure.new()
+	other.position.x = 100.0
+	arena.add_child(other)
+	var elsewhere: Array[AaaFractureBody] = []
+	for i in 40:
+		elsewhere.append(_wall(other, WALL, 12, i, Vector3(0.0, 1.5, i * 2.0)))
+	low[20].hold_radius = 0.0
+	low[20].prepare()
+	while not low[20].is_prepared():
+		await process_frame
+	await _hit(low[10], low[10].global_position + Vector3(0.0, 1.0, 0.2))
+	while building.graph() == null:
+		await physics_frame
+	await physics_frame
+	low[20].break_at(low[20].global_position, 60.0)
+	var early := low[0]
+	var late := low[39]
+	var in_time := building._added > 0 and building._added < 78 and low[20].is_broken
+	early.free()
+	late.free()
+	await _steps(120)
+	var down := []
+	var touched := []
+	for i in 40:
+		if high[i].is_broken:
+			down.append(i)
+		if i not in [0, 39] and low[i].is_broken:
+			touched.append(i)
+	var held := 0
+	for i: int in down:
+		held += high[i].held_count()
+	await _hit(elsewhere[0], elsewhere[0].global_position + Vector3(0.0, 1.0, 0.2))
+	while other.graph() == null:
+		await physics_frame
+	in_time = in_time and not other._adding.is_empty()
+	other.free()
+	await _steps(5)
+	report["while_adding"] = {
+		"in_time": in_time, "high_down": down, "high_held": held, "low_broken": touched,
+		"quiet_again": not building.is_physics_processing(),
+	}
+	arena.queue_free()
+	await process_frame

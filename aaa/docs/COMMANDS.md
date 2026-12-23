@@ -652,6 +652,10 @@ nothing holds it, it is cut and dropped (after the cutting time below). Walls of
 each other, not overlap. Without a structure, other breakable walls count as fixed ground. `collapsed` on the structure
 repeats that of its walls. A wall nothing held before the first hit is left alone until it is hit itself.
 
+The first hit adds the structure's walls to the graph, 16 in each physics tick (`WALLS_PER_TICK`), so nothing unsupported
+comes down until they are all in: 0.1 s with 96 walls, a third of a second with 294. Hits that land and walls that are
+freed meanwhile count as soon as the last wall is in.
+
 Nothing is built and nothing runs until a hit: untouched walls no longer process at all, and broken ones stop when their
 pieces are at rest. The same seed and hits bring down the same pieces.
 
@@ -665,10 +669,14 @@ ground_wall.break_at(hit_point, 900.0)
 ```
 
 Measured headless on a shared Xeon at 2.3 GHz, three runs, medians: links of 200 pieces worked out in 1.1 ms on a worker
-thread; on the main thread 1.6 ms once to find the ground and join the wall and 0.8 ms for its first solve, then 0.14 ms
+thread; on the main thread 0.9 ms once to find the ground and join the wall and 0.8 ms for its first solve, then 0.14 ms
 after a hit (0.34 ms at the 90th percentile). In a 5,000-piece building a hit takes 1.4 ms (4.6 ms at the 90th
 percentile, 5.8 ms at worst); solving all of it at once would take 23 ms. Letting 200 pieces go takes 1.7 ms. The graph
 is 142 bytes a piece, and each cut wall keeps 820 bytes a piece of links and outlines.
+
+The most expensive physics tick of a structure after the first hit on it (`tick_ms`, the structure's own work on the main
+thread), at worst in 24 runs: 3.7 ms with 96 walls, 3.5 ms with 294. All walls in one tick, each compared with all the
+others, took 18 ms and 71 ms on the same machine.
 
 Check (`tests/test_support_graph.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/support_check.gd`.

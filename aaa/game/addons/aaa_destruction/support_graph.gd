@@ -28,6 +28,8 @@ const SLIVER := 0.04
 ## How many links away a piece finds help before it cracks.
 const LEAN := 3
 const FAR := 1 << 30
+## Outward normals of a box's sides, by side number.
+const SIDES: Array[Vector3] = [Vector3.BACK, Vector3.FORWARD, Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN]
 
 var alive := PackedByteArray()
 var ground := PackedByteArray()
@@ -534,7 +536,7 @@ static func box_skins(size: Vector3) -> Array:
 
 ## Outward normal of a box side by its number.
 static func side_normal(side: int) -> Vector3:
-	return [Vector3.BACK, Vector3.FORWARD, Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN][side]
+	return SIDES[side]
 
 
 ## Distance of a box side from the box's centre.
@@ -542,20 +544,30 @@ static func side_reach(side: int, size: Vector3) -> float:
 	return absf(side_normal(side).dot(size)) * 0.5
 
 
+## The normals of a box's six sides and then the middles of those sides, in the space `xform` leads to.
+static func box_sides(size: Vector3, xform: Transform3D) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(12)
+	for side in 6:
+		out[side] = (xform.basis * SIDES[side]).normalized()
+		out[side + 6] = xform * (SIDES[side] * side_reach(side, size))
+	return out
+
+
 ## Which side of box A lies flat against which side of box B, no farther apart (or sunk in) than `gap` metres:
 ## `[side_a, side_b, normal from A to B]` in the space both transforms lead to.
 static func touching_sides(size_a: Vector3, xform_a: Transform3D, size_b: Vector3, xform_b: Transform3D,
 		gap: float) -> Array:
+	return flat_sides(box_sides(size_a, xform_a), box_sides(size_b, xform_b), gap)
+
+
+## The same from the `box_sides()` of both, for a box that is compared more than once.
+static func flat_sides(sides_a: PackedVector3Array, sides_b: PackedVector3Array, gap: float) -> Array:
 	var out: Array = []
 	for sa in 6:
-		var na := (xform_a.basis * side_normal(sa)).normalized()
-		var pa := xform_a * (side_normal(sa) * side_reach(sa, size_a))
+		var na := sides_a[sa]
 		for sb in 6:
-			var nb := (xform_b.basis * side_normal(sb)).normalized()
-			if na.dot(nb) > -0.995:
-				continue
-			var pb := xform_b * (side_normal(sb) * side_reach(sb, size_b))
-			if absf(na.dot(pb - pa)) <= gap:
+			if na.dot(sides_b[sb]) <= -0.995 and absf(na.dot(sides_b[sb + 6] - sides_a[sa + 6])) <= gap:
 				out.append([sa, sb, na])
 	return out
 
