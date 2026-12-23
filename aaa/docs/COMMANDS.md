@@ -1277,7 +1277,15 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 ```
 
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
-nobody's likeness and needs no credit. Six examples are in
+nobody's likeness and needs no credit. The `seed` decides the bones of the face. Choose it before building: this draws
+40 clay faces with the person's other settings in a minute, the first seed at the top left, then along the rows
+(`docs/images/portrait-candidates.jpg`):
+
+```bash
+python candidates.py <ICT-FaceKit>/FaceXModel people/short_beard_38.json faces.jpg --first 1000
+```
+
+Seven examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
 `lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"

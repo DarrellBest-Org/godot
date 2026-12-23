@@ -23,7 +23,10 @@ from scipy.interpolate import LinearNDInterpolator
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
 POINTS = 6
-STUBBLE_SKIN = 0.45  # share of the skin's colour in a cut hair: drawn a pixel wide, a black one is a dot of ink
+# Hairs finer than a pixel are drawn a pixel wide, where a black one is a stroke of ink: these take a share of the
+# skin's colour.
+BROW_SKIN = 0.06
+STUBBLE_SKIN = 0.45
 _GREY = np.array([0.50, 0.47, 0.43])
 
 
@@ -207,11 +210,13 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     if who.brows > 0.0:
         rng = streams["brows"]
         lines = brow_lines(regions, who)
-        root, normal = roots(430.0, lambda p: _brow_growth(p, lines, who), rng)
+        root, normal = roots(620.0, lambda p: _brow_growth(p, lines, who), rng)
         points = _comb_brows(root, normal, lines, surface, who, rng)
         # Brows are darker than the hair, which the sun bleaches, and less red.
         dark = 0.75 * base * [0.85, 1.0, 1.05]
-        out["brows"] = Strands(points, normal, _pigment(len(root), dark, 0.6 * who.grey**2, rng))
+        colour = _pigment(len(root), dark, 0.6 * who.grey**2, rng)
+        colour += BROW_SKIN * (0.5 * np.exp(person_skin.tone(np.array(who.melanin))) - colour)
+        out["brows"] = Strands(points, normal, colour)
 
     rng = streams["fuzz"]
     lids = np.array(regions.eyes())
@@ -265,7 +270,7 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
         cover = np.maximum(cover, float(np.interp(who.beard_length, [0.1, 0.5], [0.72, 0.95])) * beard)
     if who.brows > 0.0:
         brows = _brow_growth(p.reshape(-1, 3), brow_lines(Regions(landmarks), who), who)
-        cover = np.maximum(cover, 0.55 * brows)
+        cover = np.maximum(cover, 0.8 * np.sqrt(brows) * brows)
     cover = Image.fromarray(cover.reshape(p.shape[:2]).astype(np.float32))
     cover = np.asarray(cover.resize(albedo.shape[1::-1], Image.Resampling.BILINEAR))[..., None]
     skin = (albedo / 255.0).astype(np.float32) ** 2.2

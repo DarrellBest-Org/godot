@@ -53,6 +53,5 @@ From the catalog's build order. Claim one by adding a row above.
 - R14, R13: terrain and water
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
-| G11, R12 | Photoreal people, step 13: face shape from chosen bone structure, front hairline height, nape, even skin in shade | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 04:30 | after #258; `aaa_character` and `blender/character` only |
 | G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
 | G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |
