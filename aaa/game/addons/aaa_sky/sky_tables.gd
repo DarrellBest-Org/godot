@@ -66,6 +66,8 @@ var _shadow_rids: Array[RID] = []
 var _air_rids: Array[RID] = []
 var _noise_rids: Array[RID] = []
 var _noise_ready := false
+## The frame the last cloud tile was recorded in.
+var _tile_frame := -1
 
 
 func _init(dome_side: int) -> void:
@@ -130,10 +132,13 @@ func update_sky() -> void:
 				_image(3, lamp[1])], SKY_SIZE))
 
 
-## Draws `extent` texels of cloud dome `dome` from `origin`.
+## Draws `extent` texels of cloud dome `dome` from `origin`. Several in one frame reach the GPU one at a time.
 func update_clouds(dome: int, origin: Vector2i, extent: Vector2i, max_steps: int) -> void:
 	RenderingServer.call_on_render_thread(func() -> void:
 		_make_noise()
+		if _tile_frame == Engine.get_process_frames():
+			_hand_over()
+		_tile_frame = Engine.get_process_frames()
 		_run(&"clouds", [block(_cloud_params), _sampled(1, transmittance_rid), _sampled(2, multiple_rid),
 			_sampled(3, _moon_sky_rid if _clouds_by_moon else _sky_rid), _image(4, _dome_rids[dome]),
 			_sampled(5, _sky_rid if _clouds_by_moon else _moon_sky_rid)], extent,
@@ -220,6 +225,14 @@ func _fill(buffer: RID, bytes: PackedByteArray) -> void:
 		_rd.buffer_update(buffer, 0, bytes.size(), bytes)
 
 
+## Sends what is recorded so far to the GPU and waits for it, so what comes next is a submission of its own. Windows and
+## Linux reset the GPU when one runs for 2 seconds, and a whole cloud dome can on a weak one. The main RenderingDevice
+## has no `submit`: reading a texture back is what makes it send its work early.
+func _hand_over() -> void:
+	if not failed:
+		_rd.texture_get_data(air_mean_rid, 0)
+
+
 func _make_noise() -> void:
 	if _noise_ready or failed:
 		return
@@ -229,6 +242,7 @@ func _make_noise() -> void:
 		var side := [NOISE_SIZE, DETAIL_SIZE, WEATHER_SIZE][kind] as int
 		_run(&"cloud_noise", [_image(0, _noise_rids[kind])], Vector2i(side, side),
 			PackedInt32Array([kind, 0, 0, 0]).to_byte_array(), false, Vector3i(4, 4, 4), depth)
+		_hand_over()
 
 
 func _run(pass_name: StringName, uniforms: Array, extent: Vector2i, push := PackedByteArray(), noise := false,
