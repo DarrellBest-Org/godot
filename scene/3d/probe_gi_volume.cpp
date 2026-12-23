@@ -286,7 +286,7 @@ void ProbeGIVolume::rebuild_geometry() {
 	}
 	Node *root = has_node(scene_root) ? get_node(scene_root) : nullptr;
 	GeometrySink sink;
-	sink.bounds = get_global_transform().xform(get_aabb()).grow(0.01);
+	sink.bounds = get_global_transform().xform(get_aabb()).grow(0.01 + geometry_margin);
 	if (root) {
 		collect_geometry(root, sink);
 	}
@@ -553,6 +553,15 @@ void ProbeGIVolume::set_probe_counts(const Vector3i &p_counts) {
 	update_gizmos();
 }
 
+void ProbeGIVolume::set_geometry_margin(float p_margin) {
+	geometry_margin = MAX(p_margin, 0.0f);
+	_queue_rebuild();
+}
+
+float ProbeGIVolume::get_geometry_margin() const {
+	return geometry_margin;
+}
+
 Vector3 ProbeGIVolume::get_size() const {
 	return params.size;
 }
@@ -736,6 +745,8 @@ void ProbeGIVolume::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_size"), &ProbeGIVolume::get_size);
 	ClassDB::bind_method(D_METHOD("set_probe_counts", "counts"), &ProbeGIVolume::set_probe_counts);
 	ClassDB::bind_method(D_METHOD("get_probe_counts"), &ProbeGIVolume::get_probe_counts);
+	ClassDB::bind_method(D_METHOD("set_geometry_margin", "margin"), &ProbeGIVolume::set_geometry_margin);
+	ClassDB::bind_method(D_METHOD("get_geometry_margin"), &ProbeGIVolume::get_geometry_margin);
 	ClassDB::bind_method(D_METHOD("set_energy", "energy"), &ProbeGIVolume::set_energy);
 	ClassDB::bind_method(D_METHOD("get_energy"), &ProbeGIVolume::get_energy);
 	ClassDB::bind_method(D_METHOD("set_normal_bias", "bias"), &ProbeGIVolume::set_normal_bias);
@@ -787,6 +798,7 @@ void ProbeGIVolume::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "size", PROPERTY_HINT_NONE, "suffix:m"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3I, "probe_counts"), "set_probe_counts", "get_probe_counts");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "scene_root"), "set_scene_root", "get_scene_root");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "geometry_margin", PROPERTY_HINT_RANGE, "0,100,0.1,or_greater,suffix:m"), "set_geometry_margin", "get_geometry_margin");
 	ADD_GROUP("Lighting", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_energy", "get_energy");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bounce", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_bounce", "get_bounce");
