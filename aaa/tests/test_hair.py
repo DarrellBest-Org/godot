@@ -196,6 +196,34 @@ def test_beards() -> None:
     assert regions.lips(full.points[:, :1]).max() < 0.13
 
 
+def test_a_beard_fades_out_up_the_cheek() -> None:
+    skull, regions = hairdo.Skull(_Head.landmarks, 15.2), skin_maps.Regions(_Head.landmarks)
+    who = replace(WHO, beard=1.0, beard_shape="full")
+    atlas = SKINS[0].atlas
+    p = atlas.position[atlas.covered].astype(float)
+    round_, _ = skull.angles(p)
+    cheek = p[(round_ > 40.0) & (round_ < 56.0)]
+    grows = hairdo.beard_growth(cheek, skull, regions, who)
+    height = np.round(cheek[:, 1] / 0.2) * 0.2
+    levels = np.unique(height)
+    share = np.array([grows[height == level].mean() for level in levels])
+    fading = levels[(share > 0.1) & (share < 0.9) & (levels > -5.0)]
+    assert share.max() > 0.9 and share[-1] == 0.0
+    assert np.ptp(fading) > 1.4, "centimetres from full to bare; a line reads as a mask"
+
+
+def test_short_hair_is_clipped_down_to_the_nape() -> None:
+    skull, who = hairdo.Skull(_Head.landmarks, 15.2), replace(WHO, hair_style="short")
+    hair = _grow(hair_style="short")["scalp"].points
+    round_, _ = skull.angles(hair[:, 0])
+    inside = hairdo.hairline(hair[:, 0], skull, who)
+    length = np.linalg.norm(np.diff(hair, axis=1), axis=2).sum(1)
+    nape = round_ > 130.0
+    assert (nape & (inside < 0.8)).sum() > 30
+    assert np.quantile(length[nape & (inside < 0.8)], 0.9) < 0.6
+    assert np.median(length[nape & (inside > 4.0)]) > 2.0 * np.median(length[nape & (inside < 0.8)])
+
+
 def test_brows_grow_outwards_and_fill() -> None:
     assert "brows" not in _grow(brows=0.0)
     thin, full = _grow(brows=0.2)["brows"], _grow(brows=1.0)["brows"]
@@ -226,7 +254,7 @@ def test_scalp_shade_only_darkens_under_hair() -> None:
 def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
     atlas = SKINS[0].atlas
     skin = np.full((*atlas.covered.shape, 3), 180, np.uint8)
-    who = replace(WHO, hair_style="bald", hair_colour=(0.006, 0.005, 0.0045), beard=1.0)
+    who = replace(WHO, hair_style="bald", hair_colour=(0.006, 0.005, 0.0045), beard=1.0, brows=0.0)
     full, moustache, none = (
         (groom.shade_scalp(skin, atlas, _Head.landmarks, 15.2, replace(who, **beard)) < 150).sum()
         for beard in ({"beard_shape": "full"}, {"beard_shape": "moustache"}, {"beard": 0.0})
