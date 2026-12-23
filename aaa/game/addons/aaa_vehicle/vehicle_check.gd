@@ -205,7 +205,7 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 	var ab_samples: Array[Dictionary] = []
 
 	var turn_points := PackedVector2Array()
-	var turn_prev_yaw := atan2(-car_turn.global_basis.z.x, -car_turn.global_basis.z.z)
+	var turn_prev_yaw := atan2(car_turn.global_basis.z.x, car_turn.global_basis.z.z)
 	var turn_yaw_accum := 0.0
 	var turn_recording := false
 	var turn_done := false
@@ -258,6 +258,8 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 	car_two_b.set_controls(0.0, 0.0, 0.0, true)
 	var two_a_start := car_two_a.global_position
 	var two_b_start := car_two_b.global_position
+	var two_a_prev_yaw := atan2(car_two_a.global_basis.z.x, car_two_a.global_basis.z.z)
+	var two_a_yaw_accum := 0.0
 
 	var edge_reentered := false
 	var edge_reenter_pos := Vector3(245.0, h0 + 0.02, 12.0)
@@ -296,15 +298,15 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 				ab_brake_done = true
 				car_ab.set_controls(0.0, 1.0, 0.0, true)
 
-		# Lane 1: low-speed turning circle.
+		# Lane 1: low-speed turning circle (signed +Y yaw proves +steer turns left).
 		if not turn_done:
 			var turn_th := clampf((3.2 - car_turn.speed_mps) * 0.6, 0.0, 0.45)
 			car_turn.set_controls(turn_th, 0.0, 1.0)
-			var cur_yaw := atan2(-car_turn.global_basis.z.x, -car_turn.global_basis.z.z)
+			var cur_yaw := atan2(car_turn.global_basis.z.x, car_turn.global_basis.z.z)
 			var dyaw := wrapf(cur_yaw - turn_prev_yaw, -PI, PI)
 			turn_prev_yaw = cur_yaw
 			if car_turn.speed_mps >= 2.5 and absf(car_turn.current_steer_rad) >= max_steer_rad - 0.01:
-				turn_yaw_accum += absf(dyaw)
+				turn_yaw_accum += dyaw
 				if not turn_recording and turn_yaw_accum >= deg_to_rad(30.0):
 					turn_recording = true
 					turn_yaw_accum = 0.0
@@ -373,10 +375,19 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 			if not car_sleep.sleeping:
 				sleep_woke = true
 
-		# Lane 5: edge cases (free visual wheel at tick 10, exit+re-enter tree at tick 40).
+		# Lane 4B: two instances sharing setup; drive car_two_a for 2.5 s (~90 deg left arc) then brake cleanly.
+		var two_a_yaw := atan2(car_two_a.global_basis.z.x, car_two_a.global_basis.z.z)
+		two_a_yaw_accum += wrapf(two_a_yaw - two_a_prev_yaw, -PI, PI)
+		two_a_prev_yaw = two_a_yaw
+		if tick == 150:
+			car_two_a.set_controls(0.0, 1.0, 0.0, true)
+
+		# Lane 5: edge cases (free visual wheel at tick 10, exit+re-enter tree at tick 40, stop car_bad at tick 180).
 		if tick == 10 and is_instance_valid(wheel_vis):
 			wheel_vis.free()
 			car_edge.set_controls(0.5, 0.0, 0.0)
+		if tick == 180:
+			car_bad.set_controls(0.0, 1.0, 0.0, true)
 		if tick == 40 and not edge_reentered:
 			edge_reentered = true
 			arena.remove_child(car_edge)
@@ -479,7 +490,9 @@ func _run_main_suite(setup: VehicleSetup, gravity_mag: float) -> Dictionary:
 		},
 		"two_instances": {
 			"a_moved_m": car_two_a.global_position.distance_to(two_a_start),
-			"a_turned_left": car_two_a.global_position.x < two_a_start.x - 1.0,
+			"a_dx_m": car_two_a.global_position.x - two_a_start.x,
+			"a_yaw_deg": rad_to_deg(two_a_yaw_accum),
+			"a_turned_left": car_two_a.global_position.x < two_a_start.x - 1.0 and two_a_yaw_accum > deg_to_rad(25.0),
 			"b_moved_m": car_two_b.global_position.distance_to(two_b_start),
 			"b_sleeping": car_two_b.sleeping,
 		},

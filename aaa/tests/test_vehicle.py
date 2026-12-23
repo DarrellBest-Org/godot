@@ -260,7 +260,7 @@ def test_parked_vehicle_sleeps_zero_cost_and_wakes(vehicle_report: dict[str, Any
 @pytest.mark.godot
 def test_two_instances_lifecycle_nan_determinism_and_clocks(vehicle_report: dict[str, Any]) -> None:
     two = vehicle_report["two_instances"]
-    assert two["a_moved_m"] > 10.0 and two["a_turned_left"], two
+    assert two["a_moved_m"] > 10.0 and two["a_turned_left"] and two["a_yaw_deg"] > 25.0 and two["a_dx_m"] < -1.0, two
     assert two["b_moved_m"] < 0.05 and two["b_sleeping"], two
 
     edge = vehicle_report["edge_cases"]
