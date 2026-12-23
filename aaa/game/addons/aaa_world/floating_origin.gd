@@ -8,7 +8,8 @@ extends Node
 ## scriptless Node3D at the identity is taken for a folder and its children are moved instead, or a body inside it would
 ## keep a large local position; so is any node in the group `aaa_origin_folder`. `top_level` nodes below a moved
 ## one move too. Not moved: nodes in the group `aaa_origin_fixed` (a sky dome) and viewports with a world of their own. A
-## node with a method `aaa_origin_shifted(offset: PackedFloat64Array)` places itself (AaaWorldStreamer does).
+## node with a method `aaa_origin_shifted(offset: PackedFloat64Array)` places itself (AaaWorldStreamer does,
+## and leaves tiles out of sight for the next frames: keep `threshold` long enough for that, see there).
 ##
 ## A node that has not moved since the last shift is placed from its remembered 64-bit position, so it does not wander
 ## by a rounding error at every shift.
