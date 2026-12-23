@@ -25,10 +25,15 @@ branches' coordinates were moved into the first set in the file (2026-12-22), th
 ## Grown
 
 `aaa grow-tree ../sources/trees/NAME.json` (seed 0), leaves from photographs of the species, bark from Poly Haven; authors
-and links are in `sources/trees/SOURCES.md`. Stand-ins as above, 256 px.
+and links are in `sources/trees/SOURCES.md`. Stand-ins as above, 256 px, with
+`--shade-density 4.5` for all but the alder and the oak.
 
 | Model | Species | Height, spread | Triangles | Licence |
 |---|---|---|---|---|
 | `white_alder.glb` | *Alnus rhombifolia* | 15.1 m, 8.8 m | 78,522 | CC BY 4.0 (leaves: Zack Abbey) |
 | `coast_live_oak.glb` | *Quercus agrifolia* | 11.4 m, 16.3 m | 152,230 | CC0 1.0 |
 | `western_sycamore.glb` | *Platanus racemosa* | 15.9 m, 13.9 m | 82,886 | CC0 1.0 |
+| `fremont_cottonwood.glb` | *Populus fremontii* | 15.3 m, 16.7 m | 75,666 | CC0 1.0 |
+| `toyon.glb` | *Heteromeles arbutifolia* | 5.9 m, 5.7 m | 19,098 | CC0 1.0 |
+| `western_redbud.glb` | *Cercis occidentalis* | 5.1 m, 6.1 m | 16,112 | CC0 1.0 |
+| `blue_elderberry.glb` | *Sambucus cerulea* | 7.0 m, 8.5 m | 20,666 | CC0 1.0 |

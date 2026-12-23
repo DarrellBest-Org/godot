@@ -330,7 +330,10 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version): the leaf shader's hashed cut and the stand-ins' flecked shade add to it. The oak's swap with TAA on is checked in software only.
 - Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/coast_live_oak.glb` and its `_far_*.png` back to LFS (their lines in `foliage/trees/.gitattributes`).
 - Small: a stand-in's shaded side keeps its few sun flecks inside another object's shadow (`impostor.gdshaderinc`, `light()`).
-- Next species for `aaa grow-tree`: Fremont cottonwood, California bay laurel, toyon; then a second seed of each kind.
+- Next species for `aaa grow-tree`: hollyleaf cherry, Southern California black walnut, valley oak, an old wide coast live oak, laurel sumac, lemonade berry, dead trees.
+- `aaa grow-tree` makes no flowers or fruit: toyon has no red berries, redbud no spring blossom, elderberry no flower heads.
+- A lighter middle version and a shadow-only version of each grown tree (about a third and a sixth of the triangles) for games with their own swap distances.
+- Owed on Thor (the cloud cannot push Git LFS): move the `.glb` and `_far_*.png` of `fremont_cottonwood`, `toyon`, `western_redbud` and `blue_elderberry` in `foliage/trees` to LFS.
 - Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
 - Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
 - Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.

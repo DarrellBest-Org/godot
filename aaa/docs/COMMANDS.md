@@ -356,8 +356,8 @@ other trees have: no lightmap coordinates for leaves, and no second copy of the 
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
 `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
 
-Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the three kinds in dry grass with 34 more behind,
-six views.
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the seven kinds in dry grass with 34 more behind,
+eight views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
 
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
