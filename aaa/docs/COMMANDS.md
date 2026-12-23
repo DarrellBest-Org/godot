@@ -1814,9 +1814,10 @@ bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` 
   backup rotation and atomic rename on `WorkerThreadPool` through a self-contained worker with no back-reference.
   Multiple `save_file_async` calls queue strictly FIFO (one worker task at a time), emit `cloud_upload_ready` and
   `job.finished` on the main thread when collected via `poll_async()` / `job.poll()` / `wait_all()`, and produce files
-  byte-identical to blocking `save_file()`. Held `AaaSaveJob` handles keep running if `AaaSaveFile` is dropped;
-  unreferenced jobs abort cleanly on destruction, and `shutdown()` cancels and joins explicitly. Costs nothing when
-  unused (pure `RefCounted`, no autoload, no `_process`). Cancelling or quitting/killing mid-save aborts before touching
+  byte-identical to blocking `save_file()`. Held `AaaSaveJob` handles keep running if `AaaSaveFile` is dropped; active
+  worker tasks are tracked in a static registry with an on-demand shutdown guard (removed when idle) so dropping a job
+  or exiting `SceneTree` mid-save cancels and joins cleanly without aborting, and `shutdown()` cancels and joins
+  explicitly. Costs nothing when unused (pure `RefCounted`, no autoload, no `_process`, no scene node when idle). Cancelling or quitting/killing mid-save aborts before touching
   existing backups or renaming `<path>.tmp`, leaving the last good save and backup ring intact. Budget for a 20 MiB
   world: <= 2 ms main-thread work in any frame and <= 1 s load. `AaaSaveJob.render_frame_time_chart()` renders a
   before/after frame-time comparison PNG on demand.

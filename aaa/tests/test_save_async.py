@@ -175,6 +175,7 @@ def test_cancel_and_drop_mid_save_leave_last_good_save(async_save_report: tuple[
     assert c["cancelled_count"] == 2 and c["queued_code"] == "cancelled", c
     assert c["after_cancel_ok"] and c["after_cancel_gen"] == 1 and c["after_cancel_sha_preserved"], c
     assert not c["cancel_tmp_exists"], c
+    assert c["active_after_drop"] == 0 and not c["guard_after_drop"], c
     assert c["after_drop_ok"] and c["after_drop_sha_preserved"] and not c["drop_tmp_exists"], c
 
 
@@ -202,6 +203,7 @@ def test_20mb_world_main_thread_budget_and_load_limit(async_save_report: tuple[P
     assert p["async_max_frame_ms"] < p["sync_max_frame_ms"], p
     assert p["retained_memory_bytes"] < 8 * 1024 * 1024, p
     assert p["dict_handoff_ok"] and p["dict_handoff_submit_ms"] <= MAIN_FRAME_LIMIT_MS, p
+    assert p["idle_after_perf"], p
     print(
         f"20 MiB save: sync_max={p['sync_max_frame_ms']:.3f} ms vs async_max={p['async_max_frame_ms']:.3f} ms "
         f"(snapshot={p['snapshot_ms']:.3f} ms, poll_max={p['poll_max_ms']:.3f} ms, worker={p['worker_ms']:.1f} ms, "
@@ -215,7 +217,7 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
     settings = replace(Settings.load(), root=ROOT, project=ROOT / "game", artifacts=tmp_path / "artifacts")
     assert settings.godot is not None
 
-    # 1. Graceful SceneTree.quit(0) called immediately after starting a 20 MiB async save.
+    # 1a. Graceful SceneTree.quit(0) called immediately after starting a 20 MiB async save.
     quit_dir = tmp_path / "quit_case"
     _, quit_rep = _run_async_check(settings, quit_dir, "quit_mid_save")
     quit_good_sha = str(quit_rep["good_sha"])
@@ -224,6 +226,18 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
     assert verified_quit["sha256"] == quit_good_sha and verified_quit["thumb_ok"], verified_quit
     assert not verified_quit["tmp_exists"], verified_quit
     assert hashlib.sha256((quit_dir / "quit_slot.aaasave").read_bytes()).hexdigest() == quit_good_sha
+
+    # 1b. Graceful SceneTree.quit(0) while an AaaSaveJob is pinned in a static variable (outliving SceneTree).
+    pinned_dir = tmp_path / "quit_pinned_case"
+    _, pinned_rep = _run_async_check(settings, pinned_dir, "quit_pinned_mid_save")
+    pinned_good_sha = str(pinned_rep["good_sha"])
+    _, verified_pinned = _run_async_check(settings, pinned_dir, "verify_slot", "quit_pinned_slot.aaasave")
+    assert verified_pinned["ok"] and verified_pinned["gen"] == 1 and verified_pinned["label"] == "Before Pinned Quit", (
+        verified_pinned
+    )
+    assert verified_pinned["sha256"] == pinned_good_sha and verified_pinned["thumb_ok"], verified_pinned
+    assert not verified_pinned["tmp_exists"], verified_pinned
+    assert hashlib.sha256((pinned_dir / "quit_pinned_slot.aaasave").read_bytes()).hexdigest() == pinned_good_sha
 
     # 2. Hard OS SIGKILL while 20 MiB async saves are actively writing `.tmp` on WorkerThreadPool.
     kill_dir = tmp_path / "kill_case"

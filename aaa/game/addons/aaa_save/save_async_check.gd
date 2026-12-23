@@ -16,6 +16,7 @@ const SaveJob := preload("res://addons/aaa_save/save_job.gd")
 const WorldState := preload("res://addons/aaa_save/world_state.gd")
 
 var _quit_sf: SaveFile = null
+static var _pinned_job: SaveJob = null
 
 
 func _initialize() -> void:
@@ -42,6 +43,8 @@ func _run() -> void:
 			await _run_kill_mid_save(work_dir)
 		"quit_mid_save":
 			_run_quit_mid_save(work_dir)
+		"quit_pinned_mid_save":
+			_run_quit_pinned_mid_save(work_dir)
 		"verify_slot":
 			if args.size() < 3:
 				push_error("verify_slot requires filename argument")
@@ -173,7 +176,7 @@ func _check_mutation_isolation(work_dir: String) -> Dictionary:
 	var ref_bytes := FileAccess.get_file_as_bytes(p_ref)
 	var async_bytes := FileAccess.get_file_as_bytes(p_async)
 	var thumb_read := sf.read_thumbnail(p_async, false)
-	var thumb_diff := _max_pixel_diff(thumb_ref, thumb_read["image"] as Image) if thumb_read["ok"] else 999
+	var thumb_diff: int = _max_pixel_diff(thumb_ref, thumb_read["image"] as Image) if thumb_read["ok"] else 999
 	var live_mutated: bool = (
 		int(secs["world"]["player"]["hp"]) < -999
 		and (secs["chunks"]["blob"] as PackedByteArray)[0] != orig_b0
@@ -431,11 +434,13 @@ func _check_cancel_and_drop(work_dir: String) -> Dictionary:
 		sf.poll_async()
 	var after_cancel := sf.load_file(path, false)
 
-	# Drop SaveFile while an async save is in flight: NOTIFICATION_PREDELETE must cancel and join cleanly.
+	# Drop SaveFile and AaaSaveJob while an async save is in flight: static registry must cancel & join cleanly.
 	var drop_path := work_dir.path_join("drop_slot.aaasave")
 	var drop_v1 := sf.save_file(drop_path, {"meta": {"gen": 1}}, {"time": 1735000410, "label": "Drop v1"})
 	var drop_v1_sha: String = drop_v1["sha256"]
 	_start_and_drop_save(drop_path, big)
+	var active_after_drop := SaveJob.active_task_count()
+	var guard_after_drop := root.get_node_or_null(^"_AaaSaveShutdownGuard") != null
 	await process_frame
 	var after_drop := sf.load_file(drop_path, false)
 	return {
@@ -446,6 +451,8 @@ func _check_cancel_and_drop(work_dir: String) -> Dictionary:
 		"after_cancel_gen": after_cancel["sections"]["meta"]["gen"] if after_cancel["ok"] else -1,
 		"after_cancel_sha_preserved": after_cancel["ok"] and after_cancel["sha256"] == v1_sha,
 		"cancel_tmp_exists": FileAccess.file_exists(SaveFile.temp_path(path)),
+		"active_after_drop": active_after_drop,
+		"guard_after_drop": guard_after_drop,
 		"after_drop_ok": after_drop["ok"],
 		"after_drop_sha_preserved": after_drop["ok"] and after_drop["sha256"] == drop_v1_sha,
 		"drop_tmp_exists": FileAccess.file_exists(SaveFile.temp_path(drop_path)),
@@ -597,6 +604,7 @@ func _check_perf_20mb(work_dir: String) -> Dictionary:
 		"chart_size": [chart_img.get_width(), chart_img.get_height()],
 		"dict_handoff_ok": dict_job.is_ok() and SaveFile.file_sha256(p_dict_sync) == SaveFile.file_sha256(p_dict_async),
 		"dict_handoff_submit_ms": snappedf(dict_submit_ms, 0.001),
+		"idle_after_perf": SaveJob.active_task_count() == 0 and root.get_node_or_null(^"_AaaSaveShutdownGuard") == null,
 	}
 
 
@@ -629,6 +637,20 @@ func _run_quit_mid_save(work_dir: String) -> void:
 	big["meta"] = {"gen": 2}
 	print("BUILD SAVE_ASYNC " + JSON.stringify({"good_sha": v1["sha256"]}))
 	_quit_sf.save_file_async(path, big, {"time": 1735000701, "label": "Aborted By Quit"}, -1, thumb)
+	quit(0)
+
+
+func _run_quit_pinned_mid_save(work_dir: String) -> void:
+	var sf := SaveFile.new()
+	var path := work_dir.path_join("quit_pinned_slot.aaasave")
+	var thumb := _make_pattern_image(160, 90, 14)
+	var v1 := sf.save_file(path, {"meta": {"gen": 1}}, {"time": 1735000710, "label": "Before Pinned Quit"}, -1, thumb)
+	var big := _build_20mb_world(71)
+	big["meta"] = {"gen": 2}
+	print("BUILD SAVE_ASYNC " + JSON.stringify({"good_sha": v1["sha256"]}))
+	# Pin the job in a static variable so its RefCounted destructor would not fire during SceneTree teardown;
+	# the on-demand shutdown guard must still cancel and join the worker cleanly before exit.
+	_pinned_job = sf.save_file_async(path, big, {"time": 1735000711, "label": "Aborted Pinned"}, -1, thumb)
 	quit(0)
 
 

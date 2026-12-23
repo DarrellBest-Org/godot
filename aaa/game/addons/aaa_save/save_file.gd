@@ -273,15 +273,6 @@ func _finalize_active(blocking: bool) -> bool:
 	return true
 
 
-func _notification(what: int) -> void:
-	if what != NOTIFICATION_PREDELETE:
-		return
-	# Detach without cancelling: any job still held by a caller keeps running and finishes via `_pump_detached()`,
-	# while unreferenced jobs drop to refcount 0 immediately and abort cleanly in `AaaSaveJob._notification`.
-	_save_queue.clear()
-	_active_job = null
-
-
 func _prepare_payload(
 	path: String, sections: Dictionary, raw_header: Dictionary, version: int, thumbnail: Image, deep_copy: bool
 ) -> Dictionary:
@@ -505,7 +496,11 @@ static func _commit_container_cfg(
 		_remove_if_exists(tmp)
 		return _err("cancelled", "save cancelled before backup preparation")
 
-	var need_backup := bak_count > 0 and FileAccess.file_exists(path) and _read_container_cfg(path, true, false, hdr_cap, sec_cap)["ok"]
+	var need_backup: bool = (
+		bak_count > 0
+		and FileAccess.file_exists(path)
+		and bool(_read_container_cfg(path, true, false, hdr_cap, sec_cap)["ok"])
+	)
 	var bak1 := backup_path(path, 1)
 	var bak1_tmp := bak1 + ".tmp"
 	if need_backup:

@@ -26,10 +26,20 @@ var io_ms := 0.0
 var total_ms := 0.0
 
 var _task_id := -1
+var _job_id := 0
 var _submitted_usec := 0
 var _worker: _Worker = null
 var _owner_ref: WeakRef = null
 var _prev_job: AaaSaveJob = null
+
+static var _next_job_id := 1
+static var _active_tasks: Dictionary = {}  # int job_id -> _ActiveTask
+static var _shutdown_guard: _ShutdownGuard = null
+
+
+## Returns the number of worker tasks currently active in the registry (0 when idle).
+static func active_task_count() -> int:
+	return _active_tasks.size()
 
 
 static func _create_queued(
@@ -170,15 +180,37 @@ func _start_worker() -> void:
 		return
 	state = State.RUNNING
 	_task_id = WorkerThreadPool.add_task(_Worker.execute.bind(_worker), false, "AaaSaveJob")
+	_job_id = _register_active_task(_task_id, _worker)
 
 
 func _collect_worker(blocking: bool) -> bool:
-	if state != State.RUNNING or _task_id == -1:
+	if state != State.RUNNING:
 		return false
+	if _job_id == 0 or not _active_tasks.has(_job_id):
+		_task_id = -1
+		_job_id = 0
+		_worker = null
+		state = State.FAILED
+		total_ms = (Time.get_ticks_usec() - _submitted_usec) / 1000.0
+		result = {
+			"ok": false,
+			"code": "cancelled",
+			"error": "save cancelled on shutdown",
+			"path": path,
+			"timings_ms": timings_ms(),
+		}
+		return true
 	if not blocking and not WorkerThreadPool.is_task_completed(_task_id):
 		return false
+	var entry := _active_tasks[_job_id] as _ActiveTask
+	_active_tasks.erase(_job_id)
+	_job_id = 0
 	WorkerThreadPool.wait_for_task_completion(_task_id)
 	_task_id = -1
+	if entry != null:
+		entry.task_id = -1
+		entry.worker = null
+	_release_shutdown_guard_if_idle()
 	var raw: Dictionary = _worker.result if _worker != null else {"ok": false, "code": "internal_error", "error": "missing worker"}
 	_worker = null
 	encode_ms = float(raw.get("encode_ms", 0.0))
@@ -209,24 +241,91 @@ func _emit_finished() -> void:
 	finished.emit(result)
 
 
-func _abort_for_shutdown() -> void:
-	_prev_job = null
-	if _worker != null:
-		_worker.request_cancel()
-	if _task_id != -1:
-		WorkerThreadPool.wait_for_task_completion(_task_id)
-		_task_id = -1
-	if _worker != null:
-		_worker.clear_payload()
-		_worker = null
-	if not is_done():
-		state = State.FAILED
-		result = {"ok": false, "code": "cancelled", "error": "save cancelled on shutdown", "path": path}
-
-
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE:
-		_abort_for_shutdown()
+	# `self` is already null in GDScript when a RefCounted receives NOTIFICATION_PREDELETE, so never call
+	# instance methods here; pass the member integer `_job_id` to the static registry instead.
+	if what == NOTIFICATION_PREDELETE and _job_id != 0:
+		AaaSaveJob._abort_registered(_job_id)
+
+
+static func _register_active_task(task_id: int, worker: _Worker) -> int:
+	var job_id := _next_job_id
+	_next_job_id += 1
+	_active_tasks[job_id] = _ActiveTask.new(task_id, worker)
+	_ensure_shutdown_guard()
+	return job_id
+
+
+static func _ensure_shutdown_guard() -> void:
+	if _shutdown_guard != null and is_instance_valid(_shutdown_guard):
+		return
+	var loop := Engine.get_main_loop()
+	if loop is SceneTree:
+		var tree := loop as SceneTree
+		if tree.root != null:
+			var guard := _ShutdownGuard.new(_on_shutdown_guard)
+			guard.name = "_AaaSaveShutdownGuard"
+			tree.root.add_child(guard)
+			_shutdown_guard = guard
+
+
+static func _release_shutdown_guard_if_idle() -> void:
+	if not _active_tasks.is_empty() or _shutdown_guard == null:
+		return
+	var guard := _shutdown_guard
+	_shutdown_guard = null
+	if is_instance_valid(guard):
+		guard.on_shutdown = Callable()
+		if guard.get_parent() != null:
+			guard.get_parent().remove_child(guard)
+		guard.free()
+
+
+static func _on_shutdown_guard() -> void:
+	_abort_all_registered(true)
+
+
+static func _abort_registered(job_id: int) -> void:
+	if job_id == 0 or not _active_tasks.has(job_id):
+		return
+	var entry := _active_tasks[job_id] as _ActiveTask
+	_active_tasks.erase(job_id)
+	if entry != null:
+		if entry.worker != null:
+			entry.worker.request_cancel()
+		if entry.task_id != -1:
+			WorkerThreadPool.wait_for_task_completion(entry.task_id)
+			entry.task_id = -1
+		if entry.worker != null:
+			entry.worker.clear_payload()
+			entry.worker = null
+	_release_shutdown_guard_if_idle()
+
+
+static func _abort_all_registered(from_guard: bool = false) -> void:
+	if from_guard:
+		_shutdown_guard = null
+	if _active_tasks.is_empty():
+		if not from_guard:
+			_release_shutdown_guard_if_idle()
+		return
+	var ids := _active_tasks.keys()
+	for id_v: Variant in ids:
+		var entry := _active_tasks.get(id_v, null) as _ActiveTask
+		if entry != null and entry.worker != null:
+			entry.worker.request_cancel()
+	for id_v: Variant in ids:
+		var entry := _active_tasks.get(id_v, null) as _ActiveTask
+		_active_tasks.erase(id_v)
+		if entry != null:
+			if entry.task_id != -1:
+				WorkerThreadPool.wait_for_task_completion(entry.task_id)
+				entry.task_id = -1
+			if entry.worker != null:
+				entry.worker.clear_payload()
+				entry.worker = null
+	if not from_guard:
+		_release_shutdown_guard_if_idle()
 
 
 # --- Thumbnail snapshot and lossless PNG codec -------------------------------------------------------------
@@ -336,6 +435,34 @@ static func _draw_panel(
 				img.set_pixel(x, clampi(by, rect.position.y, rect.position.y + rect.size.y - 1), over_color)
 	img.fill_rect(Rect2i(rect.position.x, rect.position.y, rect.size.x, 1), border)
 	img.fill_rect(Rect2i(rect.position.x, rect.position.y + rect.size.y - 1, rect.size.x, 1), border)
+
+
+## Registry record for an active `WorkerThreadPool` task that outlives its `AaaSaveJob` handle until joined.
+class _ActiveTask extends RefCounted:
+	var task_id := -1
+	var worker: _Worker = null
+
+	func _init(tid: int, w: _Worker) -> void:
+		task_id = tid
+		worker = w
+
+
+## On-demand Node attached to `SceneTree.root` only while a worker task is active, ensuring clean worker cancellation
+## and join during `SceneTree` teardown before `WorkerThreadPool` shuts down script threads.
+class _ShutdownGuard extends Node:
+	var on_shutdown: Callable
+
+	func _init(cb: Callable) -> void:
+		on_shutdown = cb
+		set_process(false)
+		set_physics_process(false)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_PREDELETE:
+			if on_shutdown.is_valid():
+				var cb := on_shutdown
+				on_shutdown = Callable()
+				cb.call()
 
 
 ## Self-contained worker object for `WorkerThreadPool`; holds no back-reference to `AaaSaveJob` or `AaaSaveFile`.
