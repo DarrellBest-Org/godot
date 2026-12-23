@@ -23,6 +23,7 @@ func _run() -> void:
 	await process_frame
 	var merge_unit := _check_merge_unit()
 	var hull_unit := _check_convex_hull_unit()
+	var region_diag := await _check_open_and_wall_gone_regions()
 	var arena := await _check_arena_lifecycle()
 	var held := await _check_held_chunks()
 	var cluttered := await _check_cluttered_world()
@@ -41,6 +42,7 @@ func _run() -> void:
 		"memory_bytes": int(arena["memory_bytes"]),
 		"merge_unit": merge_unit,
 		"hull_unit": hull_unit,
+		"region_diag": region_diag,
 		"arena": arena,
 		"held_chunks": held,
 		"cluttered": cluttered,
@@ -148,8 +150,9 @@ func _check_arena_lifecycle() -> Dictionary:
 	var watched_count := tiles.watched_fracture_count()
 
 	var world_map := world.get_world_3d().navigation_map
+	var init_region_iters := _snapshot_region_iters(tiles)
 	tiles.bake_all(false)
-	await _wait_nav_sync(world_map, NavigationServer3D.map_get_iteration_id(world_map))
+	await _wait_regions_and_map_sync(world_map, init_region_iters)
 
 	var agent_host := Node3D.new()
 	agent_host.position = AGENT_START
@@ -174,14 +177,14 @@ func _check_arena_lifecycle() -> Dictionary:
 
 	# 1. Break wall in centre tile (1, 1); AaaNavTiles listens to `broken`.
 	tiles.reset_perf_stats()
-	var iter_before_break := NavigationServer3D.map_get_iteration_id(world_map)
+	var center_iters_before_break := _snapshot_region_iters_for(tiles, [Vector2i(1, 1)])
 	var wall := world.get_node(^"BreakableWall")
 	var wall_spawned := int(wall.call(&"break_at", Vector3(0.0, 1.5, 0.0), 120.0))
 	var break_wait_frames := await _wait_tiles_idle(tiles)
 	var break_stats := tiles.stats()
 	var idle_after_break := not tiles.is_processing() and tiles.is_idle()
 
-	await _wait_nav_sync(world_map, iter_before_break)
+	await _wait_regions_and_map_sync(world_map, center_iters_before_break)
 	var reachable_after_break := agent.is_target_reachable()
 	var path_after_break := agent.get_current_navigation_path()
 	var final_after_break := agent.get_final_position()
@@ -192,14 +195,14 @@ func _check_arena_lifecycle() -> Dictionary:
 
 	# 2. Block the hole again and mark_dirty(aabb); path disappears while untouched tiles keep their meshes.
 	tiles.reset_perf_stats()
-	var iter_before_block := NavigationServer3D.map_get_iteration_id(world_map)
+	var center_iters_before_block := _snapshot_region_iters_for(tiles, [Vector2i(1, 1)])
 	world.add_child(_make_static_box("HoleBlocker", Vector3(2.0, 2.2, 5.6), Vector3(0.0, 1.1, 0.0)))
 	tiles.mark_dirty(AABB(Vector3(-1.0, 0.0, -2.8), Vector3(2.0, 2.2, 5.6)))
 	var block_wait_frames := await _wait_tiles_idle(tiles)
 	var block_stats := tiles.stats()
 	var idle_after_block := not tiles.is_processing() and tiles.is_idle()
 
-	await _wait_nav_sync(world_map, iter_before_block)
+	await _wait_regions_and_map_sync(world_map, center_iters_before_block)
 	var reachable_after_block := agent.is_target_reachable()
 	var final_after_block := agent.get_final_position()
 	var changed_after_block := _changed_cells(tiles, ids_initial)
@@ -256,6 +259,49 @@ func _check_arena_lifecycle() -> Dictionary:
 	}
 
 
+## Bakes the same 48 m x 48 m arena without any wall and with the wall broken away, printing all regions,
+## their polygon counts/extents, and their inter-region edge connections.
+func _check_open_and_wall_gone_regions() -> Dictionary:
+	var no_wall := await _diagnose_arena_regions("no_wall", false, false, 12.0)
+	var wall_gone := await _diagnose_arena_regions("wall_gone", true, true, 12.0)
+	return {"no_wall": no_wall, "wall_gone": wall_gone}
+
+
+func _diagnose_arena_regions(label: String, with_flanks: bool, with_breakable_wall: bool, wall_width: float) -> Dictionary:
+	var world := _make_arena(with_breakable_wall, wall_width, 0.0, with_flanks)
+	root.add_child(world)
+	await process_frame
+	var tiles := _make_tiles(world)
+	tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
+	var world_map := world.get_world_3d().navigation_map
+	var init_iters := _snapshot_region_iters(tiles)
+	tiles.bake_all(false)
+	await _wait_regions_and_map_sync(world_map, init_iters)
+	if with_breakable_wall:
+		var center_iters := _snapshot_region_iters_for(tiles, [Vector2i(1, 1)])
+		var wall := world.get_node(^"BreakableWall")
+		wall.call(&"break_at", Vector3(0.0, 1.0, 0.0), 120.0)
+		await _wait_tiles_idle(tiles)
+		await _wait_regions_and_map_sync(world_map, center_iters)
+	var reg_info := _inspect_regions(tiles, world_map)
+	var path := NavigationServer3D.map_get_path(world_map, AGENT_START, AGENT_GOAL, true)
+	var flank_path := NavigationServer3D.map_get_path(world_map, Vector3(-4.0, 0.0, 4.8), Vector3(4.0, 0.0, 4.8), true)
+	var out := {
+		"label": label,
+		"path_end_x": path[path.size() - 1].x if not path.is_empty() else -999.0,
+		"path_points": path.size(),
+		"flank_end_x": flank_path[flank_path.size() - 1].x if not flank_path.is_empty() else -999.0,
+		"all_same_map": bool(reg_info["all_same_map"]),
+		"all_edge_connections": bool(reg_info["all_edge_connections"]),
+		"all_non_empty": bool(reg_info["all_non_empty"]),
+		"center": reg_info["center"],
+		"regions": reg_info["regions"],
+	}
+	print("BUILD NAV_REGIONS " + label + " " + JSON.stringify(out))
+	await _cleanup_world(world)
+	return out
+
+
 ## Tests partial fracture (`hold_radius > 0`): hole opens while frozen held RigidBody3D flanks still block pathing.
 ## Impact at doorway height y=1.0 m with hold_radius=3.2 m and impact clustering guarantees physical opening > 1.75 m
 ## (2 * 0.50 m agent radius + 2 * 0.25 m voxel rounding + 0.25 m corridor) while leaving solid ~2.8 m held flanks.
@@ -266,17 +312,24 @@ func _check_held_chunks() -> Dictionary:
 	var tiles := _make_tiles(world)
 	tiles.setup_grid(AABB(Vector3(-ARENA_HALF, -1.0, -ARENA_HALF), Vector3(48.0, 6.0, 48.0)))
 	var world_map := world.get_world_3d().navigation_map
+	var init_iters := _snapshot_region_iters(tiles)
 	tiles.bake_all(false)
-	await _wait_nav_sync(world_map, NavigationServer3D.map_get_iteration_id(world_map))
+	await _wait_regions_and_map_sync(world_map, init_iters)
 
-	var iter_before := NavigationServer3D.map_get_iteration_id(world_map)
+	var center_reg := tiles.tile_region(Vector2i(1, 1))
+	var center_iter_before := NavigationServer3D.region_get_iteration_id(center_reg.get_rid()) if center_reg != null else 0
+	var map_iter_before := NavigationServer3D.map_get_iteration_id(world_map)
+	var center_iters := _snapshot_region_iters_for(tiles, [Vector2i(1, 1)])
 	var wall := world.get_node(^"BreakableWall")
 	wall.call(&"break_at", Vector3(0.0, 1.0, 0.0), 120.0)
 	var held_count := int(wall.call(&"held_count"))
 	var hole_bounds := _measure_held_hole_width(wall, 1.75)
 	await _wait_tiles_idle(tiles)
-	await _wait_nav_sync(world_map, iter_before)
+	await _wait_regions_and_map_sync(world_map, center_iters)
+	var center_iter_after := NavigationServer3D.region_get_iteration_id(center_reg.get_rid()) if center_reg != null else 0
+	var map_iter_after := NavigationServer3D.map_get_iteration_id(world_map)
 
+	var reg_info := _inspect_regions(tiles, world_map)
 	var hole_path := NavigationServer3D.map_get_path(world_map, AGENT_START, AGENT_GOAL, true)
 	var flank_path := NavigationServer3D.map_get_path(world_map, Vector3(-4.0, 0.0, 4.8), Vector3(4.0, 0.0, 4.8), true)
 	var hole_end_x: float = hole_path[hole_path.size() - 1].x if not hole_path.is_empty() else -999.0
@@ -284,10 +337,15 @@ func _check_held_chunks() -> Dictionary:
 	var hole_crossing_z := _path_crossing_z(hole_path, 0.0)
 	var flank_crossing_z := _path_crossing_z(flank_path, 0.0)
 	var parsed_bodies := int(tiles.stats()["last_parsed_bodies"])
-	await _cleanup_world(world)
-	return {
+	var center_rebuilds := tiles.tile_rebuild_count(Vector2i(1, 1))
+	var out := {
 		"held_count": held_count,
 		"parsed_bodies": parsed_bodies,
+		"center_rebuilds": center_rebuilds,
+		"center_iter_before": center_iter_before,
+		"center_iter_after": center_iter_after,
+		"map_iter_before": map_iter_before,
+		"map_iter_after": map_iter_after,
 		"held_max_z_neg": float(hole_bounds["max_z_neg"]),
 		"held_min_z_pos": float(hole_bounds["min_z_pos"]),
 		"physical_hole_width_m": float(hole_bounds["width_m"]),
@@ -295,7 +353,11 @@ func _check_held_chunks() -> Dictionary:
 		"hole_crossing_z": hole_crossing_z,
 		"flank_end_x": flank_end_x,
 		"flank_crossing_z": flank_crossing_z,
+		"center_region": reg_info["center"],
 	}
+	print("BUILD NAV_REGIONS held_chunks " + JSON.stringify({"summary": out, "regions": reg_info["regions"]}))
+	await _cleanup_world(world)
+	return out
 
 
 ## Measures the exact physical Z opening between held chunks at agent height (`y <= max_y`).
@@ -561,14 +623,15 @@ func _make_tiles(world: Node3D) -> NavTiles:
 	return tiles
 
 
-func _make_arena(with_breakable_wall: bool, wall_width: float, hold_radius_m: float) -> Node3D:
+func _make_arena(with_breakable_wall: bool, wall_width: float, hold_radius_m: float, with_flanks: bool = true) -> Node3D:
 	var world := Node3D.new()
 	world.name = "NavArena"
 	world.add_child(_make_static_box("Floor", Vector3(48.0, 1.0, 48.0), Vector3(0.0, -0.5, 0.0)))
-	var half_w := wall_width * 0.5
-	var flank_len := ARENA_HALF - half_w
-	world.add_child(_make_static_box("NorthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, -(half_w + flank_len * 0.5))))
-	world.add_child(_make_static_box("SouthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, half_w + flank_len * 0.5)))
+	if with_flanks:
+		var half_w := wall_width * 0.5
+		var flank_len := ARENA_HALF - half_w
+		world.add_child(_make_static_box("NorthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, -(half_w + flank_len * 0.5))))
+		world.add_child(_make_static_box("SouthFlank", Vector3(0.5, 3.0, flank_len), Vector3(0.0, 1.5, half_w + flank_len * 0.5)))
 	if with_breakable_wall:
 		var wall: Node3D = FractureBody.new()
 		wall.name = "BreakableWall"
@@ -603,13 +666,18 @@ static func _make_static_box(node_name: String, sz: Vector3, pos: Vector3) -> St
 
 
 func _cleanup_world(world: Node3D) -> void:
+	var world_map: RID = world.get_world_3d().navigation_map if world.is_inside_tree() else RID()
 	FractureBody.clear_live_bodies()
 	FractureBody.clear_settled_bodies()
 	if world.get_parent() == root:
 		root.remove_child(world)
 	world.queue_free()
 	await process_frame
-	await process_frame
+	if world_map.is_valid():
+		await _wait_map_quiet(world_map)
+	else:
+		await physics_frame
+		await process_frame
 
 
 func _wait_tiles_idle(tiles: NavTiles, max_frames: int = 300) -> int:
@@ -620,13 +688,124 @@ func _wait_tiles_idle(tiles: NavTiles, max_frames: int = 300) -> int:
 	return frames
 
 
-func _wait_nav_sync(world_map: RID, prev_iter: int, max_frames: int = 60) -> void:
+static func _snapshot_region_iters(tiles: NavTiles) -> Dictionary[RID, int]:
+	return _snapshot_region_iters_for(tiles, tiles.tile_cells())
+
+
+static func _snapshot_region_iters_for(tiles: NavTiles, cells: Array[Vector2i]) -> Dictionary[RID, int]:
+	var out: Dictionary[RID, int] = {}
+	for cell: Vector2i in cells:
+		var reg := tiles.tile_region(cell)
+		if reg != null:
+			var rid := reg.get_rid()
+			out[rid] = NavigationServer3D.region_get_iteration_id(rid)
+	return out
+
+
+## Waits for Godot's two-stage async navigation pipeline: first every updated region publishes a newer
+## `region_get_iteration_id`, then `world_map` publishes a newer `map_get_iteration_id` and settles quiet.
+func _wait_regions_and_map_sync(world_map: RID, prev_region_iters: Dictionary[RID, int], max_frames: int = 120) -> int:
+	var waited := 0
+	var map_iter_before_flip := NavigationServer3D.map_get_iteration_id(world_map)
+	while waited < max_frames:
+		var all_updated := true
+		for rid: RID in prev_region_iters.keys():
+			if NavigationServer3D.region_get_iteration_id(rid) <= prev_region_iters[rid]:
+				all_updated = false
+				break
+		if all_updated:
+			break
+		map_iter_before_flip = NavigationServer3D.map_get_iteration_id(world_map)
+		await physics_frame
+		waited += 1
+	if waited > 0:
+		while NavigationServer3D.map_get_iteration_id(world_map) <= map_iter_before_flip and waited < max_frames:
+			await physics_frame
+			waited += 1
+	waited += await _wait_map_quiet(world_map, maxi(max_frames - waited, 4))
+	return waited
+
+
+func _wait_map_quiet(world_map: RID, max_frames: int = 60) -> int:
 	await physics_frame
 	await physics_frame
 	var waited := 2
-	while NavigationServer3D.map_get_iteration_id(world_map) <= prev_iter and waited < max_frames:
+	var last_iter := NavigationServer3D.map_get_iteration_id(world_map)
+	var quiet := 0
+	while quiet < 2 and waited < max_frames:
 		await physics_frame
 		waited += 1
+		var cur_iter := NavigationServer3D.map_get_iteration_id(world_map)
+		if cur_iter == last_iter:
+			quiet += 1
+		else:
+			last_iter = cur_iter
+			quiet = 0
+	return waited
+
+
+static func _inspect_regions(tiles: NavTiles, world_map: RID) -> Dictionary:
+	var regions: Array[Dictionary] = []
+	var center: Dictionary = {}
+	var all_same_map := true
+	var all_edge_connections := true
+	var all_non_empty := true
+	for cell: Vector2i in tiles.tile_cells():
+		var reg := tiles.tile_region(cell)
+		var nm := tiles.tile_mesh(cell)
+		var rid: RID = reg.get_rid() if reg != null else RID()
+		var same_map := rid.is_valid() and NavigationServer3D.region_get_map(rid) == world_map
+		var edge_on := rid.is_valid() and NavigationServer3D.region_get_use_edge_connections(rid)
+		var poly_count := nm.get_polygon_count() if nm != null else 0
+		var min_x := INF
+		var max_x := -INF
+		var min_z := INF
+		var max_z := -INF
+		if nm != null:
+			for v: Vector3 in nm.get_vertices():
+				min_x = minf(min_x, v.x)
+				max_x = maxf(max_x, v.x)
+				min_z = minf(min_z, v.z)
+				max_z = maxf(max_z, v.z)
+		var conn_count := NavigationServer3D.region_get_connections_count(rid) if rid.is_valid() else 0
+		var conns: Array[Array] = []
+		for ci in conn_count:
+			var s := NavigationServer3D.region_get_connection_pathway_start(rid, ci)
+			var e := NavigationServer3D.region_get_connection_pathway_end(rid, ci)
+			conns.append([
+				[snappedf(s.x, 0.01), snappedf(s.z, 0.01)],
+				[snappedf(e.x, 0.01), snappedf(e.z, 0.01)],
+			])
+		var info := {
+			"cell": "%d,%d" % [cell.x, cell.y],
+			"same_map": same_map,
+			"use_edge_connections": edge_on,
+			"rebuild_count": tiles.tile_rebuild_count(cell),
+			"region_iter": NavigationServer3D.region_get_iteration_id(rid) if rid.is_valid() else 0,
+			"polys": poly_count,
+			"min_x": snappedf(min_x, 0.01) if is_finite(min_x) else -999.0,
+			"max_x": snappedf(max_x, 0.01) if is_finite(max_x) else -999.0,
+			"min_z": snappedf(min_z, 0.01) if is_finite(min_z) else -999.0,
+			"max_z": snappedf(max_z, 0.01) if is_finite(max_z) else -999.0,
+			"connections_count": conn_count,
+			"connections": conns,
+		}
+		regions.append(info)
+		if cell == Vector2i(1, 1):
+			center = info
+		if not same_map:
+			all_same_map = false
+		if not edge_on:
+			all_edge_connections = false
+		if poly_count == 0:
+			all_non_empty = false
+	return {
+		"regions": regions,
+		"center": center,
+		"all_same_map": all_same_map,
+		"all_edge_connections": all_edge_connections,
+		"all_non_empty": all_non_empty,
+	}
 
 
 static func _snapshot_mesh_ids(tiles: NavTiles) -> Dictionary[Vector2i, int]:

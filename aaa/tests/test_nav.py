@@ -86,6 +86,17 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
     assert hu["wedge_tris"] == 8 and hu["wedge_volume"] == pytest.approx(0.5, abs=1e-4), hu
     assert hu["prism_tris"] == 20 and hu["prism_volume"] == pytest.approx(0.75, abs=1e-4), hu
 
+    # 1b. Region, polygon, and edge-connection diagnostics: arena without any wall vs arena with wall broken away.
+    rdiag = report["region_diag"]
+    for key in ("no_wall", "wall_gone"):
+        case = rdiag[key]
+        msg = json.dumps(case, sort_keys=True)
+        assert case["all_same_map"] is True and case["all_edge_connections"] is True, msg
+        assert case["all_non_empty"] is True and len(case["regions"]) == 9, msg
+        assert case["center"]["polys"] > 0 and case["center"]["connections_count"] >= 4, msg
+        assert case["path_end_x"] > 13.0, msg
+    assert rdiag["wall_gone"]["center"]["rebuild_count"] == 2, json.dumps(rdiag["wall_gone"], sort_keys=True)
+
     # 2. Arena setup, idle zero-cost, and wall-break -> path opens -> untouched tiles keep exact NavigationMesh.
     arena = report["arena"]
     assert arena["tile_count"] == 9 and arena["all_tiles_baked"] is True, arena
@@ -114,11 +125,12 @@ def test_nav_tiles_destruction_blocking_merge_and_safety(settings: Settings) -> 
 
     # 6. Partial break (`hold_radius = 3.2`): hole opens (> 1.75 m physical clearance) while frozen held flanks block.
     held = report["held_chunks"]
-    assert held["held_count"] > 0 and held["physical_hole_width_m"] > 1.75, held
-    assert held["hole_end_x"] > 13.0 and abs(held["hole_crossing_z"]) < 3.4, held
+    held_json = json.dumps(held, sort_keys=True)
+    assert held["held_count"] > 0 and held["physical_hole_width_m"] > 1.75, held_json
+    assert held["center_rebuilds"] == 2 and held["center_iter_after"] > held["center_iter_before"], held_json
+    assert held["hole_end_x"] > 13.0 and abs(held["hole_crossing_z"]) < 3.4, held_json
     assert held["flank_end_x"] > 3.0 and abs(held["flank_crossing_z"]) < 3.4, (
-        "frozen held chunks at z=4.8 must force path to detour through the central hole",
-        held,
+        "frozen held chunks at z=4.8 must force path to detour through the central hole: " + held_json
     )
 
     # 7. Fault 3: O(colliders in tile) spatial query ignores 400 distant static bodies.
