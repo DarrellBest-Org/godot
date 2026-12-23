@@ -16,7 +16,7 @@
 // MODE_TRACE     One cosine distributed ray per 2x2 pixels. Writes the light it finds and how far it went. TRACE_SCENE traces
 //                the ray tracing scene. TRACE_SCREEN is for GPUs that cannot: it follows the ray through the depth buffer,
 //                takes the light of what it hits from the previous frame, and reads the probes where it loses the ray.
-// MODE_TEMPORAL  Reprojects the previous frames' result, and accumulates.
+// MODE_TEMPORAL  Reprojects the previous frames' result, along with what moved, and accumulates.
 // MODE_BLUR      Blurs along the surface, less where the rays hit something near. Runs twice; the first result is what the
 //                next frame accumulates onto.
 // MODE_RESOLVE   Brings the result to full resolution and writes it over the probes' light in the GI ambient buffer.
@@ -61,6 +61,8 @@ layout(set = PASS_SET, binding = 2, std140) uniform Params {
 	int output_shift; // 1 if the GI buffers are half the size of the depth buffer.
 	bool screen_space; // TRACE_SCREEN instead of TRACE_SCENE.
 	bool last_frame_valid; // Whether source_last_frame holds the previous frame.
+
+	bool motion_valid; // Whether source_motion holds what moved.
 }
 params;
 
@@ -85,6 +87,7 @@ layout(set = PASS_SET, binding = 6) uniform sampler2D source_history_stats;
 layout(rgba16f, set = PASS_SET, binding = 7) uniform restrict writeonly image2D output_light;
 layout(rg16f, set = PASS_SET, binding = 8) uniform restrict writeonly image2D output_guide;
 layout(rgba16f, set = PASS_SET, binding = 9) uniform restrict writeonly image2D output_stats;
+layout(set = PASS_SET, binding = 10) uniform sampler2D source_motion; // See ray_tracing_gather_motion.glsl.
 #endif
 
 #ifdef MODE_BLUR
@@ -533,13 +536,19 @@ void main() {
 #ifdef MODE_TEMPORAL
 	float pixel_size = pixel_size_at(view_pos);
 
-	// Light stays where it is in the world when something moves through it, so reproject by position, without the jitter of
-	// temporal anti-aliasing, which would blur the history every frame.
+	// Reproject by position, without the jitter of temporal anti-aliasing, which would blur the history every frame. Surfaces
+	// that moved take their history along: at the place where they are now, there is only that of what was there before.
 	History history = History(vec4(0.0), 0.0, vec3(0.0));
 	float history_weight = 0.0;
 	ivec2 history_ofs = ivec2(0);
 	if (params.history_valid) {
 		vec4 prev_view_pos = params.view_to_prev_view * vec4(view_pos, 1.0);
+		if (params.motion_valid) {
+			vec4 motion = texelFetch(source_motion, pos, 0);
+			if (abs(motion.a + view_pos.z) < -view_pos.z * 0.001) { // A half float is exact to 0.0005 of its value.
+				prev_view_pos.xyz = view_pos + motion.xyz;
+			}
+		}
 		vec4 prev_clip = params.prev_projection * prev_view_pos;
 		if (prev_clip.w > 0.0) {
 			vec2 prev_pos = ((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size) - 0.5) * 0.5;

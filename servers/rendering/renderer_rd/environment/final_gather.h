@@ -30,9 +30,12 @@
 
 #pragma once
 
+#include "core/templates/span.h"
 #include "servers/rendering/renderer_rd/environment/screen_pass_params.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather_motion.glsl.gen.h"
 
 namespace RendererRD {
 
@@ -44,6 +47,15 @@ class RayTracingScene;
 // accumulation over frames, the blur and the way back to full resolution) is the same for both.
 class FinalGather {
 public:
+	// A surface that is not where it was in the previous frame, or has another shape. Triangles, as the prepass draws them.
+	struct MovingSurface {
+		RID vertex_array; // With the vertices of this frame and those of the previous one.
+		RD::VertexFormatID vertex_format = 0;
+		RID index_array; // Null if the surface has no indices.
+		Transform3D transform; // From the vertices as they are stored, to the world.
+		Transform3D prev_transform;
+	};
+
 	// Its own textures are half the internal size, rounded up.
 	struct Params : ScreenPassParams {
 		RID trace; // RGBA16F storage, like the lights below.
@@ -59,6 +71,9 @@ public:
 		bool ambient_half_size = false;
 		RID last_frame; // The previous frame's lit color, any size. Only screen space rays need it.
 		bool last_frame_valid = false;
+		Span<MovingSurface> moving; // May be empty, and the two textures null then.
+		RID motion; // RGBA16F, sampled and drawn to.
+		RID motion_depth; // D32F, drawn to.
 	};
 
 private:
@@ -79,8 +94,15 @@ private:
 		int32_t output_shift;
 		uint32_t screen_space;
 		uint32_t last_frame_valid;
+		uint32_t motion_valid;
+		uint32_t pad[3];
 	};
-	static_assert(sizeof(UBO) == 368);
+	static_assert(sizeof(UBO) == 384);
+
+	struct MotionPushConstant {
+		float to_view[12];
+		float to_prev_view[12];
+	};
 
 	struct BlurPushConstant {
 		float min_radius;
@@ -103,7 +125,18 @@ private:
 	PipelineDeferredRD pipelines[MODE_MAX];
 	RID ubo;
 
+	RayTracingGatherMotionShaderRD motion_shader;
+	RID motion_shader_version;
+	PipelineCacheRD motion_pipelines; // One for each vertex format.
+	RID motion_ubo;
+
+	void _draw_motion(const Params &p_params);
+
 public:
+	// The projection that draws what p_projection shows on p_size pixels into the gather's pixels, each of which stands for the
+	// first of its 2x2 pixels and not for their middle.
+	static Projection get_gather_projection(const Projection &p_projection, const Size2i &p_size);
+
 	// p_scene_defines are those of RayTracingScene.
 	void init(const String &p_scene_defines, bool p_ray_queries);
 	void free();

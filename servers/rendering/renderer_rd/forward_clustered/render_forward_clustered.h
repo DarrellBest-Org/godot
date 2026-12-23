@@ -819,6 +819,8 @@ private:
 	bool _can_trace_from_screen(const RenderDataRD *p_render_data) const;
 	void _begin_screen_pass(const RenderDataRD *p_render_data, RID p_normal_roughness, RenderBufferDataForwardClustered::ScreenPassHistory &r_history, RendererRD::ScreenPassParams &r_params) const;
 	FinalGatherMode _get_final_gather_mode(const RenderDataRD *p_render_data) const;
+	LocalVector<RendererRD::FinalGather::MovingSurface> moving_surfaces; // Reused by every frame.
+	void _find_moving_surfaces(const RenderSceneDataRD *p_scene_data, const Size2i &p_size);
 	void _process_final_gather(const RenderDataRD *p_render_data, RID p_normal_roughness, FinalGatherMode p_mode);
 	void _process_ray_traced_sun_shadows(const RenderDataRD *p_render_data, RID p_normal_roughness);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);

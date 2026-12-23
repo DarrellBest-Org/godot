@@ -286,6 +286,8 @@ private:
 	SelfList<MeshInstance>::List dirty_mesh_instance_weights;
 	SelfList<MeshInstance>::List dirty_mesh_instance_arrays;
 
+	uint64_t previous_vertices_request_frame = 0;
+
 	/* MultiMesh */
 
 	struct MultiMesh {
@@ -685,6 +687,18 @@ public:
 
 		s->version_lock.unlock();
 	}
+
+	// Whether the vertices changed this frame, and those of the previous one are still there.
+	_FORCE_INLINE_ bool mesh_instance_surface_has_previous_vertices(RID p_mesh_instance, uint32_t p_surface_index) const {
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		ERR_FAIL_NULL_V(mi, false);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_surface_index, mi->surfaces.size(), false);
+		const MeshInstance::Surface &mis = mi->surfaces[p_surface_index];
+		return mis.last_change == RSG::rasterizer->get_frame_number() && mis.previous_buffer != mis.current_buffer;
+	}
+
+	// Keeps the previous vertices of what deforms in the next frames, as motion vectors do. Call every frame.
+	void request_previous_vertices() { previous_vertices_request_frame = RSG::rasterizer->get_frame_number(); }
 
 	_FORCE_INLINE_ RID mesh_get_default_rd_buffer(DefaultRDBuffer p_buffer) {
 		ERR_FAIL_INDEX_V(p_buffer, DEFAULT_RD_BUFFER_MAX, RID());

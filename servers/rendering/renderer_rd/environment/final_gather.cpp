@@ -32,7 +32,9 @@
 
 #include "servers/rendering/renderer_rd/environment/probe_gi.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_scene.h"
+#include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -53,6 +55,15 @@ void FinalGather::init(const String &p_scene_defines, bool p_ray_queries) {
 		}
 	}
 	ubo = RD::get_singleton()->uniform_buffer_create(sizeof(UBO));
+
+	motion_shader.initialize({ "\n" });
+	motion_shader_version = motion_shader.version_create();
+	RD::PipelineDepthStencilState depth_state;
+	depth_state.enable_depth_test = true;
+	depth_state.enable_depth_write = true;
+	depth_state.depth_compare_operator = RD::COMPARE_OP_GREATER_OR_EQUAL;
+	motion_pipelines.setup(motion_shader.version_get_shader(motion_shader_version, 0), RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), depth_state, RD::PipelineColorBlendState::create_disabled());
+	motion_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(float) * 16);
 }
 
 void FinalGather::free() {
@@ -63,10 +74,64 @@ void FinalGather::free() {
 		shader.version_free(shader_version);
 		shader_version = RID();
 	}
-	if (ubo.is_valid()) {
-		RD::get_singleton()->free_rid(ubo);
-		ubo = RID();
+	motion_pipelines.clear();
+	if (motion_shader_version.is_valid()) {
+		motion_shader.version_free(motion_shader_version);
+		motion_shader_version = RID();
 	}
+	for (RID *buffer : { &ubo, &motion_ubo }) {
+		if (buffer->is_valid()) {
+			RD::get_singleton()->free_rid(*buffer);
+			*buffer = RID();
+		}
+	}
+}
+
+Projection FinalGather::get_gather_projection(const Projection &p_projection, const Size2i &p_size) {
+	// Pixel x of the gather has its center at x + 0.5 and shows what is at 2 * x + 0.5 in the full picture.
+	const Size2 gather_size = (p_size + Size2i(1, 1)) / 2;
+	const Vector2 scale = Size2(p_size) / (gather_size * 2.0);
+	const Vector2 offset = scale + Vector2(0.5, 0.5) / gather_size - Vector2(1.0, 1.0);
+	Projection fit;
+	fit.columns[0][0] = scale.x;
+	fit.columns[1][1] = scale.y;
+	fit.columns[3][0] = offset.x;
+	fit.columns[3][1] = offset.y;
+	return fit * p_projection;
+}
+
+void FinalGather::_draw_motion(const Params &p_params) {
+	RenderingDevice *rd = RD::get_singleton();
+	float projection[16];
+	MaterialStorage::store_camera(get_gather_projection(p_params.projection, p_params.size), projection);
+	rd->buffer_update(motion_ubo, 0, sizeof(projection), projection);
+
+	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(p_params.motion, p_params.motion_depth);
+	const RD::FramebufferFormatID framebuffer_format = rd->framebuffer_get_format(framebuffer);
+	const RID motion_shader_rd = motion_shader.version_get_shader(motion_shader_version, 0);
+	const Transform3D to_view = p_params.cam_transform.affine_inverse();
+	const Transform3D to_prev_view = p_params.prev_cam_transform.affine_inverse();
+
+	RD::DrawListID draw_list = rd->draw_list_begin(framebuffer, RD::DRAW_CLEAR_ALL, { Color(0, 0, 0, 0) }, 0.0f);
+	RID pipeline;
+	for (const MovingSurface &surface : p_params.moving) {
+		const RID surface_pipeline = motion_pipelines.get_render_pipeline(surface.vertex_format, framebuffer_format);
+		if (surface_pipeline != pipeline) {
+			pipeline = surface_pipeline;
+			rd->draw_list_bind_render_pipeline(draw_list, pipeline);
+			rd->draw_list_bind_uniform_set(draw_list, UniformSetCacheRD::get_singleton()->get_cache(motion_shader_rd, 0, RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, motion_ubo)), 0);
+		}
+		rd->draw_list_bind_vertex_array(draw_list, surface.vertex_array);
+		if (surface.index_array.is_valid()) {
+			rd->draw_list_bind_index_array(draw_list, surface.index_array);
+		}
+		MotionPushConstant push_constant;
+		MaterialStorage::store_transform_transposed_3x4(to_view * surface.transform, push_constant.to_view);
+		MaterialStorage::store_transform_transposed_3x4(to_prev_view * surface.prev_transform, push_constant.to_prev_view);
+		rd->draw_list_set_push_constant(draw_list, &push_constant, sizeof(MotionPushConstant));
+		rd->draw_list_draw(draw_list, surface.index_array.is_valid());
+	}
+	rd->draw_list_end();
 }
 
 void FinalGather::process(const Params &p_params, const ProbeVolumeUniforms &p_probe_volumes, const RayTracingScene *p_scene) {
@@ -80,6 +145,8 @@ void FinalGather::process(const Params &p_params, const ProbeVolumeUniforms &p_p
 	data.output_shift = p_params.ambient_half_size ? 1 : 0;
 	data.screen_space = p_scene ? 0 : 1;
 	data.last_frame_valid = p_params.last_frame_valid ? 1 : 0;
+	const bool motion_valid = p_params.history_valid && !p_params.moving.is_empty();
+	data.motion_valid = motion_valid ? 1 : 0;
 	rd->buffer_update(ubo, 0, sizeof(UBO), &data);
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
@@ -96,6 +163,9 @@ void FinalGather::process(const Params &p_params, const ProbeVolumeUniforms &p_p
 	const RD::Uniform u_params(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, ubo);
 
 	rd->draw_command_begin_label("Final Gather");
+	if (motion_valid) {
+		_draw_motion(p_params);
+	}
 	RD::ComputeListID compute_list = rd->compute_list_begin();
 	const auto bind_pipeline = [&](Mode p_mode) {
 		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[p_mode].get_rid());
@@ -120,7 +190,8 @@ void FinalGather::process(const Params &p_params, const ProbeVolumeUniforms &p_p
 	}
 	{
 		const RID temporal_shader = bind_pipeline(MODE_TEMPORAL);
-		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(temporal_shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.trace), input(4, p_params.prev_history), input(5, p_params.prev_guide), input(6, p_params.prev_stats), output(7, p_params.accumulated), output(8, p_params.guide), output(9, p_params.stats)), 0);
+		const RID motion = motion_valid ? p_params.motion : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		rd->compute_list_bind_uniform_set(compute_list, cache->get_cache(temporal_shader, 0, u_depth, u_normal_roughness, u_params, input(3, p_params.trace), input(4, p_params.prev_history), input(5, p_params.prev_guide), input(6, p_params.prev_stats), output(7, p_params.accumulated), output(8, p_params.guide), output(9, p_params.stats), input(10, motion)), 0);
 		rd->compute_list_dispatch_threads(compute_list, gather_size.x, gather_size.y, 1);
 		rd->compute_list_add_barrier(compute_list);
 	}

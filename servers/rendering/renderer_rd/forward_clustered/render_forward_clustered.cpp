@@ -1611,6 +1611,50 @@ RenderForwardClustered::FinalGatherMode RenderForwardClustered::_get_final_gathe
 	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/probe_gi/screen_space_gather") ? FINAL_GATHER_SCREEN : FINAL_GATHER_NONE;
 }
 
+// Of what is drawn this frame. The rest is reprojected by position: multimeshes, particles, what a shader moves, and what is
+// too small on screen for its grain to show.
+void RenderForwardClustered::_find_moving_surfaces(const RenderSceneDataRD *p_scene_data, const Size2i &p_size) {
+	const float MIN_PIXELS = 8.0f;
+	const float pixels_per_unit = Math::abs(p_scene_data->cam_projection.columns[1][1]) * 0.5f * p_size.y; // At distance 1.0.
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	mesh_storage->request_previous_vertices();
+	moving_surfaces.clear();
+	const RenderList &rl = render_list[RENDER_LIST_OPAQUE];
+	for (uint32_t i = 0; i < rl.elements.size(); i++) {
+		const GeometryInstanceSurfaceDataCache *surf = rl.elements[i];
+		const GeometryInstanceForwardClustered *inst = surf->owner;
+		const bool moved = inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED && inst->transform != inst->prev_transform;
+		const bool deformed = inst->mesh_instance.is_valid() && mesh_storage->mesh_instance_surface_has_previous_vertices(inst->mesh_instance, surf->surface_index);
+		if (!moved && !deformed) {
+			continue;
+		}
+		if ((inst->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) || surf->primitive != RSE::PRIMITIVE_TRIANGLES || !surf->shader->can_cull_by_mesh()) {
+			continue;
+		}
+		const AABB &bounds = inst->transformed_aabb;
+		const float distance = p_scene_data->cam_orthogonal ? 1.0f : p_scene_data->cam_transform.origin.distance_to(bounds.get_center());
+		if (bounds.get_longest_axis_size() * pixels_per_unit < MIN_PIXELS * distance) {
+			continue;
+		}
+
+		RendererRD::FinalGather::MovingSurface moving;
+		if (inst->mesh_instance.is_valid()) {
+			mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(inst->mesh_instance, surf->surface_index, RSE::ARRAY_FORMAT_VERTEX, true, false, moving.vertex_array, moving.vertex_format);
+		} else {
+			mesh_storage->mesh_surface_get_vertex_arrays_and_format(surf->surface, RSE::ARRAY_FORMAT_VERTEX, true, false, moving.vertex_array, moving.vertex_format);
+		}
+		moving.index_array = mesh_storage->mesh_surface_get_index_array(surf->surface, rl.element_info[i].lod_index);
+		Transform3D unpack;
+		if (mesh_storage->mesh_surface_get_format(surf->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+			const AABB aabb = mesh_storage->mesh_surface_get_aabb(surf->surface);
+			unpack = Transform3D(Basis::from_scale(aabb.size), aabb.position);
+		}
+		moving.transform = inst->transform * unpack;
+		moving.prev_transform = inst->prev_transform * unpack;
+		moving_surfaces.push_back(moving);
+	}
+}
+
 void RenderForwardClustered::_process_final_gather(const RenderDataRD *p_render_data, RID p_normal_roughness, FinalGatherMode p_mode) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (!rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT)) {
@@ -1655,6 +1699,13 @@ void RenderForwardClustered::_process_final_gather(const RenderDataRD *p_render_
 	params.filtered = create(SNAME("filtered"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	params.ambient = rb->get_texture_slice(RB_SCOPE_GI, RB_TEX_AMBIENT, 0, 0);
 	params.ambient_half_size = int(rb->get_texture_format(RB_SCOPE_GI, RB_TEX_AMBIENT).width) < params.size.x;
+
+	_find_moving_surfaces(p_render_data->scene_data, params.size);
+	if (!moving_surfaces.is_empty()) {
+		params.moving = moving_surfaces;
+		params.motion = rb->create_texture(RB_SCOPE_RT_GATHER, SNAME("motion"), RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, size);
+		params.motion_depth = rb->create_texture(RB_SCOPE_RT_GATHER, SNAME("motion_depth"), RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, size);
+	}
 
 	if (p_mode == FINAL_GATHER_SCREEN) {
 		params.last_frame = rb->get_texture_slice(RB_SCOPE_SSLF, RB_LAST_FRAME, 0, 0);
