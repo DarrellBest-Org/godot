@@ -139,6 +139,7 @@ var _captured_local_rot: Array[Quaternion] = []
 var _captured_local_scale: PackedVector3Array = PackedVector3Array()
 var _blend_anim_pos: PackedVector3Array = PackedVector3Array()
 var _blend_anim_rot: Array[Quaternion] = []
+var _blend_anim_scale: PackedVector3Array = PackedVector3Array()
 var _prev_blend_world: PackedVector3Array = PackedVector3Array()
 
 var _prev_hips_world: Transform3D = Transform3D.IDENTITY
@@ -548,6 +549,7 @@ func _process_blend_tick(skel: Skeleton3D, dt: float) -> void:
 	for i: int in _bone_count:
 		_blend_anim_pos[i] = skel.get_bone_pose_position(i)
 		_blend_anim_rot[i] = skel.get_bone_pose_rotation(i)
+		_blend_anim_scale[i] = skel.get_bone_pose_scale(i)
 
 	_apply_cached_blend_pose(skel, alpha)
 	if max_frame_jump_m > 0.0 and alpha > _last_blend_alpha + 1e-4:
@@ -591,6 +593,7 @@ func _apply_captured_pose(skel: Skeleton3D) -> void:
 	for i: int in _bone_count:
 		skel.set_bone_pose_position(i, _captured_local_pos[i])
 		skel.set_bone_pose_rotation(i, _captured_local_rot[i])
+		skel.set_bone_pose_scale(i, _captured_local_scale[i])
 
 
 func _measure_blend_jump_m(skel: Skeleton3D) -> float:
@@ -611,17 +614,20 @@ func _apply_cached_blend_pose(skel: Skeleton3D, alpha: float) -> void:
 			cap_rot = -cap_rot
 		skel.set_bone_pose_position(i, _captured_local_pos[i].lerp(anim_pos, alpha))
 		skel.set_bone_pose_rotation(i, cap_rot.slerp(anim_rot, alpha).normalized())
+		skel.set_bone_pose_scale(i, _captured_local_scale[i].lerp(_blend_anim_scale[i], alpha))
 
 
 func _apply_blend_pose(skel: Skeleton3D, alpha: float) -> void:
 	for i: int in _bone_count:
 		var anim_pos: Vector3 = skel.get_bone_pose_position(i)
 		var anim_rot: Quaternion = skel.get_bone_pose_rotation(i)
+		var anim_scale: Vector3 = skel.get_bone_pose_scale(i)
 		var cap_rot: Quaternion = _captured_local_rot[i]
 		if cap_rot.dot(anim_rot) < 0.0:
 			cap_rot = -cap_rot
 		skel.set_bone_pose_position(i, _captured_local_pos[i].lerp(anim_pos, alpha))
 		skel.set_bone_pose_rotation(i, cap_rot.slerp(anim_rot, alpha).normalized())
+		skel.set_bone_pose_scale(i, _captured_local_scale[i].lerp(anim_scale, alpha))
 
 
 func _capture_ragdoll_world_poses(skel: Skeleton3D, sim: PhysicalBoneSimulator3D) -> void:
@@ -958,6 +964,7 @@ func _clear_cache() -> void:
 	_captured_local_scale.resize(0)
 	_blend_anim_pos.resize(0)
 	_blend_anim_rot.clear()
+	_blend_anim_scale.resize(0)
 	_prev_blend_world.resize(0)
 	_has_live_poses = false
 	_has_prev_hips = false
@@ -975,6 +982,7 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 	_captured_local_scale.resize(count)
 	_blend_anim_pos.resize(count)
 	_blend_anim_rot.resize(count)
+	_blend_anim_scale.resize(count)
 	_prev_blend_world.resize(count)
 	for i: int in count:
 		_parents[i] = skel.get_bone_parent(i)
@@ -985,6 +993,7 @@ func _rebuild_cache(skel: Skeleton3D) -> void:
 		_captured_local_scale[i] = Vector3.ONE
 		_blend_anim_pos[i] = Vector3.ZERO
 		_blend_anim_rot[i] = Quaternion.IDENTITY
+		_blend_anim_scale[i] = Vector3.ONE
 		_prev_blend_world[i] = Vector3.ZERO
 	var found_hips: int = skel.find_bone(hips_bone_name)
 	_hips_idx = found_hips if found_hips >= 0 else 0
