@@ -40,7 +40,11 @@ func _run_crash(work_dir: String, log_path: String) -> void:
 	var home := OS.get_environment("HOME")
 	reporter.start_run({
 		"version": "1.2.3", "build_id": "build-abc", "scene": "res://slices/pool/pool.tscn",
-		"state": {"room": "pool", "player_dir": home.path_join("secret_save")},
+		"state": {
+			"room": "pool", "player_dir": home.path_join("secret_save"),
+			"sn_path": &"/home/charlie/sn", "np_path": NodePath("/Users/dana/np"),
+			"psa_paths": PackedStringArray(["/home/erin/p1", "C:\\Users\\frank\\p2"]),
+		},
 		"settings": {"quality": "high"}, "log_path": log_path,
 	})
 	reporter.set_scene("res://slices/pool/pool.tscn")
@@ -60,16 +64,27 @@ func _run_recover(work_dir: String, log_path: String, collector_url: String) -> 
 	var reporter := CrashReporter.new(store)
 	var crash_report := reporter.check_previous_run(log_path)
 	var preview := reporter.preview_report(crash_report)
-	var refused := reporter.send_pending(collector_url + "/before_consent")
+	var refused_sync := reporter.send_pending(collector_url + "/before_consent")
+	var refused_async := reporter.start_send_pending(collector_url + "/before_consent_async")
 	reporter.set_consent(true)
-	var sent := reporter.send_pending(collector_url)
+	var t0 := Time.get_ticks_usec()
+	var started := reporter.start_send_pending(collector_url)
+	var start_send_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	var sent := {"done": false}
+	while not bool(sent.get("done", false)):
+		sent = reporter.poll_send()
+		if not bool(sent.get("done", false)):
+			OS.delay_msec(5)
 	var remaining := reporter.pending_reports().size()
 	var second_check := reporter.check_previous_run(log_path)
 	return {
 		"found_crash": not crash_report.is_empty(),
 		"preview_len": preview.length(),
 		"preview_json": preview,
-		"refused_without_consent": refused,
+		"refused_without_consent": refused_sync,
+		"refused_async_without_consent": refused_async,
+		"started_async_send": started,
+		"start_send_ms": snappedf(start_send_ms, 0.01),
 		"sent_with_consent": sent,
 		"remaining_pending": remaining,
 		"second_check_empty": second_check.is_empty(),
@@ -84,7 +99,55 @@ func _run_bench(work_dir: String) -> Dictionary:
 	var idle_mem_delta := OS.get_static_memory_usage() - idle_mem_before
 	var default_in_user_dir := idle_default.storage_path().begins_with(OS.get_user_data_dir().replace("\\", "/"))
 
-	# 2. Active steady-state frame recording + rate-limited off-thread writes + 10,000 repeated faults.
+	# 2. Linux ASLR backtrace fingerprinting: different bare-hex ASLR addresses yield identical fingerprint.
+	var bt_a := "handle_crash: Program crashed with signal 4\nLoad address: 55aabbcc0000\n" \
+			+ "[1] 7f1122334455 (libc.so.6+42520) - gsignal\n[2] 55aabbcc1234 (main+2a1b3c) - OS::crash()\n-- END OF C++ BACKTRACE --"
+	var bt_b := "handle_crash: Program crashed with signal 4\nLoad address: 56ddeeff0000\n" \
+			+ "[1] 7f9988776655 (libc.so.6+42520) - gsignal\n[2] 56ddeeff9988 (main+2a1b3c) - OS::crash()\n-- END OF C++ BACKTRACE --"
+	var bt_other := "handle_crash: Program crashed with signal 11\n[1] 55aabbcc5678 (main+999999) - Render::draw()\n-- END OF C++ BACKTRACE --"
+	var fp_a := CrashReporter.crash_fingerprint(bt_a, {})
+	var fp_b := CrashReporter.crash_fingerprint(bt_b, {})
+	var fp_other := CrashReporter.crash_fingerprint(bt_other, {})
+
+	# 3. RotatedFileLogger test (no log_path_override): picks rotated backup over empty current godot.log.
+	var rot_dir := work_dir.path_join("rot_logs")
+	DirAccess.make_dir_recursive_absolute(rot_dir)
+	var old_log := rot_dir.path_join("godot2026-12-23T05.00.00.log")
+	var new_log := rot_dir.path_join("godot.log")
+	var f_old := FileAccess.open(old_log, FileAccess.WRITE)
+	f_old.store_string("boot\n" + bt_a + "\n")
+	f_old.close()
+	var f_new := FileAccess.open(new_log, FileAccess.WRITE)
+	f_new.store_string("fresh launch\n")
+	f_new.close()
+	var rot_store := work_dir.path_join("rot_store")
+	var rot_rep := CrashReporter.new(rot_store)
+	rot_rep.start_run({"version": "1.0.0", "scene": "res://rot.tscn", "log_path": new_log}, false)
+	var rot_rec := CrashReporter.new(rot_store).check_previous_run("", new_log)
+	var rotated_picked_bt := str(rot_rec.get("backtrace", "")).contains("(main+2a1b3c)")
+
+	# 4. Write-failure safety: if pending dir cannot be written, active_run.json is NOT deleted.
+	var fail_store := work_dir.path_join("fail_store")
+	var fail_rep := CrashReporter.new(fail_store)
+	fail_rep.start_run({"version": "1.0.0", "scene": "res://fail.tscn"}, false)
+	var blocker := FileAccess.open(fail_store.path_join("pending"), FileAccess.WRITE)
+	blocker.store_string("block pending dir")
+	blocker.close()
+	var fail_rec := CrashReporter.new(fail_store).check_previous_run()
+	var marker_preserved_on_write_fail := FileAccess.file_exists(fail_store.path_join("active_run.json")) \
+			and not bool(fail_rec.get("persisted", true))
+
+	# 5. Scrubbing of StringName, NodePath and PackedStringArray.
+	var scrubbed_types: Dictionary = ReportLogger.scrub_value({
+		"sn": &"/home/charlie/a", "np": NodePath("/Users/dana/b"),
+		"psa": PackedStringArray(["/home/erin/c", "C:\\Users\\frank\\d"]),
+	}) as Dictionary
+	var scrub_str := JSON.stringify(scrubbed_types)
+	var types_scrubbed_ok := not scrub_str.contains("charlie") and not scrub_str.contains("dana") \
+			and not scrub_str.contains("erin") and not scrub_str.contains("frank") \
+			and scrub_str.contains("/home/<USER>/a") and scrub_str.contains("/Users/<USER>/b")
+
+	# 6. Logger 10,000 identical (Tier 1) + 10,000 varying-ID (Tier 2) + steady-state 600-tick burst.
 	var store := work_dir.path_join("bench_reports")
 	var reporter := CrashReporter.new(store)
 	reporter.flush_interval_sec = 1.0
@@ -92,17 +155,24 @@ func _run_bench(work_dir: String) -> Dictionary:
 	reporter.start_run({"version": "2.0.0", "build_id": "bench-1", "scene": "res://bench.tscn"}, false)
 	var logger := ReportLogger.new()
 	var bt_empty: Array[ScriptBacktrace] = []
-	var t_log0 := Time.get_ticks_usec()
+	var t_id0 := Time.get_ticks_usec()
+	for _i: int in 10000:
+		logger._log_error("tick", "/home/alice/src/game.gd", 41, "Same failed",
+				"identical message", false, Logger.ERROR_TYPE_SCRIPT, bt_empty)
+	var log_10k_same_ms := (Time.get_ticks_usec() - t_id0) / 1000.0
+	var t_var0 := Time.get_ticks_usec()
 	for i: int in 10000:
 		logger._log_error("tick", "/home/alice/src/game.gd", 42, "Method failed",
 				"bad ptr 0x%08x on node #%d" % [0x1000 + (i % 4), 10000 + i], false, Logger.ERROR_TYPE_SCRIPT, bt_empty)
-	var log_10k_ms := (Time.get_ticks_usec() - t_log0) / 1000.0
+	var log_10k_var_ms := (Time.get_ticks_usec() - t_var0) / 1000.0
 	var log_snap := logger.snapshot()
 
 	for i: int in 100:
 		reporter.add_breadcrumb("nav", "step %d" % i, {"idx": i})
 
-	# Measure 600 non-flush steady-state ticks (all within < 1 s -> zero flushes, zero heap allocation).
+	# Flush right before the 600-tick burst so slow runners never cross the 1 s window mid-burst.
+	reporter.flush_now()
+	var flushes_before := reporter.flush_count()
 	var tick_times: Array[float] = []
 	tick_times.resize(600)
 	var mem_before_ticks := OS.get_static_memory_usage()
@@ -115,17 +185,14 @@ func _run_bench(work_dir: String) -> Dictionary:
 	var tick_sum := 0.0
 	for ms: float in tick_times:
 		tick_sum += ms
-	var flushes_during_burst := reporter.flush_count()
-	# After 1.05 s, one periodic off-main-thread flush triggers.
+	var flushes_during_burst := reporter.flush_count() - flushes_before
 	OS.delay_msec(1050)
 	reporter.record_frame_ms(16.6)
 	reporter.wait_flush()
-	var flushes_after_1s := reporter.flush_count()
+	var flushes_after_1s := reporter.flush_count() - flushes_before
 
 	var err_report := reporter.make_error_report()
 	var error_report_ok := str(err_report.get("kind", "")) == "error" and str(err_report.get("fingerprint", "")).length() == 16
-
-	# Clean end_run removes marker so next check_previous_run sees no crash.
 	reporter.end_run()
 	var mem_end := OS.get_static_memory_usage()
 	var clean_check := reporter.check_previous_run()
@@ -133,6 +200,10 @@ func _run_bench(work_dir: String) -> Dictionary:
 	return {
 		"idle_mem_bytes": idle_mem_delta,
 		"default_in_user_dir": default_in_user_dir,
+		"fp_aslr_stable": fp_a == fp_b and fp_a != fp_other,
+		"rotated_picked_bt": rotated_picked_bt,
+		"marker_preserved_on_write_fail": marker_preserved_on_write_fail,
+		"types_scrubbed_ok": types_scrubbed_ok,
 		"error_report_ok": error_report_ok,
 		"tick_mean_ms": snappedf(tick_sum / 600.0, 0.0001),
 		"tick_p95_ms": snappedf(tick_times[570], 0.0001),
@@ -140,10 +211,10 @@ func _run_bench(work_dir: String) -> Dictionary:
 		"tick_mem_delta_bytes": mem_after_ticks - mem_before_ticks,
 		"flushes_during_burst": flushes_during_burst,
 		"flushes_after_1s": flushes_after_1s,
-		"log_10k_ms": snappedf(log_10k_ms, 0.01),
+		"log_10k_same_ms": snappedf(log_10k_same_ms, 0.01),
+		"log_10k_var_ms": snappedf(log_10k_var_ms, 0.01),
 		"log_error_total": log_snap["error_total"],
 		"log_error_groups": (log_snap["errors"] as Array).size(),
-		"log_first_count": int(log_snap["errors"][0]["count"]) if not (log_snap["errors"] as Array).is_empty() else 0,
 		"log_first_file": str(log_snap["errors"][0]["file"]) if not (log_snap["errors"] as Array).is_empty() else "",
 		"total_mem_delta_mb": snappedf(float(mem_end - mem_start) / 1048576.0, 0.001),
 		"clean_shutdown_no_crash": clean_check.is_empty(),

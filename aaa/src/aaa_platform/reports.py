@@ -1,17 +1,21 @@
 """Crash and error report collector, file store and backtrace symboliser (Python standard library only).
 
 Privacy and security contract:
-- No client IP address is ever written to disk or logged; rate limiting hashes peer addresses in memory
-  with a per-process random salt and suppresses HTTP server access logging.
+- No client IP address is ever written to disk or logged: ``_ReportHandler.log_message`` and
+  ``ReportServer.handle_error`` suppress all peer output, rate limiting hashes peer addresses in memory
+  with a per-process random salt, and IP-like keys are stripped at every JSON nesting depth.
 - Usernames in OS paths are scrubbed defensively on ingest and in symbolised output.
-- Client-supplied strings are never used as filesystem paths; all lookup IDs and build IDs are matched
-  against strict allow-lists and jailed with ``Path.is_relative_to``.
-- POST bodies are bounded before reading (HTTP 413) and rate-limited per client (HTTP 429).
+- Client-supplied strings are never used as filesystem paths or group fingerprints: report IDs and
+  fingerprints are derived server-side, top-level keys follow an explicit allow-list, and lookup IDs and
+  build IDs are jailed with ``Path.is_relative_to``.
+- Sockets enforce read timeouts and bounded concurrency; POST bodies are bounded before reading (HTTP 413)
+  and rate-limited per client with expired-bucket eviction (HTTP 429).
 """
 
 from __future__ import annotations
 
 import collections
+import contextlib
 import hashlib
 import http.server
 import json
@@ -30,24 +34,62 @@ from aaa_platform.errors import AaaError
 
 DEFAULT_MAX_BODY_BYTES = 262_144  # 256 KiB
 DEFAULT_RATE_LIMIT_PER_MIN = 30
+DEFAULT_SOCKET_TIMEOUT_SEC = 10.0
+DEFAULT_MAX_CONCURRENCY = 32
 MAX_JSON_DEPTH = 12
+MAX_DICT_KEYS = 64
+MAX_STRING_CHARS = 1024
 MAX_LOG_TAIL_CHARS = 32_768
 MAX_BACKTRACE_CHARS = 16_384
 MAX_LIST_ITEMS = 128
 MAX_ADDR2LINE_FRAMES = 64
+MAX_GROUPS = 2048
+MAX_VERSIONS_PER_GROUP = 64
+MAX_STORED_REPORTS = 10_000
+MAX_RATE_BUCKETS = 4096
 
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 SAFE_BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,32}$")
 HEX_FP_RE = re.compile(r"^[a-f0-9]{8,64}$")
 SAFE_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 
 UNIX_HOME_RE = re.compile(r"(/home/|/Users/)([^/\s:\"'<>|\)\]]+)")
 WIN_HOME_RE = re.compile(r"([A-Za-z]:[/\\]Users[/\\])([^/\\\s:\"'<>|\)\]]+)", re.IGNORECASE)
+# Godot Linux crash_handler_linuxbsd.cpp: `[i] <bare_hex> (<mod>+<bare_hex>) - <output>`.
+GODOT_FRAME_RE = re.compile(r"^\[\d+\]\s+[0-9a-fA-F]+\s+\(([^+()]+)\+([0-9a-fA-F]{1,16})\)")
+GODOT_ADDR_NORM_RE = re.compile(r"^(\[\d+\]\s+)(?:0x)?[0-9a-fA-F]{4,16}\b")
 REL_OFFSET_RE = re.compile(r"\(\+(0x[0-9a-fA-F]{1,16})\)")
 BRACKET_ADDR_RE = re.compile(r"\[(0x[0-9a-fA-F]{1,16})\]")
 BARE_ADDR_RE = re.compile(r"\b(0x[0-9a-fA-F]{4,16})\b")
+SHARED_LIB_RE = re.compile(r"\.so(?:\.\d+)*\b", re.IGNORECASE)
+HEX_PTR_RE = re.compile(r"0x[0-9a-fA-F]{4,16}")
+OBJ_ID_RE = re.compile(r"#\d{4,}")
 
-FORBIDDEN_TOP_KEYS = frozenset({"ip", "client_ip", "remote_addr", "x_forwarded_for", "x_real_ip"})
+ALLOWED_REPORT_KEYS = frozenset(
+    {
+        "kind",
+        "version",
+        "build_id",
+        "run_id",
+        "started_utc",
+        "detected_utc",
+        "updated_utc",
+        "scene",
+        "state",
+        "hardware",
+        "settings",
+        "frame_times_ms",
+        "breadcrumbs",
+        "errors",
+        "warnings",
+        "error_total",
+        "warning_total",
+        "log_tail",
+        "backtrace",
+    }
+)
+FORBIDDEN_KEYS = frozenset({"ip", "client_ip", "remote_addr", "x_forwarded_for", "x_real_ip"})
 PATH_TRICK_TOKENS = ("..", "%2e", "%2f", "%5c", "\\", "\x00")
 
 
@@ -59,41 +101,65 @@ def scrub_text(text: str) -> str:
     return WIN_HOME_RE.sub(r"\1<USER>", out)
 
 
-def scrub_payload(value: Any, *, depth: int = 0) -> Any:
-    """Recursively scrubs paths and drops local/IP fields while enforcing a maximum nesting depth."""
+def scrub_payload(value: Any, *, depth: int = 0, str_limit: int = MAX_STRING_CHARS) -> Any:
+    """Recursively scrubs paths and drops local/IP keys at every depth while enforcing size/depth caps."""
     if depth > MAX_JSON_DEPTH:
         raise AaaError("bad_report", f"Report JSON exceeds maximum nesting depth ({MAX_JSON_DEPTH}).")
     if isinstance(value, str):
-        return scrub_text(value)
+        return scrub_text(value[:str_limit])
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
-            key = scrub_text(str(k))
-            if key.startswith("_local_") or (depth == 0 and key.lower() in FORBIDDEN_TOP_KEYS):
+            key = scrub_text(str(k))[:128]
+            if key.startswith("_local_") or key.lower() in FORBIDDEN_KEYS:
                 continue
-            out[key] = scrub_payload(v, depth=depth + 1)
+            if len(out) >= MAX_DICT_KEYS:
+                break
+            child_limit = (
+                MAX_LOG_TAIL_CHARS
+                if depth == 0 and key == "log_tail"
+                else MAX_BACKTRACE_CHARS
+                if depth == 0 and key == "backtrace"
+                else MAX_STRING_CHARS
+            )
+            out[key] = scrub_payload(v, depth=depth + 1, str_limit=child_limit)
         return out
     if isinstance(value, list):
         return [scrub_payload(item, depth=depth + 1) for item in value[:MAX_LIST_ITEMS]]
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return scrub_text(str(value))
+    return scrub_text(str(value)[:str_limit])
 
 
 def extract_backtrace_addresses(backtrace: str) -> list[tuple[str, str]]:
-    """Extracts ``(raw_line, hex_address)`` pairs from an engine backtrace, preferring PIE relative offsets."""
+    """Extracts ``(raw_line, hex_address)`` pairs for the main executable from an engine backtrace.
+
+    Matches Godot's Linux crash handler format ``[N] <addr> (main+<hex>) - ...`` (prepending ``0x`` and
+    skipping shared libraries like ``libc.so.6``), with a fallback for generic ``(+0x...)`` / ``[0x...]``
+    non-shared-library frames.
+    """
     frames: list[tuple[str, str]] = []
     for raw_line in backtrace.splitlines():
         line = raw_line.strip()
-        if not line:
+        if not line or line.startswith("Load address:"):
             continue
-        match = REL_OFFSET_RE.search(line) or BRACKET_ADDR_RE.search(line) or BARE_ADDR_RE.search(line)
-        if match:
+        godot_match = GODOT_FRAME_RE.match(line)
+        if godot_match:
+            mod_name, offset_hex = godot_match.group(1), godot_match.group(2)
+            if mod_name != "main":
+                continue
+            addr = f"0x{offset_hex}"
+        else:
+            if SHARED_LIB_RE.search(line):
+                continue
+            match = REL_OFFSET_RE.search(line) or BRACKET_ADDR_RE.search(line) or BARE_ADDR_RE.search(line)
+            if not match:
+                continue
             addr = match.group(1)
-            if SAFE_ADDR_RE.match(addr):
-                frames.append((line, addr))
-                if len(frames) >= MAX_ADDR2LINE_FRAMES:
-                    break
+        if SAFE_ADDR_RE.match(addr):
+            frames.append((line, addr))
+            if len(frames) >= MAX_ADDR2LINE_FRAMES:
+                break
     return frames
 
 
@@ -111,15 +177,11 @@ def symbolize_backtrace(
         return {"ok": True, "symbols": str(sym_file), "tool": addr2line_bin or "addr2line", "resolved": 0, "frames": []}
     tool = addr2line_bin or shutil.which("addr2line")
     if not tool:
-        return {
-            "ok": False,
-            "code": "addr2line_missing",
-            "symbols": str(sym_file),
-            "resolved": 0,
-            "frames": [
-                {"raw": raw, "address": addr, "function": "??", "file": "??", "line": 0} for raw, addr in frames_in
-            ],
-        }
+        unresolved = [
+            {"raw": scrub_text(raw), "address": addr, "function": "??", "file": "??", "line": 0}
+            for raw, addr in frames_in
+        ]
+        return {"ok": False, "code": "addr2line_missing", "symbols": str(sym_file), "resolved": 0, "frames": unresolved}
     addrs = [addr for _, addr in frames_in]
     proc = subprocess.run(
         [tool, "-e", str(sym_file), "-f", "-C", *addrs],
@@ -184,17 +246,42 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     tmp.replace(path)
 
 
-def _compute_fingerprint(payload: dict[str, Any]) -> str:
-    raw_fp = str(payload.get("fingerprint", "")).strip().lower()
-    if HEX_FP_RE.match(raw_fp):
-        return raw_fp
-    seed = "|".join(
-        [
-            str(payload.get("kind", "crash")),
-            str(payload.get("scene", "")),
-            str(payload.get("backtrace", ""))[:512],
-        ]
-    )
+def compute_fingerprint(payload: dict[str, Any]) -> str:
+    """Computes a canonical fingerprint server-side from normalized crash/error fields (never trusting client hex)."""
+    kind = str(payload.get("kind", "crash"))
+    bt = str(payload.get("backtrace", "")).strip()
+    if kind == "crash" and bt:
+        norm_lines: list[str] = []
+        for raw in bt.splitlines():
+            line = raw.strip()
+            if line.startswith("Load address:"):
+                continue
+            if line.startswith("handle_crash:") or line.startswith("["):
+                norm = GODOT_ADDR_NORM_RE.sub(r"\1<ADDR>", line)
+                norm = BRACKET_ADDR_RE.sub("[<ADDR>]", norm)
+                norm_lines.append(norm)
+                if len(norm_lines) >= 8:
+                    break
+        if norm_lines:
+            seed = "crash|" + "\n".join(norm_lines)
+            return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+    errors = payload.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        e0 = errors[0]
+        msg = OBJ_ID_RE.sub("#<ID>", HEX_PTR_RE.sub("0x<ADDR>", str(e0.get("message", ""))))
+        seed = "|".join(
+            [
+                kind,
+                str(e0.get("kind", "error")),
+                str(e0.get("file", "")),
+                str(e0.get("line", 0)),
+                str(e0.get("function", "")),
+                str(e0.get("code", "")),
+                msg,
+            ]
+        )
+        return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+    seed = f"{kind}|{payload.get('scene', '')}|{str(payload.get('log_tail', ''))[-256:]}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
 
 
@@ -209,27 +296,40 @@ def _report_summary(payload: dict[str, Any]) -> str:
 
 
 class ReportStore:
-    """Thread-safe file store for crash and error reports, grouped by fingerprint with counts per version."""
+    """Thread-safe file store for crash and error reports, grouped by server-derived fingerprint."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, max_groups: int = MAX_GROUPS, max_reports: int = MAX_STORED_REPORTS) -> None:
         self.root = root.resolve()
         self.reports_dir = self.root / "reports"
         self.groups_path = self.root / "groups.json"
+        self.max_groups = max_groups
+        self.max_reports = max_reports
         self._lock = threading.Lock()
+        self._groups_cache: dict[str, dict[str, Any]] | None = None
+        self._groups_mtime_ns: int = -1
 
     def ingest(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Sanitizes, persists and indexes one report; returns server-assigned report_id and group count."""
-        if not isinstance(payload, dict):
-            raise AaaError("bad_report", "Report body must be a JSON object.")
-        clean = scrub_payload(payload)
+        """Validates, sanitizes, fingerprints server-side, persists and indexes one report."""
+        if not isinstance(payload, dict) or not payload:
+            raise AaaError("bad_report", "Report body must be a non-empty JSON object.")
+        raw_kind = payload.get("kind")
+        if raw_kind not in ("crash", "error"):
+            raise AaaError("bad_report", "Report must include 'kind' set to 'crash' or 'error'.")
+        filtered = {k: v for k, v in payload.items() if isinstance(k, str) and k in ALLOWED_REPORT_KEYS}
+        clean = scrub_payload(filtered)
         assert isinstance(clean, dict)
-        kind = str(clean.get("kind", "crash"))
-        if kind not in ("crash", "error"):
-            kind = "crash"
-        version = str(clean.get("version", "0.0.0"))[:64]
-        build_id = str(clean.get("build_id", ""))[:64]
+        has_content = any(
+            bool(clean.get(field)) for field in ("backtrace", "errors", "log_tail", "scene", "breadcrumbs")
+        )
+        if not has_content:
+            raise AaaError("bad_report", "Report must include backtrace, errors, log_tail, scene or breadcrumbs.")
+
+        raw_ver = str(clean.get("version", "0.0.0")).strip()
+        version = raw_ver if SAFE_VERSION_RE.match(raw_ver) else "unknown"
+        raw_bid = str(clean.get("build_id", "")).strip()
+        build_id = raw_bid if SAFE_BUILD_ID_RE.match(raw_bid) else ""
         scene = str(clean.get("scene", ""))[:256]
-        clean["kind"] = kind
+        clean["kind"] = raw_kind
         clean["version"] = version
         clean["build_id"] = build_id
         clean["scene"] = scene
@@ -237,7 +337,8 @@ class ReportStore:
             clean["log_tail"] = str(clean["log_tail"])[-MAX_LOG_TAIL_CHARS:]
         if "backtrace" in clean:
             clean["backtrace"] = str(clean["backtrace"])[:MAX_BACKTRACE_CHARS]
-        fp = _compute_fingerprint(clean)
+
+        fp = compute_fingerprint(clean)
         now_utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         report_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:12]}"
         clean["fingerprint"] = fp
@@ -245,18 +346,24 @@ class ReportStore:
         clean["received_utc"] = now_utc
 
         with self._lock:
+            groups = self._load_groups_unlocked()
+            total_now = sum(int(g.get("count", 0)) for g in groups.values())
+            if total_now >= self.max_reports:
+                raise AaaError("store_full", f"Report store reached maximum capacity ({self.max_reports}).")
+            if fp not in groups and len(groups) >= self.max_groups:
+                raise AaaError("store_full", f"Report store reached maximum group limit ({self.max_groups}).")
+
             self.reports_dir.mkdir(parents=True, exist_ok=True)
             report_path = (self.reports_dir / f"{report_id}.json").resolve()
             if not report_path.is_relative_to(self.reports_dir.resolve()):
                 raise AaaError("bad_report_id", "Refused unsafe report path.")
             _atomic_write_json(report_path, clean)
 
-            groups = self._load_groups_unlocked()
             entry = groups.get(fp)
             if entry is None:
                 entry = {
                     "fingerprint": fp,
-                    "kind": kind,
+                    "kind": raw_kind,
                     "count": 0,
                     "counts_by_version": {},
                     "first_seen_utc": now_utc,
@@ -268,13 +375,18 @@ class ReportStore:
                 groups[fp] = entry
             entry["count"] = int(entry["count"]) + 1
             by_ver: dict[str, int] = dict(entry.get("counts_by_version", {}))
-            by_ver[version] = int(by_ver.get(version, 0)) + 1
+            if version in by_ver or len(by_ver) < MAX_VERSIONS_PER_GROUP:
+                by_ver[version] = int(by_ver.get(version, 0)) + 1
+            else:
+                by_ver["_other"] = int(by_ver.get("_other", 0)) + 1
             entry["counts_by_version"] = by_ver
             entry["last_seen_utc"] = now_utc
             entry["latest_report_id"] = report_id
             if scene:
                 entry["scene"] = scene
             _atomic_write_json(self.groups_path, groups)
+            self._groups_cache = groups
+            self._groups_mtime_ns = self.groups_path.stat().st_mtime_ns
             count = int(entry["count"])
         return {"ok": True, "report_id": report_id, "fingerprint": fp, "count": count}
 
@@ -282,9 +394,10 @@ class ReportStore:
         """Lists grouped reports sorted by occurrence count descending, then most recent."""
         with self._lock:
             groups = self._load_groups_unlocked()
+            snapshot = [dict(g) for g in groups.values()]
         rows: list[dict[str, Any]] = []
         total = 0
-        for group in groups.values():
+        for group in snapshot:
             if kind and group.get("kind") != kind:
                 continue
             by_ver: dict[str, int] = group.get("counts_by_version", {})
@@ -295,7 +408,7 @@ class ReportStore:
                 row = {**group, "version_count": v_count}
                 total += v_count
             else:
-                row = dict(group)
+                row = group
                 total += int(group.get("count", 0))
             rows.append(row)
         rows.sort(key=lambda r: (int(r.get("version_count", r["count"])), str(r["last_seen_utc"])), reverse=True)
@@ -341,51 +454,77 @@ class ReportStore:
     def stats(self) -> tuple[int, int]:
         with self._lock:
             groups = self._load_groups_unlocked()
-        return sum(int(g.get("count", 0)) for g in groups.values()), len(groups)
+            return sum(int(g.get("count", 0)) for g in groups.values()), len(groups)
 
     def _load_groups_unlocked(self) -> dict[str, dict[str, Any]]:
         if not self.groups_path.is_file():
-            return {}
+            self._groups_cache = {}
+            self._groups_mtime_ns = -1
+            return self._groups_cache
+        mtime_ns = self.groups_path.stat().st_mtime_ns
+        if self._groups_cache is not None and mtime_ns == self._groups_mtime_ns:
+            return self._groups_cache
         raw = json.loads(self.groups_path.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
+        self._groups_cache = raw if isinstance(raw, dict) else {}
+        self._groups_mtime_ns = mtime_ns
+        return self._groups_cache
 
 
 class _RateLimiter:
-    """In-memory sliding-window rate limiter keyed by salted hash; never persists or logs peer addresses."""
+    """In-memory sliding-window rate limiter keyed by salted hash; evicts expired buckets, never persists peers."""
 
-    def __init__(self, per_minute: int, window_sec: float = 60.0) -> None:
+    def __init__(
+        self,
+        per_minute: int,
+        window_sec: float = 60.0,
+        *,
+        max_buckets: int = MAX_RATE_BUCKETS,
+        global_per_minute: int | None = None,
+    ) -> None:
         self.per_minute = max(1, per_minute)
-        self.global_per_minute = self.per_minute * 10
+        self.global_per_minute = (
+            global_per_minute if global_per_minute is not None else max(self.per_minute * 100, 1000)
+        )
         self.window_sec = window_sec
+        self.max_buckets = max(2, max_buckets)
         self._salt = secrets.token_bytes(16)
         self._lock = threading.Lock()
         self._buckets: dict[bytes, collections.deque[float]] = {}
         self._global: collections.deque[float] = collections.deque()
 
-    def allow(self, peer_key: str) -> tuple[bool, int]:
-        now = time.monotonic()
-        cutoff = now - self.window_sec
+    def allow(self, peer_key: str, *, now: float | None = None) -> tuple[bool, int]:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - self.window_sec
         key = hashlib.blake2b(peer_key.encode("utf-8"), key=self._salt, digest_size=16).digest()
         with self._lock:
             while self._global and self._global[0] <= cutoff:
                 self._global.popleft()
             if len(self._global) >= self.global_per_minute:
-                retry = max(1, int(self.window_sec - (now - self._global[0])))
+                retry = max(1, int(self.window_sec - (ts - self._global[0])))
                 return False, retry
             bucket = self._buckets.get(key)
             if bucket is None:
-                if len(self._buckets) >= 4096:
-                    self._buckets.clear()
+                if len(self._buckets) >= self.max_buckets:
+                    self._evict_unlocked(cutoff)
                 bucket = collections.deque()
                 self._buckets[key] = bucket
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if len(bucket) >= self.per_minute:
-                retry = max(1, int(self.window_sec - (now - bucket[0])))
+                retry = max(1, int(self.window_sec - (ts - bucket[0])))
                 return False, retry
-            bucket.append(now)
-            self._global.append(now)
+            bucket.append(ts)
+            self._global.append(ts)
             return True, 0
+
+    def _evict_unlocked(self, cutoff: float) -> None:
+        expired = [k for k, q in self._buckets.items() if not q or q[-1] <= cutoff]
+        for k in expired:
+            del self._buckets[k]
+        if len(self._buckets) >= self.max_buckets:
+            # All remaining buckets are active; evict the least recently active one without clearing others.
+            oldest = min(self._buckets, key=lambda k: self._buckets[k][-1])
+            del self._buckets[oldest]
 
 
 @dataclass
@@ -393,10 +532,12 @@ class ServerConfig:
     store: ReportStore
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     rate_limit_per_min: int = DEFAULT_RATE_LIMIT_PER_MIN
+    socket_timeout_sec: float = DEFAULT_SOCKET_TIMEOUT_SEC
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY
 
 
 class ReportServer(http.server.ThreadingHTTPServer):
-    """Stdlib-only HTTP report collector. Suppresses IP logging and enforces size, rate and path safety."""
+    """Stdlib HTTP report collector. Suppresses IP logging/tracebacks and bounds concurrency and socket timeouts."""
 
     allow_reuse_address = True
     daemon_threads = True
@@ -404,6 +545,7 @@ class ReportServer(http.server.ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], config: ServerConfig) -> None:
         self.config = config
         self.limiter = _RateLimiter(config.rate_limit_per_min)
+        self._slots = threading.BoundedSemaphore(max(1, config.max_concurrency))
         self._metrics_lock = threading.Lock()
         self.total_requests = 0
         self.paths_seen: list[str] = []
@@ -421,9 +563,39 @@ class ReportServer(http.server.ThreadingHTTPServer):
             if len(self.paths_seen) < 256:
                 self.paths_seen.append(path)
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Never print client_address or request tracebacks to stderr.
+        return
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            with contextlib.suppress(OSError):
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+                    b"Content-Length: 55\r\nConnection: close\r\n\r\n"
+                    b'{"ok":false,"error":{"code":"busy","message":"Busy."}}'
+                )
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
 
 class _ReportHandler(http.server.BaseHTTPRequestHandler):
     server: ReportServer
+
+    def setup(self) -> None:
+        self.request.settimeout(self.server.config.socket_timeout_sec)
+        super().setup()
 
     def log_message(self, format: str, *args: Any) -> None:
         # Never log client IP addresses to stderr.
@@ -431,14 +603,15 @@ class _ReportHandler(http.server.BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, body: dict[str, Any], headers: dict[str, str] | None = None) -> None:
         raw = json.dumps(body).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        if headers:
-            for k, v in headers.items():
-                self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(raw)
+        with contextlib.suppress(OSError):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            if headers:
+                for k, v in headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
 
     def _check_path_safe(self) -> bool:
         low = self.path.lower()
@@ -452,8 +625,8 @@ class _ReportHandler(http.server.BaseHTTPRequestHandler):
         if not self._check_path_safe():
             return
         if self.path == "/health":
-            reports, groups = self.server.config.store.stats()
-            self._send_json(200, {"ok": True, "reports": reports, "groups": groups})
+            reports_count, groups_count = self.server.config.store.stats()
+            self._send_json(200, {"ok": True, "reports": reports_count, "groups": groups_count})
             return
         self._send_json(404, {"ok": False, "error": {"code": "not_found", "message": "Unknown endpoint."}})
 
@@ -499,7 +672,13 @@ class _ReportHandler(http.server.BaseHTTPRequestHandler):
                 {"ok": False, "error": {"code": "payload_too_large", "message": f"Body exceeds {max_bytes} B limit."}},
             )
             return
-        body = self.rfile.read(min(content_len, max_bytes + 1))
+        try:
+            body = self.rfile.read(min(content_len, max_bytes + 1))
+        except TimeoutError:
+            self._send_json(408, {"ok": False, "error": {"code": "timeout", "message": "Request body timed out."}})
+            return
+        except OSError:
+            return
         if len(body) > max_bytes:
             self._send_json(
                 413,
@@ -508,13 +687,14 @@ class _ReportHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError) as exc:
             self._send_json(400, {"ok": False, "error": {"code": "bad_json", "message": f"Invalid JSON: {exc}."}})
             return
         try:
             result = self.server.config.store.ingest(payload)
         except AaaError as exc:
-            self._send_json(400, exc.to_dict())
+            status = 507 if exc.code == "store_full" else 400
+            self._send_json(status, exc.to_dict())
             return
         self._send_json(201, result)
 

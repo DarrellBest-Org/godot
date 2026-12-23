@@ -2,13 +2,14 @@ class_name AaaReportLogger
 extends Logger
 ## Thread-safe Godot Logger that collects script errors, pushed errors and warnings grouped by stable fingerprint.
 ##
-## One fault repeated 10,000 times collapses to a single entry with `count = 10000` (and zero heap allocations
-## after the first occurrence via a bounded raw-key fast path). All paths and usernames are scrubbed before
-## leaving the logger.
+## One fault repeated 10,000 times collapses to a single entry with `count = 10000`. Identical repeated faults
+## hit a zero-allocation exact-match fast path keyed by last-seen call site; faults at the same site whose
+## message varies only in hex pointers or object IDs normalize without re-scrubbing or re-hashing. All paths
+## and usernames (including inside StringName, NodePath and PackedStringArray) are scrubbed before leaving.
 
 const MAX_ERROR_GROUPS := 128
 const MAX_WARNING_GROUPS := 64
-const MAX_RAW_CACHE := 512
+const MAX_SITE_CACHE := 512
 const MAX_MESSAGE_CHARS := 512
 const MAX_BACKTRACE_CHARS := 2048
 
@@ -16,7 +17,14 @@ var _mutex := Mutex.new()
 var _started_usec := 0
 var _errors: Dictionary = {}  # fingerprint -> entry Dictionary
 var _warnings: Dictionary = {}  # fingerprint -> entry Dictionary
-var _raw_to_fp: Dictionary = {}  # raw signature -> fingerprint (fast path for repeated faults)
+var _norm_to_fp: Dictionary = {}  # (file, line, kind, norm_msg) -> fingerprint
+var _last_type := -1
+var _last_line := -1
+var _last_file := ""
+var _last_func := ""
+var _last_code := ""
+var _last_rat := ""
+var _last_fp := ""
 var _error_total := 0
 var _warning_total := 0
 var _error_overflow := 0
@@ -48,8 +56,9 @@ static func _ensure_scrub_rules() -> void:
 			var norm := val.replace("\\", "/").trim_suffix("/")
 			if not _home_paths.has(norm):
 				_home_paths.append(norm)
-			if not _home_paths.has(val.trim_suffix("\\").trim_suffix("/")):
-				_home_paths.append(val.trim_suffix("\\").trim_suffix("/"))
+			var raw_trimmed := val.trim_suffix("\\").trim_suffix("/")
+			if not _home_paths.has(raw_trimmed):
+				_home_paths.append(raw_trimmed)
 	for env_name: String in ["USER", "USERNAME"]:
 		var val := OS.get_environment(env_name).strip_edges()
 		if val.length() >= 2:
@@ -80,12 +89,19 @@ static func scrub_text(text: String) -> String:
 	return out
 
 
-## Recursively scrubs every string inside a Variant tree (Dictionaries, Arrays, Strings).
+## Recursively scrubs every string (including StringName, NodePath and PackedStringArray) inside a Variant tree.
 static func scrub_value(value: Variant, depth: int = 0) -> Variant:
 	if depth > 12:
 		return "<truncated>"
-	if value is String:
-		return scrub_text(value)
+	if value is String or value is StringName or value is NodePath:
+		return scrub_text(String(value))
+	if value is PackedStringArray:
+		var psa := PackedStringArray()
+		var src: PackedStringArray = value
+		psa.resize(src.size())
+		for i: int in src.size():
+			psa[i] = scrub_text(src[i])
+		return psa
 	if value is Dictionary:
 		var out := {}
 		for k: Variant in value:
@@ -118,34 +134,46 @@ func _log_error(function: String, file: String, line: int, code: String, rationa
 		_editor_notify: bool, error_type: int, script_backtraces: Array[ScriptBacktrace]) -> void:
 	var is_warn := error_type == ERROR_TYPE_WARNING
 	var now_ms := int((Time.get_ticks_usec() - _started_usec) / 1000)
-	var raw_key := "%d|%s|%d|%s|%s|%s" % [error_type, file, line, function, code, rationale]
 	_mutex.lock()
 	if is_warn:
 		_warning_total += 1
 	else:
 		_error_total += 1
 	var bucket: Dictionary = _warnings if is_warn else _errors
-	var fp: String = _raw_to_fp.get(raw_key, "")
+	# Tier 1 fast path: exact repeat of the most recent fault -> zero string/regex/hash allocation.
+	if error_type == _last_type and line == _last_line and file == _last_file and function == _last_func \
+			and code == _last_code and rationale == _last_rat and bucket.has(_last_fp):
+		var hit: Dictionary = bucket[_last_fp]
+		hit["count"] = int(hit["count"]) + 1
+		hit["last_t_ms"] = now_ms
+		_mutex.unlock()
+		return
+	# Tier 2 fast path: same call site with varying hex pointers or object IDs -> no scrub_text(file) or SHA-256.
+	var msg := rationale if not rationale.is_empty() else code
+	var norm_raw := _re_obj_id.sub(_re_hex_ptr.sub(msg.left(MAX_MESSAGE_CHARS), "0x<ADDR>", true), "#<ID>", true)
+	var site_key := "%d|%s|%d|%s|%s|%s" % [error_type, file, line, function, code, norm_raw]
+	var fp: String = _norm_to_fp.get(site_key, "")
 	if not fp.is_empty() and bucket.has(fp):
 		var existing: Dictionary = bucket[fp]
 		existing["count"] = int(existing["count"]) + 1
 		existing["last_t_ms"] = now_ms
+		_remember_last(error_type, line, file, function, code, rationale, fp)
 		_mutex.unlock()
 		return
-	var msg := rationale if not rationale.is_empty() else code
 	var clean_file := scrub_text(file)
 	var clean_msg := scrub_text(msg.left(MAX_MESSAGE_CHARS))
 	var clean_code := scrub_text(code.left(MAX_MESSAGE_CHARS))
-	var norm_msg := _re_obj_id.sub(_re_hex_ptr.sub(clean_msg, "0x<ADDR>", true), "#<ID>", true)
+	var norm_msg := scrub_text(norm_raw)
 	var kind := _kind_name(error_type)
 	var sig := "%s|%s|%d|%s|%s|%s" % [kind, clean_file, line, function, clean_code, norm_msg]
 	fp = sig.sha256_text().substr(0, 16)
-	if _raw_to_fp.size() < MAX_RAW_CACHE:
-		_raw_to_fp[raw_key] = fp
+	if _norm_to_fp.size() < MAX_SITE_CACHE:
+		_norm_to_fp[site_key] = fp
 	if bucket.has(fp):
 		var entry: Dictionary = bucket[fp]
 		entry["count"] = int(entry["count"]) + 1
 		entry["last_t_ms"] = now_ms
+		_remember_last(error_type, line, file, function, code, rationale, fp)
 		_mutex.unlock()
 		return
 	var cap := MAX_WARNING_GROUPS if is_warn else MAX_ERROR_GROUPS
@@ -166,7 +194,18 @@ func _log_error(function: String, file: String, line: int, code: String, rationa
 		"file": clean_file, "line": line, "function": function, "backtrace": bt_text,
 		"first_t_ms": now_ms, "last_t_ms": now_ms,
 	}
+	_remember_last(error_type, line, file, function, code, rationale, fp)
 	_mutex.unlock()
+
+
+func _remember_last(t: int, ln: int, f: String, fn: String, c: String, r: String, fp: String) -> void:
+	_last_type = t
+	_last_line = ln
+	_last_file = f
+	_last_func = fn
+	_last_code = c
+	_last_rat = r
+	_last_fp = fp
 
 
 ## Returns a thread-safe deep snapshot of grouped errors, grouped warnings and totals.
