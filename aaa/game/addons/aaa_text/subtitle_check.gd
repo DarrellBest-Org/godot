@@ -110,6 +110,21 @@ func _check_formats(work_dir: String) -> Dictionary:
 	var c2 := view_tmp.get_speaker_color("Alice")
 	var c3 := view_tmp.get_speaker_color("Bob")
 	view_tmp.free()
+
+	# Markup edge cases: prose `< ... >`, `<var foo>` not misparsed as `<v>`, `<v.class Speaker>`, and O(L) 100 KiB cue.
+	var prose_res := SubtitleTrack.parse_srt("1\n00:00:01,000 --> 00:00:02,000\nif a < b and c > d\n")
+	var prose_text := String(prose_res["track"].get_cue(0)["text"]) if bool(prose_res["ok"]) else ""
+	var var_vtt := SubtitleTrack.parse_vtt("WEBVTT\n\n00:01.000 --> 00:02.000\n<var foo>bar\n\n00:03.000 --> 00:04.000\n<v.loud Alice>Watch out</v>\n")
+	var var_speaker := String(var_vtt["track"].get_cue(0)["speaker"]) if bool(var_vtt["ok"]) else "ERR"
+	var var_text := String(var_vtt["track"].get_cue(0)["text"]) if bool(var_vtt["ok"]) else ""
+	var vclass_speaker := String(var_vtt["track"].get_cue(1)["speaker"]) if bool(var_vtt["ok"]) else ""
+	var vclass_text := String(var_vtt["track"].get_cue(1)["text"]) if bool(var_vtt["ok"]) else ""
+	var big_chunk := "<i>alpha</i> " + "x".repeat(100000) + " <b>omega</b>"
+	var t_big0 := Time.get_ticks_usec()
+	var big_res := SubtitleTrack.parse_srt("1\n00:00:01,000 --> 00:00:02,000\n" + big_chunk + "\n")
+	var big_ms := float(Time.get_ticks_usec() - t_big0) / 1000.0
+	var big_len := String(big_res["track"].get_cue(0)["text"]).length() if bool(big_res["ok"]) else 0
+
 	return {
 		"srt_ok": bool(srt_a["ok"]),
 		"srt_format": String(srt_a.get("format", "")),
@@ -121,6 +136,13 @@ func _check_formats(work_dir: String) -> Dictionary:
 		"vtt_deterministic": JSON.stringify(vtt_cues_a) == JSON.stringify(vtt_cues_b),
 		"speaker_color_deterministic": c1 == c2,
 		"speaker_colors_distinct": c1 != c3,
+		"prose_angles": prose_text,
+		"var_tag_speaker": var_speaker,
+		"var_tag_text": var_text,
+		"vclass_speaker": vclass_speaker,
+		"vclass_text": vclass_text,
+		"large_cue_ms": snappedf(big_ms, 0.01),
+		"large_cue_len": big_len,
 	}
 
 
@@ -132,6 +154,7 @@ func _check_malformed(work_dir: String) -> Dictionary:
 		"srt_bad_timestamp_dot": {"fmt": "srt", "src": "1\n00:00:01.000 --> 00:00:02.000\nDot instead of comma\n"},
 		"srt_seconds_65": {"fmt": "srt", "src": "1\n00:00:01,000 --> 00:00:02,000\nOK\n\n2\n00:00:65,000 --> 00:01:08,000\nBad sec\n"},
 		"srt_reversed_range": {"fmt": "srt", "src": "1\n00:00:05,000 --> 00:00:03,000\nBackwards\n"},
+		"srt_huge_hours": {"fmt": "srt", "src": "1\n99999999999999999999:00:00,000 --> 99999999999999999999:00:01,000\nOverflow\n"},
 		"srt_empty_cue": {"fmt": "srt", "src": "1\n00:00:01,000 --> 00:00:02,000\nOK\n\n2\n00:00:03,000 --> 00:00:04,000\n\n"},
 		"vtt_missing_header": {"fmt": "vtt", "src": "NOTVTT\n\n00:01.000 --> 00:02.000\nHi\n"},
 		"vtt_no_blank_after_header": {"fmt": "vtt", "src": "WEBVTT\n00:01.000 --> 00:02.000\nHi\n"},
@@ -215,6 +238,52 @@ func _check_audio_sync() -> Dictionary:
 	var after_stop_rows := _row_speakers_and_texts(view)
 	var idle_after_stop := not view.is_processing()
 
+	# Language/track swap while paused -> translated cue appears immediately without advancing time.
+	var translated := SubtitleTrack.new()
+	translated.add_cue(0.2, 1.8, "Maintenez la position.", "Alice")
+	translated.finalize()
+	view.play_audio(0.5)
+	await process_frame
+	view.pause_audio(true)
+	view.track = translated
+	var after_paused_track_swap := _row_speakers_and_texts(view)
+	view.stop_audio()
+	await process_frame
+
+	# Freeing a bound AudioStreamPlayer while playing must clear frozen rows and disable _process.
+	var temp_player := AudioStreamPlayer.new()
+	temp_player.stream = wav
+	root.add_child(temp_player)
+	view.bind_audio(temp_player, track)
+	view.play_audio(0.5)
+	await process_frame
+	var before_free_count := view.get_displayed_rows().size()
+	temp_player.queue_free()
+	await process_frame
+	await process_frame
+	var after_free_rows := _row_speakers_and_texts(view)
+	var idle_after_free := not view.is_processing()
+
+	# Backward seek across > 32 short cues back into an earlier long cue [0.0, 9.0].
+	var long_track := SubtitleTrack.new()
+	long_track.add_cue(0.0, 9.0, "Long background narration.", "Narrator")
+	for k in 36:
+		var s := 0.1 * float(k + 1)
+		long_track.add_cue(s, s + 0.08, "Blip %d" % k, "Radio")
+	long_track.finalize()
+	view.track = long_track
+	view.set_time(9.5)
+	var at_9_5_count := view.get_displayed_rows().size()
+	view.set_time(8.0)
+	var after_seek_back_36 := _row_speakers_and_texts(view)
+
+	# Manual track swap while driven by set_time() refreshes visible text immediately.
+	var manual_alt := SubtitleTrack.new()
+	manual_alt.add_cue(0.0, 9.0, "Narration traduite.", "Narrator")
+	manual_alt.finalize()
+	view.track = manual_alt
+	var after_manual_track_swap := _row_speakers_and_texts(view)
+
 	view.queue_free()
 	player.queue_free()
 	await process_frame
@@ -233,6 +302,13 @@ func _check_audio_sync() -> Dictionary:
 		"at_0_5_seek_back": at_0_5_seek_back,
 		"after_stop_rows": after_stop_rows,
 		"idle_after_stop": idle_after_stop,
+		"after_paused_track_swap": after_paused_track_swap,
+		"before_free_count": before_free_count,
+		"after_free_rows": after_free_rows,
+		"idle_after_free": idle_after_free,
+		"at_9_5_count": at_9_5_count,
+		"after_seek_back_36": after_seek_back_36,
+		"after_manual_track_swap": after_manual_track_swap,
 	}
 
 
@@ -322,6 +398,10 @@ func _check_reading_speed() -> Dictionary:
 	track.add_cue(4.0, 5.5, "Moving up now.", "Alice")
 	# Very short 2-char cue (0.2 s) -> min_cue_duration_sec (1.0 s) extends to 6.0 + 1.0 = 7.0 s.
 	track.add_cue(6.0, 6.2, "No", "Bob")
+	# Overlapping authored cues from the same speaker: [10.0, 11.5] and [11.0, 13.0].
+	# Reading-speed clamp must NEVER shrink cue 3 below its authored end 11.5 s.
+	track.add_cue(10.0, 11.5, "Hold the perimeter until the convoy clears.", "Charlie")
+	track.add_cue(11.0, 13.0, "Second overlapping line.", "Charlie")
 	track.finalize()
 
 	var view := SubtitleView.new()
@@ -334,6 +414,7 @@ func _check_reading_speed() -> Dictionary:
 
 	var end_17 := view.effective_end_time(0)
 	var end_short := view.effective_end_time(2)
+	var end_same_speaker_overlap := view.effective_end_time(3)
 	view.set_time(2.8)
 	var visible_at_2_8_17cps := view.get_displayed_rows().size() == 1
 
@@ -352,6 +433,7 @@ func _check_reading_speed() -> Dictionary:
 		"end_17cps": snappedf(end_17, 0.0001),
 		"end_12cps_clamped_by_same_speaker": snappedf(end_12_clamped, 0.0001),
 		"end_short_min_dur": snappedf(end_short, 0.0001),
+		"end_same_speaker_overlap": snappedf(end_same_speaker_overlap, 0.0001),
 		"end_off": snappedf(end_off, 0.0001),
 		"visible_at_2_8_17cps": visible_at_2_8_17cps,
 		"visible_at_2_8_off": visible_at_2_8_off,
@@ -402,6 +484,9 @@ func _check_rtl() -> Dictionary:
 func _check_sound_and_arrows() -> Dictionary:
 	var identity := Transform3D.IDENTITY
 	var rotated_right_90 := Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3.ZERO)  # facing +X
+	var pitched_down_60 := Transform3D(Basis(Vector3.RIGHT, -PI / 3.0), Vector3.ZERO)  # pitched 60 deg down
+	var pitched_down_90 := Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3.ZERO)  # straight down
+	var scaled_listener := Transform3D(Basis.IDENTITY.scaled(Vector3(3.0, 1.0, 1.0)), Vector3.ZERO)
 	var bearings := {
 		"ahead": {"deg": snappedf(SubtitleView.compute_bearing_deg(identity, Vector3(0, 0, -10)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(identity, Vector3(0, 0, -10)))},
 		"right": {"deg": snappedf(SubtitleView.compute_bearing_deg(identity, Vector3(10, 0, 0)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(identity, Vector3(10, 0, 0)))},
@@ -410,6 +495,9 @@ func _check_sound_and_arrows() -> Dictionary:
 		"front_right": {"deg": snappedf(SubtitleView.compute_bearing_deg(identity, Vector3(10, 0, -10)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(identity, Vector3(10, 0, -10)))},
 		"back_left": {"deg": snappedf(SubtitleView.compute_bearing_deg(identity, Vector3(-10, 0, 10)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(identity, Vector3(-10, 0, 10)))},
 		"rotated_facing_plus_x_source_at_plus_x": {"deg": snappedf(SubtitleView.compute_bearing_deg(rotated_right_90, Vector3(10, 0, 0)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(rotated_right_90, Vector3(10, 0, 0)))},
+		"pitched_down_60_behind_ground": {"deg": snappedf(absf(SubtitleView.compute_bearing_deg(pitched_down_60, Vector3(0, -5, 2))), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(pitched_down_60, Vector3(0, -5, 2)))},
+		"pitched_down_90_behind_ground": {"deg": snappedf(absf(SubtitleView.compute_bearing_deg(pitched_down_90, Vector3(0, -5, 2))), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(pitched_down_90, Vector3(0, -5, 2)))},
+		"non_uniform_scale_front_right": {"deg": snappedf(SubtitleView.compute_bearing_deg(scaled_listener, Vector3(10, 0, -10)), 0.1), "sym": SubtitleView.direction_symbol(SubtitleView.compute_bearing_deg(scaled_listener, Vector3(10, 0, -10)))},
 	}
 
 	var listener_node := Node3D.new()
@@ -435,16 +523,18 @@ func _check_sound_and_arrows() -> Dictionary:
 	var after_expire_count := view.get_displayed_rows().size()
 	var after_expire_proc := view.is_processing()
 
-	# Filter toggle: show_sound_captions = false hides track sound cues while keeping speech.
+	# Filter toggle: show_sound_captions = false must keep speech visible even behind 10 concurrent sound cues.
 	var track := SubtitleTrack.new()
-	track.add_cue(0.0, 2.0, "Hello there.", "Alice")
-	track.add_sound_cue(0.0, 2.0, "[door creaks]", 90.0)
+	track.add_cue(0.0, 5.0, "Hello there.", "Alice")
+	for k in 10:
+		track.add_sound_cue(0.1 * float(k + 1), 5.0, "[sound %d]" % k, 90.0)
 	track.finalize()
 	view.track = track
-	view.set_time(1.0)
+	view.set_time(2.0)
 	var with_sfx := view.get_displayed_rows().size()
 	view.show_sound_captions = false
-	var without_sfx := view.get_displayed_rows().size()
+	var without_sfx_rows := _row_speakers_and_texts(view)
+	var without_sfx := without_sfx_rows.size()
 
 	view.queue_free()
 	listener_node.queue_free()
@@ -460,6 +550,7 @@ func _check_sound_and_arrows() -> Dictionary:
 		"after_expire_proc": after_expire_proc,
 		"with_sfx": with_sfx,
 		"without_sfx": without_sfx,
+		"without_sfx_rows": without_sfx_rows,
 	}
 
 
@@ -592,7 +683,39 @@ func _check_perf() -> Dictionary:
 	var cpu_median := samples[500]
 	var cpu_p95 := samples[950]
 
-	# 3. Worst-case cue-transition measurement: swapping all 4 lines across groups every frame.
+	# 3. Steady-frame measurement with 4 lines shown INCLUDING an orbiting live 3D sound caption arrow.
+	var perf_listener := Node3D.new()
+	var perf_source := Node3D.new()
+	perf_source.position = Vector3(10.0, 0.0, 0.0)
+	root.add_child(perf_listener)
+	root.add_child(perf_source)
+	view.listener = perf_listener
+	view.show_sound_captions = true
+	view.max_visible_cues = 4
+	# Replace the 4th row with a live moving 3D directional sound caption alongside 3 dialogue cues.
+	view.play_audio(0.25)  # Lanes 0, 1, 2 active at t = 0.25 s (lane 3 starts at 0.30 s).
+	view.pause_audio(true)  # Pin playback at 0.25 s so wall-clock mixing cannot cross 0.30 s during the loop.
+	view.push_sound_caption("[engine approaching]", 60.0, NAN, perf_source)
+	view.set_process(false)
+	var live_arrow_rows := view.get_displayed_rows().size()
+	for _w in 50:
+		view._process(1.0 / 60.0)
+	var arrow_samples := PackedFloat64Array()
+	arrow_samples.resize(1000)
+	var mem_arrow0 := OS.get_static_memory_usage()
+	for k in 1000:
+		var ang := float(k) * 0.05
+		perf_source.position = Vector3(cos(ang) * 10.0, 0.0, sin(ang) * 10.0)
+		var t0 := Time.get_ticks_usec()
+		view._process(1.0 / 60.0)
+		arrow_samples[k] = float(Time.get_ticks_usec() - t0) / 1000.0
+	var arrow_alloc_delta := OS.get_static_memory_usage() - mem_arrow0
+	arrow_samples.sort()
+	var arrow_median := arrow_samples[500]
+	var arrow_p95 := arrow_samples[950]
+	view.clear_sound_captions()
+
+	# 4. Worst-case cue-transition measurement: swapping all 4 lines across groups every frame.
 	var trans_samples := PackedFloat64Array()
 	trans_samples.resize(200)
 	for k in 200:
@@ -602,14 +725,18 @@ func _check_perf() -> Dictionary:
 		trans_samples[k] = float(Time.get_ticks_usec() - t0) / 1000.0
 	trans_samples.sort()
 	var trans_median := trans_samples[100]
+	var trans_p95 := trans_samples[190]
 
 	view.stop_audio()
 	view.queue_free()
 	player.queue_free()
+	perf_listener.queue_free()
+	perf_source.queue_free()
 	await process_frame
 	return {
 		"cue_count": track.cue_count(),
 		"active_rows": active_rows,
+		"live_arrow_rows": live_arrow_rows,
 		"load_ms": snappedf(load_ms, 0.01),
 		"memory_bytes": maxi(0, mem_loaded),
 		"idle_process_enabled": idle_enabled,
@@ -617,7 +744,11 @@ func _check_perf() -> Dictionary:
 		"idle_cpu_ms": 0.0 if (not idle_enabled and idle_calls == 0) else 999.0,
 		"cpu_ms": snappedf(cpu_median, 0.0005),
 		"cpu_p95_ms": snappedf(cpu_p95, 0.0005),
+		"live_arrow_cpu_ms": snappedf(arrow_median, 0.0005),
+		"live_arrow_p95_ms": snappedf(arrow_p95, 0.0005),
+		"live_arrow_alloc_delta_bytes": arrow_alloc_delta,
 		"transition_cpu_ms": snappedf(trans_median, 0.0005),
+		"transition_p95_ms": snappedf(trans_p95, 0.0005),
 		"alloc_delta_bytes": alloc_delta,
 	}
 

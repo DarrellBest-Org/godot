@@ -78,6 +78,8 @@ signal subtitles_changed(active_count: int)
 			_invalidate_window()
 			if _current_time >= 0.0:
 				_sync_time(_current_time, true)
+			else:
+				_rebuild_visible_rows()
 
 @export var show_direction_arrows: bool = true:
 	set(value):
@@ -142,11 +144,15 @@ var track: SubtitleTrack = null:
 		track = value
 		_recompute_effective_ends()
 		_invalidate_window()
-		_clear_displayed_rows()
+		if track != null and _current_time >= 0.0:
+			_sync_time(_current_time, true)
+		else:
+			_clear_displayed_rows()
 		_update_processing_state()
 
 var listener: Node3D = null
 
+var _has_audio_player := false
 var _audio_player: Node = null
 var _player_1d: AudioStreamPlayer = null
 var _player_2d: AudioStreamPlayer2D = null
@@ -331,6 +337,7 @@ func bind_audio(player: Node, subtitle_track: SubtitleTrack = null) -> void:
 		track = subtitle_track
 	if player == null or not player.has_method(&"get_playback_position") or not player.has_method(&"is_playing"):
 		return
+	_has_audio_player = true
 	_audio_player = player
 	_player_1d = player as AudioStreamPlayer
 	_player_2d = player as AudioStreamPlayer2D
@@ -348,21 +355,23 @@ func bind_audio(player: Node, subtitle_track: SubtitleTrack = null) -> void:
 
 ## Detaches the bound audio player, clears displayed cues, and turns `_process` off when idle.
 func unbind_audio() -> void:
-	if _audio_player != null and is_instance_valid(_audio_player):
+	if _has_audio_player and is_instance_valid(_audio_player):
 		var cb := Callable(self, &"_on_audio_finished")
 		if _audio_player.has_signal(&"finished") and _audio_player.is_connected(&"finished", cb):
 			_audio_player.disconnect(&"finished", cb)
+	_has_audio_player = false
 	_audio_player = null
 	_player_1d = null
 	_player_2d = null
 	_player_3d = null
+	_current_time = -1.0
 	_clear_displayed_rows()
 	_update_processing_state()
 
 
 ## Starts bound audio playback from `from_position` seconds and activates subtitle tracking.
 func play_audio(from_position := 0.0) -> void:
-	if _audio_player != null and is_instance_valid(_audio_player):
+	if _has_audio_player and is_instance_valid(_audio_player):
 		_audio_player.call(&"play", from_position)
 		_audio_player.set(&"stream_paused", false)
 		set_process(true)
@@ -373,17 +382,18 @@ func play_audio(from_position := 0.0) -> void:
 
 ## Pauses or resumes the bound audio player while keeping the cue at the paused position visible.
 func pause_audio(paused := true) -> void:
-	if _audio_player == null or not is_instance_valid(_audio_player):
+	if not _has_audio_player or not is_instance_valid(_audio_player):
 		return
 	_audio_player.set(&"stream_paused", paused)
 	_sync_time(_read_audio_pos(), true)
 	_update_processing_state()
 
 
-## Seeks the bound audio player to `to_position` seconds (works both while playing and while paused).
+## Seeks the bound audio player to `to_position` seconds (works both while playing and while paused;
+## while paused, stock Godot AudioStreamPlayer requires stop -> play(target) -> stream_paused = true).
 func seek_audio(to_position: float) -> void:
 	var target := maxf(0.0, to_position)
-	if _audio_player == null or not is_instance_valid(_audio_player):
+	if not _has_audio_player or not is_instance_valid(_audio_player):
 		set_time(target)
 		return
 	var was_paused := bool(_audio_player.get(&"stream_paused"))
@@ -402,16 +412,17 @@ func seek_audio(to_position: float) -> void:
 
 ## Stops the bound audio player, hides track cues, and disables `_process` when no live captions remain.
 func stop_audio() -> void:
-	if _audio_player != null and is_instance_valid(_audio_player):
+	if _has_audio_player and is_instance_valid(_audio_player):
 		_audio_player.set(&"stream_paused", false)
 		_audio_player.call(&"stop")
+	_current_time = -1.0
 	_clear_displayed_rows()
 	_update_processing_state()
 
 
 ## Syncs immediately to the bound audio player (useful if the game started `player.play()` directly).
 func sync_audio() -> void:
-	if _audio_player != null and is_instance_valid(_audio_player) and _is_audio_live():
+	if _has_audio_player and is_instance_valid(_audio_player) and _is_audio_live():
 		set_process(true)
 		_sync_time(_read_audio_pos(), true)
 	else:
@@ -511,16 +522,29 @@ func effective_end_time(cue_index: int) -> float:
 	return track._ends[cue_index]
 
 
-## Horizontal bearing in degrees [-180, +180] from `listener_xform` to `source_pos`
-## (0 = ahead, +90 = right, -90 = left, +-180 = behind).
+## Horizontal bearing in degrees [-180, +180] projected onto the world XZ plane from `listener_xform`
+## to `source_pos` (0 = ahead, +90 = right, -90 = left, +-180 = behind). Safe for pitched cameras
+## (including straight up/down) and non-uniformly scaled listener transforms.
 static func compute_bearing_deg(listener_xform: Transform3D, source_pos: Vector3) -> float:
 	var to_src := source_pos - listener_xform.origin
-	var fwd := -listener_xform.basis.z
-	var right := listener_xform.basis.x
-	var f := to_src.dot(fwd)
-	var r := to_src.dot(right)
-	if absf(f) < 1e-6 and absf(r) < 1e-6:
+	var to_flat := Vector2(to_src.x, to_src.z)
+	if to_flat.length_squared() < 1e-12:
 		return 0.0
+	var b := listener_xform.basis
+	var fwd_v := -b.z
+	var fwd_flat := Vector2(fwd_v.x, fwd_v.z)
+	if fwd_flat.length_squared() < 1e-8:
+		var up_v := b.y if fwd_v.y <= 0.0 else -b.y
+		fwd_flat = Vector2(up_v.x, up_v.z)
+	if fwd_flat.length_squared() < 1e-8:
+		var right_v := Vector2(b.x.x, b.x.z)
+		if right_v.length_squared() < 1e-8:
+			return 0.0
+		fwd_flat = Vector2(right_v.y, -right_v.x)
+	fwd_flat = fwd_flat.normalized()
+	var right_flat := Vector2(-fwd_flat.y, fwd_flat.x)
+	var f := to_flat.dot(fwd_flat)
+	var r := to_flat.dot(right_flat)
 	return rad_to_deg(atan2(r, f))
 
 
@@ -583,13 +607,17 @@ func _process(delta: float) -> void:
 					_live_nodes[i] = null
 					_live_count -= 1
 					live_changed = true
-	if _audio_player != null and is_instance_valid(_audio_player):
+	if _has_audio_player:
+		if not is_instance_valid(_audio_player):
+			unbind_audio()
+			return
 		if _is_audio_live():
 			_sync_time(_read_audio_pos(), live_changed)
 		else:
 			if _active_count > 0:
 				_active_count = 0
 				_prev_count = 0
+				_current_time = -1.0
 				_invalidate_window()
 				live_changed = true
 			if live_changed:
@@ -600,11 +628,13 @@ func _process(delta: float) -> void:
 		_rebuild_visible_rows()
 	if _live_count > 0 and show_direction_arrows:
 		_refresh_live_arrows()
-	if _live_count == 0 and (_audio_player == null or not is_instance_valid(_audio_player) or not _is_audio_live()):
+	if _live_count == 0 and (not _has_audio_player or not _is_audio_live()):
 		_update_processing_state()
 
 
 func _sync_time(time_sec: float, force_rebuild: bool) -> void:
+	if is_nan(time_sec):
+		return
 	_current_time = time_sec
 	if track == null:
 		if force_rebuild:
@@ -613,16 +643,7 @@ func _sync_time(time_sec: float, force_rebuild: bool) -> void:
 	# Fast path: inside the precomputed constancy window -> zero searches, zero allocations.
 	if not force_rebuild and time_sec >= _constancy_window[0] and time_sec < _constancy_window[1]:
 		return
-	var count := track.fill_active(time_sec, _active_indices, _effective_ends, _effective_prefix)
-	# Filter out sound captions if disabled (in-place compaction, zero allocation).
-	if not show_sound_captions and count > 0:
-		var kept := 0
-		for k in count:
-			var ci := _active_indices[k]
-			if track._is_sound[ci] == 0:
-				_active_indices[kept] = ci
-				kept += 1
-		count = kept
+	var count := track.fill_active(time_sec, _active_indices, _effective_ends, _effective_prefix, not show_sound_captions)
 	track.fill_constancy_window(time_sec, _active_indices, count, _constancy_window, _effective_ends, _effective_prefix)
 	var same := (not force_rebuild) and (count == _prev_count)
 	if same:
@@ -755,7 +776,10 @@ func _refresh_live_arrows() -> void:
 	var arrow_px := float(maxi(16, roundi(float(effective_font_px()) * 0.92)))
 	var lx := _listener_transform()
 	for row in _rows:
-		if not row.panel.visible or row.source_node == null or not is_instance_valid(row.source_node):
+		if not row.panel.visible or row.source_node == null:
+			continue
+		if not is_instance_valid(row.source_node):
+			row.source_node = null
 			continue
 		var deg := compute_bearing_deg(lx, row.source_node.global_position)
 		row.direction_deg = deg
@@ -858,14 +882,14 @@ func _recompute_effective_ends() -> void:
 		var wanted := s + min_dur
 		if wanted > e:
 			eff = minf(wanted, e + max_reading_extension_sec)
-		# Never extend a speaker's line past that same speaker's next cue start.
+		# Never extend a speaker's line past that same speaker's next cue start, and never shrink below authored `e`.
 		var sp := track._speakers[i]
 		if eff > e and not sp.is_empty():
 			for j in range(i + 1, n):
 				if track._starts[j] >= eff:
 					break
 				if track._speakers[j] == sp and track._starts[j] > s:
-					eff = minf(eff, track._starts[j])
+					eff = maxf(e, minf(eff, track._starts[j]))
 					break
 		_effective_ends[i] = eff
 	var running := -INF
@@ -888,13 +912,15 @@ func _invalidate_window() -> void:
 
 
 func _is_audio_live() -> bool:
+	if not _has_audio_player:
+		return false
 	if _player_1d != null:
 		return is_instance_valid(_player_1d) and (_player_1d.playing or _player_1d.stream_paused)
 	if _player_2d != null:
 		return is_instance_valid(_player_2d) and (_player_2d.playing or _player_2d.stream_paused)
 	if _player_3d != null:
 		return is_instance_valid(_player_3d) and (_player_3d.playing or _player_3d.stream_paused)
-	if _audio_player == null or not is_instance_valid(_audio_player):
+	if not is_instance_valid(_audio_player):
 		return false
 	return bool(_audio_player.call(&"is_playing")) or bool(_audio_player.get(&"stream_paused"))
 
@@ -928,6 +954,7 @@ func _update_processing_state() -> void:
 
 
 func _on_audio_finished() -> void:
+	_current_time = -1.0
 	_clear_displayed_rows()
 	_update_processing_state()
 

@@ -88,6 +88,12 @@ def test_srt_webvtt_import_and_malformed_line_numbers(subtitle_report: dict[str,
     assert vtt[2]["is_sound"] is True and vtt[2]["text"] == "[distant thunder]"
     assert vtt[3]["rtl"] is True and vtt[3]["speaker"] == "דוד"
 
+    # Markup stripping preserves prose `< ... >`, rejects `<var ...>` as `<v>`, handles `<v.class>`, and is O(L).
+    assert fmt["prose_angles"] == "if a < b and c > d"
+    assert fmt["var_tag_speaker"] == "" and fmt["var_tag_text"] == "<var foo>bar"
+    assert fmt["vclass_speaker"] == "Alice" and fmt["vclass_text"] == "Watch out"
+    assert fmt["large_cue_len"] == 100012 and fmt["large_cue_ms"] < 200.0, (fmt["large_cue_len"], fmt["large_cue_ms"])
+
     # Every malformed file must fail cleanly with its exact 1-based line number and specific error code.
     expected_errors = {
         "srt_empty": ("empty_input", 1),
@@ -96,6 +102,7 @@ def test_srt_webvtt_import_and_malformed_line_numbers(subtitle_report: dict[str,
         "srt_bad_timestamp_dot": ("bad_timestamp", 2),
         "srt_seconds_65": ("bad_timestamp", 6),
         "srt_reversed_range": ("invalid_range", 2),
+        "srt_huge_hours": ("bad_timestamp", 2),
         "srt_empty_cue": ("empty_cue", 6),
         "vtt_missing_header": ("missing_header", 1),
         "vtt_no_blank_after_header": ("missing_blank_line", 2),
@@ -126,6 +133,14 @@ def test_audio_sync_through_pause_and_seek(subtitle_report: dict[str, Any]) -> N
     assert a["playing_after_resume"] is True and a["at_5_5_resumed"] == a["at_5_5_paused"]
     assert [r["speaker"] for r in a["at_0_5_seek_back"]] == ["Alice"]
     assert a["after_stop_rows"] == [] and a["idle_after_stop"] is True
+    # Swapping track while paused or manual immediately updates displayed rows.
+    assert a["after_paused_track_swap"] == [{"speaker": "Alice", "text": "Maintenez la position.", "is_sound": False}]
+    assert a["after_manual_track_swap"] == [{"speaker": "Narrator", "text": "Narration traduite.", "is_sound": False}]
+    # Freeing a bound AudioStreamPlayer clears displayed rows and disables _process.
+    assert a["before_free_count"] == 1 and a["after_free_rows"] == [] and a["idle_after_free"] is True
+    # Backward seek past > 32 short cues still finds earlier long cue [0.0, 9.0].
+    assert a["at_9_5_count"] == 0
+    assert a["after_seek_back_36"] == [{"speaker": "Narrator", "text": "Long background narration.", "is_sound": False}]
 
 
 @pytest.mark.godot
@@ -144,6 +159,7 @@ def test_overlapping_stack_line_limit_reading_speed_rtl_and_arrows(subtitle_repo
     assert rs["end_17cps"] == pytest.approx(1.0 + 43.0 / 17.0, abs=1e-3)
     assert rs["end_12cps_clamped_by_same_speaker"] == pytest.approx(4.0, abs=1e-3)
     assert rs["end_short_min_dur"] == pytest.approx(7.0, abs=1e-3)
+    assert rs["end_same_speaker_overlap"] == pytest.approx(11.5, abs=1e-3)
     assert rs["end_off"] == pytest.approx(2.0, abs=1e-3)
     assert rs["visible_at_2_8_17cps"] is True and rs["visible_at_2_8_off"] is False
 
@@ -171,10 +187,14 @@ def test_overlapping_stack_line_limit_reading_speed_rtl_and_arrows(subtitle_repo
     assert b["front_right"] == {"deg": 45.0, "sym": "↗"}
     assert b["back_left"] == {"deg": -135.0, "sym": "↙"}
     assert b["rotated_facing_plus_x_source_at_plus_x"] == {"deg": 0.0, "sym": "↑"}
+    assert b["pitched_down_60_behind_ground"] == {"deg": 180.0, "sym": "↓"}
+    assert b["pitched_down_90_behind_ground"] == {"deg": 180.0, "sym": "↓"}
+    assert b["non_uniform_scale_front_right"] == {"deg": 45.0, "sym": "↗"}
     assert snd["live_proc_on"] is True and snd["live_deg"] == pytest.approx(-90.0, abs=0.2)
     assert snd["live_sym"] == "←" and snd["live_arrow_vis"] is True
     assert snd["after_expire_count"] == 0 and snd["after_expire_proc"] is False
-    assert snd["with_sfx"] == 2 and snd["without_sfx"] == 1
+    assert snd["with_sfx"] == 4 and snd["without_sfx"] == 1
+    assert snd["without_sfx_rows"] == [{"speaker": "Alice", "text": "Hello there.", "is_sound": False}]
 
     # Backgrounds and size scaling across 1280x720 and 1280x800.
     sb = subtitle_report["sizes_and_backgrounds"]
@@ -193,20 +213,23 @@ def test_overlapping_stack_line_limit_reading_speed_rtl_and_arrows(subtitle_repo
 @pytest.mark.godot
 def test_performance_and_zero_cost_idle_budget(subtitle_report: dict[str, Any]) -> None:
     p = subtitle_report["perf"]
-    assert p["cue_count"] == 2000 and p["active_rows"] == 4
+    assert p["cue_count"] == 2000 and p["active_rows"] == 4 and p["live_arrow_rows"] == 4
     # Idle: zero cost (no _process running, zero calls).
     assert p["idle_process_enabled"] is False
     assert p["idle_process_calls"] == 0
     assert p["idle_cpu_ms"] == 0.0
     # Budget: 0.1 ms/frame on a 2020 desktop core -> test allows 2x (0.2 ms) for slower runners.
-    assert p["cpu_ms"] < 0.2, p
-    assert p["alloc_delta_bytes"] <= 1024, p
+    assert p["cpu_ms"] < 0.2 and p["cpu_p95_ms"] < 0.2, p
+    assert p["live_arrow_cpu_ms"] < 0.2 and p["live_arrow_p95_ms"] < 0.2, p
+    assert p["transition_cpu_ms"] < 1.0, p
+    assert p["alloc_delta_bytes"] <= 1024 and p["live_arrow_alloc_delta_bytes"] <= 1024, p
     assert p["memory_bytes"] < 8 * 1024 * 1024, p
     print(
         f"subtitles 2000 cues (4 active lines): cpu_ms={p['cpu_ms']:.4f} p95={p['cpu_p95_ms']:.4f} "
-        f"transition={p['transition_cpu_ms']:.4f} idle={p['idle_cpu_ms']:.1f} "
-        f"alloc_delta={p['alloc_delta_bytes']}B load={p['load_ms']:.2f}ms "
-        f"mem={p['memory_bytes'] / (1024 * 1024):.2f}MB"
+        f"live_arrow={p['live_arrow_cpu_ms']:.4f} (p95={p['live_arrow_p95_ms']:.4f}) "
+        f"transition={p['transition_cpu_ms']:.4f} (p95={p['transition_p95_ms']:.4f}) idle={p['idle_cpu_ms']:.1f} "
+        f"alloc_delta={p['alloc_delta_bytes']}B/{p['live_arrow_alloc_delta_bytes']}B "
+        f"load={p['load_ms']:.2f}ms mem={p['memory_bytes'] / (1024 * 1024):.2f}MB"
     )
 
 

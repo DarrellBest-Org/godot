@@ -8,9 +8,11 @@ extends Resource
 ## on the hot path when using `fill_active()`.
 
 const MAX_INPUT_BYTES := 16777216  # 16 MiB safety cap for untrusted subtitle files
+const MAX_TIMESTAMP_HOUR_DIGITS := 6  # up to 999,999 hours (~114 years), prevents 64-bit int overflow
 const DEFAULT_MAX_CHARS_PER_LINE := 42
 const _VTT_SETTINGS := ["vertical", "line", "position", "size", "align", "region"]
 const _SRT_POS_KEYS := ["X1", "X2", "Y1", "Y2"]
+const _MARKUP_TAGS := ["i", "b", "u", "s", "v", "c", "lang", "ruby", "rt", "font", "span", "br"]
 
 var _starts := PackedFloat64Array()
 var _ends := PackedFloat64Array()
@@ -166,11 +168,13 @@ func get_cue(index: int) -> Dictionary:
 ## Zero-allocation active-cue query into a caller-owned buffer. Writes cue indices active at `time_sec`
 ## (`start <= time_sec < end`) in ascending cue order, keeping the newest entries if more than `out_indices.size()`
 ## overlap. Uses custom `ends` / `max_prefix` arrays when provided (for reading-speed extensions).
+## When `skip_sound` is true, non-speech sound cues are skipped before counting toward `out_indices.size()`.
 func fill_active(
 	time_sec: float,
 	out_indices: PackedInt32Array,
 	ends_override: PackedFloat64Array = PackedFloat64Array(),
 	prefix_override: PackedFloat64Array = PackedFloat64Array(),
+	skip_sound := false,
 ) -> int:
 	if _dirty:
 		finalize()
@@ -186,7 +190,7 @@ func fill_active(
 	var count := 0
 	var i := hi
 	while i >= 0 and prefix[i] > time_sec:
-		if ends[i] > time_sec:
+		if ends[i] > time_sec and (not skip_sound or _is_sound[i] == 0):
 			if count < cap:
 				out_indices[count] = i
 				count += 1
@@ -224,6 +228,10 @@ func fill_constancy_window(
 	ends_override: PackedFloat64Array = PackedFloat64Array(),
 	prefix_override: PackedFloat64Array = PackedFloat64Array(),
 ) -> void:
+	if is_nan(time_sec):
+		out_window[0] = INF
+		out_window[1] = -INF
+		return
 	if _dirty:
 		finalize()
 	var n := _starts.size()
@@ -242,7 +250,8 @@ func fill_constancy_window(
 			win_start = _starts[idx]
 		if ends[idx] < win_end:
 			win_end = ends[idx]
-	# Also guard backward seeks past any recently ended cue before `time_sec`.
+	# Guard backward seeks past recently ended cues; if the 32-step cap stops while earlier cues still
+	# end after `win_start`, clamp `win_start = time_sec` so any backward seek re-queries safely.
 	var scan := next_idx - 1
 	var steps := 0
 	while scan >= 0 and steps < 32:
@@ -253,6 +262,8 @@ func fill_constancy_window(
 			break
 		scan -= 1
 		steps += 1
+	if scan >= 0 and prefix[scan] > win_start:
+		win_start = maxf(win_start, time_sec)
 	out_window[0] = win_start
 	out_window[1] = win_end
 
@@ -591,7 +602,7 @@ static func _parse_timestamp(token: String, line_num: int, is_vtt: bool) -> Dict
 	var minutes := 0
 	var seconds := 0
 	if parts.size() == 3:
-		if parts[0].length() < 2 or parts[1].length() != 2 or parts[2].length() != 2:
+		if parts[0].length() < 2 or parts[0].length() > MAX_TIMESTAMP_HOUR_DIGITS or parts[1].length() != 2 or parts[2].length() != 2:
 			return _err("bad_timestamp", line_num, "malformed HH:MM:SS timestamp '%s'" % token)
 		if not (_is_unsigned_digits(parts[0]) and _is_unsigned_digits(parts[1]) and _is_unsigned_digits(parts[2])):
 			return _err("bad_timestamp", line_num, "non-digit field in timestamp '%s'" % token)
@@ -618,17 +629,17 @@ static func _decode_payload(raw_body: String, is_vtt: bool) -> Dictionary:
 	var is_sound := false
 	var direction_deg := NAN
 	var s := raw_body.strip_edges()
-	# Extract WebVTT <v Speaker> and <c.sfx> tags before stripping markup.
+	# Extract WebVTT <v Speaker> / <v.class Speaker> and <c.sfx> tags before stripping markup.
 	if is_vtt:
-		if s.begins_with("<v"):
+		if s.begins_with("<v ") or s.begins_with("<v.") or s.begins_with("<v\t"):
 			var close := s.find(">")
 			if close != -1:
 				var tag_inner := s.substr(2, close - 2)
-				var sp := tag_inner.find(" ")
+				var sp := _find_first_ws(tag_inner)
 				if sp != -1:
 					speaker = tag_inner.substr(sp + 1).strip_edges()
 				s = s.substr(close + 1)
-		if s.find("<c.sfx") != -1:
+		if _has_vtt_sfx_tag(s):
 			is_sound = true
 	s = _strip_markup(s)
 	s = _decode_entities(s).strip_edges()
@@ -660,25 +671,88 @@ static func _is_speaker_prefix(candidate: String) -> bool:
 	return has_letter
 
 
+static func _find_first_ws(s: String) -> int:
+	for i in s.length():
+		var cp := s.unicode_at(i)
+		if cp == 32 or cp == 9:
+			return i
+	return -1
+
+
+static func _has_vtt_sfx_tag(s: String) -> bool:
+	var pos := 0
+	while true:
+		var idx := s.find("<c.sfx", pos)
+		if idx == -1:
+			return false
+		var after := idx + 6
+		if after < s.length():
+			var cp := s.unicode_at(after)
+			if cp == 62 or cp == 46 or cp == 32 or cp == 9:  # '>' '.' ' ' '\t'
+				return true
+		pos = idx + 6
+	return false
+
+
+static func _is_markup_tag_inner(inner: String) -> bool:
+	if inner.is_empty() or inner.find("<") != -1 or inner.find("\n") != -1:
+		return false
+	var start := 1 if inner.unicode_at(0) == 47 else 0  # optional '/'
+	if start >= inner.length():
+		return false
+	var first_cp := inner.unicode_at(start)
+	# WebVTT inline timestamp tag: <00:01.500> or <00:00:01.500>
+	if start == 0 and first_cp >= 48 and first_cp <= 57:
+		return inner.find(":") != -1 and inner.find(".") != -1
+	var end := start
+	while end < inner.length():
+		var cp := inner.unicode_at(end)
+		if (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122):
+			end += 1
+		else:
+			break
+	if end == start:
+		return false
+	if end < inner.length():
+		var sep := inner.unicode_at(end)
+		if sep != 32 and sep != 9 and sep != 46 and sep != 61 and sep != 47:  # ' ' '\t' '.' '=' '/'
+			return false
+	return inner.substr(start, end - start).to_lower() in _MARKUP_TAGS
+
+
+## O(L) chunked stripper removing only known SRT/WebVTT tags and SSA brace overrides while preserving
+## ordinary prose containing `<` and `>` (such as comparisons like `a < b and c > d`).
 static func _strip_markup(raw: String) -> String:
-	var out := ""
-	var i := 0
+	if raw.find("<") == -1 and raw.find("{\\") == -1:
+		return raw
+	var parts := PackedStringArray()
 	var n := raw.length()
+	var chunk_start := 0
+	var i := 0
 	while i < n:
 		var ch := raw.unicode_at(i)
 		if ch == 60:  # '<'
 			var close := raw.find(">", i + 1)
-			if close != -1:
+			if close != -1 and _is_markup_tag_inner(raw.substr(i + 1, close - i - 1)):
+				if i > chunk_start:
+					parts.append(raw.substr(chunk_start, i - chunk_start))
 				i = close + 1
+				chunk_start = i
 				continue
 		elif ch == 123 and i + 1 < n and raw.unicode_at(i + 1) == 92:  # '{\' SSA override
 			var close_b := raw.find("}", i + 2)
 			if close_b != -1:
+				if i > chunk_start:
+					parts.append(raw.substr(chunk_start, i - chunk_start))
 				i = close_b + 1
+				chunk_start = i
 				continue
-		out += raw.substr(i, 1)
 		i += 1
-	return out
+	if chunk_start == 0:
+		return raw
+	if chunk_start < n:
+		parts.append(raw.substr(chunk_start, n - chunk_start))
+	return "".join(parts)
 
 
 static func _decode_entities(s: String) -> String:
