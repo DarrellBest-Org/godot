@@ -445,8 +445,9 @@ func _record_at_fps(pat: HapticPattern, fps: float, total_s: float) -> Dictionar
 
 func _check_adaptive_triggers() -> Dictionary:
 	var p := _make_player(FakeDevice.new())
-	var sig_count := 0
-	p.adaptive_trigger_unsupported.connect(func(_d: int, _s: int, _m: int, _r: String) -> void: sig_count += 1)
+	var signals_seen: Array[Dictionary] = []
+	p.adaptive_trigger_unsupported.connect(func(dev: int, side: int, mode: int, reason: String) -> void:
+		signals_seen.append({"device": dev, "side": side, "mode": mode, "reason": reason}))
 	var direct := p.set_trigger_effect(0, HapticPattern.TriggerSide.RIGHT, HapticPattern.TriggerMode.WEAPON, {"start": 0.2})
 	var pat := _const_pattern(0.5, 0.4, 0.2)
 	pat.right_trigger_mode = HapticPattern.TriggerMode.FEEDBACK
@@ -455,20 +456,20 @@ func _check_adaptive_triggers() -> Dictionary:
 	p.step(1.0 / 60.0)
 	var m := p.get_motor_state(0)
 	var status_after_play := p.last_trigger_status.duplicate(true)
-	var sigs_before_reject := sig_count
+	var sigs_before_reject := signals_seen.size()
 	# Rejected play at max_voices must not emit adaptive_trigger_unsupported or overwrite last_trigger_status.
 	p.stop_all()
 	p.max_voices = 1
 	p.play(_const_pattern(0.5, 0.5, 1.0, 5))
 	p.last_trigger_status = {"code": "sentinel"}
 	var rej_vid := p.play(pat, 1.0, 0, 0)
-	var sigs_on_reject := sig_count - sigs_before_reject
+	var sigs_on_reject := signals_seen.size() - sigs_before_reject
 	var status_after_reject := p.last_trigger_status.duplicate(true)
 	var out := {
 		"static_supported": HapticsPlayer.supports_adaptive_triggers(0), "capabilities": p.get_capabilities(0),
 		"direct_result": direct, "voice_id": vid, "rumble_still_played": [m.x, m.y],
 		"last_trigger_status": status_after_play, "signals_count": sigs_before_reject,
-		"rejected_voice_id": rej_vid, "signals_on_reject": sigs_on_reject,
+		"signals_seen": signals_seen, "rejected_voice_id": rej_vid, "signals_on_reject": sigs_on_reject,
 		"status_after_reject": status_after_reject,
 	}
 	_free_player(p)

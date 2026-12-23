@@ -305,6 +305,7 @@ def test_adaptive_triggers_reported_unsupported(haptics_report: dict[str, Any]) 
     assert at["rumble_still_played"] == pytest.approx([0.5, 0.4], abs=1e-4)
     assert at["last_trigger_status"]["code"] == "unsupported"
     assert at["signals_count"] == 2
+    assert [(s["device"], s["side"], s["mode"]) for s in at["signals_seen"]] == [(0, 1, 2), (0, 1, 1)]
     assert at["rejected_voice_id"] == -1
     assert at["signals_on_reject"] == 0
     assert at["status_after_reject"] == {"code": "sentinel"}
