@@ -565,7 +565,7 @@ func _check_limits() -> Dictionary:
 
 	# 1a. Idle guarded scope: one static bool read (`if Trace.enabled:`) before begin/end.
 	# Pre-size batch arrays BEFORE sampling static memory so harness storage does not pollute alloc deltas.
-	var tr := Trace.new()
+	var tr: Trace = Trace.new()
 	var idle_batches := PackedFloat64Array()
 	idle_batches.resize(PASSES)
 	var idle_mem_before := OS.get_static_memory_usage()

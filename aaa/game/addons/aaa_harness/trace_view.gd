@@ -136,9 +136,9 @@ func draw_count() -> int:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not visible or not (event is InputEventMouseButton):
-		return
-	_handle_mouse_button(event as InputEventMouseButton)
+	if visible:
+		if event is InputEventMouseButton:
+			_handle_mouse_button(event as InputEventMouseButton)
 
 
 func _handle_mouse_button(mb: InputEventMouseButton) -> void:

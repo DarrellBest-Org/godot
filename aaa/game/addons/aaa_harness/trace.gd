@@ -242,35 +242,31 @@ func set_thread_name(thread_name: String, thread_id: int = -1) -> void:
 
 
 ## Opens a named timing scope on the calling thread. Must be paired with `end(scope_name)` on the same thread.
-## Checks the static `enabled` flag first with a minimal stack frame; hot loops may also guard with
-## `if AaaTrace.enabled:` to skip the GDScript call and any string construction when idle.
+## Uses a single direct member check (`if _recording:`) with minimal stack slots; hot loops may also guard
+## with `if AaaTrace.enabled:` to skip the GDScript call and any string construction when idle.
 func begin(scope_name: String) -> void:
-	if not enabled or not _recording:
-		return
-	_begin_active(scope_name)
+	if _recording:
+		_begin_active(scope_name)
 
 
 ## Closes a timing scope on the calling thread. Passing `scope_name` enables unclosed-scope diagnosis;
 ## omitting it closes the innermost open scope on the calling thread.
 func end(scope_name: String = "") -> void:
-	if not enabled or not _recording:
-		return
-	_end_active(scope_name)
+	if _recording:
+		_end_active(scope_name)
 
 
 ## Records a numeric counter sample on the calling thread. Non-finite values (NaN, +/-Inf) and empty names
 ## are rejected cleanly and counted in `invalid_values()`.
 func counter(counter_name: String, value: float) -> void:
-	if not enabled or not _recording:
-		return
-	_counter_active(counter_name, value)
+	if _recording:
+		_counter_active(counter_name, value)
 
 
 ## Marks the start of a new frame on the main thread (works identically at 30, 60, 144 fps or variable rates).
 func mark_frame() -> void:
-	if not enabled or not _recording:
-		return
-	_mark_frame_active()
+	if _recording:
+		_mark_frame_active()
 
 
 func _begin_active(scope_name: String) -> void:
