@@ -14,7 +14,7 @@ extends Node3D
 const LEAF_SHADER := "res://addons/aaa_foliage/shaders/leaf.gdshader"
 const PLANT_SHADER := "res://addons/aaa_foliage/shaders/plant.gdshader"
 const FILM_SHADER := "res://addons/aaa_foliage/shaders/moss_film.gdshader"
-const STRIDE := 20
+const STRIDE := AaaCoverData.STRIDE
 const LEAF_VARIANTS := 4
 const FILM_LIFT := 0.0025
 const CHUNK := 3.0
@@ -80,9 +80,19 @@ static func weed_set(scene: String, pattern: String, plants: Vector2i, radius: f
 	return {"scene": scene, "pattern": pattern, "plants": plants, "radius": radius, "size": size, "albedo": albedo,
 			"alpha": alpha, "normal": normal, "lean": lean}
 
+var _shown_density := -1.0
+var _shown_shadows := 2
+
 
 func _ready() -> void:
+	add_to_group(AaaQuality.QUALITY_GROUP)
 	_show()
+
+
+## AaaQuality calls this when a preset is applied.
+func quality_changed() -> void:
+	if _shown_density != AaaQuality.value("foliage_density") or _shown_shadows != AaaQuality.value("ground_cover_shadows"):
+		_show()
 
 
 ## Instances drawn per kind ("leaves", "plants", "moss"), for tests and reports.
@@ -469,9 +479,14 @@ func _show() -> void:
 			child.free()
 	if cover == null:
 		return
+	_shown_density = AaaQuality.value("foliage_density")
+	_shown_shadows = AaaQuality.value("ground_cover_shadows")
 	var materials := {}
 	var meshes := {}
 	for i in cover.keys.size():
+		var buffer := cover.thinned(i, _shown_density)
+		if buffer.is_empty():
+			continue
 		var parts := cover.keys[i].get_slice("@", 0).split("|")
 		var multi := MultiMesh.new()
 		multi.transform_format = MultiMesh.TRANSFORM_3D
@@ -493,11 +508,13 @@ func _show() -> void:
 		if multi.mesh == null:
 			push_warning("%s: %s has no mesh %s any more; bake the cover again" % [get_path(), parts[1], parts[2]])
 			continue
-		multi.instance_count = cover.buffers[i].size() / STRIDE
-		multi.buffer = cover.buffers[i]
+		multi.instance_count = buffer.size() / STRIDE
+		multi.buffer = buffer
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = multi
 		node.material_override = materials["leaf" if parts[0] == "leaf" else parts[1]]
+		if _shown_shadows < (2 if parts[0] == "leaf" else 1):
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_add(node, cover.keys[i].get_file())
 	for film in cover.film:
 		var node := MeshInstance3D.new()
@@ -575,9 +592,38 @@ static func _plant_meshes(scene_path: String) -> Dictionary:
 	var out := {}
 	var scene: Node = (load(scene_path) as PackedScene).instantiate()
 	for node: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
-		out[String(node.name)] = node.mesh
+		out[String(node.name)] = _without_white(node.mesh)
 	scene.free()
 	return out
+
+
+## The mesh without vertex colours when they are all white, which is what a shader reads when there are none: one plant
+## exported with them would have every pipeline of the plant shader compiled again for its vertex format.
+static func _without_white(source: Mesh) -> Mesh:
+	var mesh := source as ArrayMesh
+	if mesh == null:  # a primitive: no vertex colours
+		return source
+	var out := ArrayMesh.new()
+	var found := false
+	for i in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(i)
+		var colours: Variant = arrays[Mesh.ARRAY_COLOR]
+		if colours != null and (colours as PackedColorArray).count(Color.WHITE) == (colours as PackedColorArray).size():
+			arrays[Mesh.ARRAY_COLOR] = null
+			found = true
+		var lods := {}
+		var data := RenderingServer.mesh_get_surface(mesh.get_rid(), i)
+		var wide := mesh.surface_get_array_len(i) > 65536
+		for lod: Dictionary in data.get("lods", []):
+			var bytes: PackedByteArray = lod["index_data"]
+			var index := bytes.to_int32_array() if wide else PackedInt32Array()
+			for k in 0 if wide else bytes.size() / 2:
+				index.append(bytes.decode_u16(k * 2))
+			lods[lod["edge_length"]] = index
+		out.add_surface_from_arrays(mesh.surface_get_primitive_type(i), arrays, [], lods,
+				mesh.surface_get_format(i) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+		out.surface_set_material(i, mesh.surface_get_material(i))
+	return out if found else mesh
 
 
 ## A fallen leaf 1 m long, lying on y = 0 about its middle, tip toward -Z: 0 flat, 1 cupped, 2 rolled in from the

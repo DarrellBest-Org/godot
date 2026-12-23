@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import ageing  # noqa: E402
+import bones  # noqa: E402
 import folds  # noqa: E402
 import person_skin  # noqa: E402
 from person import Person, load  # noqa: E402
@@ -155,6 +156,22 @@ def test_ageing_sags_the_face_but_keeps_the_lids_on_the_eyes() -> None:
     face = np.stack([x, y, _depth(x, y)], -1)
     moved = face + ageing.pushes(face.reshape(-1, 3), marks).reshape(face.shape)
     assert np.diff(moved[..., 0], axis=1).min() > 0.0 and np.diff(moved[..., 1], axis=0).max() < 0.0
+
+
+def test_a_heavy_brow_stands_out_over_eyes_that_stay(monkeypatch: pytest.MonkeyPatch) -> None:
+    marks = _marks()
+    monkeypatch.setattr(bones.ict_face, "FACE", (0, 68))
+
+    def brow(ridge: float) -> np.ndarray:
+        head = SimpleNamespace(vertices=marks.copy(), landmarks=marks, faces=[(i,) for i in range(68)])
+        bones.set_brow(head, replace(WHO, brow_ridge=ridge))
+        return head.vertices - marks
+
+    heavy = brow(1.0)
+    assert np.abs(brow(0.0)).max() == 0.0
+    assert heavy[17:27, 2].max() > 0.2 and heavy[17:27, 1].min() < -0.2, "out and down over the eyes"
+    assert np.abs(heavy[36:48]).max() < 1e-6, "the lids stay on the eyes"
+    assert np.abs(heavy[:17]).max() == 0.0 and np.abs(heavy[48:]).max() == 0.0, "so does the rest of the face"
 
 
 def test_raised_brows_draw_no_crows_feet(regions: Regions) -> None:

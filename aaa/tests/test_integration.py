@@ -776,6 +776,7 @@ def test_a_mirror_owns_its_materials_and_reclaims_them_when_re_added(settings: S
         "view_background_energy": pytest.approx(0.25),
         "view_ssr": False,
         "view_auto_exposure": False,
+        "view_late_environment_linear": True,
     }
 
 

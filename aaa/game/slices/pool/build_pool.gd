@@ -859,12 +859,12 @@ func _build_lighting() -> void:
 	lightmap.name = "LightmapGI"
 	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM
 	lightmap.bounces = 4
-	lightmap.texel_scale = 1.0
+	lightmap.texel_scale = 0.5  # 10 cm a texel on the hall kit; coarser bakes smear light down the window walls
 	lightmap.max_texture_size = 4096
 	lightmap.use_denoiser = true
 	lightmap.interior = false
 	lightmap.environment_mode = LightmapGI.ENVIRONMENT_MODE_SCENE
-	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_8
+	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_16
 	if ResourceLoader.exists(OUT.get_basename() + ".lmbake"):
 		lightmap.light_data = load(OUT.get_basename() + ".lmbake")
 	# The editor bakes everything under the LightmapGI's parent, so it must sit directly under the root.
@@ -874,10 +874,9 @@ func _build_lighting() -> void:
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
 
-	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
-	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
-	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
-	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
+	# The corridor's own light: the hall's bounce spilling in through the door (warm, from the doorway), dynamic and
+	# shadowed, so the walls stop it. It is a stand-in (group "stand_in_light"), kept after the 2026-12-22 rebake: with
+	# the baked light alone the auto exposure lifts the corridor until the doorway burns out (docs/COMMANDS.md).
 	var spill := OmniLight3D.new()
 	spill.name = "CorridorSpill"
 	spill.position = Vector3(-12.6, 1.5, -1.0)

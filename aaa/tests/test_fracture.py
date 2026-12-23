@@ -185,6 +185,11 @@ def test_voronoi_fracture_and_body_physics(settings: Settings, monkeypatch: pyte
         assert pile["prepared"] == pile["generated"]
         assert pile["generated"]["drawn"] > 100 and pile["generated"]["collision_hulls"] > 0
 
+    # A pile freed while its collision is still being built leaves nothing behind.
+    unfinished = report["unfinished_rubble"]
+    assert unfinished["shapes_built"] > 0, unfinished
+    assert unfinished["nodes_left"] == 0, unfinished
+
     # Step 2: lazy preparation (100 walls), immediate reaction, spread-out building, informational memory & frame time.
     mem = report["memory_100_walls"]
     print(
