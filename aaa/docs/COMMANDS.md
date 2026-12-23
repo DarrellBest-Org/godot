@@ -44,7 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; after the first 20 frames only as many frames are read as keep it under 0.05 ms a frame on average. Also in the summary: `gpu_total_ms` (every pass of every viewport), `process_ms`, `physics_ms`, `threads`, `first_frame_ms`, peaks of memory and draw calls, `record_ms` (what recording cost a frame) and `conditions`; see "Performance gate". Vsync is off in these runs; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa explore [res://SCENE.tscn] [--minutes M] [--seed N] [--cell M] [--fall-depth M] [--stop-when-explored] [--headless] [--quality Q] [--resolution WxH] [--out DIR] [--timeout S]` | Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) for up to `--minutes` of game time using real inputs, visiting unexplored areas and reporting falls out of the world, stuck spots, floor holes and script/engine errors, each with a reproducible `--spot`, plus an annotated `coverage_map.png`. With `--headless` passes `--fixed-fps 60` so 60 Hz physics runs at full CPU speed. Exit 1 if any fault is found. See "Exploratory QA bot" |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
@@ -56,6 +56,8 @@ review), 2 usage error or missing tool.
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
+| `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
+| `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -69,7 +71,7 @@ render scaled into a smaller window turns at the same rate.
 
 ## MCP tools
 
-All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -105,6 +107,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `explore` | unit + check (`tests/test_explore.py`) | exploratory QA bot (`addons/aaa_harness/explorer.gd`), coverage map PNG and `--spot` fault reports |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
+| `perf_gate`, `perf_approve` | service, CLI and MCP (`tests/test_perf_gate.py`) | see "Performance gate" |
 | `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
 | `view_image` | yes | |
@@ -224,6 +227,87 @@ camera pose changed since approval) or `new` (nothing approved). A run passes on
 it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
 a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+## Performance gate
+
+`aaa perf-gate` answers one question: may this build be this slow? It takes repeated `--perf` runs of one setup and holds
+them to two things, each kept with the game under `<project>/perf/` (which carries a `.gdignore`):
+
+- **a budget**, `perf/budgets/<scene>.toml` (or `.json`; `<scene>` is the path with `__` for `/`), written by hand;
+- **a baseline**, `perf/baselines/<scene>/<profile>.json`, written by `--approve` from 5 runs or more (10 is better).
+  `--against RUN ...` compares with other finished runs instead, such as those from before a change.
+
+```toml
+[for]                      # optional: runs of another setup are refused
+quality = "high"
+resolution = "2560x1440"
+gpu = "RTX 3080"           # part of the GPU's name
+
+[limits]
+frame_median_ms = 16.6     # also gpu_, render_cpu_, process_ and physics_, each _median_ms, _p95_ms or _p99_ms
+gpu_median_ms = 14.0
+main_thread_cpu_ms = 8.0   # also all_threads_cpu_ms
+video_memory_mb = 6000     # also texture_memory_mb: the highest of the recording
+draw_calls = 3000          # the most in one frame
+load_ms = 8000
+
+[passes]
+Glow = 0.5                 # one pass of the main viewport
+[passes."Reflections"]     # or several together
+limit_ms = 1.0
+passes = ["Process SSR", "other/*", "frame/*ReflectionProbe*"]
+
+[[hitches]]
+over_ms = 50
+max = 0                    # frames in a run
+
+[baseline]                 # optional
+tolerance_percent = 3      # a smaller change never fails
+detect_percent = 10        # a pass means a slowdown this big is ruled out
+metrics = ["frame_median_ms", "gpu_median_ms"]   # default: medians, frame p95, main thread CPU, load, memory, draw calls
+```
+
+Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
+SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
+Godot know is an error that gives the closest one, as is any unknown key. A pass limit is compared with the baseline
+too. `perf/budgets/slices__pool__pool.toml` holds the per-pass table of `features/README.md`.
+
+What each number is:
+
+| Metric | From | Limits |
+|---|---|---|
+| `process_*` | the main thread from `process_frame` to `frame_pre_draw`: every `_process`, deferred call, timer, tween, navigation | Script time alone is not to be had: Godot times scripts only under a debugger |
+| `physics_*` | a physics step, from `physics_frame` to its end | leaves out contact callbacks of a frame's first step, flushed before that signal |
+| `main_thread_cpu_ms`, `all_threads_cpu_ms` | the system's own count per thread (`threads` in the summary lists each by name), a frame's mean | Linux only. Time on the CPU, so a wait does not count, and another program's work hardly shows |
+| `load_ms` | process start to the first frame drawn with the scene loaded (`first_frame_ms`) | the first run after a change also compiles shaders: runs the gate makes start with an uncounted one |
+| `gpu_*` | all passes of all viewports | needs a GPU |
+
+**Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
+limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
+slowdown that is surely above zero (5 % false alarms over all lines together) and at least the tolerance, `pass` needs
+a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. The 95 % does not hold against a mildly
+uneven baseline: with half its runs 5 to 15 % slow, about 1 in 7 slowdowns of 11.5 % still passed in simulation. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
+noisy, a limit inside the interval, no approved baseline (use `--no-baseline` to judge the budget alone). The report
+gives for each comparison the smallest slowdown it would catch. A small change fails nothing by itself, so slow creep
+under the tolerance shows only against an old baseline: re-approve for a reason, not by habit.
+
+On recorded noise (`tests/test_perf_gate.py`, 200 simulated gates each, 7 runs against 10): with runs 1 % apart an
+unchanged game passed 171 times, 28 could not be told and 1 was a false alarm; a GPU 10 % slower failed all 200. When
+half the baseline came from a slow stretch of the machine, a main thread 11 % slower passed 1 time in 300. With the
+9 % spread of a container that was compiling, an unchanged game gave 3 false alarms and no slower one passed; most gates
+there say `cannot_tell`. Measure on a machine that does nothing else.
+
+**Refused** (`perf_mismatch`, exit 2): runs that differ in scene, renderer, GPU, CPU, preset, resolution, engine build,
+route, spot, overrides, frame cap or revision among themselves; a baseline or `[for]` of another setup. A changed driver
+or system version is only noted. So the approved baseline cannot judge a change to the engine itself: another build is
+another setup. Compare the frame times of two engine builds by hand until there is a switch for it.
+
+**`--approve` warns** (`warnings`) of each metric whose own runs lie too far apart to show a 10 % slowdown. Approve
+again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
+
+**Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
+GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
+nothing could be checked the gate cannot tell.
 
 ## Reality survey
 
@@ -628,9 +712,61 @@ freeze static after `settle_time` seconds of stillness. Global caps bound both l
 and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
 retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
 resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
-hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+hit directly or until nothing holds them up (below), and never count against either cap; pieces smaller than `small_piece_size` expire after
 `small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
 VFX hooks.
+
+**What falls without being hit** (`support_graph.gd`, `AaaSupportGraph`: no nodes, usable on a worker thread). Pieces
+that share a cut face are linked. Supports are the pieces that touch a static body (within 8 cm, or sunk into it) and
+those on `anchor_sides` or in `anchor_boxes`. After every hit:
+
+- A held piece with no way to a support falls, with all the others in the same step.
+- Each piece passes its weight and what it carries to the pieces nearer a support. A link holds its shared area times
+  `link_strength` (80,000 N/m^2) in shear or pull, and up to 20 times that when one piece sits on the other. A piece with
+  more to carry cracks loose, unless the pieces beside and above it, up to 3 links away, can help. That may bring down
+  more, one round every `crack_interval`. The strength is far below real concrete's on purpose: a wall end sticking out
+  about 4 m holds and 6 m does not. Turning moments, and rubble landing on held pieces, are not counted.
+- `collapsed(point, count)` is sent when pieces come down this way, `broken` only for hits. Falling pieces slide a little
+  out of line (`fall_shake`) or a wall would sink straight down and stand there as loose blocks. Each falls as its own
+  body, not joined into larger lumps.
+
+`needs_support = false` keeps the old way: held pieces hang until hit.
+
+**Several walls** (`structure.gd`, `AaaStructure`): put walls and slabs under one, sides touching within `joint_gap`, and
+they hold each other up. Knock out the ground wall and the one above falls. A whole wall counts as one piece; when it
+loses `open_share` (15%) of what held it, it is cut into held pieces so only the part over the gap comes down, and when
+nothing holds it, it is cut and dropped (after the cutting time below). Walls of one structure must lie flat against
+each other, not overlap. Without a structure, other breakable walls count as fixed ground. `collapsed` on the structure
+repeats that of its walls. A wall nothing held before the first hit is left alone until it is hit itself.
+
+The first hit adds the structure's walls to the graph, 16 in each physics tick (`WALLS_PER_TICK`), so nothing unsupported
+comes down until they are all in: 0.1 s with 96 walls, a third of a second with 294. Hits that land and walls that are
+freed meanwhile count as soon as the last wall is in.
+
+Nothing is built and nothing runs until a hit: untouched walls no longer process at all, and broken ones stop when their
+pieces are at rest. The same seed and hits bring down the same pieces.
+
+```gdscript
+var building := AaaStructure.new()
+for wall in [ground_wall, slab, upper_wall]:   # AaaFractureBody each, with hold_radius set
+    building.add_child(wall)
+add_child(building)
+building.collapsed.connect(func(point, count): rumble(point, count))
+ground_wall.break_at(hit_point, 900.0)
+```
+
+Measured headless on a shared Xeon at 2.3 GHz, three runs, medians: links of 200 pieces worked out in 1.1 ms on a worker
+thread; on the main thread 0.9 ms once to find the ground and join the wall and 0.8 ms for its first solve, then 0.14 ms
+after a hit (0.34 ms at the 90th percentile). In a 5,000-piece building a hit takes 1.4 ms (4.6 ms at the 90th
+percentile, 5.8 ms at worst); solving all of it at once would take 23 ms. Letting 200 pieces go takes 1.7 ms. The graph
+is 142 bytes a piece, and each cut wall keeps 820 bytes a piece of links and outlines.
+
+The most expensive physics tick of a structure after the first hit on it (`tick_ms`, the structure's own work on the main
+thread), at worst in 24 runs: 3.7 ms with 96 walls, 3.5 ms with 294. All walls in one tick, each compared with all the
+others, took 18 ms and 71 ms on the same machine.
+
+Check (`tests/test_support_graph.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/support_check.gd`.
 
 **Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
 Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
@@ -1797,6 +1933,56 @@ SH view-dependence, a 50,000-splat draw without engine errors, and a textured Po
 flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: SSIM 0.8787 / 0.8800 against a 0.85
 bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
 `view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
+
+## State trees (`addons/aaa_ai`)
+
+How a character decides. An `AaaStateTree` is a Resource, one for each kind of character: states nested in states, each
+an `AaaStateTreeState` with enter conditions, tasks, transitions and children. All states from the root to the innermost
+one are active together. What belongs to one agent is in its `AaaStateTreeRunner` (about 5 KB). Build trees in the inspector or in code
+(`state_tree_example_guard.gd` is a whole one: 15 states, patrol, investigate, chase, search, return); there is no graph editor.
+
+```gdscript
+var run := manager.add(self, tree)              # an AaaStateTreeManager node in the scene; null if the tree is bad
+run.blackboard.set_value(&"noise_at", place)    # any sense or script may write
+run.send_event(&"noise")                        # seen by the agent's next tick only
+run.history()                                   # last 16 changes: time, from, to, reason
+```
+
+- **Extend** `AaaStateTreeTask` (`enter`, `tick` -> RUNNING, SUCCEEDED or FAILED, `exit`), `AaaStateTreeCondition` (`test`),
+  `AaaStateTreeScore` (`score`) and `AaaStateTreeEvaluator` (`update`, run first in each tick; where a sense plugs in). They are shared by all agents:
+  what a task remembers for one agent goes in `run.memory[slot]`. Ready-made: `AaaStateTreeCall` and `AaaStateTreeCallEvaluator` (methods
+  of the agent), `AaaStateTreeWait`, `AaaStateTreeCompare` (a blackboard value against a fixed one).
+- **Transitions** fire when tasks succeed, fail or finish, on an event, or while conditions hold, each with a `priority` and a `delay`. Highest
+  priority first, then the deepest state, then list order. A finished state that nothing answers for chooses again from the top.
+  A condition whose target is already active is ignored, so "when I see you: chase" can sit on the root.
+- **Children** are chosen in order, by best score (with `switch_margin` also while running) or at random by score.
+- **Ticks**: 10 a second by default (`default_interval`, `set_interval` for one agent, say far away), spread over the frames by taking
+  turns. The manager does not process without agents. A freed agent is dropped by itself, without `exit` calls.
+- **Repeatable**: use `run.random()`, never `randf()`. The same `random_seed`, order of adding and frame times give the same decisions; set `in_physics`
+  for fixed frame times.
+- **`tree.validate()`** returns each problem with its state's path. Fatal, and refused by `add`: missing or ambiguous target, a
+  loop of instant transitions within one tick, a state inside itself, bad names or settings. Only told: unreachable states,
+  transitions never taken, unknown blackboard keys, a choice by score without children. A loop made by custom conditions is not foreseen; it is cut off
+  after 8 changes a tick with a warning. Call `rebuild()` after changing a tree in code.
+- **Debug view**: add an `AaaStateTreeLabel` (a `Label3D`) under the agent and set its `run`.
+
+Check: `godot --headless --path game --script res://addons/aaa_ai/state_tree_check.gd -- <work dir>`; picture sheet:
+`godot --path game --script res://addons/aaa_ai/state_tree_render_check.gd -- <out dir>`. Test: `tests/test_state_tree.py`
+(set `AAA_KEEP_PICTURES` to keep the pictures).
+
+Cost at 60 frames a second, 10 ticks a second an agent, the guard's 15 states and its simple sight, without moving bodies
+(Xeon 2.30 GHz shared with an engine build, middle of five runs of 900 frames):
+
+| Agents | mean a frame | p99 | longest |
+|---|---|---|---|
+| 100 | 0.12 ms | 0.17 to 0.19 ms | 0.2 to 1.0 ms |
+| 1,000 | 1.4 to 1.5 ms | 2.2 to 2.4 ms | 5.5 to 5.7 ms |
+
+Another shared machine (2.1 GHz) took about twice that: 0.29 ms (p99 0.50) for 100 agents, 3.2 ms (4.8) for 1,000.
+
+The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
+
+Not yet: a graph editor, saving a running agent, trees inside trees, ready-made movement tasks.
 
 ## Save and world state (`addons/aaa_save`)
 

@@ -609,8 +609,9 @@ class Godot:
         args += overrides or []
         movie_folder = artifacts / "movie"
         movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
-        # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
-        timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
+        # Per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second. No vsync:
+        # it rounds every frame up to the screen's refresh, which hides a slowdown until a whole refresh is lost.
+        timestamps = ["--gpu-profile", "--disable-vsync"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang

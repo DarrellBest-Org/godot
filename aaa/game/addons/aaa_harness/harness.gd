@@ -64,6 +64,7 @@ var _steps: Array[Dictionary] = []
 var _held_controls: Dictionary[String, Dictionary] = {}  # device requests mid-hold, by their spec
 var _started_usec := 0
 var _load_ms := 0.0
+var _first_frame_ms := 0.0
 var _control: ControlServer
 var _events: Array[Dictionary] = []
 var _events_dropped := 0
@@ -127,6 +128,8 @@ func _process(_delta: float) -> void:
 func _run() -> void:
 	await _wait_for_scene()
 	_print_starting("scene loaded")
+	var first_frame := get_tree().process_frame if DisplayServer.get_name() == "headless" else RenderingServer.frame_post_draw
+	first_frame.connect(func() -> void: _first_frame_ms = Time.get_ticks_usec() / 1000.0, CONNECT_ONE_SHOT)
 	fit_resolution()
 	set_quality(_args.get("quality", Quality.DEFAULT))
 	for override in _overrides:
@@ -226,6 +229,15 @@ func _step_route_and_perf() -> Array[Dictionary]:
 		summary["reason"] = "" if summary["ok"] else "no frame was recorded"
 		summary["during"] = "route" if _args.has("route") else "idle"
 		summary["load_ms"] = _load_ms
+		# From process start (the engine's clock) to the first frame drawn with the scene loaded; load_ms counts from
+		# the harness's start and holds its warm-up frames.
+		summary["first_frame_ms"] = _first_frame_ms
+		summary["conditions"] = {
+			"during": summary["during"], "route": _args.get("route", ""), "seconds": float(_args["perf"]),
+			"spot": _args.get("spot", ""), "overrides": _overrides,
+			"vsync": can_capture() and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
+			"max_fps": Engine.max_fps,
+		}
 		write_json("perf.json", {"run": describe_run(), "perf": summary})
 		summary.erase("samples")
 		var frame: Dictionary = summary["frame_ms"]
@@ -949,6 +961,7 @@ func describe_run() -> Dictionary:
 		"project": ProjectSettings.get_setting("application/config/name"),
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene != null else "",
 		"engine": Engine.get_version_info()["string"],
+		"engine_hash": Engine.get_version_info()["hash"],
 		"debug_build": OS.is_debug_build(),
 		"renderer": _renderer_name(),
 		"resolution": [int(size.x), int(size.y)], "quality": quality, "load_ms": _load_ms,
