@@ -317,6 +317,7 @@ private:
 		Mutex *mutex = nullptr;
 		ShaderData *data = nullptr;
 		String code;
+		uint64_t code_hash = 0;
 		String path_hint;
 		ShaderType type;
 		HashMap<StringName, HashMap<int, RID>> default_texture_parameter;
@@ -565,6 +566,7 @@ public:
 	// Unlike the dependency's notification, it also covers parameters that only update the uniform buffer. Global
 	// shader parameters, TIME and textures drawn or updated in place do not count.
 	uint64_t material_get_version(RID p_material) const;
+	virtual uint64_t material_get_content_hash(RID p_material) const override;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 
 	virtual void material_get_instance_shader_parameters(RID p_material, List<InstanceShaderParam> *r_parameters) override;

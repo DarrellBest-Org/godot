@@ -41,6 +41,7 @@ TEST_FORCE_LINK(test_probe_gi_volume)
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/multimesh.h"
 
@@ -181,6 +182,80 @@ TEST_CASE("[SceneTree][ProbeGIVolume] Geometry collection") {
 		CHECK(volume->get_triangle_count() == 24);
 		volume->rebuild_geometry();
 		CHECK_MESSAGE(volume->get_triangle_count() == 24, "Rebuilding gives the same geometry.");
+	}
+
+	SUBCASE("Only shader materials and meshes that changed are rendered again") {
+		Ref<Shader> shader;
+		shader.instantiate();
+		shader->set_code("shader_type spatial; uniform vec3 tint; uniform sampler2D paint; void fragment() { ALBEDO = tint * texture(paint, UV).rgb; }");
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(shader);
+		Ref<BoxMesh> wall_mesh;
+		wall_mesh.instantiate();
+		MeshInstance3D *wall = memnew(MeshInstance3D);
+		wall->set_mesh(wall_mesh);
+		wall->set_material_override(material);
+		scene->add_child(wall);
+		MeshInstance3D *floor = memnew(MeshInstance3D);
+		floor->set_mesh(box);
+		floor->set_material_override(material);
+		scene->add_child(floor);
+		MeshInstance3D *plain = memnew(MeshInstance3D);
+		plain->set_mesh(box);
+		plain->set_material_override(shared);
+		scene->add_child(plain);
+
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 2, "Wall and floor; the standard material needs no rendering.");
+
+		wall->set_position(Vector3(1, 0, 0));
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 0, "A wall that only moved keeps its colours.");
+		CHECK(volume->get_triangle_count() == 36);
+
+		material->set_shader_parameter("tint", Vector3(1, 0, 0));
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 2, "Both surfaces with the material.");
+		material->set_shader_parameter("tint", Vector3(1, 0, 0));
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 0, "The same value changes nothing.");
+
+		const Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+		const Ref<ImageTexture> texture = ImageTexture::create_from_image(image);
+		material->set_shader_parameter("paint", texture);
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 2, "Another texture.");
+		texture->update(image);
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 2, "The same texture, painted on.");
+
+		shader->set_code("shader_type spatial; void fragment() { ALBEDO = vec3(0.5); }");
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 2, "Other shader code.");
+
+		wall_mesh->set_size(Vector3(1, 3, 1));
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 1, "Only the mesh that changed.");
+
+		Ref<ShaderMaterial> replacement;
+		replacement.instantiate();
+		replacement->set_shader(shader);
+		wall->set_material_override(replacement);
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 1, "Another material on one of them.");
+
+		wall_mesh.instantiate();
+		wall->set_mesh(wall_mesh); // Frees the old mesh.
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 1, "A new mesh in place of a freed one.");
+
+		wall->hide();
+		volume->rebuild_geometry();
+		CHECK(volume->get_rendered_surface_count() == 0);
+		wall->show();
+		volume->rebuild_geometry();
+		CHECK_MESSAGE(volume->get_rendered_surface_count() == 1, "Colours that a rebuild didn't use are dropped, so they can't pile up.");
 	}
 
 	SUBCASE("Meshes near the box are traced too") {

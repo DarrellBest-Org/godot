@@ -1644,6 +1644,7 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	Ref<Image> validated = _validate_texture_format(p_image, f);
 
 	RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data());
+	tex->content_version = ++last_content_version;
 }
 
 void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
@@ -1686,6 +1687,7 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 	}
 
 	RD::get_singleton()->texture_update(tex->rd_texture, 0, all_data);
+	tex->content_version = ++last_content_version;
 }
 
 void TextureStorage::texture_external_update(RID p_texture, int p_width, int p_height, uint64_t p_external_buffer) {
@@ -1779,6 +1781,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 			}
 			srgb_mask += tex->drawable_type == RSE::TEXTURE_DRAWABLE_FORMAT_RGBA8_SRGB ? srgbMaskArray[i] : 0;
 			tar_textures[i] = tex->cached_rd_slices[p_to_mipmap];
+			tex->content_version = ++last_content_version;
 		}
 
 		// Load and bind source textures, load default Black if source is bad.
@@ -2020,6 +2023,7 @@ void TextureStorage::texture_drawable_generate_mipmaps(RID p_texture) {
 	uint32_t mipmaps = tex->mipmaps;
 	int width = tex->width;
 	int height = tex->height;
+	tex->content_version = ++last_content_version;
 
 	RID source = tex->rd_texture;
 	RID dest = tex->cached_rd_slices[0];
@@ -2077,6 +2081,7 @@ void TextureStorage::texture_replace(RID p_texture, RID p_by_texture) {
 
 	*tex = *by_tex;
 
+	tex->content_version = ++last_content_version;
 	tex->proxies = proxies_to_update; //restore proxies, so they can be updated
 	tex->streaming_pinned_by_use = pinned_by_use;
 	tex->streaming_pinned_by_user = pinned_by_user;
@@ -2387,6 +2392,7 @@ void TextureStorage::texture_rd_initialize(RID p_texture, const RID &p_rd_textur
 	texture.height_2d = texture.height;
 	texture.is_render_target = false;
 	texture.is_proxy = false;
+	texture.written_outside = true;
 
 	texture_owner.initialize_rid(p_texture, texture);
 }
@@ -2404,6 +2410,20 @@ RID TextureStorage::texture_get_rd_texture(RID p_texture, bool p_srgb) const {
 	texture_streaming_pin(tex);
 
 	return (p_srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
+}
+
+bool TextureStorage::texture_get_content_hash(RID p_texture, uint64_t &r_hash) const {
+	r_hash = p_texture.get_id();
+	const Texture *tex = texture_owner.get_or_null(p_texture);
+	if (tex && tex->proxy_to.is_valid()) {
+		r_hash = tex->proxy_to.get_id();
+		tex = texture_owner.get_or_null(tex->proxy_to);
+	}
+	if (!tex) {
+		return true; // Drawn as a default texture.
+	}
+	r_hash = hash64_murmur3_64(tex->content_version, r_hash);
+	return !tex->is_render_target && !tex->render_target && !tex->written_outside;
 }
 
 uint64_t TextureStorage::texture_get_native_handle(RID p_texture, bool p_srgb) const {

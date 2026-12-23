@@ -2454,6 +2454,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	MutexLock lock(*shader->mutex);
 
 	shader->code = p_code;
+	shader->code_hash = p_code.hash64();
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
 
 	ShaderType new_type;
@@ -2884,6 +2885,65 @@ uint64_t MaterialStorage::material_get_version(RID p_material) const {
 		material = material_owner.get_or_null(material->next_pass);
 	}
 	return version;
+}
+
+uint64_t MaterialStorage::material_get_content_hash(RID p_material) const {
+	const TextureStorage *texture_storage = TextureStorage::get_singleton();
+	uint64_t hash = HASH_MURMUR3_SEED;
+	bool known = true;
+	const auto add = [&](uint64_t p_value) {
+		hash = hash64_murmur3_64(p_value, hash);
+	};
+	const auto add_texture = [&](RID p_texture) {
+		uint64_t texture_hash = 0;
+		known = known && texture_storage->texture_get_content_hash(p_texture, texture_hash);
+		add(texture_hash);
+	};
+
+	const Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL_V(material, 0);
+	for (; material && known; material = material_owner.get_or_null(material->next_pass)) {
+		const Shader *shader = material->shader;
+		add(shader ? shader->code_hash : 0);
+		if (!shader || !shader->data) {
+			continue;
+		}
+		for (const KeyValue<StringName, ShaderLanguage::ShaderNode::Uniform> &E : shader->data->uniforms) {
+			const Variant *value = nullptr;
+			if (E.value.scope == ShaderLanguage::ShaderNode::Uniform::SCOPE_INSTANCE) {
+				continue;
+			} else if (E.value.scope == ShaderLanguage::ShaderNode::Uniform::SCOPE_GLOBAL) {
+				const GlobalShaderUniforms::Variable *variable = global_shader_uniforms.variables.getptr(E.key);
+				if (variable) {
+					value = variable->override.get_type() == Variant::NIL ? &variable->value : &variable->override;
+				}
+			} else {
+				value = material->params.getptr(E.key);
+			}
+			add(value ? value->hash() : 0);
+			if (!E.value.is_texture()) {
+				continue;
+			}
+			if (value && value->is_array()) {
+				for (const Variant &texture : Array(*value)) {
+					add_texture(texture);
+				}
+			} else if (value) {
+				add_texture(*value);
+			}
+			const HashMap<StringName, HashMap<int, RID>>::ConstIterator defaults = shader->default_texture_parameter.find(E.key);
+			if (defaults) {
+				for (const KeyValue<int, RID> &F : defaults->value) {
+					add(F.key);
+					add_texture(F.value);
+				}
+			}
+		}
+	}
+	if (!known) {
+		return 0;
+	}
+	return hash ? hash : 1;
 }
 
 RSE::CullMode RendererRD::MaterialStorage::material_get_cull_mode(RID p_material) const {

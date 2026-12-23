@@ -85,6 +85,10 @@ public:
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) = 0;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const = 0;
+	// Of everything a material and its next passes are drawn with: shader code, the parameters it reads (global ones too)
+	// and the content of its textures. The same hash means the same look, apart from TIME and instance uniforms. 0 if that
+	// can't be told: a texture is drawn by the GPU (viewports, RD textures), or the renderer doesn't keep track.
+	virtual uint64_t material_get_content_hash(RID p_material) const { return 0; }
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) = 0;
 

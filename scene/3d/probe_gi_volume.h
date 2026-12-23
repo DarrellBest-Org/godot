@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/io/image.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/typed_array.h"
@@ -39,7 +40,9 @@
 class Light3D;
 class MultiMeshInstance3D;
 
-// What a shader material really outputs on one mesh surface: one colour per run of `stride` triangles.
+// What a shader material really outputs on one mesh surface: one colour per run of `stride` triangles. Reading it renders
+// the surface and waits for the GPU, so it is kept until the material or the mesh changes. As small as the GPU's copy: at
+// most 4096 samples of 4 bytes, or 10 where something glows.
 struct ProbeGIShadedSurface {
 	struct Key {
 		ObjectID mesh;
@@ -55,9 +58,22 @@ struct ProbeGIShadedSurface {
 	};
 	typedef HashMap<Key, ProbeGIShadedSurface> Cache;
 
-	LocalVector<Color> albedo; // Alpha 0 where the material drew nothing. Empty if it could not be rendered.
-	LocalVector<Color> emission;
+	uint64_t material_hash = 0; // RendererMaterialStorage::material_get_content_hash(). 0: may have changed at any time.
+	uint32_t mesh_hash = 0;
+
 	int stride = 1;
+	LocalVector<uint32_t> albedo; // Color::to_rgba32(). Alpha 0 where the material drew nothing. Empty if it could not be rendered.
+	LocalVector<uint16_t> emission; // Three half floats per sample, or empty if nothing glows.
+
+	Color get_emission(uint32_t p_sample) const;
+};
+
+// The small copy of a material's albedo texture that triangles take their colour from. Slow to make: reads the whole texture.
+struct ProbeGIAlbedoImage {
+	typedef HashMap<ObjectID, ProbeGIAlbedoImage> Cache; // By material.
+
+	uint64_t material_hash = 0; // As above.
+	Ref<Image> image;
 };
 
 // A box of irradiance probes relit every frame on the GPU (Forward+ only). The probes trace rays against the static
@@ -82,8 +98,10 @@ class ProbeGIVolume : public Node3D {
 	// Automatic rebuilds (the volume moved or resized) run at most this often, in seconds; rebuild_geometry() is immediate.
 	static constexpr double REBUILD_INTERVAL = 0.5;
 	double rebuild_cooldown = 0.0;
-	// Kept between automatic rebuilds, because it reads back from the GPU; rebuild_geometry() renders it again.
+	// Only what the last rebuild used.
 	ProbeGIShadedSurface::Cache shaded_surfaces;
+	ProbeGIAlbedoImage::Cache albedo_images;
+	int rendered_surface_count = 0;
 	float geometry_margin = 10.0f; // A roof or wall outside the box still keeps the sky out.
 
 	// Set by set_custom_geometry(): traced instead of the meshes under scene_root. In the volume's local space.
@@ -166,6 +184,8 @@ public:
 	bool is_force_light_shadows() const;
 	int get_light_count() const;
 	int get_triangle_count() const;
+	// How many mesh surfaces the last rebuild rendered, because their shader material or mesh was new or had changed.
+	int get_rendered_surface_count() const;
 	int get_probe_count() const;
 	// Grid position plus the relocation offset the GPU chose (reads back from the GPU: slow).
 	Vector3 get_probe_position(int p_index) const;

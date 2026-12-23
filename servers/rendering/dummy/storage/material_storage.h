@@ -48,6 +48,7 @@ private:
 
 	struct DummyShader {
 		HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> uniforms;
+		uint64_t code_hash = 0;
 	};
 
 	mutable RID_Owner<DummyShader, true> shader_owner;
@@ -58,6 +59,7 @@ private:
 	struct DummyMaterial {
 		RID shader;
 		RID next_pass;
+		HashMap<StringName, Variant> params; // Only for the content hash.
 	};
 
 	mutable RID_Owner<DummyMaterial, true> material_owner;
@@ -120,10 +122,11 @@ public:
 	virtual void material_set_render_priority(RID p_material, int priority) override {}
 	virtual void material_set_shader(RID p_shader_material, RID p_shader) override;
 
-	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override {}
+	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const override { return Variant(); }
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
+	virtual uint64_t material_get_content_hash(RID p_material) const override;
 
 	virtual bool material_is_animated(RID p_material) override { return false; }
 	virtual bool material_casts_shadows(RID p_material) override { return false; }

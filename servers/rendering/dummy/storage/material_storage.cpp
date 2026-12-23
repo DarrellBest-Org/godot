@@ -31,6 +31,7 @@
 #include "material_storage.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/dummy/storage/texture_storage.h"
 
 using namespace RendererDummy;
 
@@ -165,6 +166,8 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 		return;
 	}
 
+	shader->code_hash = p_code.hash64();
+
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
 
 	RSE::ShaderMode new_mode;
@@ -250,6 +253,35 @@ void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	ERR_FAIL_NULL(material);
 
 	material->shader = p_shader;
+}
+
+void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
+	DummyMaterial *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL(material);
+
+	if (p_value.get_type() == Variant::NIL) {
+		material->params.erase(p_param);
+	} else {
+		material->params[p_param] = p_value;
+	}
+}
+
+uint64_t MaterialStorage::material_get_content_hash(RID p_material) const {
+	uint64_t hash = HASH_MURMUR3_SEED;
+	const DummyMaterial *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL_V(material, 0);
+	for (; material; material = material_owner.get_or_null(material->next_pass)) {
+		const DummyShader *shader = shader_owner.get_or_null(material->shader);
+		hash = hash64_murmur3_64(shader ? shader->code_hash : 0, hash);
+		for (const KeyValue<StringName, Variant> &E : material->params) {
+			hash = hash64_murmur3_64(E.key.hash(), hash);
+			hash = hash64_murmur3_64(E.value.hash(), hash);
+			if (E.value.get_type() == Variant::RID) {
+				hash = hash64_murmur3_64(TextureStorage::get_singleton()->texture_get_content_hash(E.value), hash);
+			}
+		}
+	}
+	return hash ? hash : 1;
 }
 
 void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material) {

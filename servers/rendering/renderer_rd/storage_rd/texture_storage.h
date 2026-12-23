@@ -188,6 +188,9 @@ private:
 		Ref<Image> image_cache_2d;
 		String path;
 
+		uint64_t content_version = 0; // Changes when the texture is written again.
+		bool written_outside = false; // Made on the RenderingDevice, which doesn't tell when it's written.
+
 		RID proxy_to;
 		Vector<RID> proxies;
 
@@ -214,6 +217,7 @@ private:
 
 	// Textures can be created from threads, so this RID_Owner is thread safe.
 	mutable RID_Owner<Texture, true> texture_owner;
+	uint64_t last_content_version = 0;
 	Texture *get_texture(RID p_rid) { return texture_owner.get_or_null(p_rid); }
 
 	TextureStreaming *texture_streaming = nullptr;
@@ -660,6 +664,9 @@ public:
 	virtual String texture_get_path(RID p_texture) const override;
 
 	virtual Image::Format texture_get_format(RID p_texture) const override;
+	// Changes when the texture shows something else, not when streaming loads another size of it. Returns false if that
+	// can't be told, because the GPU writes it.
+	bool texture_get_content_hash(RID p_texture, uint64_t &r_hash) const;
 
 	virtual void texture_set_detect_3d_callback(RID p_texture, RenderingServerTypes::TextureDetectCallback p_callback, void *p_userdata) override;
 	virtual void texture_set_detect_normal_callback(RID p_texture, RenderingServerTypes::TextureDetectCallback p_callback, void *p_userdata) override;
