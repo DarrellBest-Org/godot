@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 36, post 42, geometry 37, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 36, post 42, geometry 38, tools 41).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -165,18 +165,18 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 37)
+### Geometry, worlds, content and gameplay systems (average 38)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 53 | Add-on |
-| G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
+| G3 | [Virtual geometry](G3-virtual-geometry.md) | 63 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
-| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 36 | Add-on first; engine C++ for loading priorities |
+| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 40 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
-| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 72 | Add-on |
+| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 73 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 56 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |

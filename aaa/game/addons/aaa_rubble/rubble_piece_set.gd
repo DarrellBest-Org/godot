@@ -20,7 +20,7 @@ const SHAPES_WIDTH := 1536  # texels in a row of the shapes' texture: 512 corner
 ## Its shader must be rubble_piece.gdshader, or place the corners as that one does.
 @export var material: ShaderMaterial
 ## Which share of the heap these pieces are (`RubbleField.Kind`).
-@export_enum("Concrete", "Plaster", "Tile", "Brick", "Timber", "Roof tile") var kind := 0
+@export_enum("Concrete", "Plaster", "Tile", "Brick", "Timber", "Roof tile", "Litter") var kind := 0
 ## Names that start with this are crumbs, which may be shrunk to any size.
 @export var crumbs := ""
 ## Names that start with this are clumps, still stuck together. Only `clump_share` of the times one would fit the size is it

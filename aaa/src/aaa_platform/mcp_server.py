@@ -379,13 +379,16 @@ async def measure_world_stream(
     load_radius: float | None = None,
     unload_radius: float | None = None,
     budget_ms: float = 2.0,
+    origin_threshold: float = 2048.0,
+    shift_every: float = 2.5,
     naive: bool = False,
     rendered: bool = False,
     out: str | None = None,
 ) -> dict[str, Any]:
     """A camera flown through a streamed world (addons/aaa_world) at speed m/s, laps of distance metres: worst and p99
     frame time, the streamer's share against budget_ms, tiles, memory, pop_in_m (how near a tile appeared; must be
-    beyond view) and thrash. manifest is a tile manifest; without one a synthetic city is made. naive is the control
+    beyond view), thrash and shift_frames: the frames in which the floating origin moved, one every shift_every seconds
+    by origin_threshold metres. manifest is a tile manifest; without one a synthetic city is made. naive is the control
     without a budget. passed gives each gate. Headless unless rendered."""
     flight = Flight(
         speed=speed,
@@ -395,6 +398,8 @@ async def measure_world_stream(
         load_radius=load_radius,
         unload_radius=unload_radius,
         budget_ms=budget_ms,
+        origin_threshold=origin_threshold,
+        shift_every=shift_every,
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
