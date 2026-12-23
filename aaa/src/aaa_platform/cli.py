@@ -67,6 +67,9 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "bad_report_id",
+    "no_report",
+    "bad_symbols",
 }
 
 
@@ -466,6 +469,24 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("--mask", help="white = compare (pixel mode)")
     diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
     diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+
+    rep_cmds = commands.add_parser(
+        "reports", help="crash and error report collector (serve, list, show)"
+    ).add_subparsers(dest="reports_command", required=True)
+    rep_serve = rep_cmds.add_parser("serve", help="run the HTTP crash/error collector (stdlib only)")
+    rep_serve.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
+    rep_serve.add_argument("--port", type=int, default=8765, help="TCP port (default 8765)")
+    rep_serve.add_argument("--max-bytes", type=int, default=262_144, help="max POST body size in bytes")
+    rep_serve.add_argument("--rate-limit", type=int, default=30, help="max reports per minute per client")
+    rep_list = rep_cmds.add_parser("list", help="list report groups by fingerprint with counts per version")
+    rep_list.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_list.add_argument("--version", help="filter to a game version")
+    rep_list.add_argument("--kind", choices=("crash", "error"), help="filter by report kind")
+    rep_show = rep_cmds.add_parser("show", help="show a report or group, optionally symbolising its backtrace")
+    rep_show.add_argument("id", help="report_id or fingerprint")
+    rep_show.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_show.add_argument("--symbols", help="binary, .debug file or directory of <build_id> symbols for addr2line")
     return parser
 
 
@@ -628,6 +649,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
+    if args.command == "reports":
+        if args.reports_command == "serve":
+            return platform.reports_serve(
+                args.store, host=args.host, port=args.port, max_bytes=args.max_bytes, rate_limit=args.rate_limit
+            )
+        if args.reports_command == "list":
+            return platform.reports_list(args.store, version=args.version, kind=args.kind)
+        return platform.reports_show(args.id, store=args.store, symbols=args.symbols)
     return handlers[args.command]()
 
 
