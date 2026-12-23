@@ -625,9 +625,61 @@ freeze static after `settle_time` seconds of stillness. Global caps bound both l
 and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
 retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
 resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
-hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+hit directly or until nothing holds them up (below), and never count against either cap; pieces smaller than `small_piece_size` expire after
 `small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
 VFX hooks.
+
+**What falls without being hit** (`support_graph.gd`, `AaaSupportGraph`: no nodes, usable on a worker thread). Pieces
+that share a cut face are linked. Supports are the pieces that touch a static body (within 8 cm, or sunk into it) and
+those on `anchor_sides` or in `anchor_boxes`. After every hit:
+
+- A held piece with no way to a support falls, with all the others in the same step.
+- Each piece passes its weight and what it carries to the pieces nearer a support. A link holds its shared area times
+  `link_strength` (80,000 N/m^2) in shear or pull, and up to 20 times that when one piece sits on the other. A piece with
+  more to carry cracks loose, unless the pieces beside and above it, up to 3 links away, can help. That may bring down
+  more, one round every `crack_interval`. The strength is far below real concrete's on purpose: a wall end sticking out
+  about 4 m holds and 6 m does not. Turning moments, and rubble landing on held pieces, are not counted.
+- `collapsed(point, count)` is sent when pieces come down this way, `broken` only for hits. Falling pieces slide a little
+  out of line (`fall_shake`) or a wall would sink straight down and stand there as loose blocks. Each falls as its own
+  body, not joined into larger lumps.
+
+`needs_support = false` keeps the old way: held pieces hang until hit.
+
+**Several walls** (`structure.gd`, `AaaStructure`): put walls and slabs under one, sides touching within `joint_gap`, and
+they hold each other up. Knock out the ground wall and the one above falls. A whole wall counts as one piece; when it
+loses `open_share` (15%) of what held it, it is cut into held pieces so only the part over the gap comes down, and when
+nothing holds it, it is cut and dropped (after the cutting time below). Walls of one structure must lie flat against
+each other, not overlap. Without a structure, other breakable walls count as fixed ground. `collapsed` on the structure
+repeats that of its walls. A wall nothing held before the first hit is left alone until it is hit itself.
+
+The first hit adds the structure's walls to the graph, 16 in each physics tick (`WALLS_PER_TICK`), so nothing unsupported
+comes down until they are all in: 0.1 s with 96 walls, a third of a second with 294. Hits that land and walls that are
+freed meanwhile count as soon as the last wall is in.
+
+Nothing is built and nothing runs until a hit: untouched walls no longer process at all, and broken ones stop when their
+pieces are at rest. The same seed and hits bring down the same pieces.
+
+```gdscript
+var building := AaaStructure.new()
+for wall in [ground_wall, slab, upper_wall]:   # AaaFractureBody each, with hold_radius set
+    building.add_child(wall)
+add_child(building)
+building.collapsed.connect(func(point, count): rumble(point, count))
+ground_wall.break_at(hit_point, 900.0)
+```
+
+Measured headless on a shared Xeon at 2.3 GHz, three runs, medians: links of 200 pieces worked out in 1.1 ms on a worker
+thread; on the main thread 0.9 ms once to find the ground and join the wall and 0.8 ms for its first solve, then 0.14 ms
+after a hit (0.34 ms at the 90th percentile). In a 5,000-piece building a hit takes 1.4 ms (4.6 ms at the 90th
+percentile, 5.8 ms at worst); solving all of it at once would take 23 ms. Letting 200 pieces go takes 1.7 ms. The graph
+is 142 bytes a piece, and each cut wall keeps 820 bytes a piece of links and outlines.
+
+The most expensive physics tick of a structure after the first hit on it (`tick_ms`, the structure's own work on the main
+thread), at worst in 24 runs: 3.7 ms with 96 walls, 3.5 ms with 294. All walls in one tick, each compared with all the
+others, took 18 ms and 71 ms on the same machine.
+
+Check (`tests/test_support_graph.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/support_check.gd`.
 
 **Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
 Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
