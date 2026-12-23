@@ -25,7 +25,7 @@
   ],
   "points": 3000,
   "clumps": 36,
-  "clumped": 0.9,
+  "clumped": 0.65,
   "clump_radius": 0.25,
   "shell": 0.6,
   "uneven": 0.2
@@ -42,7 +42,7 @@
  },
  "sprigs": {
   "bearing_radius": 0.0085,
-  "spacing": 0.1,
+  "spacing": 0.055,
   "length": 0.44,
   "aspect": 1.0,
   "angle": [20, 65],
@@ -50,9 +50,10 @@
   "sky": 0.6,
   "droop": 0.05,
   "cup": 0.12,
+  "bends": 1,
   "scatter": 0.5,
   "round": 0.7,
-  "most": 1500,
+  "most": 6000,
   "grid": [2, 2],
   "bunch": 0.4
  },

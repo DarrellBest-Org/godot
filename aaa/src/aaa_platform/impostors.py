@@ -93,10 +93,11 @@ def bake(
     Image.fromarray(np.dstack([bleed(normal, covered), bleed(depth[..., :1], covered)])).save(normal_path)
     images = [(albedo_path, 2), (normal_path, 0)]
     if report["leaves"]:
-        # Which texels are leaves, for the shader's leaf tint and light: soft data, so half the size is plenty.
+        # Which texels are leaves (red), for the shader's leaf tint and light, and how much of the sky the crown hides
+        # from them (green): soft data, so half the size is plenty.
         leaf_path = target.with_name(target.name + "_leaf.png")
         mask = np.asarray(Image.open(leaf_path).convert("RGBA"))
-        leaf = Image.fromarray(bleed(_unpremultiply(mask, mask[..., 3])[..., :1], covered)[..., 0])
+        leaf = Image.fromarray(bleed(_unpremultiply(mask, mask[..., 3]), covered))
         leaf.resize((leaf.width // 2, leaf.height // 2), Image.Resampling.BOX).save(leaf_path)
         images.append((leaf_path, 2))
     for path, mode in images:  # 2: VRAM compressed, 0: lossless
