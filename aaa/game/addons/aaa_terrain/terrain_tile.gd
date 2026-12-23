@@ -290,7 +290,7 @@ static func _try_decode_png16(path: String, height_scale: float, height_offset: 
 	var bpp := channels * 2
 	var stride := width * bpp
 	var expected := height * (stride + 1)
-	var raw := idat.decompress_dynamic(expected, FileAccess.COMPRESSION_DEFLATE)
+	var raw := idat.decompress_dynamic(expected + 64, FileAccess.COMPRESSION_DEFLATE)
 	if raw.size() != expected:
 		return {"ok": false, "error": "invalid 16-bit PNG IDAT payload size (got %d, expected %d)" % [raw.size(), expected]}
 	var prev := PackedByteArray()

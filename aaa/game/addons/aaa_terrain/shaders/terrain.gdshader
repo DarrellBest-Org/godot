@@ -62,15 +62,15 @@ uniform float macro_variation : hint_range(0.0, 0.35) = 0.12;
 varying vec3 v_local_pos;
 varying float v_cam_dist;
 
-float bilerp_layer(sampler2DArray tex, int layer, vec2 cell_pos, int cells) {
+float bilerp_layer(int layer, vec2 cell_pos, int cells) {
 	vec2 p = clamp(cell_pos, vec2(0.0), vec2(float(cells)));
 	ivec2 p0 = min(ivec2(floor(p)), ivec2(cells - 1));
 	ivec2 p1 = p0 + ivec2(1);
 	vec2 f = p - vec2(p0);
-	float h00 = texelFetch(tex, ivec3(p0.x, p0.y, layer), 0).r;
-	float h10 = texelFetch(tex, ivec3(p1.x, p0.y, layer), 0).r;
-	float h01 = texelFetch(tex, ivec3(p0.x, p1.y, layer), 0).r;
-	float h11 = texelFetch(tex, ivec3(p1.x, p1.y, layer), 0).r;
+	float h00 = texelFetch(height_array, ivec3(p0.x, p0.y, layer), 0).r;
+	float h10 = texelFetch(height_array, ivec3(p1.x, p0.y, layer), 0).r;
+	float h01 = texelFetch(height_array, ivec3(p0.x, p1.y, layer), 0).r;
+	float h11 = texelFetch(height_array, ivec3(p1.x, p1.y, layer), 0).r;
 	return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
@@ -94,7 +94,7 @@ float sample_terrain_height(vec2 xz) {
 	int slot = int(round(texelFetch(page_table, tile_ij, 0).r));
 	if (slot > 0) {
 		vec2 cell_pos = (rel - tile_f) * float(tile_cells);
-		return bilerp_layer(height_array, slot, cell_pos, tile_cells);
+		return bilerp_layer(slot, cell_pos, tile_cells);
 	}
 	vec2 world_rel = clamp((xz - terrain_origin) / terrain_size, vec2(0.0), vec2(1.0));
 	return bilerp_overview(world_rel);

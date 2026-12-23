@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 ADDON_DIR = Path(__file__).resolve().parents[1] / "game" / "addons" / "aaa_terrain"
@@ -158,6 +159,7 @@ def test_addon_wiring_and_no_autoload() -> None:
     pushed = set(re.findall(r'set_shader_parameter\(&"(\w+)"', terrain_gd))
     assert pushed <= uniforms, f"pushed unknown uniforms: {pushed - uniforms}"
     assert "aaa_terrain" not in PROJECT_GODOT.read_text(encoding="utf-8")
+    assert "decompress_dynamic(-1" not in (ADDON_DIR / "terrain_tile.gd").read_text(encoding="utf-8")
     assert (SLICE_DIR / "terrain.tscn").is_file() and (SLICE_DIR / "terrain_demo.gd").is_file()
 
 
@@ -171,7 +173,10 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         patch.setenv("AAA_ROOT", str(Path(__file__).resolve().parents[1]))
         patch.setenv("AAA_ARTIFACTS", str(out))
         platform = Platform(Settings.load())
-    lines = platform.build("res://addons/aaa_terrain/terrain_check.gd", [str(out)])["lines"]
+    try:
+        lines = platform.build("res://addons/aaa_terrain/terrain_check.gd", [str(out)])["lines"]
+    except AaaError as exc:
+        pytest.fail(f"{exc} errors={exc.details.get('errors')} tail={exc.details.get('tail')}")
     marker = "BUILD TERRAIN "
     parsed: dict[str, Any] = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
     print(json.dumps(parsed, indent=2))
@@ -209,7 +214,7 @@ def test_clipmap_zero_cracks_snapping_and_counts(report: dict[str, Any]) -> None
 def test_import_16bit_png_exr_and_malformed_rejection(report: dict[str, Any]) -> None:
     imp = report["import"]
     assert imp["png_err"] == 0 and imp["exr_save_err"] == 0 and imp["exr_err"] == 0
-    assert imp["err_zero"] != 0 and imp["err_bad_flt"] != 0 and imp["err_bomb"] != 0
+    assert imp["err_zero"] != 0 and imp["err_bad_flt"] != 0 and imp["err_bomb"] != 0 and imp["err_huge"] != 0
     expected_png = [v / 65535.0 * 655.35 - 10.0 for v in (0, 1000, 1001, 32768, 65535)]
     assert imp["png_samples"] == pytest.approx(expected_png, abs=1e-4)
     assert imp["png_samples"][2] - imp["png_samples"][1] == pytest.approx(0.01, abs=1e-4), "must preserve 16-bit step"
@@ -282,9 +287,12 @@ def test_40ms_drive_budget_hitch_memory_and_example_scene(report: dict[str, Any]
 def test_rendered_terrain_shader_and_hole_discard(settings: Settings, tmp_path: Path) -> None:
     """Compiles and renders `terrain.gdshader` on `slices/terrain/terrain.tscn` and verifies non-blank terrain output
     and visible fragment discard when a hole is open vs closed."""
-    result = Platform(settings).build(
-        "res://addons/aaa_terrain/terrain_check.gd", [str(tmp_path), "render"], rendered=True
-    )
+    try:
+        result = Platform(settings).build(
+            "res://addons/aaa_terrain/terrain_check.gd", [str(tmp_path), "render"], rendered=True
+        )
+    except AaaError as exc:
+        pytest.fail(f"{exc} errors={exc.details.get('errors')} tail={exc.details.get('tail')}")
     log_text = Path(result["log"]).read_text(encoding="utf-8", errors="replace") if result.get("log") else ""
     assert "SHADER ERROR" not in log_text and "Parse Error" not in log_text, log_text
     marker = "BUILD TERRAIN_RENDER "

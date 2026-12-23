@@ -139,6 +139,8 @@ var _layer_fn: Callable
 var _imported_heights := PackedFloat32Array()
 var _imported_w := 0
 var _imported_h := 0
+## Most recent non-OK error message from `import_height_image()` (empty when the last call succeeded).
+var last_error := ""
 
 var _collision_bodies: Array[Node3D] = []
 var _collision_root: Node3D
@@ -218,8 +220,9 @@ func import_height_image(
 ) -> Error:
 	var decoded := Tile.decode_height_image(source, height_scale, height_offset)
 	if not bool(decoded.get("ok", false)):
-		push_error("AaaTerrain.import_height_image: %s" % String(decoded.get("error", "unknown error")))
+		last_error = String(decoded.get("error", "unknown error"))
 		return ERR_CANT_OPEN
+	last_error = ""
 	_wait_all_pending_tasks()
 	_imported_w = int(decoded["width"])
 	_imported_h = int(decoded["height"])
@@ -311,6 +314,7 @@ func reset_tiles() -> void:
 	_loaded_tiles.clear()
 	_edited_tiles.clear()
 	_clear_all_collision()
+	_last_body_cells.clear()
 	if _page_image != null and _page_texture != null:
 		_page_image.fill(Color(0.0, 0.0, 0.0, 1.0))
 		_page_texture.update(_page_image)
@@ -339,14 +343,19 @@ func step(camera_world: Vector3, dt: float = 0.0) -> Dictionary:
 ## Synchronously drains streaming around `camera_world` until all reachable tiles settle (useful on scene load or teleport).
 func flush_streaming(camera_world: Vector3, max_steps: int = 512) -> void:
 	ensure_initialized()
+	var prev_async := async_tile_loads
+	async_tile_loads = false
 	for _i in max_steps:
-		if not _pending_tasks.is_empty():
-			for coord: Vector2i in _pending_tasks.keys():
-				WorkerThreadPool.wait_for_task_completion(int(_pending_tasks[coord]["task_id"]))
+		for coord: Vector2i in _pending_tasks.keys():
+			var entry: Dictionary = _pending_tasks[coord]
+			if not bool(entry["done"]):
+				WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+				entry["done"] = true
 		if not _step_internal(camera_world, 0.0):
 			break
 		if _stream_settled and _pending_tasks.is_empty():
 			break
+	async_tile_loads = prev_async
 
 
 ## Returns true if tile `coord` is currently resident in the GPU texture pool.
@@ -893,13 +902,16 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 	# 2. Consume completed WorkerThreadPool tile tasks (up to remaining load budget).
 	_scratch_done.clear()
 	for coord: Vector2i in _pending_tasks:
-		if WorkerThreadPool.is_task_completed(int(_pending_tasks[coord]["task_id"])):
+		var entry: Dictionary = _pending_tasks[coord]
+		if bool(entry["done"]) or WorkerThreadPool.is_task_completed(int(entry["task_id"])):
 			_scratch_done.append(coord)
 			if _scratch_done.size() >= budget:
 				break
 	for coord in _scratch_done:
 		var entry: Dictionary = _pending_tasks[coord]
-		WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+		if not bool(entry["done"]):
+			WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+			entry["done"] = true
 		_pending_tasks.erase(coord)
 		var tile: Tile = entry["tile"]
 		var d_now := _tile_distance(coord, cam_xz.x, cam_xz.y)
@@ -1082,13 +1094,15 @@ func _launch_tile_task(coord: Vector2i) -> void:
 	var task_id := WorkerThreadPool.add_task(func() -> void:
 		_populate_tile_offthread(tile, t_cells, c_size, t_origin, g_size, h_fn, l_fn, imp_h, imp_w, imp_hh)
 	)
-	_pending_tasks[coord] = {"task_id": task_id, "tile": tile}
+	_pending_tasks[coord] = {"task_id": task_id, "tile": tile, "done": false}
 
 
 func _wait_all_pending_tasks() -> void:
 	for coord: Vector2i in _pending_tasks.keys():
 		var entry: Dictionary = _pending_tasks[coord]
-		WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+		if not bool(entry["done"]):
+			WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+			entry["done"] = true
 		_tile_pool.append(entry["tile"] as Tile)
 	_pending_tasks.clear()
 
@@ -1097,7 +1111,9 @@ func _wait_pending_tile(coord: Vector2i) -> void:
 	if not _pending_tasks.has(coord):
 		return
 	var entry: Dictionary = _pending_tasks[coord]
-	WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+	if not bool(entry["done"]):
+		WorkerThreadPool.wait_for_task_completion(int(entry["task_id"]))
+		entry["done"] = true
 	_pending_tasks.erase(coord)
 	_tile_pool.append(entry["tile"] as Tile)
 
