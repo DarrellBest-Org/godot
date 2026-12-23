@@ -57,3 +57,4 @@ From the catalog's build order. Claim one by adding a row above.
 - G14: destruction
 - G18, G16: cinematics sequencer, VFX graph
 | G9 | Leaves that shine like the photographs (waxed upper faces, near and far); hollyleaf cherry and Southern California black walnut for `aaa grow-tree`; toyon berries and elderberry flowers if they fit | Claude (Angel's thread) | in progress | `feature/project-thread-tou0y2` | | 2026-12-23 02:20 | follow-ups from #256; `aaa_foliage`, `treegrow.py`, `sprigs.py`, `foliage/trees` |
+| G11, R12 | Photoreal people, step 11: heads on a body that another shader draws (neck shine), softer front hairline, thinner brows | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-23 02:45 | after #257; `aaa_character` and `blender/character` only |
