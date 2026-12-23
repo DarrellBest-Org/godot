@@ -1,8 +1,4 @@
 # LA-native tree meshes and far-view textures: Git LFS, one exact path each (new files in this folder are unaffected).
-coast_live_oak.glb filter=lfs diff=lfs merge=lfs -text
-coast_live_oak_far_albedo.png filter=lfs diff=lfs merge=lfs -text
-coast_live_oak_far_leaf.png filter=lfs diff=lfs merge=lfs -text
-coast_live_oak_far_normal.png filter=lfs diff=lfs merge=lfs -text
 western_sycamore.glb filter=lfs diff=lfs merge=lfs -text
 western_sycamore_far_albedo.png filter=lfs diff=lfs merge=lfs -text
 western_sycamore_far_leaf.png filter=lfs diff=lfs merge=lfs -text
