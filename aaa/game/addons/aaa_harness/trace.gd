@@ -65,10 +65,9 @@ class _ThreadTrack extends RefCounted:
 
 ## True whenever at least one `AaaTrace` instance is currently recording. Checked first by `begin`/`end`/
 ## `counter`/`mark_frame` and exposed for hot-loop callers (`if AaaTrace.enabled:`) to skip GDScript call
-## overhead and string work completely when idle.
+## overhead and string work completely when idle. Pure value types only (no `RefCounted` in static vars).
 static var enabled := false
 static var _enabled_count := 0
-static var _enabled_mutex := Mutex.new()
 
 var _recording := false
 var _paused := false
@@ -115,8 +114,12 @@ var _listeners: Array[Callable] = []
 
 
 func _notification(what: int) -> void:
+	# Inline without calling any method on `self`: during NOTIFICATION_PREDELETE a RefCounted already has
+	# refcount 0, so constructing Variant(self) for a self method call fails init_ref() and becomes Nil.
 	if what == NOTIFICATION_PREDELETE and _recording:
-		_set_recording_state(false)
+		_recording = false
+		_enabled_count = maxi(0, _enabled_count - 1)
+		enabled = _enabled_count > 0
 
 
 ## Begins a new recording session, clearing any prior data and pre-allocating the first main-thread chunk so
@@ -850,12 +853,8 @@ func _set_recording_state(on: bool) -> void:
 	if _recording == on:
 		return
 	_recording = on
-	_enabled_mutex.lock()
-	_enabled_count += 1 if on else -1
-	if _enabled_count < 0:
-		_enabled_count = 0
+	_enabled_count = maxi(0, _enabled_count + (1 if on else -1))
 	enabled = _enabled_count > 0
-	_enabled_mutex.unlock()
 
 
 func _reset_storage() -> void:

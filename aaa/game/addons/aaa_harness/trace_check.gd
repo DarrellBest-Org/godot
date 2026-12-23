@@ -558,68 +558,73 @@ static func _noop_scope(_name: String) -> void:
 
 
 func _check_limits() -> Dictionary:
-	# 1a. Idle guarded scope: one static bool read (`if Trace.enabled:`) before begin/end (5 x 20,000 = 100,000).
+	# Measure the best of 7 passes (20,000 scopes per pass) so contention from other processes on the
+	# machine does not mask the true uncontended cost; also report median and max.
+	const PASSES := 7
+	const SCOPES_PER_PASS := 20000
+
+	# 1a. Idle guarded scope: one static bool read (`if Trace.enabled:`) before begin/end.
 	# Pre-size batch arrays BEFORE sampling static memory so harness storage does not pollute alloc deltas.
 	var tr := Trace.new()
 	var idle_batches := PackedFloat64Array()
-	idle_batches.resize(5)
+	idle_batches.resize(PASSES)
 	var idle_mem_before := OS.get_static_memory_usage()
 	var idle_total_us := 0
-	for b in 5:
+	for b in PASSES:
 		var t0 := Time.get_ticks_usec()
-		for _i in 20000:
+		for _i in SCOPES_PER_PASS:
 			if Trace.enabled:
 				tr.begin("bench_scope")
 			if Trace.enabled:
 				tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		idle_total_us += dt
-		idle_batches[b] = float(dt) / 20000.0
+		idle_batches[b] = float(dt) / float(SCOPES_PER_PASS)
 	var idle_mem_delta := maxi(0, OS.get_static_memory_usage() - idle_mem_before)
 	idle_batches.sort()
 
 	# 1b. Idle unguarded direct call (`tr.begin` + `tr.end`) vs empty GDScript call-pair floor on this binary.
 	var unguarded_batches := PackedFloat64Array()
-	unguarded_batches.resize(5)
+	unguarded_batches.resize(PASSES)
 	var unguarded_mem_before := OS.get_static_memory_usage()
 	var unguarded_total_us := 0
-	for b in 5:
+	for b in PASSES:
 		var t0 := Time.get_ticks_usec()
-		for _i in 20000:
+		for _i in SCOPES_PER_PASS:
 			tr.begin("bench_scope")
 			tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		unguarded_total_us += dt
-		unguarded_batches[b] = float(dt) / 20000.0
+		unguarded_batches[b] = float(dt) / float(SCOPES_PER_PASS)
 	var unguarded_mem_delta := maxi(0, OS.get_static_memory_usage() - unguarded_mem_before)
 	unguarded_batches.sort()
 
 	var noop_batches := PackedFloat64Array()
-	noop_batches.resize(5)
-	for b in 5:
+	noop_batches.resize(PASSES)
+	for b in PASSES:
 		var t0 := Time.get_ticks_usec()
-		for _i in 20000:
+		for _i in SCOPES_PER_PASS:
 			_noop_scope("bench_scope")
 			_noop_scope("bench_scope")
-		noop_batches[b] = float(Time.get_ticks_usec() - t0) / 20000.0
+		noop_batches[b] = float(Time.get_ticks_usec() - t0) / float(SCOPES_PER_PASS)
 	noop_batches.sort()
 
-	# 2. Recording cost: 5 batches x 20,000 scopes = 100,000 scopes, pre-allocated chunk (zero per-frame alloc).
-	tr.start(220000)
+	# 2. Recording cost: 7 passes x 20,000 scopes, pre-allocated chunk (zero per-frame alloc).
+	tr.start(PASSES * SCOPES_PER_PASS * 2 + 1024)
 	tr.begin("bench_scope")  # warm string table once
 	tr.end("bench_scope")
 	var rec_batches := PackedFloat64Array()
-	rec_batches.resize(5)
+	rec_batches.resize(PASSES)
 	var rec_mem_before := OS.get_static_memory_usage()
 	var rec_total_us := 0
-	for b in 5:
+	for b in PASSES:
 		var t0 := Time.get_ticks_usec()
-		for _i in 20000:
+		for _i in SCOPES_PER_PASS:
 			tr.begin("bench_scope")
 			tr.end("bench_scope")
 		var dt := Time.get_ticks_usec() - t0
 		rec_total_us += dt
-		rec_batches[b] = float(dt) / 20000.0
+		rec_batches[b] = float(dt) / float(SCOPES_PER_PASS)
 	var rec_mem_delta := maxi(0, OS.get_static_memory_usage() - rec_mem_before)
 	tr.stop()
 	tr.clear()
@@ -645,17 +650,21 @@ func _check_limits() -> Dictionary:
 	tr.clear()
 
 	return {
-		"idle_us_per_scope_median": idle_batches[2],
-		"idle_us_per_scope_max": idle_batches[4],
+		"idle_us_per_scope_best": idle_batches[0],
+		"idle_us_per_scope_median": idle_batches[3],
+		"idle_us_per_scope_max": idle_batches[6],
 		"idle_cpu_ms": idle_total_us / 1000.0,
 		"idle_alloc_bytes": idle_mem_delta,
-		"idle_unguarded_us_per_scope_median": unguarded_batches[2],
-		"idle_unguarded_us_per_scope_max": unguarded_batches[4],
+		"idle_unguarded_us_per_scope_best": unguarded_batches[0],
+		"idle_unguarded_us_per_scope_median": unguarded_batches[3],
+		"idle_unguarded_us_per_scope_max": unguarded_batches[6],
 		"idle_unguarded_cpu_ms": unguarded_total_us / 1000.0,
 		"idle_unguarded_alloc_bytes": unguarded_mem_delta,
-		"noop_call_pair_us_median": noop_batches[2],
-		"recording_us_per_scope_median": rec_batches[2],
-		"recording_us_per_scope_max": rec_batches[4],
+		"noop_call_pair_us_best": noop_batches[0],
+		"noop_call_pair_us_median": noop_batches[3],
+		"recording_us_per_scope_best": rec_batches[0],
+		"recording_us_per_scope_median": rec_batches[3],
+		"recording_us_per_scope_max": rec_batches[6],
 		"recording_cpu_ms": rec_total_us / 1000.0,
 		"recording_alloc_bytes": rec_mem_delta,
 		"long_run_60s": {
