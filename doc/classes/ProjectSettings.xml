@@ -697,6 +697,12 @@
 		<member name="debug/settings/crash_handler/message.editor" type="String" setter="" getter="" default="&quot;Please include this when reporting the bug on: https://github.com/godotengine/godot/issues&quot;">
 			Editor-only override for [member debug/settings/crash_handler/message]. Does not affect exported projects in debug or release mode.
 		</member>
+		<member name="debug/settings/crash_handler/write_report_file" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], an exported project that crashes leaves a text file in the [code]crash_reports[/code] folder of its user data folder (see [method OS.get_user_data_dir]), in debug and release mode. It holds the kind of crash, the thread, the engine and operating system versions, and a backtrace. The newest 10 files are kept. Nothing is sent anywhere.
+			The backtrace of a release build has addresses instead of names. [code]misc/scripts/read_crash_report.py[/code] in the engine's source finds the names, with the symbols of the same build.
+			On Windows, if the project was not started from a console, the file also takes what C# code and .NET print to the standard error stream. When .NET ends the project itself, this names the exception and the C# functions that led to it.
+			[b]Note:[/b] This setting is only implemented on Windows and Linux.
+		</member>
 		<member name="debug/settings/gdscript/always_track_call_stacks" type="bool" setter="" getter="" default="false">
 			Whether GDScript call stacks will be tracked in release builds, thus allowing [method Engine.capture_script_backtraces] to function.
 			[b]Note:[/b] This setting has no effect on editor builds or debug builds, where GDScript call stacks are tracked regardless.

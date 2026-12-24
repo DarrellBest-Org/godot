@@ -176,7 +176,13 @@ opts.Add(
     )
 )
 opts.Add(BoolVariable("debug_symbols", "Build with debugging symbols", False))
-opts.Add(BoolVariable("separate_debug_symbols", "Extract debugging symbols to a separate file", False))
+opts.Add(
+    BoolVariable(
+        "separate_debug_symbols",
+        "Extract debugging symbols to a separate file. Without debug_symbols it holds the names of functions only, and the program is the same as without it",
+        False,
+    )
+)
 opts.Add(BoolVariable("debug_paths_relative", "Make file paths in debug symbols relative (if supported)", False))
 opts.Add(
     EnumVariable(
@@ -880,7 +886,7 @@ else:
         if methods.is_apple_clang(env):
             # Apple Clang, its linker doesn't like -s.
             env.AppendUnique(LINKFLAGS=["-Wl,-S", "-Wl,-x", "-Wl,-dead_strip"])
-        else:
+        elif not env["separate_debug_symbols"]:
             env.AppendUnique(LINKFLAGS=["-s"])
 
     # Linker needs optimization flags too, at least for Emscripten.
