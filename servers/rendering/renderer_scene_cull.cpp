@@ -2964,11 +2964,12 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							cull_data.cull->lock.lock();
 							if (!reflection_probe->update_list.in_list()) {
 								reflection_probe->render_step = 0;
+								reflection_probe->faces_rendered = 0;
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
+								// Not cleared while a picture is being taken: a change since it began calls for another one after it.
+								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
 							cull_data.cull->lock.unlock();
-
-							idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 						}
 
 						if (RSG::light_storage->reflection_probe_instance_has_reflection(RID::from_uint64(idata.instance_data_rid))) {
@@ -3847,14 +3848,21 @@ void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_rend
 #endif
 }
 
-bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
+bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step, bool p_all_faces) {
 	InstanceReflectionProbeData *reflection_probe = static_cast<InstanceReflectionProbeData *>(p_instance->base_data);
 	Scenario *scenario = p_instance->scenario;
 	ERR_FAIL_NULL_V(scenario, true);
 
 	RenderingServerDefault::redraw_request(); //update, so it updates in editor
 
-	if (p_step == 0) {
+	if (p_step == 0 && p_all_faces) {
+		reflection_probe->faces_rendered = 0;
+	}
+
+	if (p_step == 0 && reflection_probe->faces_rendered == 0) {
+		// A probe that already shows a picture keeps showing it while the next one is drawn, a face a frame.
+		reflection_probe->spread_faces = !p_all_faces && RSG::light_storage->reflection_probe_has_atlas_index(reflection_probe->instance);
+		reflection_probe->render_transform = p_instance->transform;
 		if (!RSG::light_storage->reflection_probe_instance_begin_render(reflection_probe->instance, scenario->reflection_atlas)) {
 			return true; // All full, no atlas entry to render to.
 		}
@@ -3892,7 +3900,8 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		RID shadow_atlas = use_shadows ? scenario->reflection_probe_shadow_atlas : RID();
 		RID environment = scenario->environment.is_valid() ? scenario->environment : scenario->fallback_environment;
 		Ref<RenderSceneBuffers> render_buffers = RSG::light_storage->reflection_probe_atlas_get_render_buffers(scenario->reflection_atlas);
-		for (uint32_t face = 0; face < 6; face++) {
+		const int faces_to = reflection_probe->spread_faces ? reflection_probe->faces_rendered + 1 : 6;
+		for (int face = reflection_probe->faces_rendered; face < faces_to; face++) {
 			// Compute distance from origin offset to the actual view distance limit.
 			Vector3 edge = view_normals[face] * probe_size / 2;
 			float distance = Math::abs(view_normals[face].dot(edge) - view_normals[face].dot(origin_offset));
@@ -3906,11 +3915,16 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 			local_view.set_look_at(origin_offset, origin_offset + view_normals[face], view_up[face]);
 
 			RendererSceneRender::CameraData camera_data;
-			Transform3D xform = p_instance->transform * local_view;
+			Transform3D xform = reflection_probe->render_transform * local_view;
 			camera_data.set_camera(xform, cm, false, false);
 
 			RENDER_TIMESTAMP("Render ReflectionProbe, Face " + itos(face));
 			_render_scene(&camera_data, render_buffers, environment, RID(), RID(), RSG::light_storage->reflection_probe_get_cull_mask(p_instance->base), p_instance->scenario->self, RID(), shadow_atlas, reflection_probe->instance, face, mesh_lod_threshold, use_shadows);
+		}
+
+		reflection_probe->faces_rendered = faces_to;
+		if (faces_to < 6) {
+			return false;
 		}
 
 		RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
@@ -3934,6 +3948,12 @@ void RendererSceneCull::render_probes() {
 	if (ref_probe) {
 		RENDER_TIMESTAMP("Render ReflectionProbes");
 
+		// The faces are drawn into a buffer that all probes share, so a picture taken over several frames cannot run beside one taken every frame.
+		bool real_time = false;
+		for (SelfList<InstanceReflectionProbeData> *E = ref_probe; E; E = E->next()) {
+			real_time = real_time || RSG::light_storage->reflection_probe_get_update_mode(E->self()->owner->base) == RSE::REFLECTION_PROBE_UPDATE_ALWAYS;
+		}
+
 		while (ref_probe) {
 			SelfList<InstanceReflectionProbeData> *next = ref_probe->next();
 			RID base = ref_probe->self()->owner->base;
@@ -3944,10 +3964,10 @@ void RendererSceneCull::render_probes() {
 						break;
 					}
 
-					bool done = _render_reflection_probe_step(ref_probe->self()->owner, ref_probe->self()->render_step);
+					bool done = _render_reflection_probe_step(ref_probe->self()->owner, ref_probe->self()->render_step, real_time);
 					if (done) {
 						done_list.push_back(ref_probe);
-					} else {
+					} else if (ref_probe->self()->render_step > 0 || ref_probe->self()->faces_rendered == 6) {
 						ref_probe->self()->render_step++;
 					}
 
@@ -3957,7 +3977,7 @@ void RendererSceneCull::render_probes() {
 					int step = 0;
 					bool done = false;
 					while (!done) {
-						done = _render_reflection_probe_step(ref_probe->self()->owner, step);
+						done = _render_reflection_probe_step(ref_probe->self()->owner, step, true);
 						step++;
 					}
 

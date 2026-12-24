@@ -13,3 +13,9 @@ Where directional shadow splits blend, only the last tenth of a split may look u
     godot --path tests/checks/rendering res://shadow_split_blend.tscn
 
 It draws the same ground with and without blending and prints OK when they differ only where splits meet. `SHOTS=<folder>` keeps both pictures. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: each renderer has its own code for this.
+
+A reflection probe that is updated once and already shows a picture takes the next one a face a frame:
+
+    godot --path tests/checks/rendering --gpu-profile res://probe_faces.tscn
+
+It counts the faces each frame draws, and compares the result with a fresh probe's. Compatibility cannot count them, and compares only.
