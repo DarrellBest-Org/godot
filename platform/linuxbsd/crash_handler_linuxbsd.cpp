@@ -83,11 +83,14 @@ static struct sigaction previous_abort_action;
 #ifdef CRASH_REPORT_STACK_ENABLED
 // Address space only: the pages take memory once a report uses them.
 static constexpr size_t REPORT_STACK_SIZE = 8 * 1024 * 1024;
+// The lowest part of it is the signal stack while the report runs: the one the crash came in on must stay as it is.
+static constexpr size_t REPORT_SIGNAL_STACK_SIZE = 256 * 1024;
 // Asked for, not required. .NET takes a caller to be at a higher address than what it calls, so from a stack
 // above the crashed thread's own it finds none of the C# functions that led to the crash.
 static constexpr uint64_t REPORT_STACK_ADDRESS = 0x200000000;
 static void *report_stack = nullptr;
 static ucontext_t report_context;
+static ucontext_t crash_context;
 #endif
 
 // The raw_* functions are safe anywhere: they take no lock, no heap memory and next to no stack.
@@ -240,6 +243,15 @@ static void handle_report_failure(int p_signal, siginfo_t *p_info, void *p_conte
 
 // Runs on the report's own stack where there is one.
 static void report_crash() {
+#ifdef CRASH_REPORT_STACK_ENABLED
+	if (report_stack) {
+		stack_t signal_stack = {};
+		signal_stack.ss_sp = report_stack;
+		signal_stack.ss_size = REPORT_SIGNAL_STACK_SIZE;
+		sigaltstack(&signal_stack, nullptr);
+	}
+#endif
+
 	const int sig = crash_signal;
 	const size_t size = bt_size;
 
@@ -310,9 +322,9 @@ static void report_crash() {
 		// Try to get the file/line number using addr2line
 		String addr2line_output;
 		Error err = OS::get_singleton()->execute(exe_name, args, &addr2line_output, &ret);
-		if (err == OK) {
-			Vector<String> addr2line_results = addr2line_output.substr(0, addr2line_output.length() - 1).split("\n", false);
-
+		const Vector<String> addr2line_results = addr2line_output.substr(0, addr2line_output.length() - 1).split("\n", false);
+		// Nothing comes back where addr2line isn't installed.
+		if (err == OK && addr2line_results.size() >= (int64_t)size) {
 			for (size_t i = 1; i < size; i++) {
 				String output = addr2line_results[i].replace("/./", "/");
 				String mod_name = "main";
@@ -393,11 +405,6 @@ static void report_crash() {
 			print_error("================================================================");
 		}
 	}
-
-	// Abort to pass the error to the OS
-	alarm(0);
-	sigaction(SIGABRT, &previous_abort_action, nullptr);
-	abort();
 }
 
 static void handle_crash(int p_signal, siginfo_t *p_info, void *p_context) {
@@ -439,14 +446,21 @@ static void handle_crash(int p_signal, siginfo_t *p_info, void *p_context) {
 #ifdef CRASH_REPORT_STACK_ENABLED
 	// The rest formats text, runs addr2line and asks C# for its backtrace, which is far too much for .NET's signal stack.
 	if (report_stack && getcontext(&report_context) == 0) {
-		report_context.uc_stack.ss_sp = report_stack;
-		report_context.uc_stack.ss_size = REPORT_STACK_SIZE;
-		report_context.uc_link = nullptr;
+		report_context.uc_stack.ss_sp = (uint8_t *)report_stack + REPORT_SIGNAL_STACK_SIZE;
+		report_context.uc_stack.ss_size = REPORT_STACK_SIZE - REPORT_SIGNAL_STACK_SIZE;
+		report_context.uc_link = &crash_context;
 		makecontext(&report_context, report_crash, 0);
-		setcontext(&report_context);
-	}
+		swapcontext(&crash_context, &report_context);
+	} else
 #endif
-	report_crash();
+	{
+		report_crash();
+	}
+
+	// Abort to pass the error to the OS. Back on the stack the signal came in on, so that a core dump leads to the crash.
+	alarm(0);
+	sigaction(SIGABRT, &previous_abort_action, nullptr);
+	abort();
 }
 #endif
 
