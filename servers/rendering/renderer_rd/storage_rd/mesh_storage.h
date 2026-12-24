@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/prefetch.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
@@ -595,6 +596,20 @@ public:
 			r_index_count = s->lods[current_lod].index_count;
 			return current_lod + 1;
 		}
+	}
+
+	// For a loop over many surfaces: a surface has to be in the cache before its versions can be asked for.
+	_FORCE_INLINE_ static void mesh_surface_prefetch(const void *p_surface) {
+		const uint8_t *surface = reinterpret_cast<const uint8_t *>(p_surface);
+		prefetch_memory(surface);
+		prefetch_memory(surface + 64);
+		prefetch_memory(surface + 128);
+	}
+
+	_FORCE_INLINE_ static void mesh_surface_prefetch_versions(const void *p_surface) {
+		const Mesh::Surface::Version *versions = reinterpret_cast<const Mesh::Surface *>(p_surface)->versions;
+		prefetch_memory(versions);
+		prefetch_memory(versions + 1);
 	}
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
