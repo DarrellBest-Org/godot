@@ -24,4 +24,4 @@ A whole thing with `INSTANCE_FLAG_PLAIN_SHADOW` casts the shadow it always had, 
 
     godot --path tests/checks/rendering res://plain_shadow.tscn
 
-It draws a box and a sheet whose shader can cut a hole, whole and cut, with and without the flag, under the sun and under a lamp. Each renderer has its own code for this too. `SHOTS=<folder>` keeps the pictures.
+It draws a box and a sheet whose shader can cut a hole, whole and cut, with and without the flag, under the sun and under a lamp. In a row that shares one mesh and material, the whole boxes keep the flag beside those with a hole. Each renderer has its own code for this too. `SHOTS=<folder>` keeps the pictures.

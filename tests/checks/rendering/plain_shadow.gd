@@ -1,11 +1,11 @@
 extends Node3D
 # RenderingServer.INSTANCE_FLAG_PLAIN_SHADOW: a whole thing's shadow is the same with it, and a hole shows once it is off.
 
-const CODE := "shader_type spatial; %s uniform bool hole; void fragment() { if (hole && length(UV - 0.5) < 0.3) discard; }"
+const CODE := "shader_type spatial; %s instance uniform bool hole; void fragment() { if (hole && length(UV - 0.5) < 0.3) discard; }"
 const SETTLE := 6
 
-var _materials: Array[ShaderMaterial] = []
 var _walls: Array[MeshInstance3D] = []
+var _whole: Array[MeshInstance3D] = [] # Never have a hole.
 
 
 func _ready() -> void:
@@ -13,6 +13,16 @@ func _ready() -> void:
 	_wall(BoxMesh.new(), "", Vector3(-1.5, 1.2, 0.0))
 	_wall(PlaneMesh.new(), "render_mode cull_disabled;", Vector3(1.5, 1.2, 0.0))
 	_walls[1].rotation.x = PI
+	# A row that shares one mesh and material, a hole in every third: those drawn at once must not take the first one's shadow.
+	var small := BoxMesh.new()
+	small.size = Vector3.ONE * 0.45
+	small.material = (_walls[0].mesh as BoxMesh).material
+	for i: int in 9:
+		var box := MeshInstance3D.new()
+		box.mesh = small
+		box.position = Vector3(i * 0.55 - 2.2, 0.6, 1.6)
+		add_child(box)
+		(_walls if i % 3 == 2 else _whole).append(box)
 	var ground := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(12, 12)
@@ -43,6 +53,7 @@ func _ready() -> void:
 
 
 func _check(light: String) -> bool:
+	_flag_whole(true)
 	var whole := await _picture(light, false, false)
 	var whole_plain := await _picture(light, false, true)
 	var holed_plain := await _picture(light, true, true)
@@ -51,8 +62,10 @@ func _check(light: String) -> bool:
 	var same := _differs(whole, whole_plain)
 	var ignored := _differs(holed_plain, holed)
 	var late := _differs(holed, holed_later)
-	var good := same < 0.0005 and ignored > 0.002 and late < 0.0005
-	print("%s %s: whole things differ by %.5f with the flag; a hole changes the shadow by %.5f once it is off, and by %.5f in later frames" % ["OK" if good else "FAIL", light, same, ignored, late])
+	_flag_whole(false)
+	var beside := _differs(holed_later, await _picture(light, true, false, SETTLE, "none"))
+	var good := same < 0.0005 and ignored > 0.002 and late < 0.0005 and beside < 0.0005
+	print("%s %s: whole things differ by %.5f with the flag; a hole changes the shadow by %.5f once it is off, by %.5f in later frames, and by %.5f once the whole ones beside it have no flag either" % ["OK" if good else "FAIL", light, same, ignored, late, beside])
 	return good
 
 
@@ -66,20 +79,23 @@ func _wall(mesh: PrimitiveMesh, mode: String, at: Vector3) -> void:
 	wall.mesh = mesh
 	wall.position = at
 	add_child(wall)
-	_materials.append(material)
 	_walls.append(wall)
 
 
-func _picture(light: String, hole: bool, plain: bool, frames: int = SETTLE) -> Image:
-	for material: ShaderMaterial in _materials:
-		material.set_shader_parameter("hole", hole)
+func _flag_whole(plain: bool) -> void:
+	for box: MeshInstance3D in _whole:
+		RenderingServer.instance_geometry_set_flag(box.get_instance(), RenderingServer.INSTANCE_FLAG_PLAIN_SHADOW, plain)
+
+
+func _picture(light: String, hole: bool, plain: bool, frames: int = SETTLE, tag: String = "") -> Image:
 	for wall: MeshInstance3D in _walls:
+		wall.set_instance_shader_parameter("hole", hole)
 		RenderingServer.instance_geometry_set_flag(wall.get_instance(), RenderingServer.INSTANCE_FLAG_PLAIN_SHADOW, plain)
 	for i in range(frames):
 		await RenderingServer.frame_post_draw
 	var picture := get_viewport().get_texture().get_image()
 	if OS.has_environment("SHOTS"):
-		picture.save_png("%s/plain_%s_%s_%s_%d.png" % [OS.get_environment("SHOTS"), light, hole, plain, frames])
+		picture.save_png("%s/plain_%s_%s_%s_%d%s.png" % [OS.get_environment("SHOTS"), light, hole, plain, frames, tag])
 	return picture
 
 
