@@ -68,6 +68,10 @@ struct Transform3D;
 // Culls shadow casters that can't cast shadows into the camera frustum.
 class RenderingLightCuller {
 public:
+	// Where splits blend, the shaders mix in the next split over the last tenth of each one:
+	// the next split's shadow map has to begin there, and no nearer.
+	static constexpr float DIRECTIONAL_SPLIT_BLEND_BEGIN = 0.9f;
+
 	RenderingLightCuller();
 
 private:
