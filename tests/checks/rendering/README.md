@@ -12,4 +12,4 @@ Where directional shadow splits blend, only the last tenth of a split may look u
 
     godot --path tests/checks/rendering res://shadow_split_blend.tscn
 
-It draws the same ground with and without blending and prints OK when they differ only where splits meet. `SHOTS=<folder>` keeps both pictures.
+It draws the same ground with and without blending and prints OK when they differ only where splits meet. `SHOTS=<folder>` keeps both pictures. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: each renderer has its own code for this.
