@@ -1,0 +1,185 @@
+/**************************************************************************/
+/*  crash_backtrace_linuxbsd.cpp                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "crash_backtrace_linuxbsd.h"
+
+#ifdef CRASH_BACKTRACE_ENABLED
+
+#include <sys/uio.h>
+#include <unistd.h>
+#include <unwind.h>
+
+#include <cstdint>
+
+// Part of libgcc and of LLVM's libunwind, but in no header.
+struct dwarf_eh_bases {
+	void *tbase;
+	void *dbase;
+	void *func;
+};
+extern "C" const void *_Unwind_Find_FDE(void *p_address, dwarf_eh_bases *r_bases);
+
+static constexpr int DWARF_RBP = 6;
+
+// Calls p_function, and tells the unwinder that the call came from the given place in the program instead of here.
+extern "C" void crash_backtrace_call_from(uintptr_t p_address, uintptr_t p_stack, uintptr_t p_frame, void (*p_function)(void *), void *p_argument);
+asm(R"(
+	.pushsection .text
+	.type crash_backtrace_call_from, @function
+	.hidden crash_backtrace_call_from
+crash_backtrace_call_from:
+	.cfi_startproc
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rdi, %r13
+	movq %rsi, %r12
+	movq %rdx, %r14
+	movq %r8, %rdi
+	.cfi_remember_state
+	.cfi_def_cfa %r12, 0
+	.cfi_register %rip, %r13
+	.cfi_register %rbp, %r14
+	call *%rcx
+	.cfi_restore_state
+	popq %r14
+	popq %r13
+	popq %r12
+	ret
+	.cfi_endproc
+	.size crash_backtrace_call_from, . - crash_backtrace_call_from
+	.popsection
+)");
+
+struct Walk {
+	void **frames = nullptr;
+	int max_frames = 0;
+	int count = 0;
+	int frames_to_skip = 0;
+	// Of the last frame.
+	uintptr_t address = 0;
+	uintptr_t stack = 0;
+	uintptr_t frame = 0;
+	bool interrupted = false; // By the signal, instead of calling the frame before it.
+	bool complete = false;
+};
+
+static bool add_frame(Walk &r_walk, uintptr_t p_address) {
+	if (r_walk.count == r_walk.max_frames) {
+		return false;
+	}
+	r_walk.address = p_address;
+	r_walk.frames[r_walk.count++] = (void *)p_address;
+	return true;
+}
+
+static _Unwind_Reason_Code handle_frame(_Unwind_Context *p_context, void *p_walk) {
+	Walk &walk = *(Walk *)p_walk;
+	if (walk.frames_to_skip > 0) {
+		walk.frames_to_skip--;
+		return _URC_NO_REASON;
+	}
+	int interrupted = 0;
+	const uintptr_t address = _Unwind_GetIPInfo(p_context, &interrupted);
+	if (address == 0 && !interrupted) {
+		walk.complete = true; // How the first function of a thread says that nothing called it.
+		return _URC_END_OF_STACK;
+	}
+	if (!add_frame(walk, address)) {
+		return _URC_END_OF_STACK;
+	}
+	walk.interrupted = interrupted;
+	walk.stack = _Unwind_GetCFA(p_context);
+	walk.frame = _Unwind_GetGR(p_context, DWARF_RBP);
+	return _URC_NO_REASON;
+}
+
+__attribute__((noinline)) static void unwind(void *p_walk) {
+	_Unwind_Backtrace(handle_frame, p_walk);
+	asm volatile(""); // Keeps this function in the backtrace: no tail call.
+}
+
+// Through the kernel, because the address can be anything.
+static bool read_memory(uintptr_t p_address, void *r_data, size_t p_size) {
+	const iovec local = { r_data, p_size };
+	const iovec remote = { (void *)p_address, p_size };
+	return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)p_size;
+}
+
+static bool has_unwind_information(uintptr_t p_address) {
+	dwarf_eh_bases bases;
+	return _Unwind_Find_FDE((void *)(p_address - 1), &bases) != nullptr;
+}
+
+// From a function without unwind information to the one that called it.
+static bool step_out(Walk &r_walk) {
+	uint8_t code;
+	if (r_walk.interrupted && !read_memory(r_walk.address, &code, 1)) {
+		// No code here: a call to a bad address. All it did was to leave the return address.
+		uintptr_t caller;
+		if (!read_memory(r_walk.stack, &caller, sizeof(caller)) || !add_frame(r_walk, caller)) {
+			return false;
+		}
+		r_walk.stack += sizeof(caller);
+		r_walk.interrupted = false;
+		return true;
+	}
+
+	// .NET's code keeps the frame pointer: the caller's frame and address are where it points.
+	uintptr_t saved[2];
+	if (r_walk.frame < r_walk.stack || !read_memory(r_walk.frame, saved, sizeof(saved)) || saved[1] == 0 || !add_frame(r_walk, saved[1])) {
+		return false;
+	}
+	r_walk.stack = r_walk.frame + sizeof(saved);
+	r_walk.frame = saved[0];
+	r_walk.interrupted = false;
+	return true;
+}
+
+__attribute__((noinline)) int crash_backtrace(void **r_frames, int p_max_frames) {
+	Walk walk;
+	walk.frames = r_frames;
+	walk.max_frames = p_max_frames;
+	walk.frames_to_skip = 2; // unwind() and this function.
+	unwind(&walk);
+
+	while (!walk.complete && walk.count > 0 && walk.count < p_max_frames && !has_unwind_information(walk.address)) {
+		if (!step_out(walk)) {
+			break;
+		}
+		if (has_unwind_information(walk.address)) {
+			walk.frames_to_skip = 3; // unwind(), crash_backtrace_call_from() and the caller, which is in the list already.
+			crash_backtrace_call_from(walk.address, walk.stack, walk.frame, unwind, &walk);
+		}
+	}
+	return walk.count;
+}
+
+#endif // CRASH_BACKTRACE_ENABLED

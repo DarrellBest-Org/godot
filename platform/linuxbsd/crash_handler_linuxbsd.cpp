@@ -44,6 +44,8 @@
 #endif
 
 #ifdef CRASH_HANDLER_ENABLED
+#include "main/crash_backtrace_linuxbsd.h"
+
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -329,18 +331,26 @@ static void report_crash() {
 				String output = addr2line_results[i].replace("/./", "/");
 				String mod_name = "main";
 				uint64_t mod_off = (uint64_t)load_addr;
-				bool addr2line_fail = output.strip_edges().ends_with("??:0");
-				if (addr2line_fail) {
-					output = String(strings[i]);
-				}
-
 				Dl_info info;
-				if (dladdr(bt_buffer[i], &info)) {
+				const bool is_module_known = dladdr(bt_buffer[i], &info) != 0;
+				if (is_module_known) {
 					mod_off = (uint64_t)info.dli_fbase;
 					if (mod_off != (uint64_t)load_addr) {
 						mod_name = String(info.dli_fname).get_file();
 					}
-					if (addr2line_fail && info.dli_sname && info.dli_sname[0] == '_') {
+				} else {
+					mod_name = "<unknown module>";
+				}
+
+				// A file with symbols only, from `separate_debug_symbols=yes`, gives names without lines. For an address
+				// outside the engine it gives a name too: that of its last symbol.
+				const String name = output.trim_suffix(" at ??:0").trim_suffix(" at ??:?");
+				const bool is_in_engine = is_module_known && mod_off == (uint64_t)load_addr;
+				if (name != output && is_in_engine && !name.begins_with("??")) {
+					output = name;
+				} else if (name != output || output.begins_with("??")) {
+					output = String(strings[i]);
+					if (is_module_known && info.dli_sname && info.dli_sname[0] == '_') {
 						int status = 0;
 						char *demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
 
@@ -352,8 +362,6 @@ static void report_crash() {
 							free(demangled);
 						}
 					}
-				} else {
-					mod_name = "<unknown module>";
 				}
 
 				// Simplify printed file paths to remove redundant `/./` sections (e.g. `/opt/godot/./core` -> `/opt/godot/core`).
@@ -441,7 +449,7 @@ static void handle_crash(int p_signal, siginfo_t *p_info, void *p_context) {
 	alarm(REPORT_TIME_LIMIT_SECONDS);
 
 	// Here and not in the report: only from this stack does it lead back to the crash.
-	bt_size = backtrace(bt_buffer, MAX_FRAMES);
+	bt_size = crash_backtrace(bt_buffer, MAX_FRAMES);
 
 #ifdef CRASH_REPORT_STACK_ENABLED
 	// The rest formats text, runs addr2line and asks C# for its backtrace, which is far too much for .NET's signal stack.
@@ -490,7 +498,7 @@ void CrashHandler::initialize() {
 #ifdef CRASH_HANDLER_ENABLED
 	// The first call loads libgcc, which needs more stack than a signal may have.
 	void *frame;
-	backtrace(&frame, 1);
+	crash_backtrace(&frame, 1);
 
 #ifdef CRASH_REPORT_STACK_ENABLED
 	if (!report_stack) {
