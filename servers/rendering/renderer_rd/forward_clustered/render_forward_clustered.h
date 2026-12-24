@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/prefetch.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
@@ -513,6 +514,8 @@ private:
 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);
 	static_assert(std::is_trivially_constructible_v<RenderElementInfo>);
 
+	_FORCE_INLINE_ static void _prefetch_elements(GeometryInstanceSurfaceDataCache *const *p_elements, uint32_t p_index, uint32_t p_count, bool p_draw);
+
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
@@ -734,23 +737,24 @@ private:
 			element_info.clear();
 		}
 
-		//should eventually be replaced by radix
+		// The keys lie beside each other while they are sorted: reading them through the elements waits for memory at every comparison.
+		struct KeyedElement {
+			uint64_t keys[2];
+			GeometryInstanceSurfaceDataCache *element;
 
-		struct SortByKey {
-			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+			_FORCE_INLINE_ bool operator<(const KeyedElement &p_other) const {
+				return (keys[1] == p_other.keys[1]) ? (keys[0] < p_other.keys[0]) : (keys[1] < p_other.keys[1]);
 			}
 		};
 
+		LocalVector<KeyedElement> keyed_elements;
+		LocalVector<KeyedElement> keyed_elements_swap;
+
 		void sort_by_key() {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr(), elements.size());
+			sort_by_key_range(0, elements.size());
 		}
 
-		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr() + p_from, p_size);
-		}
+		void sort_by_key_range(uint32_t p_from, uint32_t p_size);
 
 		struct SortByDepth {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {

@@ -307,6 +307,99 @@ void RenderForwardClustered::update() {
 
 /// RENDERING ///
 
+void RenderForwardClustered::RenderList::sort_by_key_range(uint32_t p_from, uint32_t p_size) {
+	constexpr uint32_t ELEMENT_AHEAD = 12;
+	constexpr uint32_t RADIX_MINIMUM = 256; // Shorter lists are done sooner by comparing.
+	constexpr uint32_t KEY_BYTES = 16;
+
+	GeometryInstanceSurfaceDataCache **range = elements.ptr() + p_from;
+	keyed_elements.resize(p_size);
+	KeyedElement *from = keyed_elements.ptr();
+
+	// Which bits differ at all: most of the key's bytes are the same in the whole list.
+	uint64_t differing[2] = {};
+	for (uint32_t i = 0; i < p_size; i++) {
+		if (i + ELEMENT_AHEAD < p_size) {
+			prefetch_memory(range[i + ELEMENT_AHEAD]);
+		}
+		from[i] = { { range[i]->sort.sort_key1, range[i]->sort.sort_key2 }, range[i] };
+		differing[0] |= from[i].keys[0] ^ from[0].keys[0];
+		differing[1] |= from[i].keys[1] ^ from[0].keys[1];
+	}
+
+	if (p_size < RADIX_MINIMUM) {
+		keyed_elements.sort();
+	} else {
+		keyed_elements_swap.resize(p_size);
+		KeyedElement *to = keyed_elements_swap.ptr();
+		for (uint32_t byte = 0; byte < KEY_BYTES; byte++) {
+			const uint32_t key = byte / 8;
+			const uint32_t shift = (byte % 8) * 8;
+			if (((differing[key] >> shift) & 0xFF) == 0) {
+				continue;
+			}
+			uint32_t offsets[256] = {};
+			for (uint32_t i = 0; i < p_size; i++) {
+				offsets[(from[i].keys[key] >> shift) & 0xFF]++;
+			}
+			uint32_t total = 0;
+			for (uint32_t &offset : offsets) {
+				const uint32_t count = offset;
+				offset = total;
+				total += count;
+			}
+			for (uint32_t i = 0; i < p_size; i++) {
+				to[offsets[(from[i].keys[key] >> shift) & 0xFF]++] = from[i];
+			}
+			SWAP(from, to);
+		}
+	}
+
+	for (uint32_t i = 0; i < p_size; i++) {
+		range[i] = from[i].element;
+	}
+}
+
+// The surfaces to draw lie all over memory, in no order the processor could guess, and waiting for them is much of the time these loops take.
+// Reads the list some steps ahead: first the surface and then, once that has arrived, what it points to, and what that points to.
+void RenderForwardClustered::_prefetch_elements(GeometryInstanceSurfaceDataCache *const *p_elements, uint32_t p_index, uint32_t p_count, bool p_draw) {
+	constexpr uint32_t ELEMENT_AHEAD = 16;
+	constexpr uint32_t OWNER_AHEAD = 10;
+	constexpr uint32_t VERSIONS_AHEAD = 5;
+
+	if (p_index + ELEMENT_AHEAD < p_count) {
+		const GeometryInstanceSurfaceDataCache *element = p_elements[p_index + ELEMENT_AHEAD];
+		prefetch_memory(element);
+		prefetch_memory(&element->owner);
+	}
+	if (p_index + OWNER_AHEAD < p_count) {
+		const GeometryInstanceSurfaceDataCache *element = p_elements[p_index + OWNER_AHEAD];
+		const GeometryInstanceForwardClustered *owner = element->owner;
+		prefetch_memory(&owner->base_flags);
+		prefetch_memory(&owner->transforms_uniform_set);
+		RendererRD::MeshStorage::mesh_surface_prefetch(element->surface);
+		if (p_draw) {
+			if (element->surface_shadow != element->surface) {
+				RendererRD::MeshStorage::mesh_surface_prefetch(element->surface_shadow);
+			}
+		} else {
+			prefetch_memory(&owner->transform.origin);
+			prefetch_memory(&owner->shader_uniforms_offset);
+			prefetch_memory(&owner->prev_transform);
+			prefetch_memory(&owner->prev_transform.origin);
+		}
+	}
+	if (p_draw && p_index + VERSIONS_AHEAD < p_count) {
+		const GeometryInstanceSurfaceDataCache *element = p_elements[p_index + VERSIONS_AHEAD];
+		if (element->surface) {
+			RendererRD::MeshStorage::mesh_surface_prefetch_versions(element->surface);
+		}
+		if (element->surface_shadow && element->surface_shadow != element->surface) {
+			RendererRD::MeshStorage::mesh_surface_prefetch_versions(element->surface_shadow);
+		}
+	}
+}
+
 template <RenderForwardClustered::PassMode p_pass_mode, uint32_t p_color_pass_flags>
 void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
@@ -345,6 +438,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	bool should_request_redraw = false;
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
+		_prefetch_elements(p_params->elements, i, p_to_element, true);
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
 
@@ -878,6 +972,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	uint32_t repeats = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	for (uint32_t i = 0; i < element_total; i++) {
+		_prefetch_elements(rl->elements.ptr(), i + p_offset, p_offset + element_total, false);
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
@@ -1005,8 +1100,28 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	//fill list
 
-	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
+	const uint64_t instance_total = p_render_data->instances->size();
+	for (uint64_t i = 0; i < instance_total; i++) {
 		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i]);
+
+		// As _prefetch_elements, for the list of instances.
+		constexpr uint32_t INSTANCE_AHEAD = 12;
+		constexpr uint32_t SURFACE_AHEAD = 6;
+		if (i + INSTANCE_AHEAD < instance_total) {
+			const GeometryInstanceForwardClustered *ahead = static_cast<const GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + INSTANCE_AHEAD]);
+			prefetch_memory(&ahead->base_flags);
+			prefetch_memory(&ahead->transform.origin);
+			prefetch_memory(&ahead->force_alpha);
+			prefetch_memory(&ahead->transforms_uniform_set);
+			prefetch_memory(&ahead->surface_caches);
+		}
+		if (i + SURFACE_AHEAD < instance_total) {
+			const GeometryInstanceSurfaceDataCache *surface = static_cast<const GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + SURFACE_AHEAD])->surface_caches;
+			prefetch_memory(surface);
+			if (surface) {
+				prefetch_memory(&surface->owner);
+			}
+		}
 
 		Vector3 center = inst->transform.origin;
 		if (p_render_data->scene_data->cam_orthogonal) {
