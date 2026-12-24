@@ -1,0 +1,12 @@
+config_version=5
+
+[application]
+
+config/name="Rendering checks"
+config/features=PackedStringArray("4.7", "Forward Plus")
+run/main_scene="res://stale_uniform_sets.tscn"
+
+[display]
+
+window/size/viewport_width=320
+window/size/viewport_height=180
