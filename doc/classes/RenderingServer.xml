@@ -6061,7 +6061,10 @@
 		<constant name="INSTANCE_FLAG_IGNORE_OCCLUSION_CULLING" value="3" enum="InstanceFlags">
 			Always draw, even if the instance would be culled by occlusion culling. Does not affect view frustum culling.
 		</constant>
-		<constant name="INSTANCE_FLAG_MAX" value="4" enum="InstanceFlags">
+		<constant name="INSTANCE_FLAG_PLAIN_SHADOW" value="4" enum="InstanceFlags">
+			The instance's shadow is that of its meshes as they are, whatever its materials discard, move or cut with alpha. The renderer then uses its own small depth shader, instead of running the whole shader of a material that could do any of these for every texel of the shadow map it covers. Set it while the materials leave the mesh whole, such as a wall that has no holes yet, and unset it when that changes. The flag can be changed at any time and takes effect in the next frame drawn. Materials that have no backface culling cast from both sides. Ignored for materials that cull front faces, and for particle trails, point sizes and stencils.
+		</constant>
+		<constant name="INSTANCE_FLAG_MAX" value="5" enum="InstanceFlags">
 			Represents the size of the [enum InstanceFlags] enum.
 		</constant>
 		<constant name="SHADOW_CASTING_SETTING_OFF" value="0" enum="ShadowCastingSetting">
