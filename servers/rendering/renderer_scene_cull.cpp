@@ -2207,16 +2207,18 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		// setup a camera matrix for that range!
 		Projection camera_matrix;
+		// Where splits blend, the shaders look this one up from just before the split nearer to the camera ends.
+		const real_t split_begin = (i == 0 || !overlap) ? distances[i] : MAX(distances[i] * RenderingLightCuller::DIRECTIONAL_SPLIT_BLEND_BEGIN, distances[0]);
 
 		real_t aspect = p_cam_projection.get_aspect();
 
 		if (p_cam_orthogonal) {
 			Vector2 vp_he = p_cam_projection.get_viewport_half_extents();
 
-			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], false);
+			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, split_begin, distances[i + 1], false);
 		} else {
 			real_t fov = p_cam_projection.get_fov(); //this is actually yfov, because set aspect tries to keep it
-			camera_matrix.set_perspective(fov, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], true);
+			camera_matrix.set_perspective(fov, aspect, split_begin, distances[i + 1], true);
 		}
 
 		//obtain the frustum endpoints
