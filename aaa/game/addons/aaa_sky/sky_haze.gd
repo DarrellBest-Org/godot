@@ -4,8 +4,8 @@ extends CompositorEffect
 ## scatters toward the eye, so they fade into the sky behind them whatever the hour. AaaSky makes and feeds it; put it
 ## first on the Compositor (exposure and lens effects should see the hazed frame). Under broken clouds their shadows
 ## show in it as shafts and dark bands. It covers opaque surfaces and what is drawn over them; a transparent material
-## gets the haze of the surface behind it, unless it asks for its own (see `feed`). Leave Environment's own distance
-## fog off with it; volumetric fog still adds what is close.
+## gets the haze of the surface behind it, unless it asks for its own (see `feed`). Environment's own distance fog is for
+## weather thicker than this air: tell it how thick (`fog_density`). Volumetric fog still adds what is close.
 
 ## Cells across, down and away.
 const VOLUME := Vector3i(64, 40, 48)
@@ -20,6 +20,9 @@ const APPLY_SHADER := "res://addons/aaa_sky/shaders/haze_apply.glsl"
 @export_range(1.0, 100.0, 0.5) var range_km := 40.0
 ## Contrast of the shafts of light under clouds: 1 is what this air gives, 0 leaves only an even shade.
 @export_range(0.0, 4.0, 0.05) var shaft_strength := 1.0
+## Environment's fog_density while its fog is on (exponential mode), 0 without: the haze is then only of the air in front
+## of what is seen of that fog. Materials given to `feed` do not know it yet.
+@export_range(0.0, 1.0, 0.0001, "or_greater") var fog_density := 0.0
 
 var tables: AaaSkyTables
 ## Kilometres per unit of the world, and the height of the world's origin above the sky's ground.
@@ -163,7 +166,8 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 		for column: Vector4 in [unproject.x, unproject.y, unproject.z, unproject.w]:
 			push.append_array([column.x, column.y, column.z, column.w])
 		var seen_lamp := lamp * camera.basis.orthonormalized()
-		push.append_array([size.x, size.y, range_km, km_per_unit, seen_lamp.x, seen_lamp.y, seen_lamp.z, float(shaded)])
+		push.append_array([size.x, size.y, range_km, km_per_unit, seen_lamp.x, seen_lamp.y, seen_lamp.z, float(shaded),
+			fog_density, 0.0, 0.0, 0.0])
 		_dispatch(_apply_pipeline, _apply_shader, [
 			AaaSkyTables.block(lamp_block),
 			AaaSkyTables.image(4, buffers.get_color_layer(view)),
