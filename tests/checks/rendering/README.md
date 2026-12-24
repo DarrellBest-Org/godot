@@ -14,6 +14,12 @@ Where directional shadow splits blend, only the last tenth of a split may look u
 
 It draws the same ground with and without blending and prints OK when they differ only where splits meet. `SHOTS=<folder>` keeps both pictures. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: each renderer has its own code for this.
 
+A viewport's measured render time stays right when the frame is flushed while the viewport draws, as large uploads do:
+
+    godot --path tests/checks/rendering res://measured_time.tscn
+
+It prints OK when no time is below zero or holds the pause between two frames. Forward+ only, because the flush comes from a compositor effect.
+
 A reflection probe that is updated once and already shows a picture takes the next one a face a frame:
 
     godot --path tests/checks/rendering --gpu-profile res://probe_faces.tscn

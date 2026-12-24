@@ -1702,13 +1702,20 @@ void RendererViewport::handle_timestamp(String p_timestamp, uint64_t p_cpu_time,
 	}
 
 	if (p_timestamp.begins_with("vp_begin")) {
-		viewport->time_cpu_begin = p_cpu_time;
-		viewport->time_gpu_begin = p_gpu_time;
+		viewport->time_begun = true;
+		viewport->time_cpu_begun = p_cpu_time;
+		viewport->time_gpu_begun = p_gpu_time;
 	}
 
-	if (p_timestamp.begins_with("vp_end")) {
-		viewport->time_cpu_end = p_cpu_time;
-		viewport->time_gpu_end = p_gpu_time;
+	// Without a begin before it, this end belongs to one that never arrived. Keep the last whole measurement then.
+	if (p_timestamp.begins_with("vp_end") && viewport->time_begun) {
+		viewport->time_begun = false;
+		if (p_cpu_time >= viewport->time_cpu_begun && p_gpu_time >= viewport->time_gpu_begun) {
+			viewport->time_cpu_begin = viewport->time_cpu_begun;
+			viewport->time_cpu_end = p_cpu_time;
+			viewport->time_gpu_begin = viewport->time_gpu_begun;
+			viewport->time_gpu_end = p_gpu_time;
+		}
 	}
 }
 
