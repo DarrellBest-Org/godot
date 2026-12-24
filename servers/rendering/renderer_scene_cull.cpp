@@ -2965,6 +2965,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							if (!reflection_probe->update_list.in_list()) {
 								reflection_probe->render_step = 0;
 								reflection_probe->faces_rendered = 0;
+								reflection_probe->faces_restarted = false;
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
 								// Not cleared while a picture is being taken: a change since it began calls for another one after it.
 								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
@@ -3859,6 +3860,17 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		reflection_probe->faces_rendered = 0;
 	}
 
+	if (p_step == 0 && reflection_probe->faces_rendered > 0 && !reflection_probe->faces_restarted && p_instance->array_index >= 0) {
+		InstanceData &idata = scenario->instance_data[p_instance->array_index];
+		if (idata.flags & InstanceData::FLAG_REFLECTION_PROBE_DIRTY) {
+			// Changed or asked again between two faces: start over, so the picture does not mix the two.
+			// Only once, or a probe that changes every frame would never finish.
+			idata.flags &= ~uint32_t(InstanceData::FLAG_REFLECTION_PROBE_DIRTY);
+			reflection_probe->faces_rendered = 0;
+			reflection_probe->faces_restarted = true;
+		}
+	}
+
 	if (p_step == 0 && reflection_probe->faces_rendered == 0) {
 		// A probe that already shows a picture keeps showing it while the next one is drawn, a face a frame.
 		reflection_probe->spread_faces = !p_all_faces && RSG::light_storage->reflection_probe_has_atlas_index(reflection_probe->instance);
@@ -3901,11 +3913,15 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		RID environment = scenario->environment.is_valid() ? scenario->environment : scenario->fallback_environment;
 		Ref<RenderSceneBuffers> render_buffers = RSG::light_storage->reflection_probe_atlas_get_render_buffers(scenario->reflection_atlas);
 		const int faces_to = reflection_probe->spread_faces ? reflection_probe->faces_rendered + 1 : 6;
-		for (int face = reflection_probe->faces_rendered; face < faces_to; face++) {
-			// Compute distance from origin offset to the actual view distance limit.
+		for (int face = 0; face < faces_to; face++) {
+			// Compute distance from origin offset to the actual view distance limit. It adds up over the faces, also those drawn in earlier frames.
 			Vector3 edge = view_normals[face] * probe_size / 2;
 			float distance = Math::abs(view_normals[face].dot(edge) - view_normals[face].dot(origin_offset));
 			max_distance = MAX(max_distance, distance);
+
+			if (face < reflection_probe->faces_rendered) {
+				continue;
+			}
 
 			// Render cubemap side.
 			Projection cm;

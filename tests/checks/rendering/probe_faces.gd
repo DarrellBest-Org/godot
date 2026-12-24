@@ -11,6 +11,11 @@ var _light := OmniLight3D.new()
 func _ready() -> void:
 	for side: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK]:
 		_box(Vector3.ONE * 10.0 - side.abs() * 9.0, side * 5.5, Color(0.5 + side.x * 0.4, 0.5 + side.y * 0.4, 0.5 + side.z * 0.4))
+	var surroundings := WorldEnvironment.new() # Without one, Compatibility draws the mirror black.
+	surroundings.environment = Environment.new()
+	surroundings.environment.background_mode = Environment.BG_COLOR
+	surroundings.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	add_child(surroundings)
 	_light.omni_range = 20.0
 	add_child(_light)
 	var mirror := MeshInstance3D.new()
@@ -24,7 +29,7 @@ func _ready() -> void:
 	var camera := Camera3D.new()
 	camera.position = Vector3(0, 0, 1.6)
 	add_child(camera)
-	_probe.size = Vector3.ONE * 10.0
+	_probe.size = Vector3(10.5, 8.0, 8.0) # What lies outside its shorter sides is seen in every picture, or in none.
 	_probe.cull_mask = 1
 	add_child(_probe)
 

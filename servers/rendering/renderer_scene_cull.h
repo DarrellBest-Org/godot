@@ -652,6 +652,7 @@ public:
 		int render_step;
 		int faces_rendered = 0; // Of the picture being taken: step 0 lasts until all six are.
 		bool spread_faces = false; // One a frame.
+		bool faces_restarted = false;
 		Transform3D render_transform; // Where all the faces of the picture being taken are seen from.
 
 		InstanceReflectionProbeData() :
