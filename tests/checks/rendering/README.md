@@ -35,3 +35,9 @@ It draws a box and a sheet whose shader can cut a hole, whole and cut, with and 
 How long the processor takes to draw 12,000 things that lie all over memory, to compare two builds on one machine:
 
     godot --path tests/checks/rendering res://draw_cost.tscn
+
+Things that share a mesh and a material, but not `SHADOW_CASTING_SETTING_DOUBLE_SIDED`, each cast their own shadow:
+
+    godot --path tests/checks/rendering res://double_sided_shadow.tscn
+
+It draws a row of sheets that share one mesh, then the same row with a mesh each, and prints OK when the pictures are the same.

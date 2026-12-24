@@ -4865,9 +4865,12 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->sort.material_id_lo = (p_material_id & 0x00FFFFFF);
 	sdcache->sort.shader_id = p_shader_id;
 	sdcache->sort.geometry_id = p_mesh.get_local_index(); //only meshes can repeat anyway
+	// Elements with the same key are drawn at once, with the first one's shadow. Kept apart from those that cast another kind.
 	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW) {
-		// Elements with the same key are drawn at once, with the first one's shadow. Kept apart from those that cast their material's own.
 		sdcache->sort.geometry_id |= 0x80000000u;
+	}
+	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) {
+		sdcache->sort.geometry_id |= 0x40000000u;
 	}
 	sdcache->sort.uses_forward_gi = ginstance->can_sdfgi;
 	sdcache->sort.priority = p_material->priority;
