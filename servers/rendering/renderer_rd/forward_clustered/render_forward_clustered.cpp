@@ -370,7 +370,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		RID material_uniform_set;
 		void *mesh_surface;
 
-		if (shadow_pass || p_pass_mode == PASS_MODE_DEPTH) { //regular depth pass can use these too
+		if (shadow_pass || (p_pass_mode == PASS_MODE_DEPTH && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW))) { //regular depth pass can use these too
 			material_uniform_set = surf->material_uniform_set_shadow;
 			shader = surf->shader_shadow;
 			mesh_surface = surf->surface_shadow;
@@ -4694,7 +4694,15 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	SceneShaderForwardClustered::MaterialData *material_shadow = nullptr;
 	void *surface_shadow = nullptr;
-	if (p_material->shader_data->uses_shared_shadow_material()) {
+	bool shared_shadow_material = p_material->shader_data->uses_shared_shadow_material();
+	if (!shared_shadow_material && ginstance->data->plain_shadow && p_material->shader_data->can_use_plain_shadow()) {
+		shared_shadow_material = true;
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW;
+		if (p_material->shader_data->cull_mode == RSE::CULL_MODE_DISABLED) {
+			flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS;
+		}
+	}
+	if (shared_shadow_material) {
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_SHARED_SHADOW_MATERIAL;
 		material_shadow = static_cast<SceneShaderForwardClustered::MaterialData *>(RendererRD::MaterialStorage::get_singleton()->material_get_data(scene_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
 
@@ -5311,6 +5319,13 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
+
+	if (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW) {
+		// The flag can go at any time (a wall gets a hole): the material's own shadow must be ready by then.
+		surface.mesh_surface_shadow = surface.mesh_surface;
+		surface.shader_shadow = surface.shader;
+		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
+	}
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {

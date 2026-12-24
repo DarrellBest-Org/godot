@@ -546,6 +546,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_USES_PLAIN_SHADOW = 524288, // Shares the shadow material by INSTANCE_FLAG_PLAIN_SHADOW: in shadows only, not in the depth pass.
 		};
 
 		union {

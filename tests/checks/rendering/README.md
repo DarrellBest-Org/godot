@@ -19,3 +19,9 @@ A reflection probe that is updated once and already shows a picture takes the ne
     godot --path tests/checks/rendering --gpu-profile res://probe_faces.tscn
 
 It counts the faces each frame draws, and compares the result with a fresh probe's. Compatibility cannot count them, and compares only.
+
+A whole thing with `INSTANCE_FLAG_PLAIN_SHADOW` casts the shadow it always had, and gets its own back in the first frame without it:
+
+    godot --path tests/checks/rendering res://plain_shadow.tscn
+
+It draws a box and a sheet whose shader can cut a hole, whole and cut, with and without the flag, under the sun and under a lamp. Each renderer has its own code for this too. `SHOTS=<folder>` keeps the pictures.
