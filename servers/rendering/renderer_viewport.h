@@ -98,6 +98,11 @@ public:
 		uint64_t time_gpu_begin;
 		uint64_t time_gpu_end;
 
+		// A begin that waits for its end: when the frame was flushed in between, they arrive with different frames' results.
+		bool time_begun = false;
+		uint64_t time_cpu_begun = 0;
+		uint64_t time_gpu_begun = 0;
+
 		RID shadow_atlas;
 		int shadow_atlas_size = 2048;
 		bool shadow_atlas_16_bits = true;
