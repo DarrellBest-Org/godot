@@ -86,5 +86,14 @@ FramebufferCacheRD::FramebufferCacheRD() {
 FramebufferCacheRD::~FramebufferCacheRD() {
 	if (cache_instances_used > 0) {
 		ERR_PRINT("At exit: " + itos(cache_instances_used) + " framebuffer cache instance(s) still in use.");
+		// The RenderingDevice frees what is left after this is gone, and would call back into it.
+		for (Cache *cache : hash_table) {
+			while (cache) {
+				Cache *next = cache->next;
+				RD::get_singleton()->framebuffer_set_invalidation_callback(cache->cache, nullptr, nullptr);
+				cache_allocator.free(cache);
+				cache = next;
+			}
+		}
 	}
 }
