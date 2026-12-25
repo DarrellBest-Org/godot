@@ -1243,6 +1243,7 @@ private:
 	size_t pipeline_cache_size = 0;
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+	SafeFlag pipelines_stopped;
 
 	Vector<uint8_t> _load_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);
@@ -1302,6 +1303,10 @@ public:
 	bool raytracing_pipeline_is_valid(RID p_pipeline);
 
 	void update_pipeline_cache(bool p_closing = false);
+
+	// For closing: pipelines that wait to be built in the background are skipped, and the cache is saved once more only, by finalize().
+	void stop_building_pipelines();
+	_FORCE_INLINE_ bool are_pipelines_stopped() const { return pipelines_stopped.is_set(); }
 
 private:
 	/****************/

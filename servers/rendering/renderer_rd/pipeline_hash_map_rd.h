@@ -58,6 +58,13 @@ private:
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
 
+	void _create_pipeline(Key p_key) {
+		if (RD::get_singleton()->are_pipelines_stopped()) {
+			return; // The engine closes, nothing will be drawn with it.
+		}
+		(creation_object->*creation_function)(p_key);
+	}
+
 	bool _add_new_pipelines_to_map() {
 		thread_local Vector<uint32_t> hashes_added;
 		hashes_added.clear();
@@ -93,6 +100,8 @@ private:
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
 				tasks_to_wait.push_back(key_value.value);
 			}
+			// A task that made no pipeline would stay here otherwise, and can't be waited for a second time.
+			compilation_tasks.clear();
 		}
 
 		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
@@ -149,7 +158,7 @@ public:
 #endif
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(this, &PipelineHashMapRD::_create_pipeline, p_key, p_high_priority, "PipelineCompilation");
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 

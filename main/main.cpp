@@ -5244,6 +5244,11 @@ void Main::cleanup(bool p_force) {
 		movie_writer->end();
 	}
 
+	// Nothing is drawn from here on. Shaders freed below wait for their pipelines, so those must not take long, nor wait for a task that can't start.
+	if (RenderingDevice::get_singleton()) {
+		RenderingDevice::get_singleton()->stop_building_pipelines();
+	}
+
 	ResourceLoader::clear_thread_load_tasks();
 
 	ResourceLoader::remove_custom_loaders();

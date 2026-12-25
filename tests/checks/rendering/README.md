@@ -57,3 +57,9 @@ It prints OK when the validation layer finds no fault. `KIND=array` (or `texture
 What an occluder that is hidden when it leaves the scene keeps in memory (it needs an editor or debug build):
 
     godot --path tests/checks/rendering res://hidden_occluders.tscn
+
+A game that closes while its pipelines are still built in the background must end by itself:
+
+    godot --path tests/checks/rendering res://quit_while_building.tscn
+
+It closes 1 to 4 frames after ten new shaders appear (`FRAMES=<n>` for an exact one). Run it many times, with a time limit, on a driver that takes long to build a pipeline: with a quick one they are done before the engine gets that far. It fails when the engine is still there after 40 seconds or prints an error.
