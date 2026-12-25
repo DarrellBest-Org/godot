@@ -44,6 +44,8 @@
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/server_wrap_mt_common.h"
 
+#include <atomic>
+
 class RenderingServerDefault : public RenderingServer {
 	GDSOFTCLASS(RenderingServerDefault, RenderingServer);
 
@@ -59,7 +61,7 @@ class RenderingServerDefault : public RenderingServer {
 
 	};
 
-	static int changes;
+	static std::atomic<bool> changed; // Any thread asks for a redraw.
 	RID test_cube;
 
 	List<Callable> frame_drawn_callbacks;
@@ -97,19 +99,25 @@ class RenderingServerDefault : public RenderingServer {
 
 	void _call_on_render_thread(const Callable &p_callable);
 
+	// Images and the arrays in a Variant are shared, not copied, when they are passed on, so their owner can change them while
+	// the server thread reads them. What goes into the command queue is therefore a copy (the data itself is copy-on-write).
+	static Ref<Image> _to_queue(const Ref<Image> &p_image);
+	static Vector<Ref<Image>> _to_queue(const Vector<Ref<Image>> &p_images);
+	static Variant _to_queue(const Variant &p_value);
+
 public:
 	//if editor is redrawing when it shouldn't, enable this and put a breakpoint in _changes_changed()
 	//#define DEBUG_CHANGES
 
 #ifdef DEBUG_CHANGES
 	_FORCE_INLINE_ static void redraw_request() {
-		changes++;
+		changed.store(true, std::memory_order_relaxed);
 		_changes_changed();
 	}
 
 #else
 	_FORCE_INLINE_ static void redraw_request() {
-		changes++;
+		changed.store(true, std::memory_order_relaxed);
 	}
 #endif
 
@@ -127,6 +135,40 @@ public:
 #ifdef DEBUG_ENABLED
 #define MAIN_THREAD_SYNC_WARN WARN_PRINT("Call to " + String(__FUNCTION__) + " causing RenderingServer synchronizations on every frame. This significantly affects performance.");
 #endif
+
+// Like FUNC2 and FUNC3, with the second or the third argument copied when it goes to another thread.
+#define FUNC2_COPY2(m_type, m_arg1, m_arg2) \
+	virtual void m_type(m_arg1 p1, m_arg2 p2) override { \
+		WRITE_ACTION \
+		if (ASYNC_COND_PUSH) { \
+			command_queue.push(server_name, &ServerName::m_type, p1, _to_queue(p2)); \
+		} else { \
+			command_queue.flush_if_pending(); \
+			server_name->m_type(p1, p2); \
+		} \
+	}
+
+#define FUNC3_COPY2(m_type, m_arg1, m_arg2, m_arg3) \
+	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) override { \
+		WRITE_ACTION \
+		if (ASYNC_COND_PUSH) { \
+			command_queue.push(server_name, &ServerName::m_type, p1, _to_queue(p2), p3); \
+		} else { \
+			command_queue.flush_if_pending(); \
+			server_name->m_type(p1, p2, p3); \
+		} \
+	}
+
+#define FUNC3_COPY3(m_type, m_arg1, m_arg2, m_arg3) \
+	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) override { \
+		WRITE_ACTION \
+		if (ASYNC_COND_PUSH) { \
+			command_queue.push(server_name, &ServerName::m_type, p1, p2, _to_queue(p3)); \
+		} else { \
+			command_queue.flush_if_pending(); \
+			server_name->m_type(p1, p2, p3); \
+		} \
+	}
 
 	/* TEXTURE API */
 
@@ -234,8 +276,8 @@ public:
 	}
 
 	//these go through command queue if they are in another thread
-	FUNC3(texture_2d_update, RID, const Ref<Image> &, int)
-	FUNC2(texture_3d_update, RID, const Vector<Ref<Image>> &)
+	FUNC3_COPY2(texture_2d_update, RID, const Ref<Image> &, int)
+	FUNC2_COPY2(texture_3d_update, RID, const Vector<Ref<Image>> &)
 	FUNC4(texture_external_update, RID, int, int, uint64_t)
 	FUNC2(texture_proxy_update, RID, RID)
 
@@ -363,7 +405,7 @@ public:
 
 	FUNC2(material_set_shader, RID, RID)
 
-	FUNC3(material_set_param, RID, const StringName &, const Variant &)
+	FUNC3_COPY3(material_set_param, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, material_get_param, RID, const StringName &)
 
 	FUNC2(material_set_render_priority, RID, int)
@@ -831,8 +873,9 @@ public:
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
 
 	FUNC2(viewport_set_measure_render_time, RID, bool)
-	FUNC1RC(double, viewport_get_measured_render_time_cpu, RID)
-	FUNC1RC(double, viewport_get_measured_render_time_gpu, RID)
+	// Read every frame by whoever watches performance, so these must not wait for the frame that is being drawn.
+	virtual double viewport_get_measured_render_time_cpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_cpu(p_viewport); }
+	virtual double viewport_get_measured_render_time_gpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_gpu(p_viewport); }
 	FUNC1RC(RID, viewport_find_from_screen_attachment, DisplayServerEnums::WindowID)
 
 	FUNC2(call_set_vsync_mode, DisplayServerEnums::VSyncMode, DisplayServerEnums::WindowID)
@@ -1002,7 +1045,7 @@ public:
 	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
 	FUNC2(instance_geometry_set_lod_bias, RID, float)
 	FUNC2(instance_geometry_set_transparency, RID, float)
-	FUNC3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
+	FUNC3_COPY3(instance_geometry_set_shader_parameter, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
 	FUNC2RC(Variant, instance_geometry_get_shader_parameter_default_value, RID, const StringName &)
 	FUNC2SC(instance_geometry_get_shader_parameter_list, RID, List<PropertyInfo> *)
@@ -1090,7 +1133,7 @@ public:
 
 	FUNC2(canvas_item_set_material, RID, RID)
 
-	FUNC3(canvas_item_set_instance_shader_parameter, RID, const StringName &, const Variant &)
+	FUNC3_COPY3(canvas_item_set_instance_shader_parameter, RID, const StringName &, const Variant &)
 	FUNC2RC(Variant, canvas_item_get_instance_shader_parameter, RID, const StringName &)
 	FUNC2RC(Variant, canvas_item_get_instance_shader_parameter_default_value, RID, const StringName &)
 	FUNC2SC(canvas_item_get_instance_shader_parameter_list, RID, List<PropertyInfo> *)
@@ -1167,11 +1210,11 @@ public:
 #define ServerName RendererMaterialStorage
 #define server_name RSG::material_storage
 
-	FUNC3(global_shader_parameter_add, const StringName &, RSE::GlobalShaderParameterType, const Variant &)
+	FUNC3_COPY3(global_shader_parameter_add, const StringName &, RSE::GlobalShaderParameterType, const Variant &)
 	FUNC1(global_shader_parameter_remove, const StringName &)
 	FUNC0RC(Vector<StringName>, global_shader_parameter_get_list)
-	FUNC2(global_shader_parameter_set, const StringName &, const Variant &)
-	FUNC2(global_shader_parameter_set_override, const StringName &, const Variant &)
+	FUNC2_COPY2(global_shader_parameter_set, const StringName &, const Variant &)
+	FUNC2_COPY2(global_shader_parameter_set_override, const StringName &, const Variant &)
 	FUNC1RC(RSE::GlobalShaderParameterType, global_shader_parameter_get_type, const StringName &)
 	FUNC1RC(Variant, global_shader_parameter_get, const StringName &)
 

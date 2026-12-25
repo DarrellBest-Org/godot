@@ -8707,8 +8707,20 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	}
 }
 
+void RenderingDevice::stop_building_pipelines() {
+	// With the lock, no thread is between looking at this and adding its task to save the cache. While the engine closes, WorkerThreadPool
+	// holds up new tasks until everything is freed, and what is freed waits for the pipelines: that thread would never return.
+	_THREAD_SAFE_METHOD_
+
+	pipelines_stopped.set();
+}
+
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	_THREAD_SAFE_METHOD_
+
+	if (!p_closing && are_pipelines_stopped()) {
+		return; // finalize() saves it.
+	}
 
 	{
 		bool still_saving = pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task);

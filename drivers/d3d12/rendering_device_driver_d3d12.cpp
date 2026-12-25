@@ -2741,7 +2741,22 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	CommandQueueInfo *command_queue = (CommandQueueInfo *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	RenderingContextDriverD3D12::Surface *surface = (RenderingContextDriverD3D12::Surface *)(swap_chain->surface);
-	if (surface->width == 0 || surface->height == 0) {
+
+	// Cleared before the size and the mode are read: a change that the main thread makes from here on must lead to another resize.
+	surface->needs_resize.clear();
+	struct AgainUnlessDone {
+		SafeFlag &needs_resize;
+		bool done = false;
+		~AgainUnlessDone() {
+			if (!done) {
+				needs_resize.set();
+			}
+		}
+	} again_unless_done{ surface->needs_resize };
+
+	const uint32_t surface_width = surface->width;
+	const uint32_t surface_height = surface->height;
+	if (surface_width == 0 || surface_height == 0) {
 		// Very likely the window is minimized, don't create a swap chain.
 		return ERR_SKIP;
 	}
@@ -2795,7 +2810,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	DXGI_SWAP_CHAIN_DESC1 swap_chain_desc = {};
 	if (swap_chain->d3d_swap_chain != nullptr) {
 		_swap_chain_release_buffers(swap_chain);
-		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, surface->width, surface->height, DXGI_FORMAT_UNKNOWN, creation_flags);
+		res = swap_chain->d3d_swap_chain->ResizeBuffers(p_desired_framebuffer_count, surface_width, surface_height, DXGI_FORMAT_UNKNOWN, creation_flags);
 		ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_UNAVAILABLE);
 	} else {
 		DEV_ASSERT(swap_chain->render_pass.id == 0);
@@ -2816,8 +2831,8 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 			swap_chain_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 			has_comp_alpha[(uint64_t)p_cmd_queue.id] = false;
 		}
-		swap_chain_desc.Width = surface->width;
-		swap_chain_desc.Height = surface->height;
+		swap_chain_desc.Width = surface_width;
+		swap_chain_desc.Height = surface_height;
 
 		ComPtr<IDXGISwapChain1> swap_chain_1;
 		if (create_for_composition) {
@@ -2888,8 +2903,10 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 	ERR_FAIL_COND_V(!SUCCEEDED(res), ERR_CANT_CREATE);
 	ERR_FAIL_COND_V(swap_chain_desc.BufferCount == 0, ERR_CANT_CREATE);
 
-	surface->width = swap_chain_desc.Width;
-	surface->height = swap_chain_desc.Height;
+	if (!surface->needs_resize.is_set()) { // Otherwise there is a newer size already.
+		surface->width = swap_chain_desc.Width;
+		surface->height = swap_chain_desc.Height;
+	}
 
 	swap_chain->creation_flags = creation_flags;
 	swap_chain->sync_interval = sync_interval;
@@ -2933,8 +2950,7 @@ Error RenderingDeviceDriverD3D12::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		swap_chain->framebuffers.push_back(framebuffer);
 	}
 
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
+	again_unless_done.done = true;
 
 	return OK;
 }

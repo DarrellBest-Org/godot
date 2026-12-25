@@ -20,6 +20,12 @@ A viewport's measured render time stays right when the frame is flushed while th
 
 It prints OK when no time is below zero or holds the pause between two frames. Forward+ only, because the flush comes from a compositor effect.
 
+Reading it does not wait for a frame that is drawn on another thread:
+
+    godot --path tests/checks/rendering --render-thread separate res://measured_time_wait.tscn
+
+It draws frames that take 50 ms and prints OK when the reads take next to none of it. Forward+ only.
+
 A reflection probe that is updated once and already shows a picture takes the next one a face a frame:
 
     godot --path tests/checks/rendering --gpu-profile res://probe_faces.tscn
@@ -53,3 +59,33 @@ Things that appear get their pipelines ahead of the draw, and again after their 
     godot --path tests/checks/rendering res://appearing_things.tscn
 
 It adds 120 things a frame and prints OK when pipelines were asked for both times. Two builds should ask for the same number, and for none only when a thing is drawn. Forward+ only. On software Vulkan, set `rendering/rendering_device/pipeline_precompilation` to Always first, or nothing is asked for ahead.
+
+Drawing on a thread of its own must survive a game that changes and drops everything meanwhile:
+
+    godot --path tests/checks/rendering --render-thread separate res://render_thread.tscn
+
+For 20 seconds (`SECONDS=<n>`) it makes meshes on other threads, drops compositor effects while they draw, resizes the window, changes quality and VSync, reads pictures back, and then quits with everything still there. It must end with OK and without errors. Run it with a `use_tsan=yes` build too: that reports unsafe access that did not crash by luck (`TSAN_OPTIONS=log_path=<file>`; X11, accesskit and the graphics driver report their own).
+
+With the separate thread, `frame_post_draw` can belong to the frame before the last change, so checks that take a picture right after a change (`plain_shadow.tscn`) are for the usual thread model.
+
+What an occluder that is hidden when it leaves the scene keeps in memory (it needs an editor or debug build):
+
+    godot --path tests/checks/rendering res://hidden_occluders.tscn
+
+A game that closes while its pipelines are still built in the background must end by itself:
+
+    godot --path tests/checks/rendering res://quit_while_building.tscn
+
+It closes 1 to 4 frames after ten new shaders appear (`FRAMES=<n>` for an exact one). Run it many times, with a time limit, on a driver that takes long to build a pipeline: with a quick one they are done before the engine gets that far. It fails when the engine is still there after 40 seconds or prints an error.
+
+A height map collider for particles that is hidden must not be drawn when it moves, and must know its new place once it is shown:
+
+    godot --path tests/checks/rendering res://hidden_height_map.tscn
+
+It prints OK, and the processor's time for a hidden one that stands still and one that moves.
+
+A picture or an array that a script writes into again right after handing it to the renderer must still arrive as it was:
+
+    godot --path tests/checks/rendering --render-thread separate res://shared_values.tscn
+
+It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
