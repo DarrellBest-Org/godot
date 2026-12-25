@@ -48,12 +48,28 @@ public static partial class ScriptManagerBridge
             return false;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Type GetScriptType(IntPtr scriptPtr) => _scriptTypeMap[scriptPtr];
+        // The two lookups by script take the lock themselves, because most callers only need the type and don't hold it.
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool TryGetScriptType(IntPtr scriptPtr, [MaybeNullWhen(false)] out Type scriptType) =>
-            _scriptTypeMap.TryGetValue(scriptPtr, out scriptType);
+        public Type GetScriptType(IntPtr scriptPtr)
+        {
+            if (!TryGetScriptType(scriptPtr, out Type? scriptType))
+                throw new KeyNotFoundException($"The script '{scriptPtr}' is not registered.");
+
+            return scriptType;
+        }
+
+        public bool TryGetScriptType(IntPtr scriptPtr, [MaybeNullWhen(false)] out Type scriptType)
+        {
+            ReadWriteLock.EnterReadLock();
+            try
+            {
+                return _scriptTypeMap.TryGetValue(scriptPtr, out scriptType);
+            }
+            finally
+            {
+                ReadWriteLock.ExitReadLock();
+            }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetScriptPtr(Type scriptType, out IntPtr scriptPtr) =>
@@ -61,6 +77,29 @@ public static partial class ScriptManagerBridge
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsScriptRegistered(IntPtr scriptPtr) => _scriptTypeMap.ContainsKey(scriptPtr);
+    }
+
+    /// <summary>
+    /// Makes other threads wait for a script that the current thread is still setting up. They would find no methods, properties or signals.
+    /// </summary>
+    [SuppressMessage("Design", "CA1001", MessageId = "Types that own disposable fields should be disposable",
+            Justification = "Other threads may still use the event. It holds no native handle.")]
+    private sealed class UnfinishedScript
+    {
+        // The setup can load the scripts of base types, and the resource loader may run other tasks on a thread that waits.
+        // If two threads end up waiting for each other that way, going on with an unfinished script is the lesser evil.
+        private const int MaxWaitMilliseconds = 10_000;
+
+        private readonly int _threadId = System.Environment.CurrentManagedThreadId;
+        private readonly ManualResetEventSlim _finished = new();
+
+        public void SetFinished() => _finished.Set();
+
+        public void WaitUntilFinished()
+        {
+            if (System.Environment.CurrentManagedThreadId != _threadId)
+                _finished.Wait(MaxWaitMilliseconds);
+        }
     }
 
     private class PathScriptTypeBiMap
