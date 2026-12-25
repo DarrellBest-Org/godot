@@ -32,10 +32,10 @@
 
 #if defined(CRASH_REPORT_ENABLED) && defined(LINUXBSD_ENABLED)
 
+#include "crash_backtrace_linuxbsd.h"
 #include "crash_report_text.h"
 
 #include <dlfcn.h>
-#include <execinfo.h>
 #include <fcntl.h>
 #include <link.h>
 #include <poll.h>
@@ -245,7 +245,7 @@ static void write_report(int p_signal, const siginfo_t *p_info, const ucontext_t
 	add_registers(text, p_context);
 	flush(text);
 
-	frame_count = backtrace(frames, MAX_FRAMES);
+	frame_count = crash_backtrace(frames, MAX_FRAMES, p_context);
 	// Enough to go on with if nothing after this works.
 	text.add("Addresses:");
 	for (int i = 0; i < frame_count; i++) {
@@ -313,7 +313,7 @@ void CrashReport::_start(const String &p_path, const CharString &p_header) {
 
 	// The first call loads libgcc, which needs more stack than a signal may have.
 	void *frame;
-	backtrace(&frame, 1);
+	crash_backtrace(&frame, 1);
 
 	if (pipe2(request_pipe, O_CLOEXEC) != 0 || pipe2(answer_pipe, O_CLOEXEC) != 0) {
 		return;
