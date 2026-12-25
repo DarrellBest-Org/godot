@@ -52,4 +52,4 @@ A material that gets another texture draws with it at once on everything it is o
 
     godot --path tests/checks/rendering res://changed_texture.tscn
 
-It swaps the texture of 6,000 things every frame, prints how long the processor takes, and prints OK when the picture is the same as of things that had that texture from the start. Run it with `--rendering-method mobile` too.
+Under a sun, a lamp and a spot light it swaps the texture of 6,000 things every frame, prints how long the processor takes, and prints OK when the picture is the same as of things that had that texture from the start. Nothing else in it moves: lamps keep their shadows until something in them changes. Run it with `--rendering-method mobile` too.
