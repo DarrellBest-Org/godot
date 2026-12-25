@@ -53,3 +53,7 @@ Textures and buffers that are freed soon after their upload, from the main threa
     godot --path tests/checks/rendering --gpu-validation res://freed_uploads.tscn
 
 It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.
+
+What an occluder that is hidden when it leaves the scene keeps in memory (it needs an editor or debug build):
+
+    godot --path tests/checks/rendering res://hidden_occluders.tscn

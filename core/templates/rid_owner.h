@@ -298,7 +298,8 @@ public:
 		}
 
 		if (unlikely(c.validator != validator)) {
-			if ((c.validator & 0x80000000) && c.validator != 0xFFFFFFFF) {
+			// A freed RID whose slot went to another one, that is not initialized yet, is only invalid.
+			if (c.validator == (validator | 0x80000000)) {
 				ERR_FAIL_V_MSG(nullptr, "Attempting to use an uninitialized RID");
 			}
 			return nullptr;
