@@ -152,10 +152,7 @@ void CSharpLanguage::finalize() {
 	for (KeyValue<Object *, CSharpScriptBinding> &E : script_bindings) {
 		CSharpScriptBinding &script_binding = E.value;
 
-		if (!script_binding.gchandle.is_released()) {
-			script_binding.gchandle.release();
-			script_binding.inited = false;
-		}
+		script_binding.gchandle.release();
 
 		// Make sure we clear all the instance binding callbacks so they don't get called
 		// after finalizing the C# language.
@@ -1097,33 +1094,6 @@ void CSharpLanguage::set_language_index(int p_idx) {
 	lang_idx = p_idx;
 }
 
-void CSharpLanguage::release_script_gchandle(MonoGCHandleData &p_gchandle) {
-	if (!p_gchandle.is_released()) { // Do not lock unnecessarily
-		MutexLock lock(get_singleton()->script_gchandle_release_mutex);
-		p_gchandle.release();
-	}
-}
-
-void CSharpLanguage::release_script_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, MonoGCHandleData &r_gchandle) {
-	if (!r_gchandle.is_released() && r_gchandle.get_intptr() == p_gchandle_to_free) { // Do not lock unnecessarily
-		MutexLock lock(get_singleton()->script_gchandle_release_mutex);
-		if (!r_gchandle.is_released() && r_gchandle.get_intptr() == p_gchandle_to_free) {
-			r_gchandle.release();
-		}
-	}
-}
-
-void CSharpLanguage::release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, CSharpScriptBinding &r_script_binding) {
-	MonoGCHandleData &gchandle = r_script_binding.gchandle;
-	if (!gchandle.is_released() && gchandle.get_intptr() == p_gchandle_to_free) { // Do not lock unnecessarily
-		MutexLock lock(get_singleton()->script_gchandle_release_mutex);
-		if (!gchandle.is_released() && gchandle.get_intptr() == p_gchandle_to_free) {
-			gchandle.release();
-			r_script_binding.inited = false; // Here too, to be thread safe
-		}
-	}
-}
-
 CSharpLanguage::CSharpLanguage() {
 	ERR_FAIL_COND_MSG(singleton, "C# singleton already exists.");
 	singleton = this;
@@ -1163,7 +1133,7 @@ bool CSharpLanguage::setup_csharp_script_binding(CSharpScriptBinding &r_script_b
 			"Type inherits from native type '" + type_name + "', so it can't be instantiated in object of type: '" + p_object->get_class() + "'.");
 
 #ifdef DEBUG_ENABLED
-	CRASH_COND(!r_script_binding.gchandle.is_released());
+	CRASH_COND(r_script_binding.gchandle.is_attached() && r_script_binding.gchandle.is_target_alive());
 #endif // DEBUG_ENABLED
 
 	GCHandleIntPtr strong_gchandle =
@@ -1172,10 +1142,7 @@ bool CSharpLanguage::setup_csharp_script_binding(CSharpScriptBinding &r_script_b
 
 	ERR_FAIL_NULL_V(strong_gchandle.value, false);
 
-	r_script_binding.inited = true;
 	r_script_binding.type_name = type_name;
-	r_script_binding.gchandle = MonoGCHandleData(strong_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
-	r_script_binding.owner = p_object;
 
 	// Tie managed to unmanaged
 	RefCounted *rc = Object::cast_to<RefCounted>(p_object);
@@ -1190,7 +1157,8 @@ bool CSharpLanguage::setup_csharp_script_binding(CSharpScriptBinding &r_script_b
 		CSharpLanguage::get_singleton()->post_unsafe_reference(rc);
 	}
 
-	return true;
+	// Last, because other threads can use the managed instance from here on, and let go of its reference.
+	return r_script_binding.gchandle.attach(strong_gchandle, rc) != 0;
 }
 
 RBMap<Object *, CSharpScriptBinding>::Element *CSharpLanguage::insert_script_binding(Object *p_object, const CSharpScriptBinding &p_script_binding) {
@@ -1208,6 +1176,7 @@ void *CSharpLanguage::_instance_binding_create_callback(void *, void *p_instance
 	}
 
 	CSharpScriptBinding script_binding;
+	script_binding.owner = (Object *)p_instance; // Now, because references taken by other threads look at it
 
 	return (void *)csharp_lang->insert_script_binding((Object *)p_instance, script_binding);
 }
@@ -1234,15 +1203,14 @@ void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_bin
 
 		CSharpScriptBinding &script_binding = data->value();
 
-		if (script_binding.inited) {
+		if (script_binding.gchandle.is_attached()) {
 			// Set the native instance field to IntPtr.Zero, if not yet garbage collected.
 			// This is done to avoid trying to dispose the native instance from Dispose(bool).
 			GDMonoCache::managed_callbacks.ScriptManagerBridge_SetGodotObjectPtr(
 					script_binding.gchandle.get_intptr(), nullptr);
-
-			script_binding.gchandle.release();
-			script_binding.inited = false;
 		}
+
+		script_binding.gchandle.release();
 
 		csharp_lang->script_bindings.erase(data);
 	}
@@ -1264,66 +1232,9 @@ GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_tok
 	CRASH_COND(!rc_owner);
 #endif // DEBUG_ENABLED
 
-	MonoGCHandleData &gchandle = script_binding.gchandle;
+	script_binding.gchandle.update_strong(rc_owner);
 
-	int refcount = rc_owner->get_reference_count();
-
-	if (!script_binding.inited) {
-		return refcount == 0;
-	}
-
-	if (p_reference) {
-		// Refcount incremented
-		if (refcount > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
-			// The reference count was increased after the managed side was the only one referencing our owner.
-			// This means the owner is being referenced again by the unmanaged side,
-			// so the owner must hold the managed side alive again to avoid it from being GCed.
-
-			// Release the current weak handle and replace it with a strong handle.
-
-			GCHandleIntPtr old_gchandle = gchandle.get_intptr();
-			gchandle.handle = { nullptr }; // No longer owns the handle (released by swap function)
-
-			GCHandleIntPtr new_gchandle = { nullptr };
-			bool create_weak = false;
-			bool target_alive = GDMonoCache::managed_callbacks.ScriptManagerBridge_SwapGCHandleForType(
-					old_gchandle, &new_gchandle, create_weak);
-
-			if (!target_alive) {
-				return false; // Called after the managed side was collected, so nothing to do here
-			}
-
-			gchandle = MonoGCHandleData(new_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
-		}
-
-		return false;
-	} else {
-		// Refcount decremented
-		if (refcount == 1 && !gchandle.is_released() && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
-			// If owner owner is no longer referenced by the unmanaged side,
-			// the managed instance takes responsibility of deleting the owner when GCed.
-
-			// Release the current strong handle and replace it with a weak handle.
-
-			GCHandleIntPtr old_gchandle = gchandle.get_intptr();
-			gchandle.handle = { nullptr }; // No longer owns the handle (released by swap function)
-
-			GCHandleIntPtr new_gchandle = { nullptr };
-			bool create_weak = true;
-			bool target_alive = GDMonoCache::managed_callbacks.ScriptManagerBridge_SwapGCHandleForType(
-					old_gchandle, &new_gchandle, create_weak);
-
-			if (!target_alive) {
-				return refcount == 0; // Called after the managed side was collected, so nothing to do here
-			}
-
-			gchandle = MonoGCHandleData(new_gchandle, gdmono::GCHandleType::WEAK_HANDLE);
-
-			return false;
-		}
-
-		return refcount == 0;
-	}
+	return !p_reference && rc_owner->get_reference_count() == 0;
 }
 
 void *CSharpLanguage::get_instance_binding(Object *p_object) {
@@ -1340,11 +1251,29 @@ void *CSharpLanguage::get_instance_binding_with_setup(Object *p_object) {
 	if (binding) {
 		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)binding)->value();
 
-		if (!script_binding.inited) {
+		if (!script_binding.gchandle.is_attached()) {
 			MutexLock lock(CSharpLanguage::get_singleton()->get_language_bind_mutex());
 
-			if (!script_binding.inited) { // Another thread may have set it up
+			if (!script_binding.gchandle.is_attached()) { // Another thread may have set it up
 				CSharpLanguage::get_singleton()->setup_csharp_script_binding(script_binding, p_object);
+			}
+		}
+	}
+
+	return binding;
+}
+
+void *CSharpLanguage::recreate_instance_binding(Object *p_object) {
+	void *binding = get_instance_binding(p_object);
+
+	if (binding) {
+		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)binding)->value();
+
+		MutexLock lock(CSharpLanguage::get_singleton()->get_language_bind_mutex());
+
+		if (!script_binding.gchandle.is_attached() || !script_binding.gchandle.is_target_alive()) { // Another thread may have replaced it
+			if (!CSharpLanguage::get_singleton()->setup_csharp_script_binding(script_binding, p_object)) {
+				return nullptr;
 			}
 		}
 	}
@@ -1362,7 +1291,7 @@ void *CSharpLanguage::get_existing_instance_binding(Object *p_object) {
 bool CSharpLanguage::has_instance_binding(Object *p_object) {
 	return p_object->has_instance_binding(get_singleton());
 }
-void CSharpLanguage::tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted) {
+uint64_t CSharpLanguage::tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted) {
 	// This method should not fail
 
 	CRASH_COND(!p_unmanaged);
@@ -1373,9 +1302,6 @@ void CSharpLanguage::tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_i
 	RefCounted *rc = Object::cast_to<RefCounted>(p_unmanaged);
 
 	CRASH_COND(p_ref_counted != (bool)rc);
-
-	MonoGCHandleData gchandle = MonoGCHandleData(p_gchandle_intptr,
-			p_ref_counted ? gdmono::GCHandleType::WEAK_HANDLE : gdmono::GCHandleType::STRONG_HANDLE);
 
 	// If it's just a wrapper Godot class and not a custom inheriting class, then attach a
 	// script binding instead. One of the advantages of this is that if a script is attached
@@ -1401,13 +1327,11 @@ void CSharpLanguage::tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_i
 	void *binding = CSharpLanguage::get_singleton()->get_instance_binding(p_unmanaged);
 
 	CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)binding)->value();
-	script_binding.inited = true;
 	script_binding.type_name = *p_native_name;
-	script_binding.gchandle = gchandle;
-	script_binding.owner = p_unmanaged;
+	return p_ref_counted ? script_binding.gchandle.attach_weak(p_gchandle_intptr) : script_binding.gchandle.attach(p_gchandle_intptr, nullptr);
 }
 
-void CSharpLanguage::tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, Ref<CSharpScript> *p_script, bool p_ref_counted) {
+uint64_t CSharpLanguage::tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, Ref<CSharpScript> *p_script, bool p_ref_counted) {
 	// This method should not fail
 
 	Ref<CSharpScript> script = *p_script;
@@ -1423,16 +1347,16 @@ void CSharpLanguage::tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_int
 
 	CRASH_COND(p_ref_counted != (bool)rc);
 
-	MonoGCHandleData gchandle = MonoGCHandleData(p_gchandle_intptr,
-			p_ref_counted ? gdmono::GCHandleType::WEAK_HANDLE : gdmono::GCHandleType::STRONG_HANDLE);
-
 	CRASH_COND(script.is_null());
 
-	CSharpInstance *csharp_instance = CSharpInstance::create_for_managed_type(p_unmanaged, script.ptr(), gchandle);
+	uint64_t attachment = 0;
+	CSharpInstance *csharp_instance = CSharpInstance::create_for_managed_type(p_unmanaged, script.ptr(), p_gchandle_intptr, attachment);
 
 	p_unmanaged->set_script_instance(csharp_instance);
 
 	csharp_instance->connect_event_signals();
+
+	return attachment;
 }
 
 void CSharpLanguage::tie_managed_to_unmanaged_with_pre_setup(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged) {
@@ -1447,14 +1371,13 @@ void CSharpLanguage::tie_managed_to_unmanaged_with_pre_setup(GCHandleIntPtr p_gc
 		return;
 	}
 
-	CRASH_COND(!instance->gchandle.is_released());
+	CRASH_COND(instance->gchandle.is_attached());
 
 	// Tie managed to unmanaged
-	instance->gchandle = MonoGCHandleData(p_gchandle_intptr, gdmono::GCHandleType::STRONG_HANDLE);
-
 	if (instance->base_ref_counted) {
-		instance->_reference_owner_unsafe(); // Here, after assigning the gchandle (for the refcount_incremented callback)
+		instance->_reference_owner_unsafe(); // Before attaching, which looks at the reference count
 	}
+	instance->gchandle.attach(p_gchandle_intptr, Object::cast_to<RefCounted>(p_unmanaged));
 
 	{
 		MutexLock lock(CSharpLanguage::get_singleton()->get_script_instances_mutex());
@@ -1465,14 +1388,14 @@ void CSharpLanguage::tie_managed_to_unmanaged_with_pre_setup(GCHandleIntPtr p_gc
 	instance->connect_event_signals();
 }
 
-CSharpInstance *CSharpInstance::create_for_managed_type(Object *p_owner, CSharpScript *p_script, const MonoGCHandleData &p_gchandle) {
+CSharpInstance *CSharpInstance::create_for_managed_type(Object *p_owner, CSharpScript *p_script, GCHandleIntPtr p_gchandle_intptr, uint64_t &r_attachment) {
 	CSharpInstance *instance = memnew(CSharpInstance(Ref<CSharpScript>(p_script)));
 
 	RefCounted *rc = Object::cast_to<RefCounted>(p_owner);
 
 	instance->base_ref_counted = rc != nullptr;
 	instance->owner = p_owner;
-	instance->gchandle = p_gchandle;
+	r_attachment = rc ? instance->gchandle.attach_weak(p_gchandle_intptr) : instance->gchandle.attach(p_gchandle_intptr, nullptr);
 
 	if (instance->base_ref_counted) {
 		instance->_reference_owner_unsafe();
@@ -1749,7 +1672,7 @@ bool CSharpInstance::_unreference_owner_unsafe() {
 }
 
 bool CSharpInstance::_internal_new_managed() {
-	CSharpLanguage::get_singleton()->release_script_gchandle(gchandle);
+	gchandle.detach();
 
 	ERR_FAIL_NULL_V(owner, false);
 	ERR_FAIL_COND_V(script.is_null(), false);
@@ -1766,56 +1689,61 @@ bool CSharpInstance::_internal_new_managed() {
 		return false;
 	}
 
-	CRASH_COND(gchandle.is_released());
+	CRASH_COND(!gchandle.is_attached());
 
 	return true;
 }
 
-void CSharpInstance::mono_object_disposed(GCHandleIntPtr p_gchandle_to_free) {
+void CSharpInstance::mono_object_disposed(uint64_t p_attachment) {
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
 
 #ifdef DEBUG_ENABLED
 	CRASH_COND(base_ref_counted);
-	CRASH_COND(gchandle.is_released());
+	CRASH_COND(!gchandle.is_attached());
 #endif // DEBUG_ENABLED
-	CSharpLanguage::get_singleton()->release_script_gchandle_thread_safe(p_gchandle_to_free, gchandle);
+	gchandle.detach(p_attachment);
 }
 
-void CSharpInstance::mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance) {
+bool CSharpInstance::mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, Ref<RefCounted> (&r_keep_alive)[2]) {
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!base_ref_counted);
-	CRASH_COND(gchandle.is_released());
+	CRASH_COND(!gchandle.is_attached());
 #endif // DEBUG_ENABLED
 
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
 
-	r_remove_script_instance = false;
+	gchandle.detach(p_attachment);
 
-	if (_unreference_owner_unsafe()) {
-		// Safe to self destruct here with memdelete(owner), but it's deferred to the caller to prevent future mistakes.
-		r_delete_owner = true;
-	} else {
-		r_delete_owner = false;
-		CSharpLanguage::get_singleton()->release_script_gchandle_thread_safe(p_gchandle_to_free, gchandle);
-
-		if (!p_is_finalizer) {
-			// If the native instance is still alive and Dispose() was called
-			// (instead of the finalizer), then we remove the script instance.
-			r_remove_script_instance = true;
-			// TODO: Last usage of 'is_finalizing_scripts_domain'. It should be replaced with a check to determine if the load context is being unloaded.
-		} else if (!GDMono::get_singleton()->is_finalizing_scripts_domain()) {
-			// If the native instance is still alive and this is called from the finalizer,
-			// then it was referenced from another thread before the finalizer could
-			// unreference and delete it, so we want to keep it.
-			// GC.ReRegisterForFinalize(this) is not safe because the objects referenced by 'this'
-			// could have already been collected. Instead we will create a new managed instance here.
-			if (!_internal_new_managed()) {
-				r_remove_script_instance = true;
-			}
-		}
+	// The managed instance's reference is all that keeps the owner, and this with it, from being deleted by another thread that
+	// lets go of its own. Two, because other threads look at the script instance when they bring the count to two or less.
+	for (Ref<RefCounted> &keep_alive : r_keep_alive) {
+		keep_alive = Ref<RefCounted>(static_cast<RefCounted *>(owner));
 	}
+
+	bool die = _unreference_owner_unsafe();
+	CRASH_COND(die);
+
+	if (static_cast<RefCounted *>(owner)->get_reference_count() == (int)std_size(r_keep_alive)) {
+		return false; // Nobody else has it, so it goes with the caller's references.
+	}
+
+	if (!p_is_finalizer) {
+		// If the native instance is still alive and Dispose() was called
+		// (instead of the finalizer), then we remove the script instance.
+		return true;
+		// TODO: Last usage of 'is_finalizing_scripts_domain'. It should be replaced with a check to determine if the load context is being unloaded.
+	}
+	if (!GDMono::get_singleton()->is_finalizing_scripts_domain()) {
+		// If the native instance is still alive and this is called from the finalizer,
+		// then it was referenced from another thread before the finalizer could
+		// unreference and delete it, so we want to keep it.
+		// GC.ReRegisterForFinalize(this) is not safe because the objects referenced by 'this'
+		// could have already been collected. Instead we will create a new managed instance here.
+		return !_internal_new_managed();
+	}
+	return false;
 }
 
 void CSharpInstance::connect_event_signals() {
@@ -1850,29 +1778,7 @@ void CSharpInstance::refcount_incremented() {
 	CRASH_COND(owner == nullptr);
 #endif // DEBUG_ENABLED
 
-	RefCounted *rc_owner = Object::cast_to<RefCounted>(owner);
-
-	if (rc_owner->get_reference_count() > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
-		// The reference count was increased after the managed side was the only one referencing our owner.
-		// This means the owner is being referenced again by the unmanaged side,
-		// so the owner must hold the managed side alive again to avoid it from being GCed.
-
-		// Release the current weak handle and replace it with a strong handle.
-
-		GCHandleIntPtr old_gchandle = gchandle.get_intptr();
-		gchandle.handle = { nullptr }; // No longer owns the handle (released by swap function)
-
-		GCHandleIntPtr new_gchandle = { nullptr };
-		bool create_weak = false;
-		bool target_alive = GDMonoCache::managed_callbacks.ScriptManagerBridge_SwapGCHandleForType(
-				old_gchandle, &new_gchandle, create_weak);
-
-		if (!target_alive) {
-			return; // Called after the managed side was collected, so nothing to do here
-		}
-
-		gchandle = MonoGCHandleData(new_gchandle, gdmono::GCHandleType::STRONG_HANDLE);
-	}
+	gchandle.update_strong(static_cast<RefCounted *>(owner));
 }
 
 bool CSharpInstance::refcount_decremented() {
@@ -1881,34 +1787,11 @@ bool CSharpInstance::refcount_decremented() {
 	CRASH_COND(owner == nullptr);
 #endif // DEBUG_ENABLED
 
-	RefCounted *rc_owner = Object::cast_to<RefCounted>(owner);
+	RefCounted *rc_owner = static_cast<RefCounted *>(owner);
 
-	int refcount = rc_owner->get_reference_count();
+	gchandle.update_strong(rc_owner);
 
-	if (refcount == 1 && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
-		// If owner owner is no longer referenced by the unmanaged side,
-		// the managed instance takes responsibility of deleting the owner when GCed.
-
-		// Release the current strong handle and replace it with a weak handle.
-
-		GCHandleIntPtr old_gchandle = gchandle.get_intptr();
-		gchandle.handle = { nullptr }; // No longer owns the handle (released by swap function)
-
-		GCHandleIntPtr new_gchandle = { nullptr };
-		bool create_weak = true;
-		bool target_alive = GDMonoCache::managed_callbacks.ScriptManagerBridge_SwapGCHandleForType(
-				old_gchandle, &new_gchandle, create_weak);
-
-		if (!target_alive) {
-			return refcount == 0; // Called after the managed side was collected, so nothing to do here
-		}
-
-		gchandle = MonoGCHandleData(new_gchandle, gdmono::GCHandleType::WEAK_HANDLE);
-
-		return false;
-	}
-
-	ref_dying = (refcount == 0);
+	ref_dying = (rc_owner->get_reference_count() == 0);
 
 	return ref_dying;
 }
@@ -1995,7 +1878,7 @@ CSharpInstance::~CSharpInstance() {
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
 
-	if (!gchandle.is_released()) {
+	if (gchandle.is_attached()) {
 		if (!predelete_notified && !ref_dying) {
 			// This destructor is not called from the owners destructor.
 			// This could be being called from the owner's set_script_instance method,
@@ -2006,9 +1889,8 @@ CSharpInstance::~CSharpInstance() {
 			GDMonoCache::managed_callbacks.CSharpInstanceBridge_CallDispose(
 					gchandle.get_intptr(), /* okIfNull */ true);
 		}
-
-		gchandle.release(); // Make sure the gchandle is released
 	}
+	gchandle.release();
 
 	// If not being called from the owner's destructor, and we still hold a reference to the owner
 	if (base_ref_counted && !ref_dying && owner && unsafe_referenced) {
@@ -2030,7 +1912,7 @@ CSharpInstance::~CSharpInstance() {
 		void *data = CSharpLanguage::get_instance_binding_with_setup(owner);
 		CRASH_COND(data == nullptr);
 		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
-		CRASH_COND(!script_binding.inited);
+		CRASH_COND(!script_binding.gchandle.is_attached());
 
 #ifdef DEBUG_ENABLED
 		// The "instance binding" holds a reference so the refcount should be at least 2 before `scope_keep_owner_alive` goes out of scope
@@ -2382,12 +2264,11 @@ CSharpInstance *CSharpScript::_create_instance(const Variant **p_args, int p_arg
 		CRASH_COND(data == nullptr);
 
 		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
-		if (script_binding.inited && !script_binding.gchandle.is_released()) {
+		if (script_binding.gchandle.is_attached()) {
 			GDMonoCache::managed_callbacks.CSharpInstanceBridge_CallDispose(
 					script_binding.gchandle.get_intptr(), /* okIfNull */ true);
 
-			script_binding.gchandle.release(); // Just in case
-			script_binding.inited = false;
+			script_binding.gchandle.detach(); // Just in case
 		}
 	}
 
@@ -2410,7 +2291,7 @@ CSharpInstance *CSharpScript::_create_instance(const Variant **p_args, int p_arg
 		return nullptr;
 	}
 
-	CRASH_COND(instance->gchandle.is_released());
+	CRASH_COND(!instance->gchandle.is_attached());
 
 	/* STEP 3, PARTY */
 
