@@ -19,8 +19,8 @@ so that reading it shows:
 
     MALLOC_PERTURB_=165 godot --headless --path tests/checks/csharp res://collected_arguments.tscn
 
-`termination.sh GODOT` sends SIGTERM to a game, as Linux does at logout. The game must be able to save, now or a second later, and a second signal or 10
-seconds without an answer must end it.
+`first_use.tscn` lets six threads create the first instance of 100 script classes at the same moment. `script_churn.tscn` creates and
+drops them on six threads, each with classes of its own, or all with the same ones after `-- --share`. Both must also print no errors.
 
 What it costs to pass objects between C# and the engine, to compare two builds:
 
@@ -32,3 +32,6 @@ Build with the packages in the engine's own `GodotSharp/Tools/nupkgs`.
 
 `crash_report.tscn` crashes on purpose, in a garbage collection or with `-- --kind=engine` in the engine. Both must print a whole C++ backtrace first.
 After it comes the C# backtrace and "the game was told" for `engine`, and for `collection` a line that says why there are none.
+
+`termination.sh GODOT` sends SIGTERM to a game, as Linux does at logout. The game must be able to save, now or a second later, and a second signal or 10
+seconds without an answer must end it.
