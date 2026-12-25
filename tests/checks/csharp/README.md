@@ -19,6 +19,9 @@ so that reading it shows:
 
     MALLOC_PERTURB_=165 godot --headless --path tests/checks/csharp res://collected_arguments.tscn
 
+`weak_references.tscn` reads weak references while another thread deletes the objects, and quits with thousands of objects waiting for .NET's
+finalizer thread. It must exit with 0 and print no errors every time, so run it 20 times with `-- --seconds=1.5` and `MALLOC_PERTURB_=165`.
+
 What it costs to pass objects between C# and the engine, to compare two builds:
 
     godot --headless --path tests/checks/csharp res://wrapper_cost.tscn
