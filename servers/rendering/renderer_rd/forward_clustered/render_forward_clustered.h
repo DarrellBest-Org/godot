@@ -701,6 +701,36 @@ private:
 		};
 	};
 
+	// All that decides which pipelines a surface needs. Most surfaces that appear need the same as many before them, and
+	// working out the formats of twenty or so pipelines, only to find each one submitted already, is slow.
+	struct SurfacePipelineRequest {
+		uint64_t shader_generation = 0;
+		uint64_t shader_shadow_generation = 0;
+		uint64_t surface_format = 0;
+		uint64_t surface_shadow_format = 0;
+		uint32_t global_key = 0;
+		uint32_t color_format = 0;
+		uint32_t flags = 0;
+
+		bool operator==(const SurfacePipelineRequest &p_other) const {
+			return shader_generation == p_other.shader_generation && shader_shadow_generation == p_other.shader_shadow_generation && surface_format == p_other.surface_format && surface_shadow_format == p_other.surface_shadow_format && global_key == p_other.global_key && color_format == p_other.color_format && flags == p_other.flags;
+		}
+
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(shader_generation);
+			h = hash_murmur3_one_64(shader_shadow_generation, h);
+			h = hash_murmur3_one_64(surface_format, h);
+			h = hash_murmur3_one_64(surface_shadow_format, h);
+			h = hash_murmur3_one_32(global_key, h);
+			h = hash_murmur3_one_32(color_format, h);
+			h = hash_murmur3_one_32(flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	static const uint32_t MAX_SURFACE_PIPELINE_REQUESTS = 16384; // Forgotten beyond this: shaders that are edited leave theirs behind.
+	HashSet<SurfacePipelineRequest> surface_pipeline_requests;
+
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
 

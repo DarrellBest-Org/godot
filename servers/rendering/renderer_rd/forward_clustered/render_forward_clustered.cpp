@@ -5288,6 +5288,29 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	const RD::DataFormat buffers_color_format = _render_buffers_get_preferred_color_format();
 	const bool buffers_can_be_storage = _render_buffers_can_be_storage();
 
+	if (r_pipeline_pairs == nullptr) {
+		SurfacePipelineRequest request;
+		request.shader_generation = p_surface.shader->pipeline_hash_map.get_generation();
+		request.shader_shadow_generation = p_surface.shader_shadow->pipeline_hash_map.get_generation();
+		request.surface_format = mesh_storage->mesh_surface_get_format(p_surface.mesh_surface);
+		request.surface_shadow_format = mesh_storage->mesh_surface_get_format(p_surface.mesh_surface_shadow);
+		request.global_key = p_global.key;
+		request.color_format = buffers_color_format;
+		request.flags = (p_surface.instanced ? 1 : 0) | (p_surface.uses_opaque ? 2 : 0) | (p_surface.uses_transparent ? 4 : 0) | (p_surface.uses_depth ? 8 : 0) | (p_surface.can_use_lightmap ? 16 : 0) | (multiview_enabled ? 32 : 0) | (buffers_can_be_storage ? 64 : 0) | (octmap_use_storage ? 128 : 0);
+		request.flags |= uint32_t(mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface)) << 8;
+		request.flags |= uint32_t(mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface_shadow)) << 16;
+
+		if (surface_pipeline_requests.has(request)) {
+			// The same pipelines were submitted for another surface.
+			return;
+		}
+
+		if (surface_pipeline_requests.size() >= MAX_SURFACE_PIPELINE_REQUESTS) {
+			surface_pipeline_requests.clear();
+		}
+		surface_pipeline_requests.insert(request);
+	}
+
 	// Set the attributes common to all pipelines.
 	SceneShaderForwardClustered::ShaderData::PipelineKey pipeline_key;
 	pipeline_key.cull_mode = RD::POLYGON_CULL_DISABLED;
