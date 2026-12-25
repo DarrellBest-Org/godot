@@ -5247,6 +5247,11 @@ void Main::cleanup(bool p_force) {
 	}
 #endif
 
+	// Another thread may still draw the last frame, and call scripts (compositor effects) in it. Nothing below may start before that ends.
+	if (RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->sync();
+	}
+
 	GDExtensionManager::get_singleton()->shutdown();
 
 	for (int i = 0; i < TextServerManager::get_singleton()->get_interface_count(); i++) {

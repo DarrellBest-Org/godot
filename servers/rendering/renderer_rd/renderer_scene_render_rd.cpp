@@ -296,8 +296,13 @@ bool RendererSceneRenderRD::_has_compositor_effect(RSE::CompositorEffectCallback
 	return effects.size() > 0;
 }
 
-static void _let_go(const Ref<RefCounted> &p_effect) {
-	// The message that brought it here held the last reference.
+Mutex RendererSceneRenderRD::drawn_effects_mutex;
+LocalVector<Ref<RefCounted>> RendererSceneRenderRD::drawn_effects;
+
+void RendererSceneRenderRD::_let_go_of_drawn_effects() {
+	LocalVector<Ref<RefCounted>> effects; // Ends after the lock: the end of an effect runs its script.
+	MutexLock lock(drawn_effects_mutex);
+	SWAP(effects, drawn_effects);
 }
 
 void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data) {
@@ -328,9 +333,13 @@ void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCal
 		Array arr = { p_callback_type, p_render_data };
 		callback.callv(arr);
 
-		if (effect.is_valid() && RSG::threaded && effect->get_reference_count() == 1) {
-			// Dropped while it drew. Scripts expect an effect to end on the main thread.
-			callable_mp_static(&_let_go).call_deferred(effect);
+		if (effect.is_valid() && RSG::threaded) {
+			// This may be the last reference by now, and scripts expect an effect to end on the main thread.
+			MutexLock lock(drawn_effects_mutex);
+			if (drawn_effects.is_empty()) {
+				callable_mp_static(&RendererSceneRenderRD::_let_go_of_drawn_effects).call_deferred();
+			}
+			drawn_effects.push_back(std::move(effect));
 		}
 	}
 }
