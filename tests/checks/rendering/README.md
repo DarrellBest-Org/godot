@@ -41,3 +41,9 @@ Things that share a mesh and a material, but not `SHADOW_CASTING_SETTING_DOUBLE_
     godot --path tests/checks/rendering res://double_sided_shadow.tscn
 
 It draws a row of sheets that share one mesh, then the same row with a mesh each, and prints OK when the pictures are the same.
+
+Textures and buffers that are freed soon after their upload, from the main thread and from three others:
+
+    godot --path tests/checks/rendering --gpu-validation res://freed_uploads.tscn
+
+It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.

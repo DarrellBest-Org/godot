@@ -1789,7 +1789,9 @@ RID RenderingDevice::texture_create_shared(const TextureView &p_view, RID p_with
 
 	// Create view.
 
+	texture_transfer_operations_mutex.lock(); // The render thread may use the texture for the first time meanwhile.
 	Texture texture = *src_texture;
+	texture_transfer_operations_mutex.unlock();
 	texture.slice_trackers = nullptr;
 	texture.shared_fallback = nullptr;
 
@@ -1942,7 +1944,9 @@ RID RenderingDevice::texture_create_shared_from_slice(const TextureView &p_view,
 		slice_layers = 6;
 	}
 
+	texture_transfer_operations_mutex.lock(); // The render thread may use the texture for the first time meanwhile.
 	Texture texture = *src_texture;
+	texture_transfer_operations_mutex.unlock();
 	texture.slice_trackers = nullptr;
 	texture.shared_fallback = nullptr;
 
@@ -2157,12 +2161,13 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
-			texture->transfer_worker_index = transfer_worker->index;
 
+			uint64_t transfer_operation = 0;
 			{
 				MutexLock lock(transfer_worker->operations_mutex);
-				texture->transfer_worker_operation = ++transfer_worker->operations_counter;
+				transfer_operation = ++transfer_worker->operations_counter;
 			}
+			_add_transfer_operation(texture, transfer_worker->index, transfer_operation);
 
 			staging_local_offset = 0;
 
@@ -7368,12 +7373,13 @@ void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worke
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
 
+	// Before the operations count as processed: from then on the end of a frame expects their barriers in the pool.
+	_flush_barriers_for_transfer_worker(p_transfer_worker);
+
 	{
 		MutexLock lock(p_transfer_worker->operations_mutex);
 		p_transfer_worker->operations_processed = p_transfer_worker->operations_submitted;
 	}
-
-	_flush_barriers_for_transfer_worker(p_transfer_worker);
 }
 
 void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker) {
@@ -7386,6 +7392,18 @@ void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_tran
 
 		p_transfer_worker->texture_barriers.clear();
 	}
+}
+
+void RenderingDevice::_add_transfer_operation(Texture *p_texture, uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation) {
+	MutexLock lock(texture_transfer_operations_mutex);
+	for (TransferOperation &transfer : p_texture->transfer_operations) {
+		if (transfer.worker_index == p_transfer_worker_index) {
+			transfer.operation = p_transfer_worker_operation;
+			return;
+		}
+	}
+
+	p_texture->transfer_operations.push_back({ p_transfer_worker_index, p_transfer_worker_operation });
 }
 
 void RenderingDevice::_check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation) {
@@ -7403,9 +7421,13 @@ void RenderingDevice::_check_transfer_worker_buffer(Buffer *p_buffer) {
 }
 
 void RenderingDevice::_check_transfer_worker_texture(Texture *p_texture) {
-	if (p_texture->transfer_worker_index >= 0) {
-		_check_transfer_worker_operation(p_texture->transfer_worker_index, p_texture->transfer_worker_operation);
-		p_texture->transfer_worker_index = -1;
+	if (!p_texture->transfer_operations.is_empty()) {
+		MutexLock lock(texture_transfer_operations_mutex);
+		for (const TransferOperation &transfer : p_texture->transfer_operations) {
+			_check_transfer_worker_operation(transfer.worker_index, transfer.operation);
+		}
+
+		p_texture->transfer_operations.reset();
 	}
 }
 
