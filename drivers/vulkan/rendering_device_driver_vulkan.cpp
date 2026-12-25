@@ -3696,8 +3696,11 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 
-	// Release all current contents of the swap chain.
+	// Release all current contents of the swap chain. Without a swap chain it is resized again, so a failure below is tried again.
 	_swap_chain_release(swap_chain);
+
+	// Cleared before the size and the mode are read: a change that the main thread makes from here on must lead to another resize.
+	context_driver->surface_set_needs_resize(swap_chain->surface, false);
 
 	// Validate if the command queue being used supports creating the swap chain for this surface.
 	const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
@@ -3999,9 +4002,6 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 		swap_chain->present_semaphores.push_back(vk_semaphore);
 	}
-
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
 
 	return OK;
 }
