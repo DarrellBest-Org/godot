@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
@@ -295,6 +296,15 @@ bool RendererSceneRenderRD::_has_compositor_effect(RSE::CompositorEffectCallback
 	return effects.size() > 0;
 }
 
+Mutex RendererSceneRenderRD::drawn_effects_mutex;
+LocalVector<Ref<RefCounted>> RendererSceneRenderRD::drawn_effects;
+
+void RendererSceneRenderRD::_let_go_of_drawn_effects() {
+	LocalVector<Ref<RefCounted>> effects; // Ends after the lock: the end of an effect runs its script.
+	MutexLock lock(drawn_effects_mutex);
+	SWAP(effects, drawn_effects);
+}
+
 void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data) {
 	RendererCompositorStorage *comp_storage = RendererCompositorStorage::get_singleton();
 
@@ -312,8 +322,25 @@ void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCal
 
 	for (RID rid : re_rids) {
 		Callable callback = comp_storage->compositor_effect_get_callback(rid);
+		// The main thread may drop the effect while it draws on this one.
+		Ref<RefCounted> effect;
+		if (callback.get_object_id().is_ref_counted()) {
+			effect = ObjectDB::get_ref<RefCounted>(callback.get_object_id());
+			if (effect.is_null()) {
+				continue; // Dropped already, and the command that frees its RID is on its way.
+			}
+		}
 		Array arr = { p_callback_type, p_render_data };
 		callback.callv(arr);
+
+		if (effect.is_valid() && RSG::threaded) {
+			// This may be the last reference by now, and scripts expect an effect to end on the main thread.
+			MutexLock lock(drawn_effects_mutex);
+			if (drawn_effects.is_empty()) {
+				callable_mp_static(&RendererSceneRenderRD::_let_go_of_drawn_effects).call_deferred();
+			}
+			drawn_effects.push_back(std::move(effect));
+		}
 	}
 }
 

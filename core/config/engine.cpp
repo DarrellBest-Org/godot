@@ -113,11 +113,11 @@ void Engine::increment_frames_drawn() {
 	}
 	frame_server_synced = false;
 
-	frames_drawn++;
+	frames_drawn.increment();
 }
 
 uint64_t Engine::get_frames_drawn() {
-	return frames_drawn;
+	return frames_drawn.get();
 }
 
 void Engine::set_frame_delay(uint32_t p_msec) {

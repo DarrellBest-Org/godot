@@ -45,7 +45,7 @@
 
 // careful, these may run in different threads than the rendering server
 
-int RenderingServerDefault::changes = 0;
+std::atomic<bool> RenderingServerDefault::changed = false;
 
 /* FREE */
 
@@ -234,7 +234,7 @@ double RenderingServerDefault::get_frame_setup_time_cpu() const {
 }
 
 bool RenderingServerDefault::has_changed() const {
-	return changes > 0;
+	return changed.load(std::memory_order_relaxed);
 }
 
 void RenderingServerDefault::_init() {
@@ -297,6 +297,12 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+
+		RenderingDevice *rd = RenderingDevice::get_singleton();
+		if (rd) {
+			// The display server deletes it on this thread. It refuses to clean up and to save the pipeline cache for any other than its own.
+			rd->make_current();
+		}
 	} else {
 		_finish();
 	}
@@ -442,9 +448,9 @@ void RenderingServerDefault::sync() {
 
 void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
-	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
+	// Needs to be done before changed is reset, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
-	changes = 0;
+	changed.store(false, std::memory_order_relaxed);
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
 	} else {
