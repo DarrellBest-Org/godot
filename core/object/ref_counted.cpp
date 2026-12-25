@@ -170,11 +170,14 @@ Variant WeakRef::get_ref() const {
 		return Variant();
 	}
 
+	// Nothing, not a null object: scripts can tell those apart, in `match` or as a key.
 	if (ref.is_ref_counted()) {
-		return ObjectDB::get_ref<RefCounted>(ref);
+		const Ref<RefCounted> ref_counted = ObjectDB::get_ref<RefCounted>(ref);
+		return ref_counted.is_valid() ? Variant(ref_counted) : Variant();
 	}
 
-	return ObjectDB::get_instance(ref);
+	Object *object = ObjectDB::get_instance(ref);
+	return object ? Variant(object) : Variant();
 }
 
 void WeakRef::set_obj(Object *p_object) {

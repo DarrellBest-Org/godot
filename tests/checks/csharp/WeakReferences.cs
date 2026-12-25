@@ -37,7 +37,7 @@ public partial class WeakReferences : Node
         foreach (Thread thread in threads)
             thread.Join();
 
-        bool ok = _wrong == 0 && _reads > 0;
+        bool ok = _wrong == 0 && _gone > 0; // Gone means nothing at all, not a null object.
         GD.Print($"{(ok ? "OK" : "FAILED")} weak_references: {_reads} reads, {_gone} gone, {_wrong} wrong");
         GetTree().Quit(ok ? 0 : 1);
     }
