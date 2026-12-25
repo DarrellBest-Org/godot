@@ -30,6 +30,8 @@
 
 #include "os_linuxbsd.h"
 
+#include "termination_signal_linuxbsd.h"
+
 #include "core/io/certs_compressed.gen.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -988,6 +990,7 @@ void OS_LinuxBSD::run() {
 	}
 
 	main_loop->initialize();
+	TerminationSignal::set_up(main_loop);
 
 	//uint64_t last_ticks=get_ticks_usec();
 
@@ -1003,6 +1006,7 @@ void OS_LinuxBSD::run() {
 			joypad_sdl->process_events();
 		}
 #endif
+		TerminationSignal::process(main_loop);
 		if (Main::iteration()) {
 			break;
 		}

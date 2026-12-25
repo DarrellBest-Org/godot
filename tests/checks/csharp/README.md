@@ -19,6 +19,9 @@ so that reading it shows:
 
     MALLOC_PERTURB_=165 godot --headless --path tests/checks/csharp res://collected_arguments.tscn
 
+`termination.sh GODOT` sends SIGTERM to a game, as Linux does at logout. The game must be able to save, now or a second later, and a second signal or 10
+seconds without an answer must end it.
+
 What it costs to pass objects between C# and the engine, to compare two builds:
 
     godot --headless --path tests/checks/csharp res://wrapper_cost.tscn
