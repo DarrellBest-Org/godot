@@ -117,6 +117,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
 		PFN_vkCreateRenderPass2KHR CreateRenderPass2KHR = nullptr;
 		PFN_vkCmdEndRenderPass2KHR EndRenderPass2KHR = nullptr;
+		PFN_vkCmdSetVertexInputEXT CmdSetVertexInputEXT = nullptr;
 
 		// Debug marker extensions.
 		PFN_vkCmdDebugMarkerBeginEXT CmdDebugMarkerBeginEXT = nullptr;
@@ -166,6 +167,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool ray_query_support = false;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
+	bool dynamic_vertex_format_support = false;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
@@ -320,6 +322,10 @@ private:
 		TightLocalVector<VkVertexInputBindingDescription> vk_bindings;
 		TightLocalVector<VkVertexInputAttributeDescription> vk_attributes;
 		VkPipelineVertexInputStateCreateInfo vk_create_info = {};
+
+		// Only filled when the format is set while drawing.
+		TightLocalVector<VkVertexInputBindingDescription2EXT> vk_dynamic_bindings;
+		TightLocalVector<VkVertexInputAttributeDescription2EXT> vk_dynamic_attributes;
 	};
 
 public:
@@ -408,7 +414,10 @@ private:
 		VkCommandBuffer vk_command_buffer = VK_NULL_HANDLE;
 		Framebuffer *active_framebuffer = nullptr;
 		RenderPassInfo *active_render_pass = nullptr;
+		const VertexFormatInfo *active_vertex_format = nullptr;
 	};
+
+	void _command_reset_vertex_format(CommandBufferInfo *p_command_buffer);
 
 public:
 	virtual CommandBufferID command_buffer_create(CommandPoolID p_cmd_pool) override final;
@@ -660,6 +669,7 @@ public:
 	virtual void command_render_draw_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override final;
 
 	// Buffer binding.
+	virtual void command_render_set_vertex_format(CommandBufferID p_cmd_buffer, VertexFormatID p_vertex_format) override final;
 	virtual void command_render_bind_vertex_buffers(CommandBufferID p_cmd_buffer, uint32_t p_binding_count, const BufferID *p_buffers, const uint64_t *p_offsets, uint64_t p_dynamic_offsets) override final;
 	virtual void command_render_bind_index_buffer(CommandBufferID p_cmd_buffer, BufferID p_buffer, IndexBufferFormat p_format, uint64_t p_offset) override final;
 

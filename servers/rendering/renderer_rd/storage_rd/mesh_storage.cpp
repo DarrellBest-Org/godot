@@ -1792,7 +1792,7 @@ RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_
 
 void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis, uint32_t p_current_buffer, uint32_t p_previous_buffer) {
 	uint32_t position_stride = 0;
-	v.vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
+	RD::VertexFormatID vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
 
 	Vector<RID> buffers;
 	Vector<uint64_t> offsets;
@@ -1857,7 +1857,8 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 	v.previous_buffer = p_previous_buffer;
 	v.input_motion_vectors = p_input_motion_vectors;
 	v.point_size_emulated = p_point_size_emulated;
-	v.vertex_array = RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : s->vertex_count, v.vertex_format, buffers, offsets);
+	v.vertex_array = RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : s->vertex_count, vertex_format, buffers, offsets);
+	v.vertex_format = RD::get_singleton()->vertex_format_get_pipeline_format(vertex_format);
 }
 
 ////////////////// MULTIMESH
@@ -1935,6 +1936,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->motion_vectors_previous_offset = 0;
 	multimesh->motion_vectors_last_change = -1;
 	multimesh->motion_vectors_enabled = false;
+	multimesh->motion_vectors_moved = false;
 
 	if (multimesh->instances) {
 		uint32_t buffer_size = multimesh->instances * multimesh->stride_cache * sizeof(float);
@@ -1998,6 +2000,12 @@ bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, false);
 	return _multimesh_uses_motion_vectors(multimesh);
+}
+
+bool MeshStorage::_multimesh_has_moved(RID p_multimesh) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, false);
+	return multimesh->motion_vectors_moved;
 }
 
 int MeshStorage::_multimesh_get_instance_count(RID p_multimesh) const {
@@ -2113,6 +2121,7 @@ void MeshStorage::_multimesh_update_motion_vectors_data_cache(MultiMesh *multime
 
 	uint32_t frame = RSG::rasterizer->get_frame_number();
 	if (multimesh->motion_vectors_last_change != frame) {
+		multimesh->motion_vectors_moved = multimesh->motion_vectors_last_change != uint64_t(-1);
 		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 		multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
 		multimesh->motion_vectors_last_change = frame;
@@ -2483,6 +2492,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		uint32_t frame = RSG::rasterizer->get_frame_number();
 
 		if (multimesh->motion_vectors_last_change != frame) {
+			multimesh->motion_vectors_moved = multimesh->motion_vectors_last_change != uint64_t(-1);
 			multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 			multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
 			multimesh->motion_vectors_last_change = frame;

@@ -3988,7 +3988,36 @@ RenderingDevice::VertexFormatID RenderingDevice::vertex_format_create(const Vect
 	ce.vertex_formats = vertex_descriptions;
 	ce.bindings = std::move(bindings);
 	ce.driver_id = driver_id;
+	ce.pipeline_format = id;
+	if (dynamic_vertex_formats) {
+		uint64_t location_mask = 0;
+		bool maskable = true;
+		for (const VertexAttribute &attr : vertex_descriptions) {
+			maskable = maskable && attr.location < 64;
+			location_mask |= uint64_t(1) << (attr.location & 63);
+		}
+		if (maskable) {
+			HashMap<uint64_t, VertexFormatID>::Iterator it = pipeline_vertex_formats.find(location_mask);
+			if (it) {
+				ce.pipeline_format = it->value;
+			} else {
+				pipeline_vertex_formats.insert(location_mask, id);
+			}
+		}
+	}
 	return id;
+}
+
+RenderingDevice::VertexFormatID RenderingDevice::vertex_format_get_pipeline_format(VertexFormatID p_vertex_format) {
+	if (!dynamic_vertex_formats) {
+		return p_vertex_format;
+	}
+
+	_THREAD_SAFE_METHOD_
+
+	const VertexDescriptionCache *vd = vertex_formats.getptr(p_vertex_format);
+	ERR_FAIL_NULL_V(vd, INVALID_ID);
+	return vd->pipeline_format;
 }
 
 RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID p_vertex_format, const Vector<RID> &p_src_buffers, const Vector<uint64_t> &p_offsets) {
@@ -4008,6 +4037,10 @@ RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID
 
 	vertex_array.vertex_count = p_vertex_count;
 	vertex_array.description = p_vertex_format;
+	vertex_array.pipeline_format = vd.pipeline_format;
+	if (dynamic_vertex_formats) {
+		vertex_array.driver_format = vd.driver_id;
+	}
 	vertex_array.max_instances_allowed = 0xFFFFFFFF; // By default as many as you want.
 	vertex_array.buffers.resize(p_src_buffers.size());
 
@@ -4930,6 +4963,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	RDD::VertexFormatID driver_vertex_format;
+#ifdef DEBUG_ENABLED
+	VertexFormatID pipeline_vertex_format = INVALID_ID;
+#endif
 	if (p_vertex_format != INVALID_ID) {
 		// Uses vertices, else it does not.
 		const VertexDescriptionCache *vd;
@@ -4940,6 +4976,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 		ERR_FAIL_NULL_V(vd, RID());
 
 		driver_vertex_format = vd->driver_id;
+#ifdef DEBUG_ENABLED
+		pipeline_vertex_format = vd->pipeline_format;
+#endif
 
 		// Validate with inputs.
 		for (uint32_t i = 0; i < 64; i++) {
@@ -5048,7 +5087,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	pipeline.validation.dynamic_state = p_dynamic_state_flags;
 	pipeline.validation.framebuffer_format = p_framebuffer_format;
 	pipeline.validation.render_pass = p_for_render_pass;
-	pipeline.validation.vertex_format = p_vertex_format;
+	pipeline.validation.vertex_format = pipeline_vertex_format;
 	pipeline.validation.uses_restart_indices = p_render_primitive == RENDER_PRIMITIVE_TRIANGLE_STRIPS_WITH_RESTART_INDEX;
 
 	static const uint32_t primitive_divisor[RENDER_PRIMITIVE_MAX] = {
@@ -5902,12 +5941,12 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 	draw_list.state.vertex_array = p_vertex_array;
 
 #ifdef DEBUG_ENABLED
-	draw_list.validation.vertex_format = vertex_array->description;
+	draw_list.validation.vertex_format = vertex_array->pipeline_format;
 	draw_list.validation.vertex_max_instances_allowed = vertex_array->max_instances_allowed;
 #endif
 	draw_list.validation.vertex_array_size = vertex_array->vertex_count;
 
-	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->buffers, vertex_array->offsets, vertex_array->has_dynamic_buffers);
+	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->driver_format, vertex_array->buffers, vertex_array->offsets, vertex_array->has_dynamic_buffers);
 
 	for (int i = 0; i < vertex_array->draw_trackers.size(); i++) {
 		draw_graph.add_draw_list_usage(vertex_array->draw_trackers[i], RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
@@ -6000,7 +6039,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 
 	draw_list.state.vertex_array = RID();
 
-	draw_graph.add_draw_list_bind_vertex_buffers(driver_buffers, offsets_span);
+	draw_graph.add_draw_list_bind_vertex_buffers(dynamic_vertex_formats ? vertex_description->driver_id : RDD::VertexFormatID(), driver_buffers, offsets_span);
 
 	for (RDG::ResourceTracker *tracker : draw_trackers) {
 		draw_graph.add_draw_list_usage(tracker, RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
@@ -6009,7 +6048,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 	draw_list.validation.vertex_array_size = p_vertex_count;
 
 #ifdef DEBUG_ENABLED
-	draw_list.validation.vertex_format = p_vertex_format;
+	draw_list.validation.vertex_format = vertex_description->pipeline_format;
 	draw_list.validation.vertex_max_instances_allowed = max_instances_allowed;
 #endif
 }
@@ -8467,6 +8506,8 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	device = context->device_get(device_index);
 	err = driver->initialize(device_index, frame_count);
 	ERR_FAIL_COND_V_MSG(err != OK, FAILED, "Failed to initialize driver for device.");
+
+	dynamic_vertex_formats = driver->has_feature(SUPPORTS_DYNAMIC_VERTEX_FORMAT);
 
 	if (is_main_instance) {
 		// Only the singleton instance with a display should print this information.

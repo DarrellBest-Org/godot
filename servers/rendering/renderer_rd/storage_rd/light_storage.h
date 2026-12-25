@@ -278,6 +278,7 @@ private:
 		RID color_buffer;
 		RID color_views[6];
 		RID color_fbs[6];
+		RID color_only_fbs[6]; // For effects such as the sky, whose pipelines have a single color attachment.
 		RID depth_buffer;
 		RID depth_fb;
 
@@ -955,6 +956,7 @@ public:
 
 	/* REFLECTION PROBE INSTANCE */
 
+	bool has_reflection_probe_instances() const { return reflection_probe_instance_owner.get_rid_count() > 0; }
 	bool owns_reflection_probe_instance(RID p_rid) { return reflection_probe_instance_owner.owns(p_rid); }
 
 	virtual RID reflection_probe_instance_create(RID p_probe) override;
@@ -971,6 +973,7 @@ public:
 
 	uint32_t reflection_probe_instance_get_resolution(RID p_instance);
 	RID reflection_probe_instance_get_framebuffer(RID p_instance, int p_index);
+	RID reflection_probe_instance_get_color_only_framebuffer(RID p_instance, int p_index);
 	RID reflection_probe_instance_get_depth_framebuffer(RID p_instance, int p_index);
 
 	_FORCE_INLINE_ RID reflection_probe_instance_get_probe(RID p_instance) {

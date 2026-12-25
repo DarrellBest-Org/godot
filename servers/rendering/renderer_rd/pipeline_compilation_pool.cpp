@@ -34,6 +34,8 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 
+SafeNumeric<uint32_t> PipelineCompilationPool::needed;
+
 static int _get_thread_count() {
 	if (WorkerThreadPool::get_singleton()->get_thread_count() == 0) {
 		// Threads are not available, pipelines are built by the caller.

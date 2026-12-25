@@ -318,4 +318,74 @@ TEST_CASE("[WorkerThreadPool] A pool with one thread runs low priority tasks") {
 	CHECK(running[1].get() == 1);
 }
 
+struct OrderedTasks {
+	Semaphore started;
+	Semaphore go_on;
+	LocalVector<int> order; // Only one thread adds to it.
+
+	void block(int p_unused) {
+		started.post();
+		go_on.wait();
+	}
+	void note(int p_number) { order.push_back(p_number); }
+};
+
+TEST_CASE("[WorkerThreadPool] Tasks that wait for a thread can be expedited and canceled") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestExpeditePool", 1, 1.0);
+	OrderedTasks ordered;
+	WorkerThreadPool::TaskID blocker = pool->add_template_task(&ordered, &OrderedTasks::block, 0, true);
+	ordered.started.wait();
+
+	WorkerThreadPool::TaskID tasks[4];
+	for (int i = 0; i < 4; i++) {
+		tasks[i] = pool->add_template_task(&ordered, &OrderedTasks::note, i, true);
+	}
+	pool->expedite_task(blocker); // Has started: nothing happens.
+	CHECK_FALSE(pool->try_cancel_task(blocker));
+	pool->expedite_task(tasks[2]);
+	CHECK(pool->try_cancel_task(tasks[1]));
+
+	ordered.go_on.post();
+	pool->wait_for_task_completion(blocker);
+	for (int i : { 0, 2, 3 }) {
+		pool->wait_for_task_completion(tasks[i]);
+	}
+	REQUIRE(ordered.order.size() == 3);
+	CHECK(ordered.order[0] == 2);
+	CHECK(ordered.order[1] == 0);
+	CHECK(ordered.order[2] == 3);
+}
+
+TEST_CASE("[WorkerThreadPool] Low priority tasks behind many others can be expedited and canceled") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestExpediteLowPool", 1, 1.0);
+	OrderedTasks ordered;
+	WorkerThreadPool::TaskID blocker = pool->add_template_task(&ordered, &OrderedTasks::block, 0, true);
+	ordered.started.wait();
+
+	// The first gets the only thread for low priority tasks and is next in line, the others wait for it.
+	WorkerThreadPool::TaskID low[4];
+	for (int i = 0; i < 4; i++) {
+		low[i] = pool->add_template_task(&ordered, &OrderedTasks::note, 10 + i, false);
+	}
+	WorkerThreadPool::TaskID high = pool->add_template_task(&ordered, &OrderedTasks::note, 0, true);
+	CHECK(pool->try_cancel_task(low[0]));
+	CHECK(pool->try_cancel_task(low[2]));
+	pool->expedite_task(low[3]);
+
+	ordered.go_on.post();
+	pool->wait_for_task_completion(blocker);
+	for (WorkerThreadPool::TaskID task : { low[3], high, low[1] }) {
+		pool->wait_for_task_completion(task);
+	}
+	REQUIRE(ordered.order.size() == 3);
+	CHECK(ordered.order[0] == 13);
+	CHECK(ordered.order[1] == 0);
+	CHECK(ordered.order[2] == 11);
+
+	// The thread for low priority tasks is free again.
+	WorkerThreadPool::TaskID last = pool->add_template_task(&ordered, &OrderedTasks::note, 20, false);
+	pool->wait_for_task_completion(last);
+	CHECK(ordered.order[3] == 20);
+}
+
 } // namespace TestWorkerThreadPool

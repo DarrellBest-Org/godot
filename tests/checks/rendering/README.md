@@ -96,6 +96,48 @@ A picture or an array that a script writes into again right after handing it to 
 
 It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
 
+A mesh stored in another vertex format looks the same and needs no pipelines of its own:
+
+    godot --path tests/checks/rendering res://vertex_formats.tscn
+
+It draws one ball in ten formats with one shader, prints how many pipelines each one adds, and prints OK when that is none after the first and all
+balls look alike. `MOTION=1` draws them with motion vectors. Devices without `VK_EXT_vertex_input_dynamic_state`, and games that leave
+`rendering/rendering_device/vulkan/dynamic_vertex_formats` off, as it is by default, build them for each format: add `ANY_COUNT=1` there.
+
+Pipelines are built ahead while the 3D scene isn't drawn, as behind a loading screen:
+
+    godot --path tests/checks/rendering res://pipelines_ahead.tscn
+
+It prints OK when all of them were asked for, counted down to none left, and the first drawn frame needed no more. Software Vulkan builds nothing
+ahead unless `rendering_device/pipeline_precompilation=1` stands under `[rendering]`, for example in an `override.cfg` next to `project.godot`.
+
+A thing that scatters light under its skin does not make everything else build another version of its pipelines, and things that begin to
+move get theirs then:
+
+    godot --path tests/checks/rendering --fixed-fps 60 res://soft_skin_passes.tscn
+
+It draws skin, plain and moving things without antialiasing, with MSAA, TAA and FSR 2. `SHOTS=<folder>` keeps the pictures, to compare two builds.
+
+The glare of what stands behind such a thing does not run into its edge:
+
+    godot --path tests/checks/rendering res://soft_skin_edge.tscn
+
+It draws soft balls in front of a wall with and without glare, also with MSAA, and prints OK when no pixel of the balls changed. `SHOTS=<folder>` keeps
+the pictures.
+
+Things that are freed while pipelines for them are still queued leave the count of needed pipelines at zero:
+
+    godot --path tests/checks/rendering res://freed_pending.tscn
+
+It prints OK when the count is zero after everything is gone. Software Vulkan needs `rendering_device/pipeline_precompilation=1` here too.
+
+A reflection probe uses the pipelines of the color pass:
+
+    godot --path tests/checks/rendering res://probe_pipelines.tscn
+
+It adds a probe to a drawn scene and prints OK when that asked for no pipeline. Forward+ without MSAA; software Vulkan needs
+`rendering_device/pipeline_precompilation=1` here too.
+
 More things with instance uniforms than there are places for in the buffer must not print an error at every change, and must get a place once others are gone:
 
     godot --path tests/checks/rendering res://instance_places.tscn

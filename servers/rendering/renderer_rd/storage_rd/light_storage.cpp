@@ -1887,6 +1887,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		for (int i = 0; i < 6; i++) {
 			atlas->color_views[i] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), atlas->color_buffer, i, 0);
 			atlas->color_fbs[i] = RendererSceneRenderRD::get_singleton()->reflection_probe_create_framebuffer(atlas->color_views[i], atlas->depth_buffer);
+
+			Vector<RID> color_only_fb;
+			color_only_fb.push_back(atlas->color_views[i]);
+			color_only_fb.push_back(atlas->depth_buffer);
+			atlas->color_only_fbs[i] = RD::get_singleton()->framebuffer_create(color_only_fb);
 		}
 
 		Vector<RID> fbs;
@@ -2008,6 +2013,18 @@ RID LightStorage::reflection_probe_instance_get_framebuffer(RID p_instance, int 
 	ERR_FAIL_COND_V_MSG(rpi->atlas_index < 0, RID(), "Reflection probe atlas index invalid. Maximum amount of reflection probes in use (" + itos(atlas->count) + ") may have been exceeded, reflections will not display properly. Consider increasing Rendering > Reflections > Reflection Atlas > Reflection Count in the Project Settings.");
 
 	return atlas->color_fbs[p_index];
+}
+
+RID LightStorage::reflection_probe_instance_get_color_only_framebuffer(RID p_instance, int p_index) {
+	ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(rpi, RID());
+	ERR_FAIL_INDEX_V(p_index, 6, RID());
+
+	ReflectionAtlas *atlas = reflection_atlas_owner.get_or_null(rpi->atlas);
+	ERR_FAIL_NULL_V(atlas, RID());
+	ERR_FAIL_COND_V_MSG(rpi->atlas_index < 0, RID(), "Reflection probe atlas index invalid. Maximum amount of reflection probes in use (" + itos(atlas->count) + ") may have been exceeded, reflections will not display properly. Consider increasing Rendering > Reflections > Reflection Atlas > Reflection Count in the Project Settings.");
+
+	return atlas->color_only_fbs[p_index];
 }
 
 RID LightStorage::reflection_probe_instance_get_depth_framebuffer(RID p_instance, int p_index) {
@@ -2157,15 +2174,15 @@ RD::DataFormat LightStorage::get_reflection_probe_color_format() {
 }
 
 uint32_t LightStorage::get_reflection_probe_color_usage_bits(bool p_storage) {
-	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_color_usage_bits(p_storage);
 }
 
 RD::DataFormat LightStorage::get_reflection_probe_depth_format() {
-	return RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ? RD::DATA_FORMAT_D32_SFLOAT : RD::DATA_FORMAT_X8_D24_UNORM_PACK32;
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_depth_format();
 }
 
 uint32_t LightStorage::get_reflection_probe_depth_usage_bits() {
-	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_depth_usage_bits();
 }
 
 /* LIGHTMAP API */

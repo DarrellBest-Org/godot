@@ -150,7 +150,7 @@ private:
 				uint32_t previous_buffer = 0;
 				bool input_motion_vectors = false;
 				bool point_size_emulated = false;
-				RD::VertexFormatID vertex_format = 0;
+				RD::VertexFormatID vertex_format = 0; // The one to ask pipelines for.
 				RID vertex_array;
 			};
 
@@ -309,6 +309,7 @@ private:
 		uint32_t motion_vectors_current_offset = 0;
 		uint32_t motion_vectors_previous_offset = 0;
 		uint64_t motion_vectors_last_change = -1;
+		bool motion_vectors_moved = false; // Changed after it was filled.
 		uint32_t stride_cache = 0;
 		uint32_t color_offset_cache = 0;
 		uint32_t custom_data_offset_cache = 0;
@@ -748,7 +749,7 @@ public:
 	_FORCE_INLINE_ RD::VertexFormatID mesh_surface_get_vertex_format(void *p_surface, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		uint32_t position_stride = 0;
-		return _mesh_surface_generate_vertex_format(s->format, p_input_mask, p_instanced_surface, p_input_motion_vectors, p_point_size_emulated, position_stride);
+		return RD::get_singleton()->vertex_format_get_pipeline_format(_mesh_surface_generate_vertex_format(s->format, p_input_mask, p_instanced_surface, p_input_motion_vectors, p_point_size_emulated, position_stride));
 	}
 
 	Dependency *mesh_get_dependency(RID p_mesh) const;
@@ -873,6 +874,7 @@ public:
 	void _update_dirty_multimeshes();
 	void _multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_t &r_current_offset, uint32_t &r_prev_offset);
 	bool _multimesh_uses_motion_vectors_offsets(RID p_multimesh);
+	bool _multimesh_has_moved(RID p_multimesh) const;
 	bool _multimesh_uses_motion_vectors(RID p_multimesh);
 
 	_FORCE_INLINE_ bool multimesh_uses_indirect(RID p_multimesh) const {

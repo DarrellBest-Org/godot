@@ -257,6 +257,13 @@ private:
 	struct GeometryInstanceSurfaceDataCache;
 	struct RenderElementInfo;
 
+	// Which surfaces of a list the color pass draws, by whether they use subsurface scattering.
+	enum SubsurfaceFilter {
+		SUBSURFACE_FILTER_NONE,
+		SUBSURFACE_FILTER_WITHOUT,
+		SUBSURFACE_FILTER_ONLY,
+	};
+
 	struct RenderListParameters {
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
 		RenderElementInfo *element_info = nullptr;
@@ -275,6 +282,7 @@ private:
 		RD::FramebufferFormatID framebuffer_format = 0;
 		uint32_t element_offset = 0;
 		bool use_directional_soft_shadow = false;
+		SubsurfaceFilter subsurface_filter = SUBSURFACE_FILTER_NONE;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		RendererRD::MeshStorage::IndirectView indirect_view;
 
@@ -583,6 +591,8 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		uint32_t color_pass_inclusion_mask = 0;
+		bool uses_motion_pipelines = false; // Its motion vector pipelines have been asked for.
+		bool motion_pipelines_ready = false;
 
 		void *surface = nullptr;
 		RID material_uniform_set;
@@ -614,6 +624,8 @@ private:
 
 		uint32_t gi_offset_cache = 0;
 		bool store_transform_cache = true;
+		bool is_placed = false; // It has been given its first transform.
+		bool has_moved = false; // Its transform has changed since.
 		RID transforms_uniform_set;
 		uint32_t instance_count = 0;
 		uint32_t trail_steps = 1;
@@ -677,6 +689,8 @@ private:
 		bool uses_transparent = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
+		bool uses_motion = false;
+		bool uses_sss = false;
 	};
 
 	struct GlobalPipelineData {
@@ -687,7 +701,9 @@ private:
 				uint32_t texture_samples : 3;
 				uint32_t use_reflection_probes : 1;
 				uint32_t use_separate_specular : 1;
+				uint32_t use_separate_specular_without_sss : 1;
 				uint32_t use_motion_vectors : 1;
+				uint32_t use_motion_vectors_on_static : 1;
 				uint32_t use_normal_and_roughness : 1;
 				uint32_t use_lightmaps : 1;
 				uint32_t use_voxelgi : 1;
@@ -744,7 +760,9 @@ private:
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+	SurfacePipelineData _get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const;
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _request_motion_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 
@@ -873,7 +891,7 @@ private:
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
+	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_other_surfaces_have_specular);
 
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -910,6 +928,10 @@ public:
 
 	/* callback from updating our lighting UBOs, used to populate cluster builder */
 	virtual void setup_added_reflection_probe(const Transform3D &p_transform, const Vector3 &p_half_size) override;
+	virtual RID reflection_probe_create_framebuffer(RID p_color, RID p_depth) override;
+	virtual uint32_t reflection_probe_get_color_usage_bits(bool p_storage) override;
+	virtual RD::DataFormat reflection_probe_get_depth_format() override;
+	virtual uint32_t reflection_probe_get_depth_usage_bits() override;
 	virtual void setup_added_light(const RSE::LightType p_type, const Transform3D &p_transform, float p_radius, float p_spot_aperture, const Vector2 &p_area_size) override;
 	virtual void setup_added_decal(const Transform3D &p_transform, const Vector3 &p_half_size) override;
 
@@ -947,6 +969,7 @@ public:
 	virtual bool free(RID p_rid) override;
 
 	virtual void update() override;
+	virtual void update_dirty_geometry() override;
 
 	RenderForwardClustered();
 	~RenderForwardClustered();

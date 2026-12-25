@@ -4511,6 +4511,7 @@ void RendererSceneCull::update() {
 	}
 	scene_render->update();
 	update_dirty_instances();
+	scene_render->update_dirty_geometry();
 	render_particle_colliders();
 }
 

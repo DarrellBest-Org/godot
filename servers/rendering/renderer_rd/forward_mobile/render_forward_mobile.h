@@ -736,6 +736,7 @@ public:
 	virtual bool free(RID p_rid) override;
 
 	virtual void update() override;
+	virtual void update_dirty_geometry() override;
 
 	virtual void base_uniforms_changed() override;
 

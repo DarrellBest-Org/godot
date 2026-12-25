@@ -256,6 +256,7 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 			task_queue.add_last(&p_tasks[i]->task_elem);
 			if (!p_high_priority) {
 				low_priority_threads_used++;
+				p_tasks[i]->holds_low_priority_thread = true;
 			}
 			to_process++;
 		} else {
@@ -338,6 +339,7 @@ bool WorkerThreadPool::_try_promote_low_priority_task() {
 		low_priority_task_queue.remove(low_priority_task_queue.first());
 		task_queue.add_last(&low_prio_task->task_elem);
 		low_priority_threads_used++;
+		low_prio_task->holds_low_priority_thread = true;
 		return true;
 	} else {
 		return false;
@@ -402,6 +404,46 @@ bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
 	}
 
 	return (*taskp)->completed;
+}
+
+void WorkerThreadPool::_take_waiting_task(Task *p_task) {
+	p_task->task_elem.remove_from_list(); // Low priority tasks can be in either list.
+	if (p_task->holds_low_priority_thread) {
+		p_task->holds_low_priority_thread = false;
+		low_priority_threads_used--;
+		_try_promote_low_priority_task();
+	}
+}
+
+void WorkerThreadPool::expedite_task(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **taskp = tasks.getptr(p_task_id);
+	ERR_FAIL_NULL_MSG(taskp, "Invalid Task ID.");
+	Task *task = *taskp;
+	if (!task->task_elem.in_list()) {
+		return;
+	}
+	_take_waiting_task(task);
+	task->low_priority = false;
+	task_queue.add(&task->task_elem);
+	_notify_threads(nullptr, 1, 0); // It may come from the low priority queue, for which no thread was woken.
+}
+
+bool WorkerThreadPool::try_cancel_task(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **taskp = tasks.getptr(p_task_id);
+	ERR_FAIL_NULL_V_MSG(taskp, false, "Invalid Task ID.");
+	Task *task = *taskp;
+	if (!task->task_elem.in_list() || task->waiting_pool > 0 || task->waiting_user > 0) {
+		return false;
+	}
+	_take_waiting_task(task);
+	if (task->template_userdata) {
+		memdelete(task->template_userdata);
+	}
+	tasks.erase(p_task_id);
+	task_allocator.free(task);
+	return true;
 }
 
 Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {

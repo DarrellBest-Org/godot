@@ -6343,6 +6343,11 @@
 		<constant name="RENDERING_INFO_TEXTURE_STREAMING_PENDING" value="14" enum="RenderingInfo">
 			Number of streamed textures whose mipmaps are still being loaded, removed or faded in. [code]0[/code] means that the current view is settled.
 		</constant>
+		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING" value="15" enum="RenderingInfo">
+			Number of pipelines that are waiting to be built or being built, and that something in the scenes can't be drawn without. While this isn't [code]0[/code], drawing the scenes may have to wait. Pipelines that only make drawing faster are not counted.
+			Pipelines are also asked for while [member Viewport.disable_3d] is [code]true[/code]. A loading screen can thus keep the 3D scene from being drawn until this is [code]0[/code], and doesn't stand still meanwhile. Some pipelines depend on effects that are only known once the scene was drawn: draw it for a frame before (a camera with a [member Camera3D.cull_mask] of [code]0[/code] is enough).
+			[b]Note:[/b] Only available in the Forward+ and Mobile renderers. This is always [code]0[/code] in the Compatibility renderer.
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>

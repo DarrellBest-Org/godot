@@ -33,6 +33,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
@@ -56,7 +57,13 @@ private:
 	LocalVector<Pair<uint32_t, RID>> compiled_queue;
 	Mutex compiled_queue_mutex;
 	RBSet<uint32_t> compilation_set;
-	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
+	HashSet<uint32_t> specialized_set; // Those of the pipelines asked for that are not ubershaders.
+	struct CompilationTask {
+		WorkerThreadPool::TaskID id = WorkerThreadPool::INVALID_TASK_ID;
+		bool needed = false; // Counted by PipelineCompilationPool until it has run or is canceled.
+	};
+
+	HashMap<uint32_t, CompilationTask> compilation_tasks;
 	Mutex local_mutex;
 
 	// Tells this map's present contents from what any map held before: every map, and every map that was cleared, has its own.
@@ -68,6 +75,11 @@ private:
 			return; // The engine closes, nothing will be drawn with it.
 		}
 		(creation_object->*creation_function)(p_key);
+	}
+
+	void _create_needed_pipeline(Key p_key) {
+		_create_pipeline(p_key);
+		PipelineCompilationPool::remove_needed();
 	}
 
 	bool _add_new_pipelines_to_map() {
@@ -87,7 +99,7 @@ private:
 		{
 			MutexLock local_lock(local_mutex);
 			for (uint32_t hash : hashes_added) {
-				HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(hash);
+				typename HashMap<uint32_t, CompilationTask>::Iterator task_it = compilation_tasks.find(hash);
 				if (task_it != compilation_tasks.end()) {
 					compilation_tasks.remove(task_it);
 				}
@@ -97,20 +109,27 @@ private:
 		return !hashes_added.is_empty();
 	}
 
+	// Those nobody has started to compile are not compiled any more.
 	void _wait_for_all_pipelines() {
-		thread_local LocalVector<WorkerThreadPool::TaskID> tasks_to_wait;
+		thread_local LocalVector<CompilationTask> tasks_to_wait;
 		tasks_to_wait.clear();
 		{
 			MutexLock local_lock(local_mutex);
-			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
+			for (const KeyValue<uint32_t, CompilationTask> &key_value : compilation_tasks) {
 				tasks_to_wait.push_back(key_value.value);
 			}
 			// A task that made no pipeline would stay here otherwise, and can't be waited for a second time.
 			compilation_tasks.clear();
 		}
 
-		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
-			PipelineCompilationPool::get()->wait_for_task_completion(task_id);
+		for (const CompilationTask &task : tasks_to_wait) {
+			if (PipelineCompilationPool::get()->try_cancel_task(task.id)) {
+				if (task.needed) {
+					PipelineCompilationPool::remove_needed();
+				}
+				continue;
+			}
+			PipelineCompilationPool::get()->wait_for_task_completion(task.id);
 		}
 	}
 
@@ -133,6 +152,9 @@ public:
 
 		// Record the pipeline as submitted, a task can't be started for it again.
 		compilation_set.insert(p_key_hash);
+		if (!p_key.ubershader) {
+			specialized_set.insert(p_key_hash);
+		}
 
 		if (compilations_mutex != nullptr) {
 			MutexLock compilations_lock(*compilations_mutex);
@@ -163,8 +185,11 @@ public:
 #endif
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(this, &PipelineHashMapRD::_create_pipeline, p_key, p_high_priority, "PipelineCompilation");
-		compilation_tasks.insert(p_key_hash, task_id);
+		if (p_high_priority) {
+			PipelineCompilationPool::add_needed();
+		}
+		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(this, p_high_priority ? &PipelineHashMapRD::_create_needed_pipeline : &PipelineHashMapRD::_create_pipeline, p_key, p_high_priority, "PipelineCompilation");
+		compilation_tasks.insert(p_key_hash, CompilationTask{ task_id, p_high_priority });
 	}
 
 	void wait_for_pipeline(uint32_t p_key_hash) {
@@ -177,15 +202,16 @@ public:
 				return;
 			}
 
-			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+			typename HashMap<uint32_t, CompilationTask>::Iterator task_it = compilation_tasks.find(p_key_hash);
 			if (task_it != compilation_tasks.end()) {
 				// Wait for and remove the compilation task if it exists.
-				task_id_to_wait = task_it->value;
+				task_id_to_wait = task_it->value.id;
 				compilation_tasks.remove(task_it);
 			}
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			PipelineCompilationPool::get()->expedite_task(task_id_to_wait);
 			PipelineCompilationPool::get()->wait_for_task_completion(task_id_to_wait);
 		}
 	}
@@ -236,6 +262,32 @@ public:
 
 		hash_map.clear();
 		compilation_set.clear();
+		specialized_set.clear();
+		generation.set(last_generation.increment());
+	}
+
+	// Delete the pipelines that new default specialization constants replace. Ubershaders don't use them and stay, so drawing goes on without
+	// waiting for anything. Nothing waits for pipelines that are still being compiled either: they stay unused until the shader is freed.
+	void clear_specialized_pipelines() {
+		_add_new_pipelines_to_map();
+
+		MutexLock local_lock(local_mutex);
+		LocalVector<uint32_t> cleared;
+		for (uint32_t hash : specialized_set) {
+			RBMap<uint32_t, RID>::Element *e = hash_map.find(hash);
+			if (e == nullptr) {
+				continue;
+			}
+			if (e->value().is_valid()) {
+				RD::get_singleton()->free_rid(e->value());
+			}
+			hash_map.erase(e);
+			compilation_set.erase(hash);
+			cleared.push_back(hash);
+		}
+		for (uint32_t hash : cleared) {
+			specialized_set.erase(hash);
+		}
 		generation.set(last_generation.increment());
 	}
 
