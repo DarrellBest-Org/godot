@@ -4,5 +4,7 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>CSharpChecks</RootNamespace>
     <Nullable>enable</Nullable>
+    <!-- As in an exported game: a debug build keeps every temporary object until its method returns. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
 </Project>

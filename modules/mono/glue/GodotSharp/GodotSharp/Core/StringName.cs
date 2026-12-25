@@ -101,6 +101,7 @@ namespace Godot
 
             var src = (godot_string_name)NativeValue;
             NativeFuncs.godotsharp_string_name_as_string(out godot_string dest, src);
+            GC.KeepAlive(this);
             using (dest)
                 return Marshaling.ConvertStringToManaged(dest);
         }
@@ -109,7 +110,7 @@ namespace Godot
         /// Check whether this <see cref="StringName"/> is empty.
         /// </summary>
         /// <returns>If the <see cref="StringName"/> is empty.</returns>
-        public bool IsEmpty => NativeValue.DangerousSelfRef.IsEmpty;
+        public bool IsEmpty => ((godot_string_name)NativeValue).IsEmpty;
 
         public static bool operator ==(StringName? left, StringName? right)
         {
@@ -127,7 +128,7 @@ namespace Godot
         {
             if (other is null)
                 return false;
-            return NativeValue.DangerousSelfRef == other.NativeValue.DangerousSelfRef;
+            return (godot_string_name)NativeValue == (godot_string_name)other.NativeValue;
         }
 
         public static bool operator ==(StringName? left, in godot_string_name right)
@@ -154,7 +155,7 @@ namespace Godot
 
         public bool Equals(in godot_string_name other)
         {
-            return NativeValue.DangerousSelfRef == other;
+            return (godot_string_name)NativeValue == other;
         }
 
         public override bool Equals([NotNullWhen(true)] object? obj)
@@ -164,7 +165,7 @@ namespace Godot
 
         public override int GetHashCode()
         {
-            return NativeValue.DangerousSelfRef.GetHashCode();
+            return ((godot_string_name)NativeValue).GetHashCode();
         }
     }
 }

@@ -71,6 +71,7 @@ namespace Godot.NativeInterop
                 var nativeNameSelf = (godot_string_name)nativeName.NativeValue;
                 managed.NativeAttachment = NativeFuncs.godotsharp_internal_tie_native_managed_to_unmanaged(
                     GCHandle.ToIntPtr(gcHandle), unmanaged, nativeNameSelf, refCounted.ToGodotBool());
+                GC.KeepAlive(nativeName);
             }
             else
             {

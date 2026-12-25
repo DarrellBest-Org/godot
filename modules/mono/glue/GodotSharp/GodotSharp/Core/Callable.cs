@@ -105,9 +105,10 @@ namespace Godot
                 stackalloc IntPtr[VarArgsSpanThreshold] :
                 new IntPtr[argc];
 
-            fixed (godot_variant* varargs = &MemoryMarshal.GetReference(argsStoreSpan).DangerousSelfRef)
+            fixed (godot_variant.movable* argsStorePtr = &MemoryMarshal.GetReference(argsStoreSpan))
             fixed (IntPtr* argsPtr = &MemoryMarshal.GetReference(argsSpan))
             {
+                var varargs = (godot_variant*)argsStorePtr;
                 for (int i = 0; i < argc; i++)
                 {
                     varargs[i] = (godot_variant)args[i].NativeVar;
@@ -117,6 +118,7 @@ namespace Godot
                 godot_variant ret = NativeFuncs.godotsharp_callable_call(callable,
                     (godot_variant**)argsPtr, argc, out godot_variant_call_error vcall_error);
                 ExceptionUtils.DebugCheckCallError(callable, (godot_variant**)argsPtr, argc, vcall_error);
+                Variant.KeepAlive(args);
                 return Variant.CreateTakingOwnershipOfDisposableValue(ret);
             }
         }
@@ -146,9 +148,10 @@ namespace Godot
                 stackalloc IntPtr[VarArgsSpanThreshold] :
                 new IntPtr[argc];
 
-            fixed (godot_variant* varargs = &MemoryMarshal.GetReference(argsStoreSpan).DangerousSelfRef)
+            fixed (godot_variant.movable* argsStorePtr = &MemoryMarshal.GetReference(argsStoreSpan))
             fixed (IntPtr* argsPtr = &MemoryMarshal.GetReference(argsSpan))
             {
+                var varargs = (godot_variant*)argsStorePtr;
                 for (int i = 0; i < argc; i++)
                 {
                     varargs[i] = (godot_variant)args[i].NativeVar;
@@ -156,6 +159,7 @@ namespace Godot
                 }
 
                 NativeFuncs.godotsharp_callable_call_deferred(callable, (godot_variant**)argsPtr, argc);
+                Variant.KeepAlive(args);
             }
         }
 
