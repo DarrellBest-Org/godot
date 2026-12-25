@@ -37,6 +37,7 @@
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 #include "servers/rendering/renderer_rd/pipeline_compilation_pool.h"
 #include "servers/rendering/rendering_device.h"
@@ -57,6 +58,17 @@ private:
 	RBSet<uint32_t> compilation_set;
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
+
+	// Tells this map's present contents from what any map held before: every map, and every map that was cleared, has its own.
+	static inline SafeNumeric<uint64_t> last_generation;
+	SafeNumeric<uint64_t> generation = SafeNumeric<uint64_t>(last_generation.increment());
+
+	void _create_pipeline(Key p_key) {
+		if (RD::get_singleton()->are_pipelines_stopped()) {
+			return; // The engine closes, nothing will be drawn with it.
+		}
+		(creation_object->*creation_function)(p_key);
+	}
 
 	bool _add_new_pipelines_to_map() {
 		thread_local Vector<uint32_t> hashes_added;
@@ -93,6 +105,8 @@ private:
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
 				tasks_to_wait.push_back(key_value.value);
 			}
+			// A task that made no pipeline would stay here otherwise, and can't be waited for a second time.
+			compilation_tasks.clear();
 		}
 
 		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
@@ -149,7 +163,7 @@ public:
 #endif
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		WorkerThreadPool::TaskID task_id = PipelineCompilationPool::get()->add_template_task(this, &PipelineHashMapRD::_create_pipeline, p_key, p_high_priority, "PipelineCompilation");
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
@@ -222,7 +236,11 @@ public:
 
 		hash_map.clear();
 		compilation_set.clear();
+		generation.set(last_generation.increment());
 	}
+
+	// Changes when the pipelines are cleared, so whoever remembers having asked for some knows to ask again.
+	uint64_t get_generation() const { return generation.get(); }
 
 	// Set the external pipeline compilations array to increase the counters on every time a pipeline is compiled.
 	void set_compilations(uint32_t *p_compilations, Mutex *p_compilations_mutex) {

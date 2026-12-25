@@ -33,8 +33,24 @@
 TEST_FORCE_LINK(test_animation)
 
 #include "scene/resources/animation.h"
+#include "tests/signal_watcher.h"
 
 namespace TestAnimation {
+
+TEST_CASE("[Animation] Setting the loop mode it has already does not count as a change") {
+	Ref<Animation> animation;
+	animation.instantiate();
+	animation->set_loop_mode(Animation::LOOP_LINEAR);
+
+	SIGNAL_WATCH(animation.ptr(), "changed");
+	animation->set_loop_mode(Animation::LOOP_LINEAR);
+	SIGNAL_CHECK_FALSE("changed");
+
+	animation->set_loop_mode(Animation::LOOP_NONE);
+	SIGNAL_CHECK("changed", { {} });
+	CHECK(animation->get_loop_mode() == Animation::LOOP_NONE);
+	SIGNAL_UNWATCH(animation.ptr(), "changed");
+}
 
 TEST_CASE("[Animation] Empty animation getters") {
 	const Ref<Animation> animation = memnew(Animation);

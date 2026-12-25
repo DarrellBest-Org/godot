@@ -45,7 +45,7 @@
 
 // careful, these may run in different threads than the rendering server
 
-int RenderingServerDefault::changes = 0;
+std::atomic<bool> RenderingServerDefault::changed = false;
 
 /* FREE */
 
@@ -234,7 +234,7 @@ double RenderingServerDefault::get_frame_setup_time_cpu() const {
 }
 
 bool RenderingServerDefault::has_changed() const {
-	return changes > 0;
+	return changed.load(std::memory_order_relaxed);
 }
 
 void RenderingServerDefault::_init() {
@@ -297,6 +297,12 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+
+		RenderingDevice *rd = RenderingDevice::get_singleton();
+		if (rd) {
+			// The display server deletes it on this thread. It refuses to clean up and to save the pipeline cache for any other than its own.
+			rd->make_current();
+		}
 	} else {
 		_finish();
 	}
@@ -442,9 +448,9 @@ void RenderingServerDefault::sync() {
 
 void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
-	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
+	// Needs to be done before changed is reset, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
-	changes = 0;
+	changed.store(false, std::memory_order_relaxed);
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
 	} else {
@@ -463,6 +469,50 @@ void RenderingServerDefault::pre_draw(bool p_will_draw) {
 
 void RenderingServerDefault::_call_on_render_thread(const Callable &p_callable) {
 	p_callable.call();
+}
+
+Ref<Image> RenderingServerDefault::_to_queue(const Ref<Image> &p_image) {
+	if (p_image.is_null() || p_image->is_empty()) {
+		return p_image;
+	}
+	return Image::create_from_data(p_image->get_width(), p_image->get_height(), p_image->has_mipmaps(), p_image->get_format(), p_image->get_data());
+}
+
+Vector<Ref<Image>> RenderingServerDefault::_to_queue(const Vector<Ref<Image>> &p_images) {
+	Vector<Ref<Image>> images;
+	images.resize(p_images.size());
+	Ref<Image> *write = images.ptrw();
+	for (int i = 0; i < p_images.size(); i++) {
+		write[i] = _to_queue(p_images[i]);
+	}
+	return images;
+}
+
+Variant RenderingServerDefault::_to_queue(const Variant &p_value) {
+	switch (p_value.get_type()) {
+		case Variant::ARRAY:
+			return p_value.operator Array().duplicate();
+		case Variant::PACKED_BYTE_ARRAY:
+			return p_value.operator PackedByteArray();
+		case Variant::PACKED_INT32_ARRAY:
+			return p_value.operator PackedInt32Array();
+		case Variant::PACKED_INT64_ARRAY:
+			return p_value.operator PackedInt64Array();
+		case Variant::PACKED_FLOAT32_ARRAY:
+			return p_value.operator PackedFloat32Array();
+		case Variant::PACKED_FLOAT64_ARRAY:
+			return p_value.operator PackedFloat64Array();
+		case Variant::PACKED_VECTOR2_ARRAY:
+			return p_value.operator PackedVector2Array();
+		case Variant::PACKED_VECTOR3_ARRAY:
+			return p_value.operator PackedVector3Array();
+		case Variant::PACKED_COLOR_ARRAY:
+			return p_value.operator PackedColorArray();
+		case Variant::PACKED_VECTOR4_ARRAY:
+			return p_value.operator PackedVector4Array();
+		default:
+			return p_value;
+	}
 }
 
 RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {

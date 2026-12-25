@@ -103,10 +103,22 @@ private:
 		Vector<Node *> physics_nodes;
 		bool node_order_dirty = true;
 		bool physics_node_order_dirty = true;
+		// How many of the nodes, from the first, were in order when last sorted, and the tree's move count then. Those after them were added since.
+		uint32_t nodes_sorted = 0;
+		uint32_t physics_nodes_sorted = 0;
+		uint64_t nodes_sorted_at_move = 0;
+		uint64_t physics_nodes_sorted_at_move = 0;
 		bool removed = false;
 		Node *owner = nullptr;
 		uint64_t last_pass = 0;
 	};
+
+	uint64_t node_move_count = 0; // Nodes that got another place among their siblings.
+	void _node_moved() { node_move_count++; }
+
+	template <typename Comparator>
+	void _sort_process_nodes(Vector<Node *> &r_nodes, uint32_t &r_sorted, uint64_t &r_sorted_at_move);
+	static bool _erase_process_node(Vector<Node *> &r_nodes, uint32_t &r_sorted, Node *p_node);
 
 	struct ProcessGroupSort {
 		_FORCE_INLINE_ bool operator()(const ProcessGroup *p_left, const ProcessGroup *p_right) const;

@@ -93,7 +93,7 @@ public:
 		uint32_t width = 0;
 		uint32_t height = 0;
 		DisplayServerEnums::VSyncMode vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
-		bool needs_resize = false;
+		SafeFlag needs_resize; // Set by the main thread, also while a render thread makes the swap chain.
 
 		bool hdr_output = false;
 		// BT.2408 recommendation of 203 nits for HDR Reference White, rounded to 200
