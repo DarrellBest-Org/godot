@@ -20,6 +20,12 @@ A viewport's measured render time stays right when the frame is flushed while th
 
 It prints OK when no time is below zero or holds the pause between two frames. Forward+ only, because the flush comes from a compositor effect.
 
+Reading it does not wait for a frame that is drawn on another thread:
+
+    godot --path tests/checks/rendering --render-thread separate res://measured_time_wait.tscn
+
+It draws frames that take 50 ms and prints OK when the reads take next to none of it. Forward+ only.
+
 A reflection probe that is updated once and already shows a picture takes the next one a face a frame:
 
     godot --path tests/checks/rendering --gpu-profile res://probe_faces.tscn

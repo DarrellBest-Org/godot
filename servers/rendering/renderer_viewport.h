@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/display/display_server_enums.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -92,11 +93,9 @@ public:
 		bool snap_2d_transforms_to_pixel = false;
 		bool snap_2d_vertices_to_pixel = false;
 
-		uint64_t time_cpu_begin;
-		uint64_t time_cpu_end;
-
-		uint64_t time_gpu_begin;
-		uint64_t time_gpu_end;
+		// Microseconds. Atomic, because the main thread reads them while a frame is drawn on another one.
+		SafeNumeric<uint64_t> measured_cpu_usec;
+		SafeNumeric<uint64_t> measured_gpu_usec;
 
 		// A begin that waits for its end: when the frame was flushed in between, they arrive with different frames' results.
 		bool time_begun = false;
@@ -182,12 +181,6 @@ public:
 
 			use_xr = false;
 			sdf_active = false;
-
-			time_cpu_begin = 0;
-			time_cpu_end = 0;
-
-			time_gpu_begin = 0;
-			time_gpu_end = 0;
 		}
 	};
 
