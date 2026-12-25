@@ -680,7 +680,8 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 
 			} break;
 			case RSE::INSTANCE_OCCLUDER: {
-				if (scenario && instance->visible) {
+				// Hidden ones too: they stay in the occlusion scenario, disabled.
+				if (scenario) {
 					RendererSceneOcclusionCull::get_singleton()->scenario_remove_instance(instance->scenario->self, p_instance);
 				}
 			} break;
@@ -884,9 +885,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 				}
 			} break;
 			case RSE::INSTANCE_OCCLUDER: {
-				if (instance->visible) {
-					RendererSceneOcclusionCull::get_singleton()->scenario_remove_instance(instance->scenario->self, p_instance);
-				}
+				RendererSceneOcclusionCull::get_singleton()->scenario_remove_instance(instance->scenario->self, p_instance); // Hidden ones too.
 			} break;
 			default: {
 			}
