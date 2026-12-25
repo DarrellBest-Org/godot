@@ -9,6 +9,16 @@ object, and nothing may be left over:
 It prints OK for each kind and exits with 0, and must print no errors. `-- --kind=dispose` (or `collect`, `script`, `last`, `last_script`) runs one kind,
 `-- --seconds=60` runs each for longer. `DOTNET_GCgen0size` makes .NET collect more often.
 
+`moved_owners.tscn` reads and lets go of arrays, dictionaries and variants while .NET moves the objects that own them. Same options, with the kinds
+`read` and `release`.
+
+`collected_arguments.tscn` gives the engine arguments that nothing else holds, and collects during the call. Kinds: `mesh`, `signal`. The editor
+loads a debug build of GodotSharp, which keeps such objects until the calling method returns, so it always passes there. Use an exported game, or
+a copy of the engine with `GodotSharp/Api/Release` in place of `GodotSharp/Api/Debug`. On Linux, `MALLOC_PERTURB_=165` overwrites freed memory,
+so that reading it shows:
+
+    MALLOC_PERTURB_=165 godot --headless --path tests/checks/csharp res://collected_arguments.tscn
+
 What it costs to pass objects between C# and the engine, to compare two builds:
 
     godot --headless --path tests/checks/csharp res://wrapper_cost.tscn

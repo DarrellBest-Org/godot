@@ -37,6 +37,22 @@ public partial class WrapperCost : Node
         });
         Measure("engine calls a C# method", () => resource.Call(SharedResource.MethodName.Answer));
 
+        // Calls that change nothing but numbers show what the call itself costs.
+        using var values = new Godot.Collections.Array { "some text", 5 };
+        using var name = new StringName("some_name");
+        Variant number = 5;
+        Variant text = "some text";
+        float size = 0;
+        Measure("set a number", () => inner.Metallic = 0.5f);
+        Measure("read a number", () => size += inner.Metallic);
+        Measure("pass a StringName", () => inner.HasMeta(name));
+        Measure("pass a Variant", () => inner.SetMeta(name, number));
+        Measure("size of an array", () => _ = values.Count);
+        Measure("number out of an array", () => _ = values[1]);
+        Measure("number out of a Variant", () => _ = number.AsInt32());
+        Measure("text out of a Variant", () => _ = text.AsString());
+        Measure("new array and dispose", () => new Godot.Collections.Array().Dispose());
+
         GetTree().Quit();
     }
 
