@@ -137,3 +137,9 @@ A reflection probe uses the pipelines of the color pass:
 
 It adds a probe to a drawn scene and prints OK when that asked for no pipeline. Forward+ without MSAA; software Vulkan needs
 `rendering_device/pipeline_precompilation=1` here too.
+
+More things with instance uniforms than there are places for in the buffer must not print an error at every change, and must get a place once others are gone:
+
+    godot --path tests/checks/rendering res://instance_places.tscn
+
+It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
