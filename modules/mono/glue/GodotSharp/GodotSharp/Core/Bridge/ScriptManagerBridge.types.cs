@@ -48,12 +48,28 @@ public static partial class ScriptManagerBridge
             return false;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Type GetScriptType(IntPtr scriptPtr) => _scriptTypeMap[scriptPtr];
+        // The two lookups by script take the lock themselves, because most callers only need the type and don't hold it.
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool TryGetScriptType(IntPtr scriptPtr, [MaybeNullWhen(false)] out Type scriptType) =>
-            _scriptTypeMap.TryGetValue(scriptPtr, out scriptType);
+        public Type GetScriptType(IntPtr scriptPtr)
+        {
+            if (!TryGetScriptType(scriptPtr, out Type? scriptType))
+                throw new KeyNotFoundException($"The script '{scriptPtr}' is not registered.");
+
+            return scriptType;
+        }
+
+        public bool TryGetScriptType(IntPtr scriptPtr, [MaybeNullWhen(false)] out Type scriptType)
+        {
+            ReadWriteLock.EnterReadLock();
+            try
+            {
+                return _scriptTypeMap.TryGetValue(scriptPtr, out scriptType);
+            }
+            finally
+            {
+                ReadWriteLock.ExitReadLock();
+            }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetScriptPtr(Type scriptType, out IntPtr scriptPtr) =>

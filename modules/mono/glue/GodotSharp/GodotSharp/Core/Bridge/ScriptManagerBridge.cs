@@ -211,7 +211,7 @@ namespace Godot.Bridge
             string scriptPathStr = Marshaling.ConvertStringToManaged(*scriptPath);
             Debug.Assert(!string.IsNullOrEmpty(scriptPathStr), "Script path can't be empty.");
 
-            if (!_pathTypeBiMap.TryGetScriptType(scriptPathStr, out Type? scriptType))
+            if (!TryGetScriptTypeByPath(scriptPathStr, out Type? scriptType))
             {
                 // Script at the given path does not exist, or it's not a C# type.
                 // This is fine, it may be a path to a generic script and those can't be global classes.
@@ -466,31 +466,31 @@ namespace Godot.Bridge
             return true;
         }
 
-        [UnmanagedCallersOnly]
-        internal static unsafe void GetOrCreateScriptBridgeForPath(godot_string* scriptPath, godot_ref* outScript)
+        private static bool TryGetScriptTypeByPath(string scriptPath, [MaybeNullWhen(false)] out Type scriptType)
         {
-            string scriptPathStr = Marshaling.ConvertStringToManaged(*scriptPath);
-
-            bool hasType;
-            Type? scriptType;
-
             _scriptTypeBiMap.ReadWriteLock.EnterReadLock();
             try
             {
-                hasType = _pathTypeBiMap.TryGetScriptType(scriptPathStr, out scriptType);
+                return _pathTypeBiMap.TryGetScriptType(scriptPath, out scriptType);
             }
             finally
             {
                 _scriptTypeBiMap.ReadWriteLock.ExitReadLock();
             }
+        }
 
-            if (!hasType)
+        [UnmanagedCallersOnly]
+        internal static unsafe void GetOrCreateScriptBridgeForPath(godot_string* scriptPath, godot_ref* outScript)
+        {
+            string scriptPathStr = Marshaling.ConvertStringToManaged(*scriptPath);
+
+            if (!TryGetScriptTypeByPath(scriptPathStr, out Type? scriptType))
             {
                 NativeFuncs.godotsharp_internal_new_csharp_script(outScript);
                 return;
             }
 
-            Debug.Assert(!scriptType!.IsGenericTypeDefinition, $"Cannot get or create script for a generic type definition '{scriptType.FullName}'. Path: '{scriptPathStr}'.");
+            Debug.Assert(!scriptType.IsGenericTypeDefinition, $"Cannot get or create script for a generic type definition '{scriptType.FullName}'. Path: '{scriptPathStr}'.");
 
             GetOrCreateScriptBridgeForType(scriptType, outScript);
         }
@@ -689,21 +689,26 @@ namespace Godot.Bridge
         /// </summary>
         private static void FinishScriptBridge(IntPtr scriptPtr)
         {
-            NativeFuncs.godotsharp_internal_reload_registered_script(scriptPtr);
-
-            UnfinishedScript? unfinished;
-
-            _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
             try
             {
-                _unfinishedScripts.Remove(scriptPtr, out unfinished);
+                NativeFuncs.godotsharp_internal_reload_registered_script(scriptPtr);
             }
             finally
             {
-                _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
-            }
+                UnfinishedScript? unfinished;
 
-            unfinished?.SetFinished();
+                _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
+                try
+                {
+                    _unfinishedScripts.Remove(scriptPtr, out unfinished);
+                }
+                finally
+                {
+                    _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
+                }
+
+                unfinished?.SetFinished();
+            }
         }
 
         [UnmanagedCallersOnly]
