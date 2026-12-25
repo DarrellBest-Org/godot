@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using Godot.Bridge;
 using Godot.NativeInterop;
 
@@ -18,6 +17,10 @@ namespace Godot
         private static readonly Dictionary<Type, StringName?> _nativeNames = new Dictionary<Type, StringName?>();
 
         internal IntPtr NativePtr;
+
+        // The number under which the native object knows this instance, see MonoObjectHandle in the engine.
+        internal ulong NativeAttachment;
+
         private bool _memoryOwn;
 
         private WeakReference<GodotObject>? _weakReferenceToSelf;
@@ -121,25 +124,14 @@ namespace Godot
 
             if (NativePtr != IntPtr.Zero)
             {
-                IntPtr gcHandleToFree = NativeFuncs.godotsharp_internal_object_get_associated_gchandle(NativePtr);
-
-                if (gcHandleToFree != IntPtr.Zero)
-                {
-                    object? target = GCHandle.FromIntPtr(gcHandleToFree).Target;
-                    // The GC handle may have been replaced in another thread. Release it only if
-                    // it's associated to this managed instance, or if the target is no longer alive.
-                    if (target != this && target != null)
-                        gcHandleToFree = IntPtr.Zero;
-                }
-
                 if (_memoryOwn)
                 {
-                    NativeFuncs.godotsharp_internal_refcounted_disposed(NativePtr, gcHandleToFree,
+                    NativeFuncs.godotsharp_internal_refcounted_disposed(NativePtr, NativeAttachment,
                         (!disposing).ToGodotBool());
                 }
                 else
                 {
-                    NativeFuncs.godotsharp_internal_object_disposed(NativePtr, gcHandleToFree);
+                    NativeFuncs.godotsharp_internal_object_disposed(NativePtr, NativeAttachment);
                 }
 
                 NativePtr = IntPtr.Zero;

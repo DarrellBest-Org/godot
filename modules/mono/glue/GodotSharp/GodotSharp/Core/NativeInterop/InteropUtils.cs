@@ -32,19 +32,31 @@ namespace Godot.NativeInterop
 
             // If it doesn't have a CSharpInstance script instance, try with native instance bindings
 
-            gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed(unmanaged);
+            while (true)
+            {
+                gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_get_instance_binding_managed(unmanaged);
 
-            object target = gcHandlePtr != IntPtr.Zero ? GCHandle.FromIntPtr(gcHandlePtr).Target : null;
+                if (gcHandlePtr == IntPtr.Zero)
+                    return null;
 
-            if (target != null)
-                return (GodotObject)target;
+                object target = GCHandle.FromIntPtr(gcHandlePtr).Target;
 
-            // If the native instance binding GC handle target was collected, create a new one
+                if (target != null)
+                    return (GodotObject)target;
 
-            gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed(
-                unmanaged, gcHandlePtr);
+                // If the native instance binding GC handle target was collected, create a new one.
+                // Another thread may do so first, then this finds that one.
 
-            return gcHandlePtr != IntPtr.Zero ? (GodotObject)GCHandle.FromIntPtr(gcHandlePtr).Target : null;
+                gcHandlePtr = NativeFuncs.godotsharp_internal_unmanaged_instance_binding_create_managed(unmanaged);
+
+                if (gcHandlePtr == IntPtr.Zero)
+                    return null;
+
+                target = GCHandle.FromIntPtr(gcHandlePtr).Target;
+
+                if (target != null)
+                    return (GodotObject)target;
+            }
         }
 
         public static void TieManagedToUnmanaged(GodotObject managed, IntPtr unmanaged,
@@ -57,7 +69,7 @@ namespace Godot.NativeInterop
             if (type == nativeType)
             {
                 var nativeNameSelf = (godot_string_name)nativeName.NativeValue;
-                NativeFuncs.godotsharp_internal_tie_native_managed_to_unmanaged(
+                managed.NativeAttachment = NativeFuncs.godotsharp_internal_tie_native_managed_to_unmanaged(
                     GCHandle.ToIntPtr(gcHandle), unmanaged, nativeNameSelf, refCounted.ToGodotBool());
             }
             else
@@ -70,7 +82,7 @@ namespace Godot.NativeInterop
                     ScriptManagerBridge.GetOrLoadOrCreateScriptForType(type, &script);
 
                     // IMPORTANT: This must be called after GetOrCreateScriptBridgeForType
-                    NativeFuncs.godotsharp_internal_tie_user_managed_to_unmanaged(
+                    managed.NativeAttachment = NativeFuncs.godotsharp_internal_tie_user_managed_to_unmanaged(
                         GCHandle.ToIntPtr(gcHandle), unmanaged, &script, refCounted.ToGodotBool());
                 }
             }

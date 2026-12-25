@@ -67,21 +67,19 @@ namespace Godot.NativeInterop
 
         internal static partial godot_bool godotsharp_internal_script_debugger_is_active();
 
-        internal static partial IntPtr godotsharp_internal_object_get_associated_gchandle(IntPtr ptr);
+        internal static partial void godotsharp_internal_object_disposed(IntPtr ptr, ulong attachment);
 
-        internal static partial void godotsharp_internal_object_disposed(IntPtr ptr, IntPtr gcHandleToFree);
-
-        internal static partial void godotsharp_internal_refcounted_disposed(IntPtr ptr, IntPtr gcHandleToFree,
+        internal static partial void godotsharp_internal_refcounted_disposed(IntPtr ptr, ulong attachment,
             godot_bool isFinalizer);
 
         internal static partial Error godotsharp_internal_signal_awaiter_connect(IntPtr source,
             in godot_string_name signal,
             IntPtr target, IntPtr awaiterHandlePtr);
 
-        internal static partial void godotsharp_internal_tie_native_managed_to_unmanaged(IntPtr gcHandleIntPtr,
+        internal static partial ulong godotsharp_internal_tie_native_managed_to_unmanaged(IntPtr gcHandleIntPtr,
             IntPtr unmanaged, in godot_string_name nativeName, godot_bool refCounted);
 
-        internal static partial void godotsharp_internal_tie_user_managed_to_unmanaged(IntPtr gcHandleIntPtr,
+        internal static partial ulong godotsharp_internal_tie_user_managed_to_unmanaged(IntPtr gcHandleIntPtr,
             IntPtr unmanaged, godot_ref* scriptPtr, godot_bool refCounted);
 
         internal static partial void godotsharp_internal_tie_managed_to_unmanaged_with_pre_setup(
@@ -92,8 +90,7 @@ namespace Godot.NativeInterop
 
         internal static partial IntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(IntPtr p_unmanaged);
 
-        internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(IntPtr p_unmanaged,
-            IntPtr oldGCHandlePtr);
+        internal static partial IntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(IntPtr p_unmanaged);
 
         internal static partial void godotsharp_internal_new_csharp_script(godot_ref* r_dest);
 

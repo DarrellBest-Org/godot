@@ -313,7 +313,7 @@ class CSharpInstance : public ScriptInstance {
 	bool destructing_script_instance = false;
 
 	Ref<CSharpScript> script;
-	MonoGCHandleData gchandle;
+	MonoObjectHandle gchandle;
 
 	List<Callable> connected_event_signals;
 
@@ -330,7 +330,7 @@ class CSharpInstance : public ScriptInstance {
 	bool _internal_new_managed();
 
 	// Do not use unless you know what you are doing
-	static CSharpInstance *create_for_managed_type(Object *p_owner, CSharpScript *p_script, const MonoGCHandleData &p_gchandle);
+	static CSharpInstance *create_for_managed_type(Object *p_owner, CSharpScript *p_script, GCHandleIntPtr p_gchandle_intptr, uint64_t &r_attachment);
 
 public:
 	_FORCE_INLINE_ bool is_destructing_script_instance() { return destructing_script_instance; }
@@ -353,13 +353,13 @@ public:
 	virtual int get_method_argument_count(const StringName &p_method, bool *r_is_valid = nullptr) const override;
 	Variant callp(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) override;
 
-	void mono_object_disposed(GCHandleIntPtr p_gchandle_to_free);
+	void mono_object_disposed(uint64_t p_attachment);
 
 	/*
 	 * If 'r_delete_owner' is set to true, the caller must memdelete the script instance's owner. Otherwise, if
 	 * 'r_remove_script_instance' is set to true, the caller must destroy the script instance by removing it from its owner.
 	 */
-	void mono_object_disposed_baseref(GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance);
+	void mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance);
 
 	void connect_event_signals();
 	void disconnect_event_signals();
@@ -383,9 +383,8 @@ public:
 };
 
 struct CSharpScriptBinding {
-	bool inited = false;
 	StringName type_name;
-	MonoGCHandleData gchandle;
+	MonoObjectHandle gchandle;
 	Object *owner = nullptr;
 
 	CSharpScriptBinding() {}
@@ -408,7 +407,6 @@ class CSharpLanguage : public ScriptLanguage {
 	SelfList<CSharpScript>::List script_list;
 
 	Mutex script_instances_mutex;
-	Mutex script_gchandle_release_mutex;
 	Mutex language_bind_mutex;
 
 	RBMap<Object *, CSharpScriptBinding> script_bindings;
@@ -446,6 +444,8 @@ public:
 	static void *get_instance_binding(Object *p_object);
 	static void *get_existing_instance_binding(Object *p_object);
 	static void *get_instance_binding_with_setup(Object *p_object);
+	// For when the managed instance was collected: makes another one, unless another thread did so already.
+	static void *recreate_instance_binding(Object *p_object);
 	static bool has_instance_binding(Object *p_object);
 
 	const Mutex &get_language_bind_mutex() {
@@ -469,10 +469,6 @@ public:
 		return godotsharp_editor;
 	}
 #endif
-
-	static void release_script_gchandle(MonoGCHandleData &p_gchandle);
-	static void release_script_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, MonoGCHandleData &r_gchandle);
-	static void release_binding_gchandle_thread_safe(GCHandleIntPtr p_gchandle_to_free, CSharpScriptBinding &r_script_binding);
 
 	bool debug_break(const String &p_error, bool p_allow_continue = true);
 	bool debug_break_parse(const String &p_file, int p_line, const String &p_error);
@@ -571,8 +567,8 @@ public:
 	RBMap<Object *, CSharpScriptBinding>::Element *insert_script_binding(Object *p_object, const CSharpScriptBinding &p_script_binding);
 	bool setup_csharp_script_binding(CSharpScriptBinding &r_script_binding, Object *p_object);
 
-	static void tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted);
-	static void tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, Ref<CSharpScript> *p_script, bool p_ref_counted);
+	static uint64_t tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted);
+	static uint64_t tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, Ref<CSharpScript> *p_script, bool p_ref_counted);
 	static void tie_managed_to_unmanaged_with_pre_setup(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged);
 
 	void post_unsafe_reference(Object *p_obj);
