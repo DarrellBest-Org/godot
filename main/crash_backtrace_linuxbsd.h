@@ -38,12 +38,13 @@
 
 #ifdef CRASH_BACKTRACE_ENABLED
 // Use like backtrace(), from a signal handler. It goes on where backtrace() stops: at C# code, for which there is no
-// unwind information, and at a call to an address that holds no code.
-int crash_backtrace(void **r_frames, int p_max_frames);
-#else
+// unwind information, and at a call to an address that holds no code. A damaged stack ends the list early.
+// `p_context` is what the signal handler got. Only for one thread at a time.
+int crash_backtrace(void **r_frames, int p_max_frames, const void *p_context = nullptr);
+#elif __has_include(<execinfo.h>) // Not with musl, for example.
 #include <execinfo.h>
 
-inline int crash_backtrace(void **r_frames, int p_max_frames) {
+inline int crash_backtrace(void **r_frames, int p_max_frames, const void *p_context = nullptr) {
 	return backtrace(r_frames, p_max_frames);
 }
 #endif

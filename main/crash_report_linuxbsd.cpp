@@ -245,7 +245,7 @@ static void write_report(int p_signal, const siginfo_t *p_info, const ucontext_t
 	add_registers(text, p_context);
 	flush(text);
 
-	frame_count = crash_backtrace(frames, MAX_FRAMES);
+	frame_count = crash_backtrace(frames, MAX_FRAMES, p_context);
 	// Enough to go on with if nothing after this works.
 	text.add("Addresses:");
 	for (int i = 0; i < frame_count; i++) {

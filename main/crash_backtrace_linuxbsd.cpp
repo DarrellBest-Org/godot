@@ -28,15 +28,23 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#ifdef LINUXBSD_ENABLED // Every platform compiles this folder, and others have no <execinfo.h>.
+
 #include "crash_backtrace_linuxbsd.h"
 
 #ifdef CRASH_BACKTRACE_ENABLED
 
+#include <pthread.h>
 #include <sys/uio.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <unwind.h>
 
+#include <atomic>
+#include <csetjmp>
+#include <csignal>
 #include <cstdint>
+#include <iterator>
 
 // Part of libgcc and of LLVM's libunwind, but in no header.
 struct dwarf_eh_bases {
@@ -126,6 +134,70 @@ __attribute__((noinline)) static void unwind(void *p_walk) {
 	asm volatile(""); // Keeps this function in the backtrace: no tail call.
 }
 
+// The unwinder reads the stack directly, so it crashes itself when the stack is damaged, and at an address without code.
+// These signals then end the unwinding instead of the report.
+static constexpr int UNWIND_SIGNALS[] = { SIGSEGV, SIGBUS };
+static constexpr int UNWIND_SIGNAL_COUNT = std::size(UNWIND_SIGNALS);
+static struct sigaction outer_actions[UNWIND_SIGNAL_COUNT];
+static sigjmp_buf unwind_stopped;
+static pthread_t unwinding_thread;
+static std::atomic<bool> unwinding = false;
+
+static void handle_unwind_signal(int p_signal, siginfo_t *p_info, void *p_context) {
+	if (unwinding && pthread_equal(pthread_self(), unwinding_thread)) {
+		siglongjmp(unwind_stopped, 1);
+	}
+	// Another thread's: as if this handler were not there.
+	for (int i = 0; i < UNWIND_SIGNAL_COUNT; i++) {
+		if (UNWIND_SIGNALS[i] != p_signal) {
+			continue;
+		}
+		const struct sigaction &outer = outer_actions[i];
+		if (outer.sa_flags & SA_SIGINFO) {
+			outer.sa_sigaction(p_signal, p_info, p_context);
+		} else if (outer.sa_handler != SIG_DFL && outer.sa_handler != SIG_IGN) {
+			outer.sa_handler(p_signal);
+		} else {
+			sigaction(p_signal, &outer, nullptr); // It happens again on return, and ends the program.
+		}
+	}
+}
+
+// False if the unwinder crashed. What it found before that is in the list.
+__attribute__((noinline)) static bool unwind_safely(Walk &r_walk, bool p_from_walk) {
+	struct sigaction action = {};
+	action.sa_sigaction = handle_unwind_signal;
+	action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	sigset_t signals;
+	sigset_t old_signals;
+	sigemptyset(&signals);
+	for (int i = 0; i < UNWIND_SIGNAL_COUNT; i++) {
+		sigaction(UNWIND_SIGNALS[i], &action, &outer_actions[i]);
+		sigaddset(&signals, UNWIND_SIGNALS[i]);
+	}
+	unwinding_thread = pthread_self();
+	unwinding = true;
+	pthread_sigmask(SIG_UNBLOCK, &signals, &old_signals);
+
+	const bool ok = sigsetjmp(unwind_stopped, 0) == 0;
+	if (ok) {
+		if (p_from_walk) {
+			r_walk.frames_to_skip = 3; // unwind(), crash_backtrace_call_from() and the caller, which is in the list already.
+			crash_backtrace_call_from(r_walk.address, r_walk.stack, r_walk.frame, unwind, &r_walk);
+		} else {
+			r_walk.frames_to_skip = 3; // unwind(), this function and crash_backtrace().
+			unwind(&r_walk);
+		}
+	}
+
+	unwinding = false;
+	pthread_sigmask(SIG_SETMASK, &old_signals, nullptr);
+	for (int i = 0; i < UNWIND_SIGNAL_COUNT; i++) {
+		sigaction(UNWIND_SIGNALS[i], &outer_actions[i], nullptr);
+	}
+	return ok;
+}
+
 // Through the kernel, because the address can be anything.
 static bool read_memory(uintptr_t p_address, void *r_data, size_t p_size) {
 	const iovec local = { r_data, p_size };
@@ -163,23 +235,35 @@ static bool step_out(Walk &r_walk) {
 	return true;
 }
 
-__attribute__((noinline)) int crash_backtrace(void **r_frames, int p_max_frames) {
-	Walk walk;
+__attribute__((noinline)) int crash_backtrace(void **r_frames, int p_max_frames, const void *p_context) {
+	static Walk walk; // Not on the stack: it must keep its values when the unwinder is stopped.
+	walk = Walk();
 	walk.frames = r_frames;
 	walk.max_frames = p_max_frames;
-	walk.frames_to_skip = 2; // unwind() and this function.
-	unwind(&walk);
+
+	if (!unwind_safely(walk, false)) {
+		// At a call to an address without code, the unwinder stops at the signal. Go on from the crash itself.
+		const ucontext_t *context = (const ucontext_t *)p_context;
+		uint8_t code;
+		if (!context || read_memory(context->uc_mcontext.gregs[REG_RIP], &code, 1) || !add_frame(walk, context->uc_mcontext.gregs[REG_RIP])) {
+			return walk.count;
+		}
+		walk.stack = context->uc_mcontext.gregs[REG_RSP];
+		walk.frame = context->uc_mcontext.gregs[REG_RBP];
+		walk.interrupted = true;
+		if (!step_out(walk) || (has_unwind_information(walk.address) && !unwind_safely(walk, true))) {
+			return walk.count;
+		}
+	}
 
 	while (!walk.complete && walk.count > 0 && walk.count < p_max_frames && !has_unwind_information(walk.address)) {
-		if (!step_out(walk)) {
+		if (!step_out(walk) || (has_unwind_information(walk.address) && !unwind_safely(walk, true))) {
 			break;
-		}
-		if (has_unwind_information(walk.address)) {
-			walk.frames_to_skip = 3; // unwind(), crash_backtrace_call_from() and the caller, which is in the list already.
-			crash_backtrace_call_from(walk.address, walk.stack, walk.frame, unwind, &walk);
 		}
 	}
 	return walk.count;
 }
 
 #endif // CRASH_BACKTRACE_ENABLED
+
+#endif // LINUXBSD_ENABLED

@@ -449,7 +449,7 @@ static void handle_crash(int p_signal, siginfo_t *p_info, void *p_context) {
 	alarm(REPORT_TIME_LIMIT_SECONDS);
 
 	// Here and not in the report: only from this stack does it lead back to the crash.
-	bt_size = crash_backtrace(bt_buffer, MAX_FRAMES);
+	bt_size = crash_backtrace(bt_buffer, MAX_FRAMES, p_context);
 
 #ifdef CRASH_REPORT_STACK_ENABLED
 	// The rest formats text, runs addr2line and asks C# for its backtrace, which is far too much for .NET's signal stack.
