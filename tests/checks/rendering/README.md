@@ -137,6 +137,12 @@ Things that are freed while pipelines for them are still queued leave the count 
 
 It prints OK when the count is zero after everything is gone. Software Vulkan needs `rendering_device/pipeline_precompilation=1` here too.
 
+A view that goes frees its drawing buffers, also while a script still holds a reference to them:
+
+    godot --path tests/checks/rendering --render-thread separate res://held_buffers.tscn
+
+It prints OK when the view's memory is given back at once, and must print no errors and no leaked objects.
+
 A reflection probe uses the pipelines of the color pass:
 
     godot --path tests/checks/rendering res://probe_pipelines.tscn

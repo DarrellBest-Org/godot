@@ -136,6 +136,7 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports() 
 void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 	if (p_viewport->render_buffers.is_valid()) {
 		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
+			p_viewport->render_buffers->release();
 			p_viewport->render_buffers.unref();
 		} else {
 			const float EPSILON = 0.0001;
@@ -1663,6 +1664,7 @@ bool RendererViewport::free(RID p_rid) {
 		RSG::texture_storage->render_target_free(viewport->render_target);
 		RSG::light_storage->shadow_atlas_free(viewport->shadow_atlas);
 		if (viewport->render_buffers.is_valid()) {
+			viewport->render_buffers->release();
 			viewport->render_buffers.unref();
 		}
 
