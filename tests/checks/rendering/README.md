@@ -89,8 +89,8 @@ A mesh stored in another vertex format looks the same and needs no pipelines of 
     godot --path tests/checks/rendering res://vertex_formats.tscn
 
 It draws one ball in ten formats with one shader, prints how many pipelines each one adds, and prints OK when that is none after the first and all
-balls look alike. `MOTION=1` draws them with motion vectors. Devices without `VK_EXT_vertex_input_dynamic_state`, and games that turn
-`rendering/rendering_device/vulkan/dynamic_vertex_formats` off, build them for each format: add `ANY_COUNT=1` there.
+balls look alike. `MOTION=1` draws them with motion vectors. Devices without `VK_EXT_vertex_input_dynamic_state`, and games that leave
+`rendering/rendering_device/vulkan/dynamic_vertex_formats` off, as it is by default, build them for each format: add `ANY_COUNT=1` there.
 
 Pipelines are built ahead while the 3D scene isn't drawn, as behind a loading screen:
 
@@ -105,6 +105,19 @@ move get theirs then:
     godot --path tests/checks/rendering --fixed-fps 60 res://soft_skin_passes.tscn
 
 It draws skin, plain and moving things without antialiasing, with MSAA, TAA and FSR 2. `SHOTS=<folder>` keeps the pictures, to compare two builds.
+
+The glare of what stands behind such a thing does not run into its edge:
+
+    godot --path tests/checks/rendering res://soft_skin_edge.tscn
+
+It draws soft balls in front of a wall with and without glare, also with MSAA, and prints OK when no pixel of the balls changed. `SHOTS=<folder>` keeps
+the pictures.
+
+Things that are freed while pipelines for them are still queued leave the count of needed pipelines at zero:
+
+    godot --path tests/checks/rendering res://freed_pending.tscn
+
+It prints OK when the count is zero after everything is gone. Software Vulkan needs `rendering_device/pipeline_precompilation=1` here too.
 
 A reflection probe uses the pipelines of the color pass:
 

@@ -98,7 +98,8 @@ layout(push_constant, std430) uniform Params {
 	float scale;
 
 	float depth_scale;
-	uint pad[3];
+	uint edges;
+	uint pad[2];
 }
 params;
 
@@ -106,12 +107,60 @@ layout(set = 0, binding = 0) uniform sampler2D source_image;
 layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
 
-void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
+#define EDGES_MIXED 0
+#define EDGES_APART 1
+#define EDGES_APART_MSAA 2
+
+bool scatters(ivec2 p_pixel) {
+	return abs(texelFetch(source_image, clamp(p_pixel, ivec2(0), params.screen_size - 1), 0).a) >= 0.001;
+}
+
+// False for a pixel that also holds light of a surface that doesn't scatter.
+bool is_whole(ivec2 p_pixel) {
+	if (params.edges != EDGES_APART_MSAA) {
+		return scatters(p_pixel);
+	}
+	// How much of a resolved pixel is covered isn't known, but one that is shared has a neighbor the other surface has for itself.
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			if (!scatters(p_pixel + ivec2(x, y))) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// The same as a filtered sample, without the pixels that aren't whole. Zero alpha if none is.
+vec4 sample_apart(vec2 p_uv) {
+	vec2 pos = p_uv * vec2(params.screen_size) - 0.5;
+	ivec2 base = ivec2(floor(pos));
+	vec2 f = pos - vec2(base);
+	vec4 sum = vec4(0.0);
+	float weight = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 corner = ivec2(i & 1, i >> 1);
+		vec2 w = mix(1.0 - f, f, vec2(corner));
+		ivec2 pixel = clamp(base + corner, ivec2(0), params.screen_size - 1);
+		if (w.x * w.y > 0.0 && is_whole(pixel)) {
+			sum += texelFetch(source_image, pixel, 0) * w.x * w.y;
+			weight += w.x * w.y;
+		}
+	}
+	return weight > 0.0 ? sum / weight : vec4(0.0);
+}
+
+void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin, float p_alpha) {
 	// Accumulate the other samples:
 	for (int i = 1; i < kernel_size; i++) {
 		// Fetch color and depth for current sample:
 		vec2 offset = uv + kernel[i].y * step;
 		vec4 color = texture(source_image, offset);
+
+		// Another alpha than the pixel's own can mean that another surface is mixed in. Inside a surface it seldom happens.
+		if (params.edges != EDGES_MIXED && abs(color.a - p_alpha) > 0.001) {
+			color = sample_apart(offset);
+		}
 
 		if (abs(color.a) < 0.001) {
 			break; //mix no more
@@ -144,7 +193,7 @@ void main() {
 	vec4 base_color = texture(source_image, uv);
 	float strength = abs(base_color.a);
 
-	if (strength > 0.0) {
+	if (strength > 0.0 && (params.edges != EDGES_APART_MSAA || is_whole(ssC))) {
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
 		// Fetch linear depth of current pixel:
@@ -179,8 +228,8 @@ void main() {
 
 		vec3 color = base_color.rgb * divisor;
 
-		do_filter(color, divisor, uv, step, skin);
-		do_filter(color, divisor, uv, -step, skin);
+		do_filter(color, divisor, uv, step, skin, base_color.a);
+		do_filter(color, divisor, uv, -step, skin, base_color.a);
 
 		base_color.rgb = color / divisor;
 	}

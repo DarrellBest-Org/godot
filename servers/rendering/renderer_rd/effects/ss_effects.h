@@ -166,7 +166,14 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, const Projection &p_camera, const Size2i &p_screen_size);
+	// What to do where a surface that scatters meets one that doesn't.
+	enum SubSurfaceScatteringEdges {
+		SUB_SURFACE_SCATTERING_EDGES_MIXED, // The other's diffuse light bleeds in by a pixel.
+		SUB_SURFACE_SCATTERING_EDGES_APART, // The other's light, which has its specular part here, is left out.
+		SUB_SURFACE_SCATTERING_EDGES_APART_MSAA, // Also the pixels that both share, which are left as they are.
+	};
+
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, const Projection &p_camera, const Size2i &p_screen_size, SubSurfaceScatteringEdges p_edges);
 
 private:
 	/* Settings */
@@ -526,7 +533,8 @@ private:
 		float scale;
 
 		float depth_scale;
-		uint32_t pad[3];
+		uint32_t edges;
+		uint32_t pad[2];
 	};
 
 	struct SubSurfaceScattering {

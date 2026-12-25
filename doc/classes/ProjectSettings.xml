@@ -3461,7 +3461,7 @@
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
 		</member>
-		<member name="rendering/rendering_device/vulkan/dynamic_vertex_formats" type="bool" setter="" getter="" default="true">
+		<member name="rendering/rendering_device/vulkan/dynamic_vertex_formats" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the vertex format of a mesh is set when drawing instead of being part of each render pipeline, on devices that support [code]VK_EXT_vertex_input_dynamic_state[/code]. Meshes with different vertex formats then share their pipelines, so far fewer pipelines have to be compiled. If [code]false[/code] or not supported, each shader is compiled again for each vertex format it is used with.
 			[b]Note:[/b] This setting is only effective when using the Vulkan driver.
 		</member>

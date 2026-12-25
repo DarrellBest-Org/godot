@@ -1830,7 +1830,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/pipeline_precompilation", PROPERTY_HINT_ENUM, "Automatic,Always,Never"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/rendering_device/pipeline_cache/save_chunk_size_mb", PROPERTY_HINT_RANGE, "0.000001,64.0,0.001,or_greater"), 3.0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/pipeline_compilation/max_threads", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 0);
-	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/dynamic_vertex_formats", true);
+	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/dynamic_vertex_formats", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_pool", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
 
 	GLOBAL_DEF_RST("rendering/rendering_device/d3d12/max_resource_descriptors", 65536);
