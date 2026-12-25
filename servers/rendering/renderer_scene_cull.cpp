@@ -532,6 +532,19 @@ void RendererSceneCull::scenario_add_viewport_visibility_mask(RID p_scenario, RI
 
 /* INSTANCING API */
 
+void RendererSceneCull::_instance_textures_changed(const Instance *p_instance) const {
+	if (!((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !p_instance->base_data) {
+		return;
+	}
+	// The instance itself stays as it is. But shadows of lamps are kept until something in them changes, and a texture can cut them.
+	const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(p_instance->base_data);
+	if (geom->can_cast_shadows) {
+		for (const Instance *E : geom->lights) {
+			static_cast<InstanceLightData *>(E->base_data)->make_shadow_dirty();
+		}
+	}
+}
+
 void RendererSceneCull::_instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies) const {
 	if (p_update_aabb) {
 		p_instance->update_aabb = true;
