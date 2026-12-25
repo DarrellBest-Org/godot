@@ -1,7 +1,7 @@
 extends Node3D
 
 # A height map collider that is hidden collides with nothing, so it must not be drawn when it moves. When it is shown again, it must know
-# the ground of where it is by then. This moves a hidden one over 4,000 things and times the processor against one that stands still, then
+# the ground of where it is by then. This moves a hidden one over 16,000 things and times the processor against one that stands still, then
 # lets particles fall on a roof that the collider only came over while it was hidden.
 
 const FRAMES := 60
@@ -21,13 +21,13 @@ func _ready() -> void:
 	camera.look_at_from_position(Vector3(0, -2, 6), Vector3(0, -2, 0))
 	# All behind the camera, so that only the height map draws them.
 	var box := BoxMesh.new()
-	for i in 4000:
+	for i in 16000:
 		var thing := MeshInstance3D.new()
 		var material := StandardMaterial3D.new()
 		thing.mesh = box
 		thing.material_override = material
-		thing.scale = Vector3.ONE * (0.2 + 0.0001 * i)
-		thing.position = Vector3(i % 40 - 20, 0, 30 + i / 40 * 0.4)
+		thing.scale = Vector3.ONE * (0.2 + 0.00002 * i)
+		thing.position = Vector3(i % 80 * 0.5 - 20, 0, 30 + i / 80 * 0.2)
 		add_child(thing)
 	_roofs.size = Vector3(60, 20, 60)
 	_roofs.position = Vector3(0, 0, 50)
@@ -104,7 +104,7 @@ func _report() -> void:
 	print("Hidden and still %.2f ms, hidden and moving %.2f ms. Drops under the roof: %d without the collider, %d after it was shown." %
 			[still, moving, _fallen_through[0], _fallen_through[1]])
 	var faults := PackedStringArray()
-	if moving > still + maxf(1.0, still):
+	if moving > still * 1.4:
 		faults.append("a hidden height map is drawn when it moves")
 	if _fallen_through[0] == 0:
 		faults.append("no drops to test with")
