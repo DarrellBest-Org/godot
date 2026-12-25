@@ -1254,6 +1254,8 @@ String RenderingDevice::get_perf_report() const {
 	perf_report_text += " bytes:" + String::num_int64(copy_bytes_count);
 
 	perf_report_text += " lazily alloc:" + String::num_int64(driver->get_lazily_memory_used());
+	// Since the start, unlike the copies above. Each one empties the card, so a running game should not add any.
+	perf_report_text += " full waits:" + String::num_uint64(full_wait_count.get());
 	return perf_report_text;
 }
 
@@ -8438,6 +8440,7 @@ void RenderingDevice::_stall_for_previous_frames() {
 }
 
 void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+	full_wait_count.increment();
 	_stall_for_previous_frames();
 	_end_frame();
 	_execute_frame(false);
