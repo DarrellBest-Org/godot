@@ -2792,7 +2792,7 @@ RDD::SamplerID RenderingDeviceDriverVulkan::sampler_create(const SamplerState &p
 	sampler_create_info.addressModeW = (VkSamplerAddressMode)p_state.repeat_w;
 	sampler_create_info.mipLodBias = p_state.lod_bias;
 	sampler_create_info.anisotropyEnable = p_state.use_anisotropy && (physical_device_features.samplerAnisotropy == VK_TRUE);
-	sampler_create_info.maxAnisotropy = p_state.anisotropy_max;
+	sampler_create_info.maxAnisotropy = CLAMP(p_state.anisotropy_max, 1.0f, physical_device_properties.limits.maxSamplerAnisotropy);
 	sampler_create_info.compareEnable = p_state.enable_compare;
 	sampler_create_info.compareOp = (VkCompareOp)p_state.compare_op;
 	sampler_create_info.minLod = p_state.min_lod;
