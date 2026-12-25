@@ -54,6 +54,18 @@ Textures and buffers that are freed soon after their upload, from the main threa
 
 It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.
 
+A material that gets another texture draws with it at once on everything it is on, cut shadows too:
+
+    godot --path tests/checks/rendering res://changed_texture.tscn
+
+Under a sun, a lamp and a spot light it swaps the texture of 6,000 things every frame, prints how long the processor takes, and prints OK when the picture is the same as of things that had that texture from the start. Nothing else in it moves: lamps keep their shadows until something in them changes. Run it with `--rendering-method mobile` too.
+
+Things that appear get their pipelines ahead of the draw, and again after their shader's code changed:
+
+    godot --path tests/checks/rendering res://appearing_things.tscn
+
+It adds 120 things a frame and prints OK when pipelines were asked for both times. Two builds should ask for the same number, and for none only when a thing is drawn. Forward+ only. On software Vulkan, set `rendering/rendering_device/pipeline_precompilation` to Always first, or nothing is asked for ahead.
+
 Drawing on a thread of its own must survive a game that changes and drops everything meanwhile:
 
     godot --path tests/checks/rendering --render-thread separate res://render_thread.tscn
