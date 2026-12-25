@@ -19,6 +19,9 @@ so that reading it shows:
 
     MALLOC_PERTURB_=165 godot --headless --path tests/checks/csharp res://collected_arguments.tscn
 
+`first_use.tscn` lets six threads create the first instance of 100 script classes at the same moment. `script_churn.tscn` creates and
+drops them on six threads, each with classes of its own, or all with the same ones after `-- --share`. Both must also print no errors.
+
 `weak_references.tscn` reads weak references while another thread deletes the objects, and quits with thousands of objects waiting for .NET's
 finalizer thread. It must exit with 0 and print no errors every time, so run it 20 times with `-- --seconds=1.5` and `MALLOC_PERTURB_=165`.
 
