@@ -37,6 +37,7 @@
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/vector.h"
 #include "servers/rendering/renderer_rd/pipeline_compilation_pool.h"
 #include "servers/rendering/rendering_device.h"
@@ -57,6 +58,10 @@ private:
 	RBSet<uint32_t> compilation_set;
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
+
+	// Tells this map's present contents from what any map held before: every map, and every map that was cleared, has its own.
+	static inline SafeNumeric<uint64_t> last_generation;
+	SafeNumeric<uint64_t> generation = SafeNumeric<uint64_t>(last_generation.increment());
 
 	void _create_pipeline(Key p_key) {
 		if (RD::get_singleton()->are_pipelines_stopped()) {
@@ -231,7 +236,11 @@ public:
 
 		hash_map.clear();
 		compilation_set.clear();
+		generation.set(last_generation.increment());
 	}
+
+	// Changes when the pipelines are cleared, so whoever remembers having asked for some knows to ask again.
+	uint64_t get_generation() const { return generation.get(); }
 
 	// Set the external pipeline compilations array to increase the counters on every time a pipeline is compiled.
 	void set_compilations(uint32_t *p_compilations, Mutex *p_compilations_mutex) {
