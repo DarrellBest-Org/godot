@@ -303,6 +303,7 @@ private:
 		bool must_update_buffer_materials = false;
 
 		HashMap<RID, int32_t> instance_buffer_pos;
+		uint32_t instance_search_from = 0; // Where the search for an instance's place starts: before it there is none.
 	} global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
