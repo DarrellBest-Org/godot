@@ -563,6 +563,7 @@ void Node::_move_child(Node *p_child, int p_index, bool p_ignore_end) {
 
 	if (data.tree) {
 		data.tree->tree_changed();
+		data.tree->_node_moved();
 	}
 
 	data.blocked++;
@@ -2171,8 +2172,6 @@ bool Node::is_greater_than(RequiredParam<const Node> rp_node) const {
 	ERR_FAIL_COND_V(data.depth < 0, false);
 	ERR_FAIL_COND_V(p_node->data.depth < 0, false);
 
-	_update_children_cache();
-
 	bool this_is_deeper = this->data.depth > p_node->data.depth;
 
 	const Node *deep = this;
@@ -2195,7 +2194,8 @@ bool Node::is_greater_than(RequiredParam<const Node> rp_node) const {
 		shallow = shallow->data.parent;
 	}
 
-	return (deep->get_index() > shallow->get_index()) == this_is_deeper;
+	// By what the cache of their parent's children is sorted by, which is right even while that cache is out of date.
+	return ComparatorByIndex()(shallow, deep) == this_is_deeper;
 }
 
 void Node::get_owned_by(Node *p_by, List<Node *> *p_owned) {
