@@ -71,3 +71,9 @@ A game that closes while its pipelines are still built in the background must en
     godot --path tests/checks/rendering res://quit_while_building.tscn
 
 It closes 1 to 4 frames after ten new shaders appear (`FRAMES=<n>` for an exact one). Run it many times, with a time limit, on a driver that takes long to build a pipeline: with a quick one they are done before the engine gets that far. It fails when the engine is still there after 40 seconds or prints an error.
+
+A picture or an array that a script writes into again right after handing it to the renderer must still arrive as it was:
+
+    godot --path tests/checks/rendering --render-thread separate res://shared_values.tscn
+
+It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
