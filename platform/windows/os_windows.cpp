@@ -1599,6 +1599,12 @@ Error OS_Windows::create_process(const String &p_path, const List<String> &p_arg
 	return OK;
 }
 
+void OS_Windows::exit_at_once(int p_code) {
+	fflush(nullptr);
+	// ExitProcess() would call into every loaded library, the graphics driver's included, after stopping their threads anywhere.
+	TerminateProcess(GetCurrentProcess(), (UINT)p_code);
+}
+
 Error OS_Windows::kill(const ProcessID &p_pid) {
 	int ret = 0;
 	MutexLock lock(process_map_mutex);

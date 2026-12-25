@@ -255,6 +255,11 @@ bool OS_LinuxBSD::is_sandboxed() const {
 	return false;
 }
 
+void OS_LinuxBSD::exit_at_once(int p_code) {
+	fflush(nullptr);
+	_exit(p_code);
+}
+
 void OS_LinuxBSD::finalize() {
 	if (main_loop) {
 		memdelete(main_loop);

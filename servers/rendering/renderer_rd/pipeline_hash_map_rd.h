@@ -32,6 +32,8 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
@@ -193,7 +195,7 @@ public:
 	}
 
 	void wait_for_pipeline(uint32_t p_key_hash) {
-		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
+		CompilationTask task_to_wait;
 
 		{
 			MutexLock local_lock(local_mutex);
@@ -205,15 +207,28 @@ public:
 			typename HashMap<uint32_t, CompilationTask>::Iterator task_it = compilation_tasks.find(p_key_hash);
 			if (task_it != compilation_tasks.end()) {
 				// Wait for and remove the compilation task if it exists.
-				task_id_to_wait = task_it->value.id;
+				task_to_wait = task_it->value;
 				compilation_tasks.remove(task_it);
 			}
 		}
 
-		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
-			PipelineCompilationPool::get()->expedite_task(task_id_to_wait);
-			PipelineCompilationPool::get()->wait_for_task_completion(task_id_to_wait);
+		if (task_to_wait.id == WorkerThreadPool::INVALID_TASK_ID) {
+			return;
 		}
+
+		PipelineCompilationPool::get()->expedite_task(task_to_wait.id);
+		if (!Thread::is_main_thread()) {
+			// The engine can begin to close meanwhile, and the main thread waits for this one then. The driver may need many seconds more.
+			while (!PipelineCompilationPool::get()->is_task_completed(task_to_wait.id)) {
+				if (RD::get_singleton()->are_pipelines_stopped()) {
+					MutexLock local_lock(local_mutex);
+					compilation_tasks.insert(p_key_hash, task_to_wait);
+					return;
+				}
+				OS::get_singleton()->delay_usec(200);
+			}
+		}
+		PipelineCompilationPool::get()->wait_for_task_completion(task_to_wait.id);
 	}
 
 	// Retrieve a pipeline. It'll return an empty pipeline if it's not available yet, but it'll be guaranteed to succeed if 'wait for compilation' is true and stall as necessary. Source is just an optional number to aid debugging.
@@ -257,7 +272,9 @@ public:
 		_add_new_pipelines_to_map();
 
 		for (KeyValue<uint32_t, RID> entry : hash_map) {
-			RD::get_singleton()->free_rid(entry.value);
+			if (entry.value.is_valid()) {
+				RD::get_singleton()->free_rid(entry.value);
+			}
 		}
 
 		hash_map.clear();

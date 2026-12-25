@@ -87,6 +87,7 @@ class OS_LinuxBSD : public OS_Unix {
 protected:
 	virtual void initialize() override;
 	virtual void finalize() override;
+	virtual void exit_at_once(int p_code) override;
 
 	virtual void initialize_joypads() override;
 
