@@ -21,9 +21,10 @@ func _ready() -> void:
 	var lamp := DirectionalLight3D.new()
 	lamp.shadow_enabled = true
 	add_child(lamp)
+	var long_part := _long_part() if OS.has_environment("LONG") else ""
 	for i: int in COUNT:
 		var shader := Shader.new() # New each time, so no cache has it.
-		shader.code = "shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(fract(UV.x * %f), %f, sin(UV.y * %f));\n\tif (UV.x < %f) discard;\n}" % [randf(), randf(), randf() * 9.0, randf() * 0.1]
+		shader.code = "shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(fract(UV.x * %f), %f, sin(UV.y * %f));\n\tif (UV.x < %f) discard;\n%s}" % [randf(), randf(), randf() * 9.0, randf() * 0.1, long_part]
 		var material := ShaderMaterial.new()
 		material.shader = shader
 		var mesh := BoxMesh.new()
@@ -33,6 +34,15 @@ func _ready() -> void:
 		body.mesh = mesh
 		body.position = Vector3(i % 10 - 5, i / 10 - 3, 0)
 		add_child(body)
+
+
+# Makes the driver work for many seconds on each pipeline, as a game's largest shaders do. It can't be told to stop.
+func _long_part() -> String:
+	var lines := PackedStringArray(["\tvec3 p = vec3(UV, TIME);\n"])
+	for i: int in OS.get_environment("LONG").to_int():
+		lines.push_back("\tif (p.x > %f) { p = fract(p.zxy * %f + sin(p.yzx * %f)); } else { p += cos(p.zyx * %f) * ALBEDO; }\n" % [randf(), randf(), randf() * 9.0, randf() * 7.0])
+	lines.push_back("\tALBEDO *= p;\n")
+	return "".join(lines)
 
 
 func _process(_delta: float) -> void:

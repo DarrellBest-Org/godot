@@ -411,6 +411,28 @@ void finalize_physics() {
 #endif // PHYSICS_2D_DISABLED
 }
 
+static void _restart_if_asked() {
+	if (OS::get_singleton()->is_restart_on_exit_set()) {
+		//attempt to restart with arguments
+		List<String> args = OS::get_singleton()->get_restart_on_exit_arguments();
+		OS::get_singleton()->create_instance(args);
+		OS::get_singleton()->set_restart_on_exit(false, List<String>()); //clear list (uses memory)
+	}
+}
+
+// What the driver is still building can't be used any more nor stopped, and may take it many seconds. By now the project's scripts, its scene
+// and the sound have ended, so what is left is memory, which the system takes back.
+static void _exit_if_driver_is_busy() {
+	RenderingDevice *rendering_device = RenderingDevice::get_singleton();
+	if (!rendering_device || !rendering_device->is_driver_building_pipelines()) {
+		return;
+	}
+	print_verbose("Not waiting for the pipelines that the graphics driver is still building.");
+	rendering_device->save_pipeline_cache_for_exit();
+	_restart_if_asked();
+	OS::get_singleton()->exit_at_once(OS::get_singleton()->get_exit_code());
+}
+
 void finalize_display() {
 	rendering_server->finish();
 	memdelete(rendering_server);
@@ -5076,6 +5098,16 @@ bool Main::iteration() {
 	NavigationServer3D::get_singleton()->process(process_step * time_scale);
 #endif // NAVIGATION_3D_DISABLED
 
+	// The project quits: this frame and the one that another thread may still draw do without the pipelines they would wait for.
+	// A movie needs its last picture, and the editor may stay after all (see below).
+	bool quits = exit && !movie_writer;
+#ifdef TOOLS_ENABLED
+	quits = quits && !wait_for_import;
+#endif
+	if (quits && RenderingDevice::get_singleton()) {
+		RenderingDevice::get_singleton()->stop_building_pipelines();
+	}
+
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
 
@@ -5247,6 +5279,12 @@ void Main::cleanup(bool p_force) {
 	}
 #endif
 
+	// Nobody sees what is drawn from here on, so the last frame does without the pipelines it would wait for. Shaders freed below wait for theirs,
+	// so those must not take long, nor wait for a task that can't start.
+	if (RenderingDevice::get_singleton()) {
+		RenderingDevice::get_singleton()->stop_building_pipelines();
+	}
+
 	// Another thread may still draw the last frame, and call scripts (compositor effects) in it. Nothing below may start before that ends.
 	if (RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->sync();
@@ -5260,11 +5298,6 @@ void Main::cleanup(bool p_force) {
 
 	if (movie_writer) {
 		movie_writer->end();
-	}
-
-	// Nothing is drawn from here on. Shaders freed below wait for their pipelines, so those must not take long, nor wait for a task that can't start.
-	if (RenderingDevice::get_singleton()) {
-		RenderingDevice::get_singleton()->stop_building_pipelines();
 	}
 
 	ResourceLoader::clear_thread_load_tasks();
@@ -5361,6 +5394,7 @@ void Main::cleanup(bool p_force) {
 
 	OS::get_singleton()->finalize();
 
+	_exit_if_driver_is_busy();
 	finalize_display();
 
 	if (input) {
@@ -5396,12 +5430,7 @@ void Main::cleanup(bool p_force) {
 		memdelete(globals);
 	}
 
-	if (OS::get_singleton()->is_restart_on_exit_set()) {
-		//attempt to restart with arguments
-		List<String> args = OS::get_singleton()->get_restart_on_exit_arguments();
-		OS::get_singleton()->create_instance(args);
-		OS::get_singleton()->set_restart_on_exit(false, List<String>()); //clear list (uses memory)
-	}
+	_restart_if_asked();
 
 	// Now should be safe to delete MessageQueue (famous last words).
 	message_queue->flush();

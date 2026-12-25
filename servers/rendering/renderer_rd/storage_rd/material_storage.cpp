@@ -2434,6 +2434,14 @@ void MaterialStorage::shader_initialize(RID p_rid, bool p_embedded) {
 	}
 }
 
+void MaterialStorage::free_unfinished_shaders() {
+	keep_unfinished_shaders = false;
+	for (ShaderData *data : unfinished_shaders) {
+		memdelete(data);
+	}
+	unfinished_shaders.clear();
+}
+
 void MaterialStorage::shader_free(RID p_rid) {
 	Shader *shader = shader_owner.get_or_null(p_rid);
 	ERR_FAIL_NULL(shader);
@@ -2448,7 +2456,12 @@ void MaterialStorage::shader_free(RID p_rid) {
 
 		//clear data if exists
 		if (shader->data) {
-			memdelete(shader->data);
+			if (keep_unfinished_shaders && RD::get_singleton()->are_pipelines_stopped() && RD::get_singleton()->is_driver_building_pipelines()) {
+				// The engine closes. Deleting it waits for its pipelines, which the driver may need many seconds for. See Main::cleanup().
+				unfinished_shaders.push_back(shader->data);
+			} else {
+				memdelete(shader->data);
+			}
 		}
 	}
 

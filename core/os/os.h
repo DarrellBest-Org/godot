@@ -352,6 +352,9 @@ public:
 	// level, e.g. from the `Main::start` if leaving without creating a `SceneTree`).
 	// For other components, `SceneTree.quit()` should be used instead.
 	virtual void set_exit_code(int p_code);
+	// Ends the process without waiting for other threads, and without running anything registered for the end. Written files are complete.
+	// Returns where this isn't supported.
+	virtual void exit_at_once(int p_code) {}
 
 	virtual int get_processor_count() const;
 	virtual String get_processor_name() const;

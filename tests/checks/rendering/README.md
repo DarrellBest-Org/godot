@@ -88,7 +88,7 @@ A game that closes while its pipelines are still built in the background must en
 
     godot --path tests/checks/rendering res://quit_while_building.tscn
 
-It closes 1 to 4 frames after ten new shaders appear (`FRAMES=<n>` for an exact one). Run it many times, with a time limit, on a driver that takes long to build a pipeline: with a quick one they are done before the engine gets that far. It fails when the engine is still there after 40 seconds or prints an error.
+It closes 1 to 4 frames after ten new shaders appear (`FRAMES=<n>` for an exact one). Run it many times, with a time limit, on a driver that takes long to build a pipeline: with a quick one they are done before the engine gets that far. It fails when the engine is still there after 40 seconds or prints an error. With `LONG=500` the driver works for many seconds on each pipeline, and `--render-thread separate` with `FRAMES=2` closes while the first frame still waits for them: the engine must be gone a few seconds after the scene says that it closes.
 
 A height map collider for particles that is hidden must not be drawn when it moves, and must know its new place once it is shown:
 

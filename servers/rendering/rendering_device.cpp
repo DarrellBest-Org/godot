@@ -5053,6 +5053,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	RenderPipeline pipeline;
+	pipelines_in_driver.increment();
 	pipeline.driver_id = driver->render_pipeline_create(
 			shader->driver_id,
 			driver_vertex_format,
@@ -5066,6 +5067,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 			fb_format.render_pass,
 			p_for_render_pass,
 			p_specialization_constants);
+	pipelines_in_driver.decrement();
 
 	// Don't print error when it's expected.
 	if (unlikely(!pipeline.driver_id && driver->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
@@ -5159,7 +5161,9 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 	}
 
 	ComputePipeline pipeline;
+	pipelines_in_driver.increment();
 	pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	pipelines_in_driver.decrement();
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
@@ -8757,6 +8761,12 @@ void RenderingDevice::stop_building_pipelines() {
 	_THREAD_SAFE_METHOD_
 
 	pipelines_stopped.set();
+}
+
+void RenderingDevice::save_pipeline_cache_for_exit() {
+	if (pipeline_cache_enabled) {
+		update_pipeline_cache(true);
+	}
 }
 
 void RenderingDevice::update_pipeline_cache(bool p_closing) {

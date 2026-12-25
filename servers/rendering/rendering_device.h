@@ -1256,6 +1256,7 @@ private:
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 	SafeFlag pipelines_stopped;
+	SafeNumeric<uint32_t> pipelines_in_driver;
 
 	Vector<uint8_t> _load_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);
@@ -1319,6 +1320,11 @@ public:
 	// For closing: pipelines that wait to be built in the background are skipped, and the cache is saved once more only, by finalize().
 	void stop_building_pipelines();
 	_FORCE_INLINE_ bool are_pipelines_stopped() const { return pipelines_stopped.is_set(); }
+
+	// A driver can take many seconds for one pipeline, and can't be told to stop.
+	_FORCE_INLINE_ bool is_driver_building_pipelines() const { return pipelines_in_driver.get() > 0; }
+	// Saves the pipelines that are done. For a process that ends without finalize().
+	void save_pipeline_cache_for_exit();
 
 private:
 	/****************/
