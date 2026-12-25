@@ -831,8 +831,9 @@ public:
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
 
 	FUNC2(viewport_set_measure_render_time, RID, bool)
-	FUNC1RC(double, viewport_get_measured_render_time_cpu, RID)
-	FUNC1RC(double, viewport_get_measured_render_time_gpu, RID)
+	// Read every frame by whoever watches performance, so these must not wait for the frame that is being drawn.
+	virtual double viewport_get_measured_render_time_cpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_cpu(p_viewport); }
+	virtual double viewport_get_measured_render_time_gpu(RID p_viewport) const override { return RSG::viewport->viewport_get_measured_render_time_gpu(p_viewport); }
 	FUNC1RC(RID, viewport_find_from_screen_attachment, DisplayServerEnums::WindowID)
 
 	FUNC2(call_set_vsync_mode, DisplayServerEnums::VSyncMode, DisplayServerEnums::WindowID)
