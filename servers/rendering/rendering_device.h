@@ -333,6 +333,11 @@ public:
 	// or slices of a texture (a mipmap, a layer, a 3D slice)
 	// for a framebuffer to render into it.
 
+	struct TransferOperation {
+		uint32_t worker_index = 0;
+		uint64_t operation = 0;
+	};
+
 	struct Texture {
 		struct SharedFallback {
 			uint32_t revision = 1;
@@ -375,8 +380,8 @@ public:
 		RDG::ResourceTracker *draw_tracker = nullptr;
 		HashMap<Rect2i, RDG::ResourceTracker *> *slice_trackers = nullptr;
 		SharedFallback *shared_fallback = nullptr;
-		int32_t transfer_worker_index = -1;
-		uint64_t transfer_worker_operation = 0;
+		// The last operation of each worker that still has to upload a part of the texture. Every layer can have another worker.
+		TightLocalVector<TransferOperation> transfer_operations;
 
 		RDD::TextureSubresourceRange barrier_range() const {
 			RDD::TextureSubresourceRange r;
@@ -1723,6 +1728,7 @@ private:
 	LocalVector<RDD::TextureBarrier> transfer_worker_pool_texture_barriers;
 	BinaryMutex transfer_worker_pool_mutex;
 	BinaryMutex transfer_worker_pool_texture_barriers_mutex;
+	BinaryMutex texture_transfer_operations_mutex;
 	ConditionVariable transfer_worker_pool_condition;
 
 	TransferWorker *_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset);
@@ -1731,6 +1737,7 @@ private:
 	void _submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores = VectorView<RDD::SemaphoreID>());
 	void _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker);
+	void _add_transfer_operation(Texture *p_texture, uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
 	void _check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
 	void _check_transfer_worker_buffer(Buffer *p_buffer);
 	void _check_transfer_worker_texture(Texture *p_texture);
