@@ -36,7 +36,8 @@ class MainLoop;
 // save then, as when its window is closed. Without this, SIGTERM kills it, or .NET ends the process under the running main loop.
 namespace TerminationSignal {
 
-// Call after the scripting languages are initialized: .NET sets a handler of its own.
+// Call after the scripting languages are initialized, because .NET sets a handler of its own, and before the project runs, so that a handler
+// of the project stays.
 void set_up(const MainLoop *p_main_loop);
 
 // Call in every iteration. Passes a request on to the project.

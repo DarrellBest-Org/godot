@@ -44,8 +44,8 @@ static volatile sig_atomic_t termination_requested = 0;
 static constexpr unsigned int TERMINATION_TIMEOUT_SECONDS = 10;
 
 static void _handle_termination_signal(int p_signal) {
-	termination_requested = 1;
 	alarm(TERMINATION_TIMEOUT_SECONDS); // Ends the process, unless the main loop cancels it.
+	termination_requested = 1; // Last: this can run on another thread, and the main loop must find an alarm to cancel.
 }
 
 void TerminationSignal::set_up(const MainLoop *p_main_loop) {

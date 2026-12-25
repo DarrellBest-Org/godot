@@ -989,8 +989,8 @@ void OS_LinuxBSD::run() {
 		return;
 	}
 
+	TerminationSignal::set_up(main_loop); // Before the project runs, so that a handler of its own stays.
 	main_loop->initialize();
-	TerminationSignal::set_up(main_loop);
 
 	//uint64_t last_ticks=get_ticks_usec();
 
