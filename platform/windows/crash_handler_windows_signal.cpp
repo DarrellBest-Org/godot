@@ -225,11 +225,6 @@ extern void CrashHandlerException(int signal) {
 		msg = GLOBAL_GET("debug/settings/crash_handler/message");
 	}
 
-	// Tell MainLoop about the crash. This can be handled by users too in Node.
-	if (OS::get_singleton()->get_main_loop()) {
-		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
-	}
-
 	print_error("\n================================================================");
 	print_error(vformat("%s: Program crashed with signal %d", __FUNCTION__, signal));
 
@@ -293,6 +288,12 @@ extern void CrashHandlerException(int signal) {
 			print_error(vformat("-- END OF %s BACKTRACE --", backtrace->get_language_name().to_upper()));
 			print_error("================================================================");
 		}
+	}
+
+	// Tell MainLoop about the crash. This can be handled by users too in Node.
+	// After the report, because their code can crash or wait forever.
+	if (OS::get_singleton()->get_main_loop()) {
+		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 }
 #endif

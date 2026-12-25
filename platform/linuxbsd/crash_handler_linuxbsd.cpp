@@ -78,6 +78,7 @@ static constexpr int MAX_FRAMES = 256;
 static void *bt_buffer[MAX_FRAMES];
 static int bt_size = 0;
 static int crash_signal = 0;
+static bool crashed_inside_dotnet = false;
 static std::atomic<bool> crash_reported = false;
 static pthread_t crash_thread;
 static struct sigaction previous_abort_action;
@@ -180,6 +181,41 @@ static void unblock_signals(const int (&p_signals)[N]) {
 	pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
 }
 
+// Such as in the middle of a garbage collection. When C# code is called from there, .NET ends the program at once with
+// an error about that call, or waits forever for the collection to end.
+static bool is_crash_inside_dotnet(const void *p_context) {
+#if defined(__GLIBC__) && defined(__x86_64__)
+	const void *crash_address = (const void *)((const ucontext_t *)p_context)->uc_mcontext.gregs[REG_RIP];
+#elif defined(__GLIBC__) && defined(__aarch64__)
+	const void *crash_address = (const void *)((const ucontext_t *)p_context)->uc_mcontext.pc;
+#else
+	const void *crash_address = nullptr;
+#endif
+
+	// The frames before it are the signal handlers', and .NET has one too.
+	int crash_frame = 0;
+	while (crash_frame < bt_size && bt_buffer[crash_frame] != crash_address) {
+		crash_frame++;
+	}
+
+	Dl_info engine;
+	if (!dladdr((void *)&is_crash_inside_dotnet, &engine)) {
+		return false;
+	}
+	for (int i = crash_frame; i < bt_size; i++) {
+		Dl_info info;
+		if (!dladdr(bt_buffer[i], &info) || info.dli_fbase == engine.dli_fbase) {
+			return false; // C# code is in no module. What it or the engine calls may call C# code.
+		}
+		const char *file = strrchr(info.dli_fname, '/');
+		file = file ? file + 1 : info.dli_fname;
+		if (strncmp(file, "libcoreclr", 10) == 0 || strncmp(file, "libclrgc", 8) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 [[noreturn]] static void wait_for_the_report() {
 	while (true) {
 		pause();
@@ -266,11 +302,6 @@ static void report_crash() {
 	String msg;
 	if (ProjectSettings::get_singleton()) {
 		msg = GLOBAL_GET("debug/settings/crash_handler/message");
-	}
-
-	// Tell MainLoop about the crash. This can be handled by users too in Node.
-	if (OS::get_singleton()->get_main_loop()) {
-		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 
 	// Dump the backtrace to stderr with a message to the user
@@ -406,12 +437,23 @@ static void report_crash() {
 	print_error("-- END OF C++ BACKTRACE --");
 	print_error("================================================================");
 
+	if (crashed_inside_dotnet) {
+		print_error("The crash is inside .NET itself, where no C# code can run: no script backtrace and no crash notification.");
+		return;
+	}
+
 	for (const Ref<ScriptBacktrace> &backtrace : ScriptServer::capture_script_backtraces(false)) {
 		if (!backtrace->is_empty()) {
 			print_error(backtrace->format());
 			print_error(vformat("-- END OF %s BACKTRACE --", backtrace->get_language_name().to_upper()));
 			print_error("================================================================");
 		}
+	}
+
+	// Tell MainLoop about the crash. This can be handled by users too in Node.
+	// After the report, because their code can crash or wait forever.
+	if (OS::get_singleton()->get_main_loop()) {
+		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 }
 
@@ -450,6 +492,7 @@ static void handle_crash(int p_signal, siginfo_t *p_info, void *p_context) {
 
 	// Here and not in the report: only from this stack does it lead back to the crash.
 	bt_size = crash_backtrace(bt_buffer, MAX_FRAMES, p_context);
+	crashed_inside_dotnet = is_crash_inside_dotnet(p_context);
 
 #ifdef CRASH_REPORT_STACK_ENABLED
 	// The rest formats text, runs addr2line and asks C# for its backtrace, which is far too much for .NET's signal stack.
