@@ -529,6 +529,7 @@ struct GlobalShaderUniforms {
 	bool must_update_buffer_materials = false;
 
 	HashMap<RID, int32_t> instance_buffer_pos;
+	uint32_t instance_search_from = 0; // Where the search for an instance's place starts: before it there is none.
 };
 
 class MaterialStorage : public RendererMaterialStorage {

@@ -83,3 +83,9 @@ A picture or an array that a script writes into again right after handing it to 
     godot --path tests/checks/rendering --render-thread separate res://shared_values.tscn
 
 It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
+
+More things with instance uniforms than there are places for in the buffer must not print an error at every change, and must get a place once others are gone:
+
+    godot --path tests/checks/rendering res://instance_places.tscn
+
+It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
