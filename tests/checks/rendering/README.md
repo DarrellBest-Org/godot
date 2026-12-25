@@ -77,3 +77,9 @@ A height map collider for particles that is hidden must not be drawn when it mov
     godot --path tests/checks/rendering res://hidden_height_map.tscn
 
 It prints OK, and the processor's time for a hidden one that stands still and one that moves.
+
+A picture or an array that a script writes into again right after handing it to the renderer must still arrive as it was:
+
+    godot --path tests/checks/rendering --render-thread separate res://shared_values.tscn
+
+It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
