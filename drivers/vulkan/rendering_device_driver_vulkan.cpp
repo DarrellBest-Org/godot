@@ -3739,6 +3739,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	}
 
 	VkExtent2D extent;
+	bool has_size = surface_width > 0 && surface_height > 0;
 	if (surface_capabilities.currentExtent.width == 0xFFFFFFFF) {
 		// The current extent is currently undefined, so the current surface width and height will be clamped to the surface's capabilities.
 		// We can only be here on the second call to swap_chain_resize(), by which time surface->width & surface->height should already be swapped if needed.
@@ -3747,13 +3748,14 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	} else {
 		// Grab the dimensions from the current extent.
 		extent = surface_capabilities.currentExtent;
+		has_size = extent.width > 0 && extent.height > 0;
 		if (!context_driver->surface_get_needs_resize(swap_chain->surface)) { // Otherwise there is a newer size already.
 			surface->width = extent.width;
 			surface->height = extent.height;
 		}
 	}
 
-	if (extent.width == 0 || extent.height == 0) {
+	if (!has_size) {
 		// The surface doesn't have valid dimensions, so we can't create a swap chain.
 		return ERR_SKIP;
 	}
