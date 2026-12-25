@@ -2928,7 +2928,8 @@ void MaterialStorage::material_update_dependency(RID p_material, DependencyTrack
 MaterialStorage::Samplers MaterialStorage::samplers_rd_allocate(float p_mipmap_bias, RSE::ViewportAnisotropicFiltering anisotropic_filtering_level) const {
 	Samplers samplers;
 	samplers.mipmap_bias = p_mipmap_bias;
-	samplers.anisotropic_filtering_level = (int)anisotropic_filtering_level;
+	// The level is a power of two. A project that asks for 16 instead of 4 to get 16x would end up at 65536x.
+	samplers.anisotropic_filtering_level = CLAMP((int)anisotropic_filtering_level, 0, (int)RSE::VIEWPORT_ANISOTROPY_MAX - 1);
 	samplers.use_nearest_mipmap_filter = GLOBAL_GET_CACHED(bool, "rendering/textures/default_filters/use_nearest_mipmap_filter");
 
 	RD::SamplerFilter mip_filter = samplers.use_nearest_mipmap_filter ? RD::SAMPLER_FILTER_NEAREST : RD::SAMPLER_FILTER_LINEAR;
