@@ -61,3 +61,7 @@ Drawing on a thread of its own must survive a game that changes and drops everyt
 For 20 seconds (`SECONDS=<n>`) it makes meshes on other threads, drops compositor effects while they draw, resizes the window, changes quality and VSync, reads pictures back, and then quits with everything still there. It must end with OK and without errors. Run it with a `use_tsan=yes` build too: that reports unsafe access that did not crash by luck (`TSAN_OPTIONS=log_path=<file>`; X11, accesskit and the graphics driver report their own).
 
 With the separate thread, `frame_post_draw` can belong to the frame before the last change, so checks that take a picture right after a change (`plain_shadow.tscn`) are for the usual thread model.
+
+What an occluder that is hidden when it leaves the scene keeps in memory (it needs an editor or debug build):
+
+    godot --path tests/checks/rendering res://hidden_occluders.tscn
