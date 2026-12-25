@@ -47,3 +47,9 @@ Textures and buffers that are freed soon after their upload, from the main threa
     godot --path tests/checks/rendering --gpu-validation res://freed_uploads.tscn
 
 It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.
+
+Things that appear get their pipelines ahead of the draw, and again after their shader's code changed:
+
+    godot --path tests/checks/rendering res://appearing_things.tscn
+
+It adds 120 things a frame and prints OK when pipelines were asked for both times. Two builds should ask for the same number, and for none only when a thing is drawn. Forward+ only. On software Vulkan, set `rendering/rendering_device/pipeline_precompilation` to Always first, or nothing is asked for ahead.

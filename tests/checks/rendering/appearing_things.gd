@@ -1,7 +1,7 @@
 extends Node3D
 
 # Things that appear need their pipelines made ahead of the draw, each only once. This adds 120 things a frame, every one with a mesh of its
-# own, and prints how long the renderer takes to prepare a frame. Then it changes the code of their shader: the pipelines are gone with it, and
+# own, and prints how long the processor takes to draw such a frame. Then it changes the code of their shader: the pipelines are gone with it, and
 # the next thing that appears must ask for them again.
 
 const FRAMES := 60
@@ -74,12 +74,12 @@ func _process(_delta: float) -> void:
 	_frame += 1
 	if _frame <= FRAMES:
 		if _frame > 10:
-			_times.append(RenderingServer.get_frame_setup_time_cpu())
+			_times.append(RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()))
 		for i in THINGS:
 			_add(_frame * THINGS + i)
 	elif _frame == FRAMES + 10:
 		_times.sort()
-		print("preparing a frame with %d new things: %.2f ms (median)" % [THINGS, _times[_times.size() / 2]])
+		print("processor time of a frame with %d new things: %.2f ms (median)" % [THINGS, _times[_times.size() / 2]])
 		print("%d pipelines asked for ahead, %d only when they were drawn" % [_asked(), _late()])
 		_failed = _asked() == 0
 		_before_change = _asked()
