@@ -35,3 +35,6 @@ Build with the packages in the engine's own `GodotSharp/Tools/nupkgs`.
 
 `crash_report.tscn` crashes on purpose, in a garbage collection or with `-- --kind=engine` in the engine. Both must print a whole C++ backtrace first.
 After it comes the C# backtrace and "the game was told" for `engine`, and for `collection` a line that says why there are none.
+
+`termination.sh GODOT` sends SIGTERM to a game, as Linux does at logout. The game must be able to save, now or a second later, and a second signal or 10
+seconds without an answer must end it.
