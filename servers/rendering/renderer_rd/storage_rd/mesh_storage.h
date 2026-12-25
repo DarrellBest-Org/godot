@@ -299,6 +299,7 @@ private:
 		AABB aabb;
 		AABB custom_aabb;
 		bool aabb_dirty = false;
+		bool aabb_skipped = false; // Not kept up to date, because custom_aabb was in use.
 		bool buffer_set = false;
 		bool indirect = false;
 		uint32_t indirect_draw_count = 1; // Indirect commands per surface (multi-draw).
@@ -346,6 +347,7 @@ private:
 	_FORCE_INLINE_ bool _multimesh_uses_motion_vectors(MultiMesh *multimesh);
 	_FORCE_INLINE_ void _multimesh_mark_dirty(MultiMesh *multimesh, int p_index, bool p_aabb);
 	_FORCE_INLINE_ void _multimesh_mark_all_dirty(MultiMesh *multimesh, bool p_data, bool p_aabb);
+	void _multimesh_read_back_aabb(MultiMesh *multimesh);
 	_FORCE_INLINE_ void _multimesh_re_create_aabb(MultiMesh *multimesh, const float *p_data, int p_instances);
 
 	/* Skeleton */

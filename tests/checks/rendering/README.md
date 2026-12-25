@@ -54,6 +54,12 @@ Textures and buffers that are freed soon after their upload, from the main threa
 
 It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.
 
+A MultiMesh with a custom AABB changes its mesh, as levels of detail do, without its instances being read back from the GPU:
+
+    godot --path tests/checks/rendering res://multimesh_box.tscn
+
+It prints OK when `full waits` in `RenderingDevice.get_perf_report()` stays the same meanwhile, and when the AABB is right again once the custom one is taken away. That number is how often the CPU has waited for the GPU to finish everything since the start: a running game should not add to it.
+
 A material that gets another texture draws with it at once on everything it is on, cut shadows too:
 
     godot --path tests/checks/rendering res://changed_texture.tscn

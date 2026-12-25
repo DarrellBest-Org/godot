@@ -1926,6 +1926,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->ray_tracing_buffer = Vector<float>();
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
+	multimesh->aabb_skipped = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
 	if (multimesh->indirect) {
 		// Keep the commands when the mesh was set before the data was allocated.
@@ -2054,13 +2055,7 @@ void MeshStorage::_multimesh_set_mesh(RID p_multimesh, RID p_mesh) {
 		//we have a data cache, just mark it dirt
 		_multimesh_mark_all_dirty(multimesh, false, true);
 	} else if (multimesh->instances) {
-		//need to re-create AABB unfortunately, calling this has a penalty
-		if (multimesh->buffer_set) {
-			Vector<uint8_t> buffer = RD::get_singleton()->buffer_get_data(multimesh->buffer);
-			const uint8_t *r = buffer.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache * sizeof(float);
-			const float *data = reinterpret_cast<const float *>(r);
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
-		}
+		_multimesh_read_back_aabb(multimesh);
 	}
 
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
@@ -2184,11 +2179,28 @@ void MeshStorage::_multimesh_mark_all_dirty(MultiMesh *multimesh, bool p_data, b
 	}
 }
 
+// Without a data cache the instances are only on the GPU, and reading them back waits until it has finished everything it
+// was given. A custom AABB makes that unnecessary, so what swaps meshes while it is running should have one.
+void MeshStorage::_multimesh_read_back_aabb(MultiMesh *multimesh) {
+	if (!multimesh->buffer_set || multimesh->mesh.is_null()) {
+		return;
+	}
+	if (multimesh->custom_aabb != AABB()) {
+		multimesh->aabb_skipped = true;
+		return;
+	}
+	Vector<uint8_t> buffer = RD::get_singleton()->buffer_get_data(multimesh->buffer);
+	const float *data = reinterpret_cast<const float *>(buffer.ptr()) + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+	_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
+}
+
 void MeshStorage::_multimesh_re_create_aabb(MultiMesh *multimesh, const float *p_data, int p_instances) {
 	ERR_FAIL_COND(multimesh->mesh.is_null());
 	if (multimesh->custom_aabb != AABB()) {
+		multimesh->aabb_skipped = true;
 		return;
 	}
+	multimesh->aabb_skipped = false;
 	AABB aabb;
 	AABB mesh_aabb = mesh_get_aabb(multimesh->mesh);
 	for (int i = 0; i < p_instances; i++) {
@@ -2514,8 +2526,8 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		//if we have a mesh set, we need to re-generate the AABB from the new data
 		const float *data = p_buffer.ptr();
 
+		_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
 		if (multimesh->custom_aabb == AABB()) {
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
 			multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 		}
 	}
@@ -2633,6 +2645,14 @@ void MeshStorage::_multimesh_set_custom_aabb(RID p_multimesh, const AABB &p_aabb
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
 	multimesh->custom_aabb = p_aabb;
+	if (p_aabb == AABB() && multimesh->aabb_skipped) {
+		// The buffer or the mesh changed under the custom AABB.
+		if (multimesh->data_cache.size()) {
+			_multimesh_mark_all_dirty(multimesh, false, true);
+		} else {
+			_multimesh_read_back_aabb(multimesh);
+		}
+	}
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
@@ -2703,8 +2723,8 @@ void MeshStorage::_update_dirty_multimeshes() {
 			if (multimesh->aabb_dirty) {
 				//aabb is dirty..
 				multimesh->aabb_dirty = false;
+				_multimesh_re_create_aabb(multimesh, data, visible_instances);
 				if (multimesh->custom_aabb == AABB()) {
-					_multimesh_re_create_aabb(multimesh, data, visible_instances);
 					multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 				}
 			}

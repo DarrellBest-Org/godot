@@ -207,6 +207,7 @@ private:
 	uint32_t copy_bytes_count = 0;
 	uint32_t prev_gpu_copy_count = 0;
 	uint32_t prev_copy_bytes_count = 0;
+	SafeNumeric<uint64_t> full_wait_count; // Times the processor waited for the card to finish everything, since the start.
 
 	RID_Owner<Buffer, true> uniform_buffer_owner;
 	RID_Owner<Buffer, true> storage_buffer_owner;
