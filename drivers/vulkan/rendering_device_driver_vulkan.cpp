@@ -576,6 +576,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
+	if (GLOBAL_GET("rendering/rendering_device/vulkan/dynamic_vertex_formats")) {
+		_register_requested_device_extension(VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
@@ -978,6 +981,13 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			next_features = &pipeline_cache_control_features;
 		}
 
+		VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vertex_input_features = {};
+		if (enabled_device_extension_names.has(VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME)) {
+			vertex_input_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT;
+			vertex_input_features.pNext = next_features;
+			next_features = &vertex_input_features;
+		}
+
 		if (enabled_device_extension_names.has(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)) {
 			memory_model_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
 			memory_model_features.pNext = next_features;
@@ -1083,6 +1093,10 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 
 		if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
 			pipeline_cache_control_support = pipeline_cache_control_features.pipelineCreationCacheControl;
+		}
+
+		if (enabled_device_extension_names.has(VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME)) {
+			dynamic_vertex_format_support = vertex_input_features.vertexInputDynamicState;
 		}
 
 		if (enabled_device_extension_names.has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
@@ -1410,6 +1424,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &pipeline_cache_control_features;
 	}
 
+	VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT vertex_input_features = {};
+	if (dynamic_vertex_format_support) {
+		vertex_input_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT;
+		vertex_input_features.pNext = create_info_next;
+		vertex_input_features.vertexInputDynamicState = VK_TRUE;
+		create_info_next = &vertex_input_features;
+	}
+
 	VkPhysicalDeviceFaultFeaturesEXT device_fault_features = {};
 	if (device_fault_support) {
 		device_fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
@@ -1538,6 +1560,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		if (enabled_device_extension_names.has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
 			device_functions.CreateRenderPass2KHR = PFN_vkCreateRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRenderPass2KHR"));
 			device_functions.EndRenderPass2KHR = PFN_vkCmdEndRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCmdEndRenderPass2KHR"));
+		}
+
+		if (dynamic_vertex_format_support) {
+			device_functions.CmdSetVertexInputEXT = PFN_vkCmdSetVertexInputEXT(functions.GetDeviceProcAddr(vk_device, "vkCmdSetVertexInputEXT"));
+			dynamic_vertex_format_support = device_functions.CmdSetVertexInputEXT != nullptr;
 		}
 
 		// Debug marker extensions.
@@ -2858,6 +2885,29 @@ RDD::VertexFormatID RenderingDeviceDriverVulkan::vertex_format_create(Span<Verte
 	vf_info->vk_create_info.vertexAttributeDescriptionCount = vf_info->vk_attributes.size();
 	vf_info->vk_create_info.pVertexAttributeDescriptions = vf_info->vk_attributes.ptr();
 
+	if (dynamic_vertex_format_support) {
+		vf_info->vk_dynamic_bindings.resize(vf_info->vk_bindings.size());
+		for (uint32_t i = 0; i < vf_info->vk_bindings.size(); i++) {
+			VkVertexInputBindingDescription2EXT &vk_binding = vf_info->vk_dynamic_bindings[i];
+			vk_binding = {};
+			vk_binding.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT;
+			vk_binding.binding = vf_info->vk_bindings[i].binding;
+			vk_binding.stride = vf_info->vk_bindings[i].stride;
+			vk_binding.inputRate = vf_info->vk_bindings[i].inputRate;
+			vk_binding.divisor = 1;
+		}
+		vf_info->vk_dynamic_attributes.resize(vf_info->vk_attributes.size());
+		for (uint32_t i = 0; i < vf_info->vk_attributes.size(); i++) {
+			VkVertexInputAttributeDescription2EXT &vk_attribute = vf_info->vk_dynamic_attributes[i];
+			vk_attribute = {};
+			vk_attribute.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT;
+			vk_attribute.location = vf_info->vk_attributes[i].location;
+			vk_attribute.binding = vf_info->vk_attributes[i].binding;
+			vk_attribute.format = vf_info->vk_attributes[i].format;
+			vk_attribute.offset = vf_info->vk_attributes[i].offset;
+		}
+	}
+
 	return VertexFormatID(vf_info);
 }
 
@@ -3511,7 +3561,17 @@ bool RenderingDeviceDriverVulkan::command_buffer_begin_secondary(CommandBufferID
 	VkResult err = vkBeginCommandBuffer(command_buffer->vk_command_buffer, &cmd_buf_begin_info);
 	ERR_FAIL_COND_V_MSG(err, false, vformat("Couldn't begin Vulkan command buffer (VkResult error %d).", err));
 
+	_command_reset_vertex_format(command_buffer);
+
 	return true;
+}
+
+void RenderingDeviceDriverVulkan::_command_reset_vertex_format(CommandBufferInfo *p_command_buffer) {
+	// Every pipeline takes its vertex format from the command buffer, also those that read no vertices, so there must always be one.
+	p_command_buffer->active_vertex_format = nullptr;
+	if (dynamic_vertex_format_support) {
+		device_functions.CmdSetVertexInputEXT(p_command_buffer->vk_command_buffer, 0, nullptr, 0, nullptr);
+	}
 }
 
 void RenderingDeviceDriverVulkan::command_buffer_end(CommandBufferID p_cmd_buffer) {
@@ -5640,6 +5700,10 @@ void RenderingDeviceDriverVulkan::command_begin_render_pass(CommandBufferID p_cm
 	command_buffer->active_framebuffer = framebuffer;
 	command_buffer->active_render_pass = render_pass;
 
+	if (p_cmd_buffer_type == COMMAND_BUFFER_TYPE_PRIMARY) {
+		_command_reset_vertex_format(command_buffer);
+	}
+
 #if PRINT_NATIVE_COMMANDS
 	print_line(vformat("vkCmdBeginRenderPass Pass 0x%uX Framebuffer 0x%uX", p_render_pass.id, p_framebuffer.id));
 #endif
@@ -5805,6 +5869,19 @@ void RenderingDeviceDriverVulkan::command_render_draw_indirect_count(CommandBuff
 	const BufferInfo *indirect_buf_info = (const BufferInfo *)p_indirect_buffer.id;
 	const BufferInfo *count_buf_info = (const BufferInfo *)p_count_buffer.id;
 	vkCmdDrawIndirectCount(command_buffer->vk_command_buffer, indirect_buf_info->vk_buffer, p_offset, count_buf_info->vk_buffer, p_count_buffer_offset, p_max_draw_count, p_stride);
+}
+
+void RenderingDeviceDriverVulkan::command_render_set_vertex_format(CommandBufferID p_cmd_buffer, VertexFormatID p_vertex_format) {
+	DEV_ASSERT(dynamic_vertex_format_support);
+
+	CommandBufferInfo *command_buffer = (CommandBufferInfo *)p_cmd_buffer.id;
+	const VertexFormatInfo *vf_info = (const VertexFormatInfo *)p_vertex_format.id;
+	if (command_buffer->active_vertex_format == vf_info) {
+		return;
+	}
+
+	command_buffer->active_vertex_format = vf_info;
+	device_functions.CmdSetVertexInputEXT(command_buffer->vk_command_buffer, vf_info->vk_dynamic_bindings.size(), vf_info->vk_dynamic_bindings.ptr(), vf_info->vk_dynamic_attributes.size(), vf_info->vk_dynamic_attributes.ptr());
 }
 
 void RenderingDeviceDriverVulkan::command_render_bind_vertex_buffers(CommandBufferID p_cmd_buffer, uint32_t p_binding_count, const BufferID *p_buffers, const uint64_t *p_offsets, uint64_t p_dynamic_offsets) {
@@ -6074,7 +6151,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipelineDynamicStateCreateInfo dynamic_state_create_info = {};
 	dynamic_state_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
 
-	static const uint32_t MAX_DYN_STATE_COUNT = 9;
+	static const uint32_t MAX_DYN_STATE_COUNT = 10;
 	VkDynamicState *vk_dynamic_states = ALLOCA_ARRAY(VkDynamicState, MAX_DYN_STATE_COUNT);
 	uint32_t vk_dynamic_states_count = 0;
 
@@ -6108,6 +6185,10 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	}
 	if (p_dynamic_state.has_flag(DYNAMIC_STATE_STENCIL_REFERENCE)) {
 		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_STENCIL_REFERENCE;
+		vk_dynamic_states_count++;
+	}
+	if (dynamic_vertex_format_support) {
+		vk_dynamic_states[vk_dynamic_states_count] = VK_DYNAMIC_STATE_VERTEX_INPUT_EXT; // The vertex input state is ignored.
 		vk_dynamic_states_count++;
 	}
 	DEV_ASSERT(vk_dynamic_states_count <= MAX_DYN_STATE_COUNT);
@@ -7465,6 +7546,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return framebuffer_depth_resolve;
 		case SUPPORTS_POINT_SIZE:
 			return true;
+		case SUPPORTS_DYNAMIC_VERTEX_FORMAT:
+			return dynamic_vertex_format_support;
 		case SUPPORTS_RAY_QUERY:
 			return acceleration_structure_capabilities.acceleration_structure_support && ray_query_support;
 		case SUPPORTS_RAYTRACING_PIPELINE:

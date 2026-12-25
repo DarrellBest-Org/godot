@@ -3461,6 +3461,10 @@
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
 		</member>
+		<member name="rendering/rendering_device/vulkan/dynamic_vertex_formats" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the vertex format of a mesh is set when drawing instead of being part of each render pipeline, on devices that support [code]VK_EXT_vertex_input_dynamic_state[/code]. Meshes with different vertex formats then share their pipelines, so far fewer pipelines have to be compiled. If [code]false[/code] or not supported, each shader is compiled again for each vertex format it is used with.
+			[b]Note:[/b] This setting is only effective when using the Vulkan driver.
+		</member>
 		<member name="rendering/rendering_device/vulkan/max_descriptors_per_pool" type="int" setter="" getter="" default="64">
 			The number of descriptors per pool. Godot's Vulkan backend uses linear pools for descriptors that will be created and destroyed within a single frame. Instead of destroying every single descriptor every frame, they all can be destroyed at once by resetting the pool they belong to.
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.

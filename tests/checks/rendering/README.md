@@ -83,3 +83,32 @@ A picture or an array that a script writes into again right after handing it to 
     godot --path tests/checks/rendering --render-thread separate res://shared_values.tscn
 
 It keeps the renderer busy, hands over a picture and two arrays, paints them red and looks at what was drawn.
+
+A mesh stored in another vertex format looks the same and needs no pipelines of its own:
+
+    godot --path tests/checks/rendering res://vertex_formats.tscn
+
+It draws one ball in ten formats with one shader, prints how many pipelines each one adds, and prints OK when that is none after the first and all
+balls look alike. `MOTION=1` draws them with motion vectors. Devices without `VK_EXT_vertex_input_dynamic_state`, and games that turn
+`rendering/rendering_device/vulkan/dynamic_vertex_formats` off, build them for each format: add `ANY_COUNT=1` there.
+
+Pipelines are built ahead while the 3D scene isn't drawn, as behind a loading screen:
+
+    godot --path tests/checks/rendering res://pipelines_ahead.tscn
+
+It prints OK when all of them were asked for, counted down to none left, and the first drawn frame needed no more. Software Vulkan builds nothing
+ahead unless `rendering_device/pipeline_precompilation=1` stands under `[rendering]`, for example in an `override.cfg` next to `project.godot`.
+
+A thing that scatters light under its skin does not make everything else build another version of its pipelines, and things that begin to
+move get theirs then:
+
+    godot --path tests/checks/rendering --fixed-fps 60 res://soft_skin_passes.tscn
+
+It draws skin, plain and moving things without antialiasing, with MSAA, TAA and FSR 2. `SHOTS=<folder>` keeps the pictures, to compare two builds.
+
+A reflection probe uses the pipelines of the color pass:
+
+    godot --path tests/checks/rendering res://probe_pipelines.tscn
+
+It adds a probe to a drawn scene and prints OK when that asked for no pipeline. Forward+ without MSAA; software Vulkan needs
+`rendering_device/pipeline_precompilation=1` here too.

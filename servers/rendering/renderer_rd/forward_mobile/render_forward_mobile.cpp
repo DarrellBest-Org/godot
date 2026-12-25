@@ -408,7 +408,8 @@ void RenderForwardMobile::mesh_generate_pipelines(RID p_mesh, bool p_background_
 	}
 
 	// Try to wait for all the pipelines that were compiled. This will force the loader to wait on all ubershader pipelines to be ready.
-	if (!p_background_compilation && !pipeline_pairs.is_empty()) {
+	// Behind a loading screen nothing is drawn that could stutter, and waiting would hold up the loading instead.
+	if (!p_background_compilation && _is_scene_drawn() && !pipeline_pairs.is_empty()) {
 		for (ShaderPipelinePair pair : pipeline_pairs) {
 			pair.first->pipeline_hash_map.wait_for_pipeline(pair.second.hash());
 		}
@@ -452,6 +453,11 @@ void RenderForwardMobile::update() {
 	RendererSceneRenderRD::update();
 	_update_global_pipeline_data_requirements_from_project();
 	_update_global_pipeline_data_requirements_from_light_storage();
+}
+
+void RenderForwardMobile::update_dirty_geometry() {
+	// Also when nothing is drawn: pipelines of what was added are then built ahead.
+	_update_dirty_geometry_instances();
 }
 
 /* Render functions */

@@ -30,11 +30,21 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
+
 class WorkerThreadPool;
 
 // The threads that build pipelines. A driver can hold hundreds of megabytes for each pipeline it is building, so how many are
 // built at once is limited, apart from the threads that every other task runs on.
 class PipelineCompilationPool {
+	static SafeNumeric<uint32_t> needed;
+
 public:
 	static WorkerThreadPool *get();
+
+	// Pipelines that something can't be drawn without, from when they are asked for until they are built. The ones that only draw
+	// faster what can be drawn already are not counted.
+	static uint32_t get_needed_count() { return needed.get(); }
+	static void add_needed() { needed.increment(); }
+	static void remove_needed() { needed.decrement(); }
 };

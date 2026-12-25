@@ -305,6 +305,11 @@ void RenderForwardClustered::update() {
 	_update_global_pipeline_data_requirements_from_light_storage();
 }
 
+void RenderForwardClustered::update_dirty_geometry() {
+	// Also when nothing is drawn: pipelines of what was added are then built ahead.
+	_update_dirty_geometry_instances();
+}
+
 /// RENDERING ///
 
 void RenderForwardClustered::RenderList::sort_by_key_range(uint32_t p_from, uint32_t p_size) {
@@ -446,6 +451,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			// Some surfaces can be repeated in multiple render lists. We exclude them from being rendered on the color pass based on the
 			// features supported by the pass compared to the exclusion mask.
 			continue;
+		}
+
+		if (p_pass_mode == PASS_MODE_COLOR && p_params->subsurface_filter != SUBSURFACE_FILTER_NONE) {
+			const bool uses_sss = surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING;
+			if (uses_sss != (p_params->subsurface_filter == SUBSURFACE_FILTER_ONLY)) {
+				continue;
+			}
 		}
 
 		if (surf->owner->instance_count == 0) {
@@ -1330,7 +1342,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					if (uses_gi) {
 						surf->sort.uses_forward_gi = 1;
 					}
-				} else if (p_using_motion_pass && (uses_motion || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR))) {
+				} else if (p_using_motion_pass && (uses_motion || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR)) && (surf->motion_pipelines_ready || _request_motion_pipelines(surf))) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_MOTION_VECTORS;
 					render_list[RENDER_LIST_MOTION].add_element(surf);
 				} else {
@@ -1574,6 +1586,29 @@ void RenderForwardClustered::setup_added_reflection_probe(const Transform3D &p_t
 	if (current_cluster_builder != nullptr) {
 		current_cluster_builder->add_box(ClusterBuilderRD::BOX_TYPE_REFLECTION_PROBE, p_transform, p_half_size);
 	}
+}
+
+// Reflection probes are drawn into the same kind of framebuffer as the color pass without MSAA, so that both share their
+// pipelines. With a kind of their own, everything had to be built a second time for them.
+RID RenderForwardClustered::reflection_probe_create_framebuffer(RID p_color, RID p_depth) {
+	Vector<RID> attachments;
+	attachments.push_back(p_color);
+	attachments.push_back(RID()); // Separate specular.
+	attachments.push_back(RID()); // Motion vectors.
+	attachments.push_back(p_depth);
+	return RD::get_singleton()->framebuffer_create(attachments);
+}
+
+uint32_t RenderForwardClustered::reflection_probe_get_color_usage_bits(bool p_storage) {
+	return RenderSceneBuffersRD::get_color_usage_bits(false, false, p_storage);
+}
+
+RD::DataFormat RenderForwardClustered::reflection_probe_get_depth_format() {
+	return RenderSceneBuffersRD::get_depth_format(false, false, _render_buffers_can_be_storage());
+}
+
+uint32_t RenderForwardClustered::reflection_probe_get_depth_usage_bits() {
+	return RenderSceneBuffersRD::get_depth_usage_bits(false, false, _render_buffers_can_be_storage());
 }
 
 void RenderForwardClustered::setup_added_light(const RSE::LightType p_type, const Transform3D &p_transform, float p_radius, float p_spot_aperture, const Vector2 &p_area_size) {
@@ -2390,7 +2425,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		screen_size.y = resolution;
 
 		color_framebuffer = light_storage->reflection_probe_instance_get_framebuffer(p_render_data->reflection_probe, p_render_data->reflection_probe_pass);
-		color_only_framebuffer = color_framebuffer;
+		color_only_framebuffer = light_storage->reflection_probe_instance_get_color_only_framebuffer(p_render_data->reflection_probe, p_render_data->reflection_probe_pass);
 		depth_framebuffer = light_storage->reflection_probe_instance_get_depth_framebuffer(p_render_data->reflection_probe, p_render_data->reflection_probe_pass);
 
 		if (light_storage->reflection_probe_is_interior(light_storage->reflection_probe_instance_get_probe(p_render_data->reflection_probe))) {
@@ -2411,6 +2446,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			// Indicate pipelines for motion vectors are required.
 			global_pipeline_data_required.use_motion_vectors = true;
+			if (!using_motion_pass) {
+				global_pipeline_data_required.use_motion_vectors_on_static = true;
+			}
 		}
 
 		if (p_render_data->voxel_gi_instances->size() > 0) {
@@ -2523,10 +2561,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		using_sss = false;
 	}
 
+	// Subsurface scattering needs the specular light of the surfaces that use it apart from the rest, and of no others: these get passes of their
+	// own, and the rest of the scene is drawn as it is without them, with the same pipelines.
+	const bool using_sss_pass = using_sss && !ce_needs_separate_specular;
+
 	if ((using_sss || ce_needs_separate_specular) && !using_separate_specular) {
 		using_separate_specular = true;
-		color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
-		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+		if (!using_sss_pass) {
+			color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
+			color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
+		}
 	}
 
 	// Ensure this is allocated so we don't get a stutter the first time an object with SSS appears on screen.
@@ -2557,6 +2601,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (using_separate_specular || global_surface_data.sss_used) {
 		global_pipeline_data_required.use_separate_specular = true;
+	}
+
+	if (ce_needs_separate_specular) {
+		global_pipeline_data_required.use_separate_specular_without_sss = true;
 	}
 
 	// Update the compiled pipelines if any of the requirements have changed.
@@ -2772,7 +2820,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// Shadow pass can change the base uniform set samplers.
 	_update_render_base_uniform_set();
 
-	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_motion_pass);
+	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_motion_pass || using_sss_pass);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
 
@@ -2799,7 +2847,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RID opaque_framebuffer = using_motion_pass ? rb_data->get_color_pass_fb(opaque_color_pass_flags) : color_framebuffer;
 			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
 			render_list_params.indirect_view = indirect_view;
+			render_list_params.subsurface_filter = using_sss_pass ? SUBSURFACE_FILTER_WITHOUT : SUBSURFACE_FILTER_NONE;
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, RD::DrawFlags(load_color ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_COLOR_ALL) | (depth_pre_pass ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH), c, 0.0f, 0u, p_render_data->render_region);
+
+			if (using_sss_pass) {
+				const Vector<Color> sss_clear_colors = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) }; // Only the separate specular is cleared.
+				render_list_params.color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
+				render_list_params.subsurface_filter = SUBSURFACE_FILTER_ONLY;
+				_render_list_with_draw_list(&render_list_params, rb_data->get_color_pass_fb(render_list_params.color_pass_flags), RD::DRAW_CLEAR_COLOR_1, sss_clear_colors, 0.0f, 0u, p_render_data->render_region);
+			}
 		}
 
 		RD::get_singleton()->draw_command_end_label();
@@ -2826,7 +2882,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 			RenderListParameters render_list_params(render_list[RENDER_LIST_MOTION].elements.ptr(), render_list[RENDER_LIST_MOTION].element_info.ptr(), render_list[RENDER_LIST_MOTION].elements.size(), reverse_cull, PASS_MODE_COLOR, color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
 			render_list_params.indirect_view = indirect_view;
+			render_list_params.subsurface_filter = using_sss_pass ? SUBSURFACE_FILTER_WITHOUT : SUBSURFACE_FILTER_NONE;
 			_render_list_with_draw_list(&render_list_params, color_framebuffer);
+
+			if (using_sss_pass) {
+				render_list_params.color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
+				render_list_params.subsurface_filter = SUBSURFACE_FILTER_ONLY;
+				_render_list_with_draw_list(&render_list_params, rb_data->get_color_pass_fb(render_list_params.color_pass_flags));
+			}
 
 			RD::get_singleton()->draw_command_end_label();
 		}
@@ -3000,7 +3063,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// Motion vectors should not be overwritten by transparent objects.
 		transparent_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS);
 
-		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
+		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_framebuffer;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
 		render_list_params.indirect_view = indirect_view;
 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
@@ -5170,22 +5233,6 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 	return RD::get_singleton()->framebuffer_format_create_multipass(attachments, passes, p_view_count);
 }
 
-static RD::FramebufferFormatID _get_reflection_probe_color_framebuffer_format_for_pipeline(bool p_storage) {
-	RD::AttachmentFormat attachment;
-	thread_local Vector<RD::AttachmentFormat> attachments;
-	attachments.clear();
-
-	attachment.format = RendererRD::LightStorage::get_reflection_probe_color_format();
-	attachment.usage_flags = RendererRD::LightStorage::get_reflection_probe_color_usage_bits(p_storage);
-	attachments.push_back(attachment);
-
-	attachment.format = RendererRD::LightStorage::get_reflection_probe_depth_format();
-	attachment.usage_flags = RendererRD::LightStorage::get_reflection_probe_depth_usage_bits();
-	attachments.push_back(attachment);
-
-	return RD::get_singleton()->framebuffer_format_create(attachments);
-}
-
 static RD::FramebufferFormatID _get_depth_framebuffer_format_for_pipeline(bool p_can_be_storage, RD::TextureSamples p_samples, bool p_normal_roughness, bool p_voxelgi) {
 	const bool multisampling = p_samples > RD::TEXTURE_SAMPLES_1;
 	RD::AttachmentFormat attachment;
@@ -5316,8 +5363,8 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				if (multiview) {
 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW;
 				} else if (p_global.use_reflection_probes) {
-					// Reflection probe can't be rendered in multiview.
-					pipeline_key.framebuffer_format_id = _get_reflection_probe_color_framebuffer_format_for_pipeline(octmap_use_storage);
+					// Reflection probe can't be rendered in multiview. These are the pipelines of the color pass when MSAA isn't used.
+					pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(RendererRD::LightStorage::get_reflection_probe_color_format(), octmap_use_storage, RD::TEXTURE_SAMPLES_1, false, false, 1);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 				}
 
@@ -5327,8 +5374,11 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 
 				// Generate all the possible variants used during the advanced color passes.
-				const uint32_t separate_specular_iterations = p_global.use_separate_specular ? 2 : 1;
-				const uint32_t motion_vectors_iterations = p_global.use_motion_vectors ? 2 : 1;
+				const bool separate_specular_used = p_global.use_separate_specular && !alpha && (p_surface.uses_sss || p_global.use_separate_specular_without_sss);
+				const uint32_t separate_specular_iterations = separate_specular_used ? 2 : 1;
+				// Transparent surfaces never write motion vectors. What stands still doesn't either when there is a separate pass for what moves.
+				const bool motion_vectors_used = p_global.use_motion_vectors && !alpha && (p_surface.uses_motion || p_global.use_motion_vectors_on_static);
+				const uint32_t motion_vectors_iterations = motion_vectors_used ? 2 : 1;
 				uint32_t base_color_pass_flags = pipeline_key.color_pass_flags;
 				for (uint32_t separate_specular = 0; separate_specular < separate_specular_iterations; separate_specular++) {
 					for (uint32_t motion_vectors = 0; motion_vectors < motion_vectors_iterations; motion_vectors++) {
@@ -5419,14 +5469,14 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	}
 
 	if (p_global.use_reflection_probes) {
-		// Depth pass for reflection probes. Normally this will be redundant as the format is the exact same as the shadow cubemap.
+		// Depth pass for reflection probes.
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 		pipeline_key.framebuffer_format_id = _get_reflection_probe_depth_framebuffer_format_for_pipeline();
 		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
 	}
 }
 
-void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
+RenderForwardClustered::SurfacePipelineData RenderForwardClustered::_get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
 	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha;
 	bool uses_fade = (multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->owner->fade_near || p_surface_cache->owner->fade_far;
@@ -5440,6 +5490,18 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.uses_transparent = uses_alpha_pass || uses_fade;
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
+	surface.uses_motion = p_surface_cache->uses_motion_pipelines;
+	surface.uses_sss = p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING;
+	return surface;
+}
+
+void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
+	// What always moves gets its motion vector pipelines right away, anything else when it first moves.
+	const bool always_moves = p_surface_cache->owner->mesh_instance.is_valid() || (p_surface_cache->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) || (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR);
+	p_surface_cache->uses_motion_pipelines = p_surface_cache->uses_motion_pipelines || always_moves;
+	p_surface_cache->motion_pipelines_ready = false;
+
+	SurfacePipelineData surface = _get_surface_pipeline_data(p_surface_cache);
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 
 	if (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW) {
@@ -5448,6 +5510,37 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 		surface.shader_shadow = surface.shader;
 		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 	}
+}
+
+// Returns whether the surface can be drawn in the motion pass. Until its pipelines are compiled it is drawn with those of what stands still:
+// a few frames without motion vectors of its own instead of a frame that waits for the driver.
+bool RenderForwardClustered::_request_motion_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache) {
+	if (!use_ubershaders) {
+		return true;
+	}
+
+	if (!p_surface_cache->uses_motion_pipelines) {
+		const GeometryInstanceForwardClustered *owner = p_surface_cache->owner;
+		const bool moves_now = owner->has_moved && RSG::rasterizer->get_frame_number() <= owner->prev_transform_change_frame + 1;
+		const bool instances_moved = owner->data->base_type == RSE::INSTANCE_MULTIMESH && RendererRD::MeshStorage::get_singleton()->_multimesh_has_moved(owner->data->base);
+		if (!moves_now && !instances_moved) {
+			// It was only put in its place, now or before it was first seen.
+			return false;
+		}
+		p_surface_cache->uses_motion_pipelines = true;
+	}
+
+	thread_local Vector<ShaderPipelinePair> pipeline_pairs;
+	pipeline_pairs.clear();
+	_mesh_compile_pipelines_for_surface(_get_surface_pipeline_data(p_surface_cache), global_pipeline_data_required, RSE::PIPELINE_SOURCE_SURFACE, &pipeline_pairs);
+	for (const ShaderPipelinePair &pair : pipeline_pairs) {
+		if ((pair.second.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) && pair.first->pipeline_hash_map.get_pipeline(pair.second, pair.second.hash(), false, RSE::PIPELINE_SOURCE_SURFACE).is_null()) {
+			return false;
+		}
+	}
+
+	p_surface_cache->motion_pipelines_ready = true;
+	return true;
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
@@ -5459,6 +5552,11 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+	if (RendererRD::LightStorage::get_singleton()->has_reflection_probe_instances()) {
+		// Ask for them when the first probe is added, not when it is drawn.
+		global_pipeline_data_required.use_reflection_probes = true;
+	}
+
 	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		SelfList<GeometryInstanceSurfaceDataCache> *list = geometry_surface_compilation_all_list.first();
@@ -5537,6 +5635,8 @@ RenderGeometryInstance *RenderForwardClustered::geometry_instance_create(RID p_b
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
 	uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (frame != prev_transform_change_frame) {
+		has_moved = has_moved || (is_placed && p_transform != transform);
+		is_placed = true;
 		prev_transform = transform;
 		prev_transform_change_frame = frame;
 		transform_status = TransformStatus::MOVED;
@@ -5641,11 +5741,14 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
+		surface.uses_motion = surface.instanced || material->shader_data->is_animated();
+		surface.uses_sss = material->shader_data->uses_sss;
 		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);
 	}
 
 	// Wait for all the pipelines that were compiled. This will force the loader to wait on all ubershader pipelines to be ready.
-	if (!p_background_compilation && !pipeline_pairs.is_empty()) {
+	// Behind a loading screen nothing is drawn that could stutter, and waiting would hold up the loading instead.
+	if (!p_background_compilation && _is_scene_drawn() && !pipeline_pairs.is_empty()) {
 		for (ShaderPipelinePair pair : pipeline_pairs) {
 			pair.first->pipeline_hash_map.wait_for_pipeline(pair.second.hash());
 		}

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/effects/bokeh_dof.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
@@ -78,6 +79,8 @@ protected:
 #endif
 	double time = 0.0;
 	double time_step = 0.0;
+
+	SafeNumeric<uint64_t> last_scene_frame; // Read by threads that load meshes.
 
 	/* ENVIRONMENT */
 
@@ -255,6 +258,9 @@ public:
 	/* REFLECTION PROBE */
 
 	virtual RID reflection_probe_create_framebuffer(RID p_color, RID p_depth);
+	virtual uint32_t reflection_probe_get_color_usage_bits(bool p_storage);
+	virtual RD::DataFormat reflection_probe_get_depth_format();
+	virtual uint32_t reflection_probe_get_depth_usage_bits();
 
 	/* FOG VOLUMES */
 
@@ -279,6 +285,9 @@ public:
 	/* render buffers */
 	virtual RD::DataFormat _render_buffers_get_preferred_color_format();
 	virtual bool _render_buffers_can_be_storage();
+
+	// False while no 3D scene is drawn, as behind a loading screen.
+	bool _is_scene_drawn() const;
 	virtual Ref<RenderSceneBuffers> render_buffers_create() override;
 	virtual void gi_set_use_half_resolution(bool p_enable) override;
 

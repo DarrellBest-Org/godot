@@ -137,6 +137,10 @@ public:
 			float packed_2;
 			float luminance_multiplier;
 		};
+
+		bool operator==(const ShaderSpecialization &p_other) const {
+			return packed_0 == p_other.packed_0 && packed_1 == p_other.packed_1 && packed_2 == p_other.packed_2;
+		}
 	};
 
 	struct UbershaderConstants {

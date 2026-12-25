@@ -174,6 +174,18 @@ RID RendererSceneRenderRD::reflection_probe_create_framebuffer(RID p_color, RID 
 	return RD::get_singleton()->framebuffer_create(fb);
 }
 
+uint32_t RendererSceneRenderRD::reflection_probe_get_color_usage_bits(bool p_storage) {
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
+}
+
+RD::DataFormat RendererSceneRenderRD::reflection_probe_get_depth_format() {
+	return RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ? RD::DATA_FORMAT_D32_SFLOAT : RD::DATA_FORMAT_X8_D24_UNORM_PACK32;
+}
+
+uint32_t RendererSceneRenderRD::reflection_probe_get_depth_usage_bits() {
+	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+}
+
 /* FOG VOLUME INSTANCE */
 
 RID RendererSceneRenderRD::fog_volume_instance_create(RID p_fog_volume) {
@@ -1193,6 +1205,10 @@ RD::DataFormat RendererSceneRenderRD::_render_buffers_get_preferred_color_format
 	return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 }
 
+bool RendererSceneRenderRD::_is_scene_drawn() const {
+	return RSG::rasterizer->get_frame_number() <= last_scene_frame.get() + 2;
+}
+
 bool RendererSceneRenderRD::_render_buffers_can_be_storage() {
 	return true;
 }
@@ -1562,6 +1578,8 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
 	ERR_FAIL_COND(rb.is_null());
+
+	last_scene_frame.set(RSG::rasterizer->get_frame_number());
 
 	// setup scene data
 	RenderSceneDataRD scene_data;

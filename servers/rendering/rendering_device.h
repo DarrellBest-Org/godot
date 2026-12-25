@@ -818,13 +818,20 @@ private:
 		Vector<VertexAttribute> vertex_formats;
 		VertexAttributeBindingsMap bindings;
 		RDD::VertexFormatID driver_id;
+		VertexFormatID pipeline_format = INVALID_ID;
 	};
 
 	HashMap<VertexFormatID, VertexDescriptionCache> vertex_formats;
 
+	// With SUPPORTS_DYNAMIC_VERTEX_FORMAT, the first format created for each set of attribute locations. It stands for the others in pipelines.
+	bool dynamic_vertex_formats = false;
+	HashMap<uint64_t, VertexFormatID> pipeline_vertex_formats;
+
 	struct VertexArray {
 		RID buffer;
 		VertexFormatID description;
+		VertexFormatID pipeline_format = INVALID_ID;
+		RDD::VertexFormatID driver_format; // Null unless the driver sets vertex formats when drawing.
 		int vertex_count = 0;
 		uint32_t max_instances_allowed = 0;
 
@@ -881,6 +888,8 @@ public:
 
 	// This ID is warranted to be unique for the same formats, does not need to be freed
 	VertexFormatID vertex_format_create(const Vector<VertexAttribute> &p_vertex_descriptions);
+	// The format to ask pipelines for: formats that can share a pipeline return the same one. Vertex arrays need the format itself.
+	VertexFormatID vertex_format_get_pipeline_format(VertexFormatID p_vertex_format);
 	RID vertex_array_create(uint32_t p_vertex_count, VertexFormatID p_vertex_format, const Vector<RID> &p_src_buffers, const Vector<uint64_t> &p_offsets = Vector<uint64_t>());
 
 	RID index_buffer_create(uint32_t p_index_count, IndexBufferFormat p_format, Span<uint8_t> p_data = {}, bool p_use_restart_indices = false, BitField<BufferCreationBits> p_creation_bits = 0);
