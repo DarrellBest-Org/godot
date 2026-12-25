@@ -7088,7 +7088,8 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, DisplayServ
 	}
 
 	/* Atom internment */
-	wm_delete = XInternAtom(x11_display, "WM_DELETE_WINDOW", true);
+	// Not "only if it exists": on a screen without a window manager nothing has made the name yet, and closing would never work.
+	wm_delete = XInternAtom(x11_display, "WM_DELETE_WINDOW", False);
 	// Set Xdnd (drag & drop) support.
 	xdnd_aware = XInternAtom(x11_display, "XdndAware", False);
 	xdnd_enter = XInternAtom(x11_display, "XdndEnter", False);
