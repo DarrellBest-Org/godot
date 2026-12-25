@@ -1174,6 +1174,57 @@ bool SceneTree::is_suspended() const {
 	return suspended;
 }
 
+template <typename Comparator>
+void SceneTree::_sort_process_nodes(Vector<Node *> &r_nodes, uint32_t &r_sorted, uint64_t &r_sorted_at_move) {
+	const uint32_t count = r_nodes.size();
+	const uint32_t added = count - r_sorted;
+	if (r_sorted_at_move != node_move_count || added > r_sorted / 8) {
+		r_nodes.sort_custom<Comparator>();
+	} else if (added > 0) {
+		// Comparing two nodes walks up the tree from both. Thousands are in order already, so only find the places of the few new ones.
+		LocalVector<Node *> new_nodes;
+		new_nodes.resize(added);
+		Node **nodes = r_nodes.ptrw();
+		memcpy(new_nodes.ptr(), nodes + r_sorted, added * sizeof(Node *));
+		new_nodes.sort_custom<Comparator>();
+
+		Comparator comes_before;
+		uint32_t from_end = r_sorted; // The sorted ones not moved yet end here.
+		uint32_t to_end = count;
+		for (uint32_t i = added; i-- > 0;) {
+			uint32_t low = 0;
+			uint32_t high = from_end;
+			while (low < high) {
+				const uint32_t middle = (low + high) / 2;
+				if (comes_before(new_nodes[i], nodes[middle])) {
+					high = middle;
+				} else {
+					low = middle + 1;
+				}
+			}
+			const uint32_t moving = from_end - low;
+			to_end -= moving;
+			memmove(nodes + to_end, nodes + low, moving * sizeof(Node *));
+			nodes[--to_end] = new_nodes[i];
+			from_end = low;
+		}
+	}
+	r_sorted = count;
+	r_sorted_at_move = node_move_count;
+}
+
+bool SceneTree::_erase_process_node(Vector<Node *> &r_nodes, uint32_t &r_sorted, Node *p_node) {
+	const int64_t index = r_nodes.find(p_node);
+	if (index < 0) {
+		return false;
+	}
+	r_nodes.remove_at(index);
+	if (index < r_sorted) {
+		r_sorted--;
+	}
+	return true;
+}
+
 void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 	// When reading this function, keep in mind that this code must work in a way where
 	// if any node is removed, this needs to continue working.
@@ -1187,12 +1238,12 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 
 	if (p_physics) {
 		if (p_group->physics_node_order_dirty) {
-			nodes.sort_custom<Node::ComparatorWithPhysicsPriority>();
+			_sort_process_nodes<Node::ComparatorWithPhysicsPriority>(nodes, p_group->physics_nodes_sorted, p_group->physics_nodes_sorted_at_move);
 			p_group->physics_node_order_dirty = false;
 		}
 	} else {
 		if (p_group->node_order_dirty) {
-			nodes.sort_custom<Node::ComparatorWithPriority>();
+			_sort_process_nodes<Node::ComparatorWithPriority>(nodes, p_group->nodes_sorted, p_group->nodes_sorted_at_move);
 			p_group->node_order_dirty = false;
 		}
 	}
@@ -1402,12 +1453,12 @@ void SceneTree::_remove_node_from_process_group(Node *p_node, Node *p_owner) {
 	ProcessGroup *pg = p_owner ? (ProcessGroup *)p_owner->data.process_group : &default_process_group;
 
 	if (p_node->is_processing() || p_node->is_processing_internal()) {
-		bool found = pg->nodes.erase(p_node);
+		bool found = _erase_process_node(pg->nodes, pg->nodes_sorted, p_node);
 		ERR_FAIL_COND(!found);
 	}
 
 	if (p_node->is_physics_processing() || p_node->is_physics_processing_internal()) {
-		bool found = pg->physics_nodes.erase(p_node);
+		bool found = _erase_process_node(pg->physics_nodes, pg->physics_nodes_sorted, p_node);
 		ERR_FAIL_COND(!found);
 	}
 }
