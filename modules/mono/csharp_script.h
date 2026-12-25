@@ -400,7 +400,7 @@ class CSharpLanguage : public ScriptLanguage {
 
 	static CSharpLanguage *singleton;
 
-	bool finalizing = false;
+	SafeFlag bindings_released;
 	bool finalized = false;
 
 	GDMono *gdmono = nullptr;

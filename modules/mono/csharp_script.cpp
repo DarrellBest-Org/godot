@@ -146,17 +146,15 @@ void CSharpLanguage::finalize() {
 		GDMonoCache::managed_callbacks.DisposablesTracker_OnGodotShuttingDown();
 	}
 
-	finalizing = true;
-
 	// Make sure all script binding gchandles are released before finalizing GDMono.
-	for (KeyValue<Object *, CSharpScriptBinding> &E : script_bindings) {
-		CSharpScriptBinding &script_binding = E.value;
-
-		script_binding.gchandle.release();
-
-		// Make sure we clear all the instance binding callbacks so they don't get called
-		// after finalizing the C# language.
-		script_binding.owner->free_instance_binding(this);
+	{
+		MutexLock lock(language_bind_mutex);
+		// From here on the instance binding callbacks do nothing. They can't be taken off the objects: other threads, such as
+		// .NET's finalizer thread, may be deleting those right now. The bindings themselves last as long as the language.
+		bindings_released.set();
+		for (KeyValue<Object *, CSharpScriptBinding> &E : script_bindings) {
+			E.value.gchandle.release();
+		}
 	}
 
 	if (gdmono) {
@@ -164,11 +162,13 @@ void CSharpLanguage::finalize() {
 		gdmono = nullptr;
 	}
 
-	// Clear here, after finalizing all domains to make sure there is nothing else referencing the elements.
-	script_bindings.clear();
-
 #ifdef DEBUG_ENABLED
-	for (const KeyValue<ObjectID, int> &E : unsafe_object_references) {
+	HashMap<ObjectID, int> leaked_references;
+	{
+		MutexLock lock(unsafe_object_references_lock);
+		leaked_references = unsafe_object_references;
+	}
+	for (const KeyValue<ObjectID, int> &E : leaked_references) {
 		const ObjectID &id = E.key;
 		Object *obj = ObjectDB::get_instance(id);
 
@@ -182,7 +182,6 @@ void CSharpLanguage::finalize() {
 
 	memdelete(managed_callable_middleman);
 
-	finalizing = false;
 	finalized = true;
 }
 
@@ -1184,20 +1183,16 @@ void *CSharpLanguage::_instance_binding_create_callback(void *, void *p_instance
 void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_binding) {
 	CSharpLanguage *csharp_lang = CSharpLanguage::get_singleton();
 
-	if (GDMono::get_singleton() == nullptr) {
-#ifdef DEBUG_ENABLED
-		CRASH_COND(csharp_lang && !csharp_lang->script_bindings.is_empty());
-#endif // DEBUG_ENABLED
-	   // Mono runtime finalized, all the gchandle bindings were already released
+	if (!csharp_lang) {
 		return;
-	}
-
-	if (csharp_lang->finalizing) {
-		return; // inside CSharpLanguage::finish(), all the gchandle bindings are released there
 	}
 
 	{
 		MutexLock lock(csharp_lang->language_bind_mutex);
+
+		if (csharp_lang->bindings_released.is_set()) {
+			return;
+		}
 
 		RBMap<Object *, CSharpScriptBinding>::Element *data = (RBMap<Object *, CSharpScriptBinding>::Element *)p_binding;
 
@@ -1217,10 +1212,10 @@ void CSharpLanguage::_instance_binding_free_callback(void *, void *, void *p_bin
 }
 
 GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference) {
-	// Instance bindings callbacks can only be called if the C# language is available.
-	// Failing this assert usually means that we didn't clear the instance binding in some Object
-	// and the C# language has already been finalized.
-	DEV_ASSERT(CSharpLanguage::get_singleton() != nullptr);
+	const CSharpLanguage *csharp_lang = CSharpLanguage::get_singleton();
+	if (!csharp_lang || csharp_lang->bindings_released.is_set()) {
+		return true; // There is no managed instance left to keep the object for.
+	}
 
 	CRASH_COND(!p_binding);
 
