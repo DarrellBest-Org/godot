@@ -45,6 +45,8 @@
 #include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_device_graph.h"
 
+#include <atomic>
+
 class RDTextureFormat;
 class RDTextureView;
 class RDAttachmentFormat;
@@ -1872,7 +1874,7 @@ private:
 	// This is important for when the user requested for the logic loop to still be updated while
 	// graphics should not (e.g. headless Multiplayer servers, minimized windows that need to still
 	// process something on the background).
-	uint32_t frames_pending_resources_for_processing = 0u;
+	std::atomic<uint32_t> frames_pending_resources_for_processing = 0u; // The main thread asks for it between frames.
 
 public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
@@ -1880,8 +1882,9 @@ public:
 private:
 	void _free_pending_resources(int p_frame);
 
-	uint64_t texture_memory = 0;
-	uint64_t buffer_memory = 0;
+	// Atomic, because textures and buffers are made on any thread.
+	std::atomic<uint64_t> texture_memory = 0;
+	std::atomic<uint64_t> buffer_memory = 0;
 
 protected:
 	void execute_chained_cmds(bool p_present_swap_chain,

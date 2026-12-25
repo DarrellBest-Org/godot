@@ -5087,14 +5087,27 @@ bool Main::iteration() {
 
 	if (wants_present || has_pending_resources_for_processing) {
 		wants_present |= force_redraw_requested;
+		// On another thread the frame is drawn while this one goes on. Count it first then, or it would see the number change
+		// on its way, and whatever compares numbers (motion blur, for one) would miss a frame or see one twice.
+		const bool count_first = OS::get_singleton()->is_separate_thread_rendering_enabled();
 		if ((!force_redraw_requested) && OS::get_singleton()->is_in_low_processor_usage_mode()) {
 			if (RenderingServer::get_singleton()->has_changed()) {
+				if (count_first) {
+					Engine::get_singleton()->increment_frames_drawn();
+				}
 				RenderingServer::get_singleton()->draw(wants_present, scaled_step); // flush visual commands
-				Engine::get_singleton()->increment_frames_drawn();
+				if (!count_first) {
+					Engine::get_singleton()->increment_frames_drawn();
+				}
 			}
 		} else {
+			if (count_first) {
+				Engine::get_singleton()->increment_frames_drawn();
+			}
 			RenderingServer::get_singleton()->draw(wants_present, scaled_step); // flush visual commands
-			Engine::get_singleton()->increment_frames_drawn();
+			if (!count_first) {
+				Engine::get_singleton()->increment_frames_drawn();
+			}
 			force_redraw_requested = false;
 		}
 	}

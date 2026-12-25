@@ -33,6 +33,7 @@
 #include "core/string/string_name.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/list.h"
+#include "core/templates/safe_refcount.h"
 
 class Object;
 class Dictionary;
@@ -56,7 +57,7 @@ public:
 private:
 	friend class Main;
 
-	uint64_t frames_drawn = 0;
+	SafeNumeric<uint64_t> frames_drawn; // The render thread reads it too.
 	uint32_t _frame_delay = 0;
 	uint64_t _frame_ticks = 0;
 	double _process_step = 0;
