@@ -39,6 +39,10 @@ class RefCounted : public Object {
 	SafeRefCount refcount_init;
 	SafeNumeric<uint32_t> dereference_count;
 
+	friend class ObjectDB;
+
+	void _notify_referenced(uint32_t p_refcount);
+
 protected:
 	static void _bind_methods();
 
@@ -258,5 +262,14 @@ struct is_zero_constructible<Ref<T>> : std::true_type {};
 
 template <typename T>
 Ref<T> ObjectDB::get_ref(ObjectID p_instance_id) {
-	return Ref<T>(get_instance(p_instance_id));
+	RefCounted *instance = _reference_instance(p_instance_id);
+	if (!instance) {
+		return Ref<T>();
+	}
+
+	Ref<T> ref(Object::cast_to<T>(instance));
+	if (instance->unreference()) {
+		memdelete(instance);
+	}
+	return ref;
 }

@@ -899,6 +899,9 @@ class ObjectDB {
 	static ObjectID add_instance(Object *p_object);
 	static void remove_instance(Object *p_object);
 
+	// Adds a reference that the caller has to give back. Null if the object is gone or being deleted.
+	static RefCounted *_reference_instance(ObjectID p_instance_id);
+
 	friend void register_core_types();
 	static void setup();
 
@@ -932,8 +935,9 @@ public:
 		return Object::cast_to<T>(get_instance(p_instance_id));
 	}
 
+	// Unlike get_instance(), safe while other threads may delete the object.
 	template <typename T>
-	_ALWAYS_INLINE_ static Ref<T> get_ref(ObjectID p_instance_id); // Defined in ref_counted.h
+	static Ref<T> get_ref(ObjectID p_instance_id); // Defined in ref_counted.h
 
 	static void debug_objects(DebugFunc p_func, void *p_user_data);
 	static int get_object_count();
