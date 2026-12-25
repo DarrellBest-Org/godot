@@ -286,7 +286,9 @@ void AudioServer::_driver_process(int p_frames, int32_t *p_buffer) {
 	ERR_FAIL_COND_MSG(buses.is_empty() && todo, "AudioServer bus count is less than 1.");
 	while (todo) {
 		if (to_mix == 0) {
+			mix_step_serial.fetch_add(1);
 			_mix_step();
+			mix_step_serial.fetch_add(1);
 		}
 
 		int to_copy = MIN(to_mix, todo);
@@ -1366,7 +1368,8 @@ void AudioServer::set_playback_bus_volumes_linear(Ref<AudioStreamPlayback> p_pla
 		old_bus_details = playback_node->bus_details.load();
 	} while (!playback_node->bus_details.compare_exchange_strong(old_bus_details, new_bus_details));
 
-	bus_details_graveyard.insert(old_bus_details);
+	MutexLock lock(bus_details_graveyard_mutex);
+	bus_details_graveyard.push_back(old_bus_details);
 }
 
 void AudioServer::set_playback_all_bus_volumes_linear(Ref<AudioStreamPlayback> p_playback, Vector<AudioFrame> p_volumes) {
@@ -1628,15 +1631,20 @@ void AudioServer::_cleanup_lists() {
 	update_callback_list.maybe_cleanup();
 	listener_changed_callback_list.maybe_cleanup();
 	playback_list.maybe_cleanup();
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard_frame_old) {
-		bus_details_graveyard_frame_old.erase(bus_details, [](AudioStreamPlaybackBusDetails *d) { delete d; });
+
+	{
+		MutexLock lock(bus_details_graveyard_mutex);
+		// A mix step that ran when these were replaced may still be copying them, for however long its thread has to wait for a processor.
+		const bool was_mixing = graveyard_mix_step_serial % 2 == 1;
+		if (!was_mixing || mix_step_serial.load() != graveyard_mix_step_serial) {
+			for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard_old) {
+				delete bus_details;
+			}
+			bus_details_graveyard_old.clear();
+			SWAP(bus_details_graveyard, bus_details_graveyard_old);
+			graveyard_mix_step_serial = mix_step_serial.load();
+		}
 	}
-	for (AudioStreamPlaybackBusDetails *bus_details : bus_details_graveyard) {
-		bus_details_graveyard_frame_old.insert(bus_details);
-		bus_details_graveyard.erase(bus_details);
-	}
-	bus_details_graveyard.maybe_cleanup();
-	bus_details_graveyard_frame_old.maybe_cleanup();
 }
 
 void AudioServer::load_default_bus_layout() {
@@ -2143,6 +2151,7 @@ AudioServer::~AudioServer() {
 	// Cleanup resources while we still have an active AudioServer singleton,
 	// for resources that depend on the singleton still existing.
 	_cleanup_lists();
+	_cleanup_lists(); // Bus details take two rounds.
 
 	singleton = nullptr;
 }

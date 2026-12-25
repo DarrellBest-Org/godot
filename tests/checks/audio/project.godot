@@ -1,0 +1,7 @@
+config_version=5
+
+[application]
+
+config/name="Audio checks"
+run/main_scene="res://busy_volumes.tscn"
+config/features=PackedStringArray("4.7")
