@@ -145,15 +145,8 @@ void godotsharp_internal_refcounted_disposed(Object *p_ptr, uint64_t p_attachmen
 		CSharpInstance *cs_instance = CAST_CSHARP_INSTANCE(rc->get_script_instance());
 		if (cs_instance) {
 			if (!cs_instance->is_destructing_script_instance()) {
-				bool delete_owner;
-				bool remove_script_instance;
-
-				cs_instance->mono_object_disposed_baseref(p_attachment, p_is_finalizer,
-						delete_owner, remove_script_instance);
-
-				if (delete_owner) {
-					memdelete(rc);
-				} else if (remove_script_instance) {
+				Ref<RefCounted> keep_alive[2];
+				if (cs_instance->mono_object_disposed_baseref(p_attachment, p_is_finalizer, keep_alive)) {
 					rc->set_script_instance(nullptr);
 				}
 			}

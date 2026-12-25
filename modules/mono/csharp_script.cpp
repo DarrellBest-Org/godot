@@ -1705,7 +1705,7 @@ void CSharpInstance::mono_object_disposed(uint64_t p_attachment) {
 	gchandle.detach(p_attachment);
 }
 
-void CSharpInstance::mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance) {
+bool CSharpInstance::mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, Ref<RefCounted> (&r_keep_alive)[2]) {
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!base_ref_counted);
 	CRASH_COND(!gchandle.is_attached());
@@ -1714,33 +1714,36 @@ void CSharpInstance::mono_object_disposed_baseref(uint64_t p_attachment, bool p_
 	// Must make sure event signals are not left dangling
 	disconnect_event_signals();
 
-	r_remove_script_instance = false;
-
-	// Before the reference is let go: without it another thread may delete the owner, and this with it.
 	gchandle.detach(p_attachment);
 
-	if (_unreference_owner_unsafe()) {
-		// Safe to self destruct here with memdelete(owner), but it's deferred to the caller to prevent future mistakes.
-		r_delete_owner = true;
-	} else {
-		r_delete_owner = false;
-
-		if (!p_is_finalizer) {
-			// If the native instance is still alive and Dispose() was called
-			// (instead of the finalizer), then we remove the script instance.
-			r_remove_script_instance = true;
-			// TODO: Last usage of 'is_finalizing_scripts_domain'. It should be replaced with a check to determine if the load context is being unloaded.
-		} else if (!GDMono::get_singleton()->is_finalizing_scripts_domain()) {
-			// If the native instance is still alive and this is called from the finalizer,
-			// then it was referenced from another thread before the finalizer could
-			// unreference and delete it, so we want to keep it.
-			// GC.ReRegisterForFinalize(this) is not safe because the objects referenced by 'this'
-			// could have already been collected. Instead we will create a new managed instance here.
-			if (!_internal_new_managed()) {
-				r_remove_script_instance = true;
-			}
-		}
+	// The managed instance's reference is all that keeps the owner, and this with it, from being deleted by another thread that
+	// lets go of its own. Two, because other threads look at the script instance when they bring the count to two or less.
+	for (Ref<RefCounted> &keep_alive : r_keep_alive) {
+		keep_alive = Ref<RefCounted>(static_cast<RefCounted *>(owner));
 	}
+
+	bool die = _unreference_owner_unsafe();
+	CRASH_COND(die);
+
+	if (static_cast<RefCounted *>(owner)->get_reference_count() == (int)std_size(r_keep_alive)) {
+		return false; // Nobody else has it, so it goes with the caller's references.
+	}
+
+	if (!p_is_finalizer) {
+		// If the native instance is still alive and Dispose() was called
+		// (instead of the finalizer), then we remove the script instance.
+		return true;
+		// TODO: Last usage of 'is_finalizing_scripts_domain'. It should be replaced with a check to determine if the load context is being unloaded.
+	}
+	if (!GDMono::get_singleton()->is_finalizing_scripts_domain()) {
+		// If the native instance is still alive and this is called from the finalizer,
+		// then it was referenced from another thread before the finalizer could
+		// unreference and delete it, so we want to keep it.
+		// GC.ReRegisterForFinalize(this) is not safe because the objects referenced by 'this'
+		// could have already been collected. Instead we will create a new managed instance here.
+		return !_internal_new_managed();
+	}
+	return false;
 }
 
 void CSharpInstance::connect_event_signals() {

@@ -201,7 +201,10 @@ namespace Godot.Collections
         public void Dispose(bool disposing)
         {
             // Always dispose `NativeValue` even if disposing is true
-            NativeValue.DangerousSelfRef.Dispose();
+            // From a copy: the garbage collector can move this instance while the engine writes to what it was given.
+            var native = (godot_array)NativeValue;
+            NativeValue = default;
+            native.Dispose();
 
             if (_weakReferenceToSelf != null)
             {

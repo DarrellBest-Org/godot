@@ -21,7 +21,7 @@ public partial class SharedWrappers : Node
     public override void _Ready()
     {
         double seconds = 10;
-        string[] kinds = ["dispose", "collect", "script", "last"];
+        string[] kinds = ["dispose", "collect", "script", "last", "last_script"];
 
         foreach (string arg in OS.GetCmdlineUserArgs())
         {
@@ -54,7 +54,10 @@ public partial class SharedWrappers : Node
                 PassScriptAround(seconds);
                 break;
             case "last":
-                LetGoOfTheLastTwo(seconds);
+                LetGoOfTheLastTwo(seconds, () => new StandardMaterial3D { ResourceName = SharedName });
+                break;
+            case "last_script":
+                LetGoOfTheLastTwo(seconds, () => new SharedResource { ResourceName = SharedName });
                 break;
             default:
                 throw new ArgumentException($"No such kind: {kind}");
@@ -121,9 +124,8 @@ public partial class SharedWrappers : Node
     }
 
     /// <summary>The native side and the managed instance let go of an object at the same time, so either can be the last.</summary>
-    private void LetGoOfTheLastTwo(double seconds)
+    private void LetGoOfTheLastTwo(double seconds, Func<Resource> make)
     {
-        StandardMaterial3D? material = null;
         Godot.Collections.Array? array = null;
         bool stop = false;
 
@@ -144,11 +146,13 @@ public partial class SharedWrappers : Node
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed.TotalSeconds < seconds)
         {
-            material = new StandardMaterial3D { ResourceName = SharedName };
-            array = new Godot.Collections.Array { material };
-            CheckMaterial(material);
+            Resource resource = make();
+            array = new Godot.Collections.Array { resource };
+            Count(resource.ResourceName == SharedName, "another resource");
             barrier.SignalAndWait();
-            material.Dispose();
+            // Not always at the same moment as the other thread.
+            Thread.SpinWait(Random.Shared.Next(60));
+            resource.Dispose();
             barrier.SignalAndWait();
         }
 

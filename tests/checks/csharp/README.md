@@ -6,7 +6,7 @@ object, and nothing may be left over:
     dotnet build tests/checks/csharp
     DOTNET_GCgen0size=0x40000 godot --headless --path tests/checks/csharp
 
-It prints OK for each kind and exits with 0, and must print no errors. `-- --kind=dispose` (or `collect`, `script`, `last`) runs one kind,
+It prints OK for each kind and exits with 0, and must print no errors. `-- --kind=dispose` (or `collect`, `script`, `last`, `last_script`) runs one kind,
 `-- --seconds=60` runs each for longer. `DOTNET_GCgen0size` makes .NET collect more often.
 
 What it costs to pass objects between C# and the engine, to compare two builds:

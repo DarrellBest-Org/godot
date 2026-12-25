@@ -356,10 +356,10 @@ public:
 	void mono_object_disposed(uint64_t p_attachment);
 
 	/*
-	 * If 'r_delete_owner' is set to true, the caller must memdelete the script instance's owner. Otherwise, if
-	 * 'r_remove_script_instance' is set to true, the caller must destroy the script instance by removing it from its owner.
+	 * If this returns true, the caller must destroy the script instance by removing it from its owner. In any case it must then
+	 * let go of the references in 'r_keep_alive', which deletes the owner if they are the last.
 	 */
-	void mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, bool &r_delete_owner, bool &r_remove_script_instance);
+	bool mono_object_disposed_baseref(uint64_t p_attachment, bool p_is_finalizer, Ref<RefCounted> (&r_keep_alive)[2]);
 
 	void connect_event_signals();
 	void disconnect_event_signals();
