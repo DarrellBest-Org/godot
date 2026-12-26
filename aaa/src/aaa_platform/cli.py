@@ -76,6 +76,7 @@ USAGE_CODES = {
     "no_perf",
     "no_budget",
     "too_few_runs",
+    "bad_key",
 }
 
 
@@ -494,6 +495,37 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("--mask", help="white = compare (pixel mode)")
     diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
     diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+
+    patch = commands.add_parser("patch", help="signed binary delta patches and scoped add-on content packs (T18)")
+    patch_cmds = patch.add_subparsers(dest="patch_command", required=True)
+    p_make = patch_cmds.add_parser("make", help="create a signed delta patch between two build directories")
+    p_make.add_argument("old", help="old build directory")
+    p_make.add_argument("new", help="new build directory")
+    p_make.add_argument("out", help="output .aaapatch file")
+    p_make.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_make.add_argument("--from-version", default="1.0.0", help="source build version label")
+    p_make.add_argument("--to-version", default="1.0.1", help="target build version label")
+    p_apply = patch_cmds.add_parser("apply", help="verify and atomically apply a signed patch to a build directory")
+    p_apply.add_argument("patch", help=".aaapatch file")
+    p_apply.add_argument("build", help="target build directory")
+    p_apply.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_apply.add_argument("--dry-run", action="store_true", help="verify compatibility without modifying files")
+    p_check = patch_cmds.add_parser("check", help="verify a patch's signature, checksums and optional build match")
+    p_check.add_argument("patch", help=".aaapatch file")
+    p_check.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_check.add_argument("--build", help="optional build directory to check against the patch")
+    p_keygen = patch_cmds.add_parser("keygen", help="generate an RSA signing keypair (private and public PEM)")
+    p_keygen.add_argument("private_out", help="output private key PEM path")
+    p_keygen.add_argument("public_out", help="output public key PEM path")
+    p_keygen.add_argument("--bits", type=int, default=2048, help="RSA modulus size in bits (default 2048)")
+    p_pack = patch_cmds.add_parser("pack", help="build a folder-scoped .pck archive and signed .aaapack.json manifest")
+    p_pack.add_argument("source", help="directory of pack content")
+    p_pack.add_argument("out", help="output .pck path (writes .aaapack.json beside it)")
+    p_pack.add_argument("--id", required=True, dest="pack_id", help="pack identifier (ASCII letters, digits, -, _)")
+    p_pack.add_argument("--version", required=True, help="pack version string")
+    p_pack.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_pack.add_argument("--game-version", default="1.0.0", help="compatible game version")
+    p_pack.add_argument("--folder", help="allowed res:// subfolder (default: packs/<id>)")
     return parser
 
 
@@ -678,6 +710,31 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
+    if args.command == "patch":
+        if args.patch_command == "make":
+            return platform.patch_make(
+                args.old,
+                args.new,
+                args.out,
+                key_path=args.key,
+                from_version=args.from_version,
+                to_version=args.to_version,
+            )
+        if args.patch_command == "apply":
+            return platform.patch_apply(args.patch, args.build, key_path=args.key, dry_run=args.dry_run)
+        if args.patch_command == "check":
+            return platform.patch_check(args.patch, key_path=args.key, build_dir=args.build)
+        if args.patch_command == "keygen":
+            return platform.patch_keygen(args.private_out, args.public_out, bits=args.bits)
+        return platform.patch_pack(
+            args.source,
+            args.out,
+            pack_id=args.pack_id,
+            version=args.version,
+            key_path=args.key,
+            game_version=args.game_version,
+            allowed_folder=args.folder,
+        )
     return handlers[args.command]()
 
 

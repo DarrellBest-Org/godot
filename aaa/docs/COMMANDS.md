@@ -59,6 +59,11 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
+| `aaa patch make OLD NEW OUT --key PRIV.pem [--from-version V] [--to-version V]` | Signed, checksummed binary delta patch (`*.aaapatch`) between two build directories using content-defined chunking (T18). See "Patches and add-on packs" |
+| `aaa patch apply PATCH BUILD --key PUB.pem [--dry-run]` | Verifies RSA-2048 signature, payload/chunk SHA-256 and source build digest, then crash-safely updates `BUILD` byte for byte |
+| `aaa patch check PATCH --key PUB.pem [--build DIR]` | Verifies a patch's signature and checksums without modifying files; with `--build`, reports whether `DIR` matches `old`, `new`, `dirty_tx` or `mismatch` |
+| `aaa patch keygen PRIV_OUT PUB_OUT [--bits 2048]` | Generates an RSA signing keypair (PKCS#1 private PEM + SPKI public PEM, directly verifiable by Godot `CryptoKey`) |
+| `aaa patch pack DIR OUT --id PACK_ID --version VER --key PRIV.pem [--game-version V] [--folder F]` | Builds a deterministic folder-scoped Godot `.pck` (V2) archive and signed `.aaapack.json` manifest for `AaaPackLoader` |
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
@@ -2122,3 +2127,50 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Patches and add-on packs (`patch.py`, `addons/aaa_packs`)
+
+Small binary delta updates and folder-sandboxed add-on packs (T18):
+
+- **`src/aaa_platform/patch.py` (`aaa patch make|apply|check|keygen|pack`)**:
+  - **Delta format (`*.aaapatch`, `AAAP` v1)**: content-defined chunking (4-byte multiplicative hash in NumPy with
+    16 KiB..128 KiB bounds, plus exact prefix/suffix trimming and coalesced copy spans), optional per-chunk zlib
+    compression (falls back to raw when incompressible), full file and payload SHA-256 checksums, and an RSA-2048
+    RSASSA-PKCS1-v1_5 SHA-256 signature over the canonical manifest (pure stdlib ASN.1/PEM, zero extra dependencies,
+    directly verifiable by Godot 4's `Crypto.verify`).
+  - **Crash-safe application**: `apply_patch` verifies signature, every chunk checksum and the exact source build
+    digest before touching any live file; stages every modified/added file with `fsync` in `.aaa_patch_tx/staged/`,
+    backs up replaced/deleted files in `.aaa_patch_tx/backup/`, atomically commits `.aaa_patch_tx/journal.json`, and
+    installs files via atomic `replace`. Power loss before the commit marker leaves the old build immediately intact;
+    power loss at or after commit converges cleanly on `recover_build` (forward to the exact new build by default, or
+    `prefer="rollback"` to the exact old build).
+  - **Signed packs (`make_pack` / `verify_pack`)**: packs a content directory into a deterministic Godot `.pck` (V2)
+    scoped to `<allowed_root>/<pack_id>/` beside a signed `.aaapack.json` manifest.
+- **`addons/aaa_packs/pack_loader.gd` (`AaaPackLoader`, `RefCounted`)**:
+  - Zero idle cost (no autoload, no `_process`, no per-frame allocation; multiple independent instances supported).
+  - Verifies the RSA-2048 signature (`Crypto.verify`), `game_version`, exact archive byte length and streaming
+    SHA-256 (`Crypto.constant_time_compare`), then inspects every entry in the `.pck` (V2/V3/V4) or `.zip` directory
+    table BEFORE calling `ProjectSettings.load_resource_pack`. Refuses encrypted PCK directories, sparse bundles,
+    `PACK_FILE_REMOVAL`/`PACK_FILE_DELTA` flags, embedded NULs, `..` traversal, sibling prefixes and any path outside
+    `<allowed_root>/<pack_id>/`.
+- **`addons/aaa_packs/pack_debug_view.gd` (`AaaPackDebugView`, `PanelContainer`)**:
+  - Event-driven overlay displaying mounted packs, versions, scopes, entry counts, sizes, hashes and mount times
+    (`load_ms`). Disables `_process` and `_physics_process` (zero per-frame work/allocation) and disconnects cleanly on
+    `_exit_tree`.
+- **Headless check**: `godot --headless --path game --script res://addons/aaa_packs/pack_check.gd -- <work_dir>`
+  (`tests/test_patch.py`), printing `BUILD PACKS {json}` with `load_ms`, `cpu_ms` and `memory_bytes`.
+
+Measured on a real 1,090.5 MB (1,040 MiB) build (512 MiB monolithic `game.pck` + two 256 MiB world packs + 16 MiB
+executable + config, Linux CPU, `tests/test_patch.py::test_one_gb_build_three_changes_and_3mb_limit`, verified byte
+for byte after apply):
+
+| Change kind (1,090.5 MB build) | Patch size | Share of build | `make` time | `apply` time |
+|---|---|---|---|---|
+| 2 MiB incompressible texture swap (+4 KiB shift, header & dir tail in 512 MiB PCK) | 2.454 MB (2,454,021 B) | 0.225 % | 3.93 s | 3.20 s |
+| Script + config hotfix (32 KiB shifted in PCK + 16 KiB JSON) | 38.1 KB (38,095 B) | 0.0035 % | 1.43 s | 3.85 s |
+| New 4 MiB signed add-on pack (`dlc_01.pck` + `.aaapack.json` + config) | 4.207 MB (4,206,934 B) | 0.386 % | 1.63 s | 1.72 s |
+
+Limits:
+- Godot's `PackedData` cannot unload a `.pck`/`.zip` once mounted via `ProjectSettings.load_resource_pack`;
+  `unregister_pack` removes the record from `AaaPackLoader`'s registry only.
+- `apply_patch` hashes the build before and after applying, so on a 1 GB build I/O dominates the ~1.7–3.8 s apply time.
