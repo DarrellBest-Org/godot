@@ -80,6 +80,68 @@ def test_keep_pictures_copies_files_only_when_env_is_set(tmp_path: Path, monkeyp
     assert (dest / "before.png").read_bytes() == b"a" and (dest / "after.png").read_bytes() == b"b"
 
 
+def _wall_distance(x: float, z: float, outline: list[tuple[float, float]]) -> float:
+    return _dist_to_polyline(x, z, list(itertools.pairwise([*outline, outline[0]])))
+
+
+def _assert_footprints(found: dict[str, Any]) -> None:
+    """An L (0..20 x 0..10 and 0..8 x 0..24), a house touching its east wall, the L mirrored at x = -5, and a spike."""
+    outlines = [[(x, z) for x, z in outline] for outline in found["outlines"]]
+    places = {}
+    for part in ("WALLS", "OUTER_CORNERS", "INNER_CORNERS", "ENTRANCES"):
+        assert found[part]["tiled_same"] and found[part]["unique"], part
+        rows = found[part]["points"]
+        places[part] = {(round(x, 3), round(z, 3)): (round(ax, 3), round(az, 3)) for x, _y, z, ax, az in rows}
+        for x, y, z, ahead_x, ahead_z in rows:
+            assert y == pytest.approx(_hill_height(x, z), abs=1e-3)
+            near = min(_wall_distance(x, z, outline) for outline in outlines)
+            farther = min(_wall_distance(x + 0.1 * ahead_x, z + 0.1 * ahead_z, outline) for outline in outlines)
+            if part == "WALLS":
+                assert near == pytest.approx(0.4, abs=1e-3) and farther == pytest.approx(0.5, abs=1e-3), (x, z)
+            assert near >= 0.4 - 1e-3, (part, x, z)
+
+    # The L's south wall is 20 m: from 1 m to 19 m every 2 m, but none within 1.5 m of the entrance in the middle.
+    south = [1.0, 3.0, 5.0, 7.0, 13.0, 15.0, 17.0, 19.0]
+    walls = places["WALLS"]
+    assert sorted(x for x, z in walls if z == -0.4 and x < 20) == [-10 - x for x in reversed(south)] + south
+    # Its east wall is inside the neighbour, whose own west wall is free only where it sticks out.
+    between = {at: walls[at] for at in walls if 19 < at[0] < 21}
+    assert between == {(19.6, -1.0): (-1.0, 0.0), (19.6, 11.0): (-1.0, 0.0)}
+    # 12 m of the L's inner wall face +z, and both directions of drawing give the mirror image.
+    assert [walls[at] for at in walls if at[1] == 10.4 and 8 < at[0] < 20] == [(0.0, 1.0)] * 6
+    of_l = {at for at in walls if 0 - 1 < at[0] < 19.5 and at[1] < 25}
+    assert {(round(-10 - x, 3), z) for x, z in of_l} == {at for at in walls if -30 <= at[0] < -9 + 1e-6}
+
+    half = round(math.sqrt(0.5), 3)
+    assert places["INNER_CORNERS"] == {(8.4, 10.4): (half, half), (-18.4, 10.4): (-half, half)}
+    corners = places["OUTER_CORNERS"]
+    assert corners[(-0.4, -0.4)] == (-half, -half) and corners[(8.4, 24.4)] == (half, half)
+    assert (20.4, -0.4) not in corners and (20.4, 10.4) not in corners, "inside the neighbour"
+    # The spike's 5.7 degree tip: along its bisector, no farther than four offsets.
+    tip = [at for at in corners if 37 < at[0] < 40]
+    assert len(tip) == 1 and math.hypot(tip[0][0] - 40, tip[0][1]) == pytest.approx(1.6, abs=2e-3)
+    assert set(places["ENTRANCES"]) == {(8.5, -0.4), (11.5, -0.4), (-18.5, -0.4), (-21.5, -0.4)}
+    assert set(places["ENTRANCES"].values()) <= {(0.0, -1.0), (-0.0, -1.0)}
+
+    cases = {label: [[round(x, 3), round(z, 3)] for x, z in case["points"]] for label, case in found["cases"].items()}
+    assert all(case["tiled_same"] for case in found["cases"].values()), found["cases"]
+    assert cases["door_by_corner"] == [[7.0, -0.5]], "the other side would be past the end of the wall"
+    assert sorted(cases["two_doors"]) == [[3.5, -0.5], [8.0, -0.5]], "not in front of the other door"
+    # Between houses 0.6 m apart there is no room; each has three walls of 10 m left, with 3 points each.
+    assert len(cases["narrow_gap"]) == 18 and not [x for x, _z in cases["narrow_gap"] if 10 < x < 10.6]
+    assert sorted(cases["terrace"]) == [[-0.5, -0.5], [-0.5, 8.5], [20.5, -0.5], [20.5, 8.5]], "one flat front"
+    front = sorted(x for x, z in cases["door_at_vertex"] if z == -0.5)
+    assert front == [0.0, 2.0, 4.0, 6.0, 14.0, 16.0, 18.0, 20.0], "one wall of 20 m, though it has a vertex half-way"
+    assert len(cases["tower_36"]) == 12, "25.1 m all the way round, every 2 m"
+    assert all(math.hypot(x, z) == pytest.approx(4.5, abs=0.03) for x, z in cases["tower_36"])
+    assert len(cases["tower_24"]) == 24
+    assert len(cases["far"]) == 2 * 10 + 2 * 5, "100 km from the origin"
+
+    errors = found["errors"]
+    assert all("entrances[0]" in error for error in errors[:3]), errors
+    assert "repeats vertex 3" in errors[3] and "offset" in errors[4], errors
+
+
 @pytest.mark.godot
 def test_pcg_graph_rules_determinism_cells_edits_and_1km2_district(settings: Settings) -> None:
     report, log_text = _run_pcg(settings, ["seed=42"])
@@ -146,6 +208,8 @@ def test_pcg_graph_rules_determinism_cells_edits_and_1km2_district(settings: Set
     assert np.allclose(ct["basis_y"], [0.0, math.cos(rad25), math.sin(rad25)], atol=1e-4)
     assert np.allclose(ct["basis_z"], [1.0, 0.0, 0.0], atol=1e-4)
     assert np.allclose(ct["scale"], [2.0, 2.0, 2.0], atol=1e-4)
+
+    _assert_footprints(report["footprints"])
 
     # 6. Merge + self-pruning by footprint radius with priority: no pair overlaps, high priority survives, exact.
     pm = report["prune_merge"]
