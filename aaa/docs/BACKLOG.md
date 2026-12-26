@@ -1,13 +1,13 @@
 # Backlog
 
-The fork has GitHub issues disabled and this session cannot change repository settings, so the backlog lives
-here until issues are enabled (then each open line becomes an issue and this file shrinks to a pointer).
+[GitHub Issues](https://github.com/DarrellBest-Org/godot/issues) tracks all live work, claims, history and evidence.
+Use this page for technical context and ranking. Follow the [issue workflow](../../AGENTS.md#github-issues-workflow).
 
 Goal (owner, 2026-12-19): a game-agnostic Godot platform that produces truly AAA content and is driven entirely
 by agents. City of No Angels (CONA) is the first game on it; everything built here must help any later game.
 
 Goal (owner, 2026-12-21): every feature in the AAA feature catalog (`AGENTS.md`) reaches 100, the agent tooling
-included. Who holds which work is in `BOARD.md` only; the old `[claimed: ...]` markers here are retired.
+included. Record outstanding hardware checks on the relevant issue.
 
 Status: **done** (built and exercised by a test), **partial**, **open**, **blocked** (with the cause).
 Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R research.
@@ -132,7 +132,7 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first. (see `BOARD.md`) **Done apart from window glass** (branch
+   MEDIUM first. **Done apart from window glass** (branch
    `claude/reference-clay-bake`). The gap was in the tool, twice: `aaa reference` rendered the clay variant with no
    baked light (since PR 11), and the variant's bake saw the real materials on everything inside instanced scenes
    (362 of 478 surfaces). With both fixed, every pool view at the committed MEDIUM bake, 4 bounces, RTX 3080:
@@ -156,7 +156,7 @@ Next (in order)
      The pool is rebaked (2026-12-22). Owed: new RTX 3080 baselines, Cycles numbers for every view.
    - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
      `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
@@ -168,18 +168,18 @@ Next (in order)
 ## Afterlight capabilities to add (from the post, not in the original handoff)
 
 1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked
-   A/B toggle with exposure held fixed (P1). The A/B is done 2026-12-21 (see `BOARD.md`) (branch `claude/lighting-ab`): the `lighting` op (`sky_only`/`baked`), through `aaa session` and MCP
+   A/B toggle with exposure held fixed (P1). The A/B is done 2026-12-21 (branch `claude/lighting-ab`): the `lighting` op (`sky_only`/`baked`), through `aaa session` and MCP
    `run_request`. Open: the flashlight GI; holding a scripted auto exposure (PR 17's AaaAutoExposure) during the A/B.
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
    bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large
-   pieces take probe light). Collision done 2026-12-21 (see `BOARD.md`) (branch
+   pieces take probe light). Collision done 2026-12-21 (branch
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
-4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
+4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
    in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware.
-5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
+5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
    setting for players (not done: testing it would make a window cover the owner's whole screen).
@@ -299,7 +299,7 @@ the pool. Pictures with ray tracing off must stay identical when only ray tracin
    frame. Reproject them with motion vectors. Done when a moving box has no more grain than a still one and leaves no trail.
 4. **Compare normals in the light history.** `fetch_history` checks depth only, so light smears across sharp edges for a few frames.
    Done when a moving camera leaves no smear at the table edge and a still picture is no worse.
-5. **Many lights: taken**, see R16 on the [board](../../BOARD.md) (`feature/project-thread-vgrkr6`). Every ray hit traces a shadow ray to
+5. **Many lights (R16)** (`feature/project-thread-vgrkr6`). Every ray hit traces a shadow ray to
    each light of its volume (the `light_count` loop); the aim is a fixed number of shadow rays at the same average.
 6. **Cheaper `rebuild_geometry()`.** It renders every shader material again (PR 262): about 6 ms in a small room and 2 s in the pool on
    a software driver. Keep the colours of meshes and materials that have not changed. Done when rebuilding after moving one wall

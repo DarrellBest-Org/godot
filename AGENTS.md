@@ -27,7 +27,7 @@ are set against the spec's own measurable acceptance criteria, with the evidence
 criteria need but we lack ("to build") is part of the feature. `BACKLOG.md` is for small items and hardware-owed
 checks, not features.
 
-### Work we want to add (ranked; features and ratings are in the catalog below, work in flight in `BOARD.md`, smaller items in `aaa/docs/BACKLOG.md`)
+### Work we want to add (ranked; features and ratings are in the catalog below, work in GitHub Issues, smaller items in `aaa/docs/BACKLOG.md`)
 
 1. **Look** (first): bounce light so interiors match the path-traced reference (`aaa reference`), MEDIUM/HIGH
    lightmap bakes, oblique near plane for planar reflections, materials, decals, foliage, volumetrics, post.
@@ -49,54 +49,47 @@ something else, say so and this section changes.)
 
 | Stage | Job | Gate (what must exist before moving on) |
 |---|---|---|
-| 1. Plan | Pick one catalog feature, say what "done" means, in numbers where possible | `BOARD.md` row claimed on master |
+| 1. Plan | Pick one catalog feature, say what "done" means, in numbers where possible | Scope claimed on the GitHub issue |
 | 2. Build | Smallest change that meets it, on a branch | Code plus tests written with it |
 | 3. Review | A different agent (or fresh session) reads the diff cold | Findings fixed or answered in writing |
-| 4. QA | Run it for real, from a fresh clone | Evidence attached (see Evidence) |
-| 5. Ship | PR, merge to master | Green checks, evidence in the PR body |
-| 6. Reflect | Record what was learned | In the PR description (not the log files); backlog for small items; the feature's score updated in the three places |
+| 4. QA | Run it for real, from a fresh clone | Revision-specific evidence on the issue |
+| 5. Ship | PR to the appropriate branch | Green checks, evidence linked from the PR |
+| 6. Reflect | Record what was learned | Issue timeline, PR summary and feature scores updated |
 
 The author never signs off their own work: the reviewer in stage 3 and the coordinator or owner at merge are
 different from whoever built it. A review that sends work back is normal; fix it on the same branch and ask again.
 
-## Tracking: BOARD.md, then the feature catalog
+## GitHub Issues workflow
 
-Three files, each with one job:
+[GitHub Issues](https://github.com/DarrellBest-Org/godot/issues) is the only live tracker for
+the engine and platform, including `master` and `aaa/4.7`. Use it for ownership, history, review and evidence.
+Do not recreate `BOARD.md`, add backlog claims or push tracking commits to `master`.
+This fork is public. Never post private game details, support logs, credentials or internal links.
 
-- **`BOARD.md`** (repo root): who is working on what **right now**. Every piece of work in flight has a row,
-  including open PRs. Read it before you start anything.
-- **The feature catalog** (below, "AAA feature catalog"): every AAA feature we care about, with its ID, its 0-100
-  rating, what 100 means and what is next. Board rows name catalog IDs.
-- **`aaa/docs/BACKLOG.md`**: the ranked list of smaller items and what is owed on hardware.
+1. **Check.** Fetch `origin/master` and the actual target. Read matching issues and their comments, open PRs
+   (including drafts), active branches and worktrees. Search by catalog ID, topic and files. Reuse the issue
+   for the work or [open one](https://github.com/DarrellBest-Org/godot/issues/new?template=work.yml)
+   with scope and measurable acceptance criteria. Identify the catalog feature.
+2. **Claim before editing.** Append a UTC-dated comment naming the person or agent, scope, files, branch,
+   base SHA and any dependencies. Recheck for overlapping claims. Coordinate on the issue before touching
+   shared files. After three days without commits, verify inactivity on the branch and PR, then record the
+   stale claim and handoff before taking it over. Never erase another contributor’s history.
+3. **Keep a timeline.** Append a new comment for each meaningful change of scope, owner or status
+   (claimed, in progress, blocked, handoff, in review, merged, verified or reopened). Keep earlier entries,
+   including failed attempts. Name the blocker or decision, the relevant commit and the next step.
+   Link the draft PR and issue both ways. Identify the parent of a stacked PR and retarget after it lands.
+4. **Submit evidence before requesting review.** Post the [evidence record](.github/EVIDENCE.md) as a
+   comment on the issue. Link that specific comment and summarize the results in the PR. Include the tested
+   base and head, commands, environment, measured outcomes, artifacts, skips, failures and outstanding checks.
+   Append a new record for changed results or revisions. Explain what remains valid after a rebase.
+5. **Review and verify.** A different reviewer checks the diff, evidence and current merge result. Link findings
+   and their resolution on the issue. Merge only with passing applicable checks and supporting evidence.
+   Record the destination branch, merge SHA, verification result and remaining work, then release the claim.
+   Keep the issue open for incomplete scope. Close only after verification and keep feature tracking active below 100.
+   Reopen with a reproduction and the affected revision if the problem returns.
 
-**The fork has GitHub issues disabled**, and our tooling cannot change repo settings, so these files are the
-tracker. Work spanning agents, or needing a person, is a PR description or a PR comment. Cross-repo work that
-belongs to CONA goes in CONA's issues, linked from here. When issues get enabled, file one per catalog feature.
-
-### The workflow (owner, 2026-12-21)
-
-1. **Check.** Fetch `origin/master`, read `BOARD.md` and the open PRs
-   (`gh api repos/DarrellBest-Org/godot/pulls?state=open`). If another row or PR touches your feature or files,
-   pick other work or build on theirs and say so.
-2. **Claim.** Add your row to `BOARD.md` (status `claimed`) and **push that one commit straight to `master`**,
-   before writing any code. The commit touches `BOARD.md` only and its message is `board: claim <ID> <title>`.
-   If the push is rejected, fetch, rebase the one commit and push again; if someone claimed the same thing first,
-   theirs wins.
-3. **Build** on a branch `claude/<topic>` (people use their own prefix). Set the row to `in progress` with the
-   branch.
-4. **PR.** Open a draft PR as soon as the branch is pushed. Put the PR number in the row (`in review` when ready).
-5. **Visual evidence.** The PR body carries before and after pictures (and video for anything that moves), the
-   numbers behind them, and the renderer they came from. See "Evidence that a feature works".
-6. **Review and merge.** Someone other than the author reviews. The PR that merges the work also deletes its
-   board row, updates the feature's score in the three places (its spec's rating and Rating basis, the
-   `features/README.md` index, the AGENTS.md summary table; one line each, justified by the PR's evidence) and
-   updates `BACKLOG.md` for small items and hardware-owed checks only. If those lines conflict with master, take
-   master's version and reapply your own lines.
-
-`BOARD.md` is the only record of who holds work. The old `[claimed: <agent>, <date>]` markers in `BACKLOG.md` are
-retired: do not add new ones.
-
-A claim with no commit on its branch for 3 days goes `stale`; anyone may take it after leaving a note on the row.
+The catalog records ratings. A change in capability must update the feature spec and rating basis,
+`aaa/docs/features/README.md` and the summary here. Keep hardware checks visible on the issue.
 
 Other people work on this fork too: `walkingcorpses` (collaborator since 2026-12-20; owner: "watch walking corpses
 prs so we don't duplicate work"). Before each piece of work, also list recent branches and PRs from every author
@@ -105,14 +98,13 @@ duplicate it.
 
 ## Branches, commits, PRs
 
-- One branch per change: `claude/<topic>`. The only direct pushes to `master` are `BOARD.md` claim commits (see
-  the workflow); everything else goes through a PR. Never force-push a shared branch.
+- One branch per change. Use a PR for every change, including documentation. Never force-push a shared branch.
 - Small PRs, one concern each. Open a draft PR as soon as the branch is pushed; mark it ready when evidence is in.
 - Commit messages say what and why in the first line; no secrets, no large generated files (lightmaps and baselines
   that the repo already tracks are the exception; check size first).
 - PR body: what changed, why, how it was verified, the evidence, what is owed (e.g. needs a real GPU), and anything
   you did not do. Match the numbers you report to the artifacts you attach.
-- Merge only when checks pass and evidence is present. Owed-on-hardware items go in the backlog as owed, not hidden.
+- Merge only when checks pass and evidence is present. Track outstanding hardware checks on the issue.
 - A merge that raises a feature's score updates all three score places (feature rule above). A feature below 100
   never goes to the backlog.
 
@@ -174,7 +166,7 @@ Keep the repo resumable by another agent with no chat history. **No log files ar
 never add them back, and never create a new log, journal or handoff file under a different name. Every stacked PR
 used to append at the same spot in them, so each merge made the next PRs conflict. Put what you would have logged
 (what was done, measured results, failed attempts and why, lessons, what is left) in the **PR description**, with the
-evidence. The merged PR is the record. What stays in files:
+evidence. Link the PR from the issue timeline. What stays in files:
 
 - `aaa/docs/DECISIONS.md`: decisions with alternatives and rationale (only when a decision is made).
 - `aaa/docs/BACKLOG.md`: small items and what is owed on hardware (never a feature below 100, see the feature rule).
