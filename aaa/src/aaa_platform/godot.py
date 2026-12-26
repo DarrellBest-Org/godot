@@ -667,6 +667,7 @@ class Godot:
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS * camera_samples
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
+        (artifacts / "camera_frames.txt").unlink(missing_ok=True)  # an earlier run's, when run_id is used again
         averager = recording.Averager(
             movie_folder,
             artifacts / "camera_frames.txt",
@@ -730,6 +731,7 @@ class Godot:
             if not only and averager.done:  # the run failed on the path: what the harness noted as it drew
                 frames = averager.played()
                 only = [int(frame["drawn"]) for frame in frames]
+                cut_problem = ""
             drawn_fps = record_fps * camera_samples
             averaged: int | None = None
             source = movie_folder
@@ -750,6 +752,13 @@ class Godot:
                     if averager.done:  # their samples are gone: the clip is what was averaged during the run
                         for late in recording.frames_in(source)[averager.done :]:
                             late.unlink()
+                        (source / "frame.wav").unlink(missing_ok=True)
+                        averaged = recording.open_samples(camera_samples, camera_shutter)
+                        with contextlib.suppress(OSError, ValueError, MemoryError):  # their sound; silent without
+                            made = groups[: averager.done]
+                            recording.accumulate(
+                                movie_folder, made, camera_shutter, camera_samples, source, averager.done
+                            )
                         drawn_fps, only, complete = record_fps, None, False
                         cut_problem = f"the last samples could not be averaged ({error}): the clip ends before them"
                     else:

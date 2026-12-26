@@ -458,3 +458,32 @@ def test_a_run_keeps_the_clip_frames_it_averaged_however_it_ends(
     assert recorded["partial"] == (ends != "well")
     assert recorded["frames"] == 4 if ends == "well" else recorded["frames"] >= 3
     assert ("cut_warning" in recorded) == (ends == "broken sample")
+    assert "samples_folder" in recorded or ends == "well"
+    if ends == "broken sample":  # the frames made keep their sound
+        assert recorded["samples_open"] == 2 and _probe(Path(recorded["clip"]), "a:0", "stream=codec_name")
+
+
+def test_a_sample_that_is_locked_for_a_moment_does_not_end_the_averaging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie = tmp_path / "movie"
+    movie.mkdir()
+    for number in range(14):
+        Image.new("RGB", (8, 6)).save(movie / f"frame{number:08d}.png")
+    notes = tmp_path / "camera_frames.txt"
+    notes.write_text("".join(f"{number} a\n" for number in range(1, 13)), encoding="utf-8")
+    delete, refused = Path.unlink, []
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "frame00000006.png" and len(refused) < 2:
+            refused.append(self)
+            raise PermissionError(13, "used by another process")
+        delete(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with recording.Averager(movie, notes, 4, 360.0, tmp_path / "averaged", keep=False) as averager:
+        deadline = time.monotonic() + 20
+        while len(recording.frames_in(movie)) > 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert len(refused) == 2 and averager.done == 3
+    assert [frame.name for frame in recording.frames_in(movie)] == ["frame00000013.png"]
