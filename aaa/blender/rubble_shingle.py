@@ -518,7 +518,8 @@ def main() -> None:
     parser.add_argument("--pillow", type=Path, default=here / ".venv/bin/python", help="a Python with Pillow and SciPy")
     parser.add_argument("--skip-textures", action="store_true", help="only rebuild the meshes")
     parser.add_argument("--only-textures", action="store_true", help="only paint the atlas, in this Python")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     if options.only_textures:
         paint_atlas(options.out, options.seed)

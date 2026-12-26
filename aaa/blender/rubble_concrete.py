@@ -1352,7 +1352,8 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/rubble_scans")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--pillow", type=Path, default=Path("/home/user/godot/aaa/.venv/bin/python"), help="its Python")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     tiles = Painter(options.cache, options.seed).paint()

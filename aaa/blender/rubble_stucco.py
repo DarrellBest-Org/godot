@@ -1201,7 +1201,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--skip-textures", action="store_true", help="only rebuild the meshes")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     if not options.skip_textures:
         paint_atlas(options.out)

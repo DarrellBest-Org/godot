@@ -23,7 +23,8 @@ TAG_FLOAT, TAG_STRING, TAG_ARRAY, TAG_PACKED_BYTE = 3, 4, 24, 25
 
 
 def _run_save_check(settings: Settings, work_dir: Path, mode: str) -> dict[str, Any]:
-    lines = Platform(settings).build("res://addons/aaa_save/save_check.gd", [str(work_dir), mode])["lines"]
+    # Forward slashes, as Godot names a loaded scene: the allow list compares the names.
+    lines = Platform(settings).build("res://addons/aaa_save/save_check.gd", [work_dir.as_posix(), mode])["lines"]
     line = next(entry for entry in lines if entry.startswith("BUILD SAVE "))
     return dict(json.loads(line[len("BUILD SAVE ") :]))
 
