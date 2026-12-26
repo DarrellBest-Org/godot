@@ -5,6 +5,8 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import math
 import shutil
@@ -28,6 +30,7 @@ from aaa_platform import (
     treegrow,
     wear,
     wetness,
+    world,
 )
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
@@ -49,6 +52,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -112,6 +116,7 @@ class Platform:
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
+        self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
 
@@ -299,11 +304,12 @@ class Platform:
         out: str | None = None,
         frames: int = impostors.DEFAULT_FRAMES,
         frame_size: int = impostors.DEFAULT_FRAME_SIZE,
+        shade_density: float = 0.0,
     ) -> dict[str, Any]:
         """Bakes an octahedral impostor of a model (impostors.py): atlases and a scene at ``out`` (a res:// prefix,
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
-        return impostors.bake(self.godot, model, prefix, frames, frame_size)
+        return impostors.bake(self.godot, model, prefix, frames, frame_size, shade_density)
 
     def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
@@ -646,6 +652,66 @@ class Platform:
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def world_stream(
+        self,
+        flight: world.Flight | None = None,
+        manifest: str | None = None,
+        *,
+        cells: int = 40,
+        cell_size: float = 128.0,
+        rendered: bool = False,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """A camera flown through a streamed world (G6): AaaWorldStreamer on ``manifest``, or on a synthetic city of
+        ``cells`` x ``cells`` tiles that slices/world/build_city.gd writes once into the artifacts. Reports frame times,
+        the streamer's share, tiles, memory, the distance at which tiles appear and thrash (world.py), with every
+        frame in ``run.json`` and a picture. Headless unless ``rendered``: a renderer adds what drawing costs."""
+        flight = flight or world.Flight()
+        flight.check()
+        if not 2 <= cells <= 200 or not 8 <= cell_size <= 4096:
+            raise AaaError("bad_request", "cells is 2 to 200 a side and cell_size 8 to 4096 metres.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "world_stream"
+        folder.mkdir(parents=True, exist_ok=True)
+        if manifest is not None:
+            tiles = self._path(manifest)
+            if not tiles.is_file():
+                raise AaaError("not_found", f"No manifest at {manifest}.")
+        else:
+            script = self.settings.inside_project("res://slices/world/build_city.gd")
+            recipe = hashlib.sha256(script.read_bytes()).hexdigest()[:8]
+            city = self.settings.artifacts / "world_city" / f"{cells}x{cell_size:g}_{recipe}"
+            tiles = city / "manifest.json"
+            if not tiles.is_file():  # written last
+                self.godot.run_script(
+                    "res://slices/world/build_city.gd", [str(city), str(cells), str(cell_size), "1"], timeout=1800
+                )
+        try:
+            contents = json.loads(tiles.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise AaaError("bad_manifest", f"{tiles} is not JSON: {error}") from None
+        run_file = folder / "run.json"
+        run_file.unlink(missing_ok=True)
+        request = flight.request(contents, tiles, run_file)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        limit = 600 + 4 * flight.laps * flight.distance / flight.speed
+        log = self.godot.run_script(
+            "res://addons/aaa_world/world_fly.gd", [str(request_file)], timeout=limit, rendered=rendered
+        )["log"]
+        run = json.loads(run_file.read_text(encoding="utf-8"))
+        report = {
+            "ok": True,
+            "manifest": str(tiles),
+            "flight": dataclasses.asdict(flight),
+            **world.analyse(run, flight, request["streamer"]["load_radius"]),
+        }
+        kind = "whole tiles, no budget" if flight.naive else f"budget {flight.budget_ms:g} ms"
+        title = f"{len(contents['tiles'])} tiles, {flight.speed:g} m/s, {kind}"
+        report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
+        report |= {"folder": str(folder), "log": log}
+        (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
     def sky_day(
         self,
         date: str = SKY_DAY,
@@ -867,6 +933,86 @@ class Platform:
 
     def baseline_list(self) -> dict[str, Any]:
         return self.baselines.entries()
+
+    # --- performance gate -----------------------------------------------------------------------------------
+
+    def perf_gate(
+        self,
+        runs: list[str] | None = None,
+        *,
+        budget: str | None = None,
+        against: list[str] | None = None,
+        use_baseline: bool = True,
+        out: str | None = None,
+        repeats: int = DEFAULT_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Holds finished ``--perf`` runs of one setup (or, without ``runs``, new ones: ``repeats`` of ``seconds``
+        each) to the scene's budget and approved baseline (perf_gate.py). ``status``: pass, fail or cannot_tell."""
+        # The files first: a budget misspelt must not cost ten minutes of runs.
+        budget_path = self._path(budget) if budget else None
+        folder = self._path(out, write=True) if out else None
+        if budget_path is not None or (scene and (budget_path := self.gate.find_budget(scene))):
+            load_budget(budget_path)
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.check(
+            runs, budget=budget_path, against=against, use_baseline=use_baseline and not against, out=folder
+        )
+
+    def perf_approve(
+        self,
+        runs: list[str] | None = None,
+        note: str = "",
+        *,
+        repeats: int = DEFAULT_BASELINE_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Makes finished ``--perf`` runs (or new ones) the performance baseline of their scene and profile."""
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.approve(runs, note)
+
+    def _perf_runs(
+        self,
+        repeats: int,
+        seconds: float,
+        route: str | None,
+        quality: str,
+        resolution: tuple[int, int],
+        scene: str | None,
+        headless: bool,
+    ) -> list[str]:
+        """Runs the game ``repeats`` times, one after another, and once before that uncounted: the first run after a
+        change compiles shaders and reads files that later ones find cached."""
+        if not 1 <= repeats <= 50:
+            raise AaaError("bad_request", "repeats is 1 to 50.")
+        if not math.isfinite(seconds) or not 0 < seconds <= 3600:
+            raise AaaError("bad_request", "seconds is above 0, to 3600.")
+        found = []
+        for index in range(repeats + 1):
+            report = self.playtest(
+                shots=False,
+                route=route if index else None,
+                perf_seconds=seconds if index else 0.5,
+                quality=quality,
+                resolution=resolution,
+                scene=scene,
+                headless=headless,
+            )
+            if index:
+                found.append(str(report["run"]["run_id"]))
+        return found
 
     # --- reality survey -------------------------------------------------------------------------------------
 

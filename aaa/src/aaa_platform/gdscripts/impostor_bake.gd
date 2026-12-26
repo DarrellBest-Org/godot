@@ -30,7 +30,7 @@ uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
 // 2: the colour itself (the albedo pass, used for ShaderMaterial surfaces the renderer's plain draw cannot read).
-// 3: roughness. 4: white for a leaf (a surface that cuts out), black for the rest.
+// 3: roughness. 4: red for a leaf (a surface that cuts out), green for how much of the sky the plant hides (UV2.x).
 uniform int mode = 0;
 uniform bool leaf = false;
 uniform vec3 center = vec3(0.0);
@@ -67,7 +67,7 @@ void fragment() {
 		float mapped = roughness_channel == vec4(0.0) ? 1.0 : dot(texture(roughness_texture, uv), roughness_channel);
 		encoded = vec3(clamp(roughness * mapped, 0.0, 1.0));
 	} else if (mode == 4) {
-		encoded = vec3(leaf ? 1.0 : 0.0);
+		encoded = vec3(leaf ? 1.0 : 0.0, clamp(UV2.x, 0.0, 1.0), 0.0);
 	}
 	if (mode == 2) {
 		ALBEDO = colour.rgb;

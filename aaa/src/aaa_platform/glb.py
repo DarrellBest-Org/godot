@@ -1,4 +1,4 @@
-"""Writes a binary glTF of a few textured parts. Small on purpose: positions, normals, one UV set, embedded images."""
+"""Writes a binary glTF of a few textured parts. Small on purpose: positions, normals, UVs, embedded images."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ class Part:
     normals: np.ndarray
     uvs: np.ndarray
     triangles: np.ndarray
+    second_uvs: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -68,13 +69,16 @@ def write(path: Path, name: str, surfaces: list[Surface]) -> None:
     for index, surface in enumerate(surfaces):
         points = surface.part.points.astype(np.float32)
         bounds = {"min": points.min(axis=0).tolist(), "max": points.max(axis=0).tolist()}
+        attributes = {
+            "POSITION": add(points, "VEC3", FLOAT, **bounds),
+            "NORMAL": add(surface.part.normals.astype(np.float32), "VEC3", FLOAT),
+            "TEXCOORD_0": add(surface.part.uvs.astype(np.float32), "VEC2", FLOAT),
+        }
+        if surface.part.second_uvs is not None:
+            attributes["TEXCOORD_1"] = add(surface.part.second_uvs.astype(np.float32), "VEC2", FLOAT)
         primitives.append(
             {
-                "attributes": {
-                    "POSITION": add(points, "VEC3", FLOAT, **bounds),
-                    "NORMAL": add(surface.part.normals.astype(np.float32), "VEC3", FLOAT),
-                    "TEXCOORD_0": add(surface.part.uvs.astype(np.float32), "VEC2", FLOAT),
-                },
+                "attributes": attributes,
                 "indices": add(surface.part.triangles.astype(np.uint32).reshape(-1), "SCALAR", UINT),
                 "material": index,
             }
