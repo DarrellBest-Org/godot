@@ -90,6 +90,12 @@ const TRIES_PER_TREE := 40
 	set(value):
 		transmission = value
 		_queue()
+## How much of the crown's own shade on the sky's light counts, near and far. It is in the second UVs of a grown tree
+## (`aaa grow-tree`) and changes nothing on a model without them; set 0 for a model that uses them for something else.
+@export_range(0.0, 1.0, 0.05) var crown_shade := 1.0:
+	set(value):
+		crown_shade = value
+		_queue()
 @export_range(0.0, 0.2, 0.001) var wind_amplitude := 0.012:
 	set(value):
 		wind_amplitude = value
@@ -100,15 +106,30 @@ const TINT_STEPS := 4
 const FAR_MARGIN := 0.1
 ## Metres: past any camera's far plane.
 const NEVER := 1.0e6
-## The leaf shader's own.
-const LEAF_ROUGHNESS := 0.62
-const LEAF_SPECULAR := 0.25
-## Lone leaves blend away between an impostor's four pictures; cutting it here, not at half, keeps the crown's cover.
-const FAR_CUT := 0.45
+## A leaf's upper face is waxed: it mirrors the sky at a slant and glints in the sun.
+const LEAF_ROUGHNESS := 0.45
+const LEAF_SPECULAR := 0.5
+## How far a sprig's glints spread once its leaves are a pixel or two wide: fitted so that a toyon at its swap distance
+## sends back the light the same tree does drawn three times larger, within 6 %.
+const LEAF_FACING_SPREAD := 0.03
+## The least a leaf you see may face you, as the cosine: a crown's normals are bent round, and those bent past its edge
+## mirrored the sky in full, as grey-blue cards all over its shaded side.
+const LEAF_LEAST_FACING := 0.35
+## A tree's cards are sprigs of many leaves: past the first metres, as many pixels are drawn as the leaves cover.
+const LEAF_CUT_SPREAD := 1.0
+## Lone leaves blend away between an impostor's four pictures; cut with a full spread, this keeps the crown's cover within 2 %.
+const FAR_CUT := 0.55
 ## The impostor's cut varies this much from texel to texel, and its nearest frame wins this hard over its neighbours:
 ## a crown keeps its gaps and its leaf grain past the swap (measured in docs/features/G2-impostors-and-far-detail.md).
-const FAR_CUT_SPREAD := 0.7
+const FAR_CUT_SPREAD := 1.0
 const FAR_FOCUS := 4.0
+## How light dies inside a far crown, per radius of it, all of it in flecks as the sun comes through leaves, for an
+## impostor that does not bring its own (`aaa impostor --shade-density`). With the sun in front or behind, nine grown trees
+## come within 12 % of their mesh's light, but for two with the sun behind: the alder 16 % over, the toyon 25 %.
+const FAR_SHADE_DENSITY := 4.5
+const FAR_SHADE_FLECKS := 1.0
+## How much the spread of a far pixel's leaves softens its light.
+const FAR_NORMAL_SPREAD := 0.8
 
 var _entries: Array[Array] = []
 var _trees: Array[Node3D] = []
@@ -297,13 +318,19 @@ func _add_far(entry: Array) -> MeshInstance3D:
 		var material := source.duplicate() as ShaderMaterial
 		material.set_shader_parameter(&"leaf_tint", tint_a.lerp(tint_b, float(entry[2]) / float(TINT_STEPS - 1)))
 		material.set_shader_parameter(&"leaf_transmission", transmission)
+		material.set_shader_parameter(&"crown_shade", crown_shade)
 		material.set_shader_parameter(&"alpha_scissor", FAR_CUT)
 		material.set_shader_parameter(&"cut_spread", FAR_CUT_SPREAD)
 		material.set_shader_parameter(&"frame_focus", FAR_FOCUS)
 		material.set_shader_parameter(&"roughness", LEAF_ROUGHNESS)
 		material.set_shader_parameter(&"specular", LEAF_SPECULAR)
+		material.set_shader_parameter(&"least_facing", LEAF_LEAST_FACING)
+		material.set_shader_parameter(&"normal_spread", FAR_NORMAL_SPREAD)
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		material.set_shader_parameter(&"self_shadow", 1.0 if cast_shadows else 0.0)
+		if not source.get_shader_parameter(&"self_shadow_density"):
+			material.set_shader_parameter(&"self_shadow_density", FAR_SHADE_DENSITY)
+		material.set_shader_parameter(&"self_shadow_flecks", FAR_SHADE_FLECKS)
 		_materials[key] = material
 	far.material_override = _materials[key]
 	far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
@@ -325,6 +352,12 @@ func _leaves(source: BaseMaterial3D, step: int) -> ShaderMaterial:
 		material.set_shader_parameter(&"tint", tint_a.lerp(tint_b, float(step) / float(TINT_STEPS - 1)))
 		material.set_shader_parameter(&"transmission", transmission)
 		material.set_shader_parameter(&"wind_amplitude", wind_amplitude)
+		material.set_shader_parameter(&"crown_shade", crown_shade)
+		material.set_shader_parameter(&"cut_spread", LEAF_CUT_SPREAD)
+		material.set_shader_parameter(&"roughness", LEAF_ROUGHNESS)
+		material.set_shader_parameter(&"specular", LEAF_SPECULAR)
+		material.set_shader_parameter(&"least_facing", LEAF_LEAST_FACING)
+		material.set_shader_parameter(&"facing_spread", LEAF_FACING_SPREAD)
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		_materials[key] = material
 	return _materials[key]
@@ -340,6 +373,7 @@ func _bark(source: BaseMaterial3D) -> ShaderMaterial:
 			material.set_shader_parameter(parameter, source.get(parameter))
 		material.set_shader_parameter(&"albedo", source.albedo_color)
 		material.set_shader_parameter(&"specular", source.metallic_specular)
+		material.set_shader_parameter(&"crown_shade", crown_shade)
 		material.set_shader_parameter(&"dissolve_margin", FAR_MARGIN)
 		_materials[key] = material
 	return _materials[key]
