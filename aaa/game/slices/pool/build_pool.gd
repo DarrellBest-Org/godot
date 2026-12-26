@@ -248,6 +248,9 @@ const TRAILER := [
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).
 const DEBRIS_WETNESS := 0.5
 
+## Handheld shots of the trailer: degrees the aim wanders (camera_path.gd's `shake`).
+const TRAILER_SHAKE := {"s5_shadows": 0.4}
+
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
 ## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
 const DRESSING := [
@@ -990,6 +993,7 @@ func _build_gameplay() -> void:
 		path.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
 		path.set(&"speed", shot[1])
 		path.set(&"seconds", shot[2])
+		path.set(&"shake", TRAILER_SHAKE.get(shot[0], 0.0))
 		if shot[3] != "":
 			path.set_meta(&"take_of", shot[3])
 		_add(trailer, path)
