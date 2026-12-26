@@ -63,6 +63,7 @@ START_SECONDS = 1800.0
 RECORD_SECONDS = 3600.0
 # The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
 PREROLL_MAX = 600
+WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
@@ -596,7 +597,7 @@ class Godot:
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
-        RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
+        RUN_SECONDS (RECORD_SECONDS in a recording, times ``camera_samples``), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
         allows more for the first frames).
         """
@@ -634,6 +635,7 @@ class Godot:
             args.append(f"--aaa-camera-preroll={camera_preroll * camera_samples}")
         if camera_samples > 1:
             args.append(f"--aaa-camera-samples={camera_samples}")
+            args.append(f"--aaa-warmup={WARMUP_FRAMES * camera_samples}")  # the same time in shorter frames
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
         if perf_seconds is not None:
@@ -707,15 +709,23 @@ class Godot:
                     source = artifacts / "averaged"
                     averaged = recording.accumulate(movie_folder, groups, camera_shutter, camera_samples, source)
                     drawn_fps, only = record_fps, None
-                except (OSError, ValueError, IndexError) as error:  # a frame cut short or never written, a full disk
+                except (
+                    OSError,
+                    ValueError,
+                    IndexError,
+                    MemoryError,
+                ) as error:  # a broken or missing frame, a full disk
                     shutil.rmtree(source, ignore_errors=True)
                     source = movie_folder
                     cut_problem = f"the samples could not be averaged ({error}): the clip is the frames as drawn"
-            finished = recording.finish(source, drawn_fps, keep_frames=keep_frames, complete=complete, only=only)
+            # Samples that were not averaged are kept: they took N times a recording's time, and can be tried again.
+            keep = keep_frames or (camera_samples > 1 and (averaged is None or not complete))
+            finished = recording.finish(source, drawn_fps, keep_frames=keep, complete=complete, only=only)
             if averaged is not None:
-                finished |= {"samples": camera_samples, "samples_open": averaged, "shutter": camera_shutter}
+                finished |= {"samples": camera_samples, "samples_open": averaged}
+                finished["shutter"] = round(360 * averaged / camera_samples, 1)  # what it came to in whole samples
                 finished["frames_recorded"] = len(recording.frames_in(movie_folder))
-                if keep_frames:
+                if keep:
                     finished["samples_folder"] = str(movie_folder)
                 else:
                     shutil.rmtree(movie_folder)

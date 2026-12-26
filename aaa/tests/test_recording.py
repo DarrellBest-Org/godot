@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -261,7 +263,8 @@ def test_pre_roll_needs_a_camera_path_and_a_sane_count(settings: Settings) -> No
 
 def test_samples_are_grouped_per_clip_frame_and_never_across_a_cut() -> None:
     played = [{"shot": "a", "drawn": n} for n in range(30, 35)] + [{"shot": "b", "drawn": n} for n in range(50, 54)]
-    assert recording.sample_groups(played, 4) == [[30, 31, 32, 33], [34], [50, 51, 52, 53]]
+    assert recording.sample_groups(played, 4) == [[30, 31, 32, 33], [50, 51, 52, 53]]
+    assert recording.sample_groups(played[:3], 4) == [[30, 31, 32]], "a shot shorter than a clip frame still shows"
 
 
 def test_a_clip_frame_is_the_mean_light_of_its_open_samples_with_its_own_sound(tmp_path: Path) -> None:
@@ -307,3 +310,76 @@ def test_samples_that_cannot_work_are_refused(settings: Settings, kwargs: dict[s
     with pytest.raises(AaaError, match=says) as error:
         Godot(settings).playtest(**{"camera_samples": 16, **kwargs})
     assert error.value.code == "bad_args"
+
+
+def _fake_run(
+    monkeypatch: pytest.MonkeyPatch, godot: Godot, commands: list[list[str]], cut_header: bool = False
+) -> None:
+    """A game that records two shots of 9 drawn frames each, 48000 Hz sound included, without a Godot."""
+
+    def run(command: list[str], **options: Any) -> process.Completed:
+        commands.append(command)
+        artifacts = options["log"].parent
+        for index in range(20):
+            Image.new("RGB", (32, 18), (index, 40, 200)).save(artifacts / "movie" / f"frame{index:08d}.png")
+        step = 48000 // 120
+        sound = np.repeat(np.arange(20, dtype=np.int16), 0 if cut_header else step)
+        wavfile.write(artifacts / "movie" / "frame.wav", 48000, sound)
+        frames = [{"shot": "a" if n < 11 else "b", "drawn": n} for n in range(2, 20)]
+        (artifacts / "camera_path.json").write_text(json.dumps({"frames": frames}), encoding="utf-8")
+        return SimpleNamespace(ready_seconds=None)  # type: ignore[return-value]
+
+    monkeypatch.setattr(godot, "ensure_imported", lambda: False)
+    monkeypatch.setattr(godot, "_game_command", lambda *args: ["godot"])
+    monkeypatch.setattr(godot, "_result", lambda *args: {"status": "pass", "exit_code": 1 if cut_header else 0})
+    monkeypatch.setattr(process, "run", run)
+
+
+SAMPLED: dict[str, Any] = {
+    "shots": False, "camera_path": "", "camera_preroll": 5, "camera_samples": 4, "record_fps": 30,
+    "resolution": (32, 18),
+}  # fmt: skip
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_an_accumulated_run_averages_whole_clip_frames_and_scales_its_waits(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    godot, commands = Godot(settings), []  # type: ignore[var-annotated]
+    _fake_run(monkeypatch, godot, commands)
+    recorded = godot.playtest(**SAMPLED, camera_shutter=170.0, keep_frames=True)["recording"]
+    assert {"--aaa-camera-preroll=20", "--aaa-warmup=120", "120"} <= set(commands[0])
+    assert (recorded["fps"], recorded["frames"], recorded["frames_recorded"]) == (30, 4, 20)
+    assert (recorded["samples_open"], recorded["shutter"]) == (2, 180.0)
+    sound = wavfile.read(Path(recorded["frames_folder"]) / "frame.wav")[1]
+    assert sound[::400].tolist() == [2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18], (
+        "no sound twice at the cut"
+    )
+    assert not Path(godot.playtest(**SAMPLED)["recording"]["clip"]).with_name("movie").exists()
+
+
+@pytest.mark.parametrize("problem", [OSError(28, "No space left on device"), MemoryError("too large")])
+def test_samples_that_could_not_be_averaged_are_kept(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, problem: Exception
+) -> None:
+    godot = Godot(settings)
+    _fake_run(monkeypatch, godot, [])
+
+    def broken(*args: Any) -> int:
+        raise problem
+
+    monkeypatch.setattr(recording, "accumulate", broken)
+    recorded = godot.playtest(**SAMPLED)["recording"]
+    assert "could not be averaged" in recorded["cut_warning"] and recorded["fps"] == 120
+    assert len(recording.frames_in(Path(recorded["frames_folder"]))) == 20
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_a_crash_before_the_sound_was_finished_gives_a_silent_clip_and_keeps_the_samples(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    godot = Godot(settings)
+    _fake_run(monkeypatch, godot, [], cut_header=True)
+    recorded = godot.playtest(**SAMPLED)["recording"]
+    assert recorded["partial"] and Path(recorded["clip"]).stat().st_size > 500, recorded
+    assert len(recording.frames_in(Path(recorded["samples_folder"]))) == 20

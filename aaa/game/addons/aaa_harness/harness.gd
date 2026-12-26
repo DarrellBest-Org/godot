@@ -262,8 +262,8 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
 	var preroll := maxi(int(_args.get("camera-preroll", "0")), 0)
 	# Accumulation (--aaa-camera-samples, see recording.py): the run draws several frames per frame of the clip and
-	# those are averaged. AaaMotionBlur then smears each over its whole step, so the samples meet without gaps
-	# (at its 180 degrees a fast move shows as a row of copies). One that is off (0) stays off.
+	# those are averaged. AaaMotionBlur then smears each over its whole step, so the samples meet (at its
+	# 180 degrees a fast move shows as a row of copies), up to its `max_blur`. One that is off (0) stays off.
 	var shutters := {}
 	if _args.has("camera-samples"):
 		for effect in _effects_where(func(e: CompositorEffect) -> bool: return e.get(&"shutter_angle") != null):

@@ -22,7 +22,9 @@ from aaa_platform.errors import AaaError
 FRAME_PATTERN = "frame%08d.png"
 MAX_FPS = 120
 MAX_SAMPLES = 64  # frames drawn per frame of an accumulated clip
-MIX_RATE = 48000  # Movie Maker's audio rate (Godot's default for editor/movie_writer/mix_rate)
+# Movie Maker's audio rate. shortcut: Godot's default, not the project's editor/movie_writer/mix_rate; read that when a
+# project sets another one (its sound could then run up to 1 % short of an accumulated clip).
+MIX_RATE = 48000
 SHEET_FRAMES = 8
 SHEET_COLUMNS = 4
 SHEET_WIDTH = 480  # each frame's width on the sheet
@@ -77,15 +79,20 @@ def runs_of(numbers: list[int]) -> list[tuple[int, int]]:
 
 
 def sample_groups(played: list[dict[str, Any]], samples: int) -> list[list[int]]:
-    """The drawn frames of each clip frame: ``samples`` at a time, never across a cut (a shot's last group is short).
-    ``played``: camera_path.json's ``frames``."""
+    """The drawn frames of each clip frame: ``samples`` at a time, never across a cut. What is left at a shot's end,
+    less than a clip frame, is dropped: it would be a sharper frame, and its sound would run into the next shot. A
+    shot shorter than one clip frame keeps what it has. ``played``: camera_path.json's ``frames``."""
     groups: list[list[int]] = []
+    shots: list[list[int]] = []
     shot = None
     for frame in played:
-        if frame["shot"] != shot or len(groups[-1]) == samples:
-            groups.append([])
+        if frame["shot"] != shot:
+            shots.append([])
             shot = frame["shot"]
-        groups[-1].append(int(frame["drawn"]))
+        shots[-1].append(int(frame["drawn"]))
+    for drawn in shots:
+        whole = max(len(drawn) // samples, 1)
+        groups += [drawn[index * samples : (index + 1) * samples] for index in range(whole)]
     return groups
 
 
@@ -132,6 +139,8 @@ def accumulate(folder: Path, groups: list[list[int]], shutter: float, samples: i
     if audio.is_file() and groups:
         rate, sound = wavfile.read(audio)
         step = len(sound) // len(drawn)  # audio samples per drawn frame
+        if step == 0:  # the game died before Movie Maker wrote the sound's length: a silent clip, not an empty one
+            return is_open
         parts = [sound[group[0] * step : (group[0] + samples) * step] for group in groups]
         joined = np.concatenate(parts)
         missing = len(groups) * samples * step - len(joined)  # the run ended inside the last clip frame: silence

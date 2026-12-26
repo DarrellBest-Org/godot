@@ -665,7 +665,7 @@ def test_an_accumulated_clip_exposes_each_frame_over_its_open_samples(settings: 
     path, recorded = _played(report), report["recording"]
     assert np.allclose(np.diff([frame["time"] for frame in path["frames"]]), 1 / 120, atol=1e-6)
     assert path["full_shutters"] == 1
-    assert (recorded["fps"], recorded["frames"], recorded["samples_open"]) == (15, 16, 4), recorded  # 0 s and 1 s too
+    assert (recorded["fps"], recorded["frames"], recorded["samples_open"]) == (15, 15, 4), recorded
 
     def light(file: Path) -> np.ndarray:
         with Image.open(file) as image:
