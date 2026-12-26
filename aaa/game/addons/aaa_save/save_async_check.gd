@@ -73,6 +73,9 @@ func _run_main(work_dir: String) -> Dictionary:
 		"memory_bytes": perf["memory_bytes"],
 		"load_ms": perf["load_ms"],
 		"equivalence": eq,
+		"packed_sections": _check_packed_sections(work_dir),
+		"detached_cancel": _check_detached_cancel(work_dir),
+		"shutdown_callbacks": _check_shutdown_callbacks(work_dir),
 		"mutation": mut,
 		"queue": q,
 		"thumbnail": thumb,
@@ -80,6 +83,95 @@ func _run_main(work_dir: String) -> Dictionary:
 		"backup_integrity": bak,
 		"cancel": can,
 		"perf_20mb": perf,
+	}
+
+
+func _check_packed_sections(work_dir: String) -> Dictionary:
+	var sf := SaveFile.new()
+	var path := work_dir.path_join("packed.aaasave")
+	# No worker can read the second payload until the main thread collects the first job.
+	sf.save_file_async(work_dir.path_join("first.aaasave"), {"gen": 1})
+	var bytes := PackedByteArray([7])
+	var names := PackedStringArray(["before"])
+	var job := sf.save_file_async(path, {"bytes": bytes, "names": names})
+	var queued := job.is_queued()
+	bytes[0] = 42
+	names[0] = "after"
+	job.wait()
+	var loaded := sf.load_file(path, false)
+	var sections: Dictionary = loaded.get("sections", {})
+	var typed: Dictionary[String, PackedByteArray] = {"bytes": bytes}
+	var typed_path := work_dir.path_join("typed.aaasave")
+	var sync_path := work_dir.path_join("typed_sync.aaasave")
+	var thumb := _make_pattern_image(16, 9, 1)
+	var header := {"time": 1735000000}
+	var typed_job := sf.save_file_async(typed_path, typed, header, -1, thumb)
+	typed_job.wait()
+	var sync := sf.save_file(sync_path, typed, header, -1, thumb)
+	var round_trip := sf.load_file(typed_path, false)
+	return {
+		"queued": queued, "saved": job.is_ok() and loaded["ok"],
+		"byte": sections["bytes"][0] if loaded["ok"] else -1,
+		"name": sections["names"][0] if loaded["ok"] else "",
+		"typed_thumbnail": typed_job.is_ok() and sf.read_thumbnail(typed_path, false)["ok"] and typed.size() == 1,
+		"typed_bytes": round_trip.get("sections", {}).get("bytes") == PackedByteArray([42]),
+		"typed_sync_matches": sync["ok"] and sync["sha256"] == typed_job.result.get("sha256"),
+	}
+
+
+func _check_detached_cancel(work_dir: String) -> Dictionary:
+	var sf := SaveFile.new()
+	var order: Array[int] = []
+	var first := sf.save_file_async(work_dir.path_join("detached_first.aaasave"), {"gen": 1})
+	var middle := sf.save_file_async(work_dir.path_join("detached_middle.aaasave"), {"gen": 2})
+	var last := sf.save_file_async(work_dir.path_join("detached_last.aaasave"), {"gen": 3})
+	first.finished.connect(func(_r: Dictionary) -> void: order.append(1))
+	last.finished.connect(func(_r: Dictionary) -> void: order.append(3))
+	sf = null
+	middle.cancel()
+	last.wait()
+	var drained := first.is_done()
+	first.wait()  # Collect even on regression so the next check starts with an empty registry.
+	# Cancelling the only retained handle must also release its unobserved predecessor.
+	var tail := _queue_two_and_drop_owner(work_dir.path_join("detached_tail.aaasave"))
+	tail.cancel()
+	return {
+		"drained": drained, "order": order, "saved": first.is_ok() and last.is_ok(),
+		"cancelled": middle.get_error_code() == "cancelled" and not FileAccess.file_exists(middle.path),
+		"idle": SaveJob.active_task_count() == 0,
+	}
+
+
+func _check_shutdown_callbacks(work_dir: String) -> Dictionary:
+	var sf := SaveFile.new()
+	var retry := work_dir.path_join("retry.aaasave")
+	var attempts: Array[SaveJob] = []
+	var running := sf.save_file_async(work_dir.path_join("running.aaasave"), {"gen": 1})
+	var queued := sf.save_file_async(work_dir.path_join("queued.aaasave"), {"gen": 2})
+	var sibling := sf.save_file_async(work_dir.path_join("sibling.aaasave"), {"gen": 3})
+	var observed: Array[String] = []
+	var sync_codes: Array[String] = []
+	var resubmit := func(_r: Dictionary) -> void:
+		attempts.append(sf.save_file_async(retry, {"gen": 4}))
+	queued.finished.connect(func(_r: Dictionary) -> void: observed.append(sibling.get_error_code()), CONNECT_ONE_SHOT)
+	queued.finished.connect(resubmit, CONNECT_ONE_SHOT)
+	running.finished.connect(resubmit, CONNECT_ONE_SHOT)
+	running.finished.connect(func(_r: Dictionary) -> void:
+		sync_codes.append(sf.save_file(retry, {"gen": 4}).get("code", "")), CONNECT_ONE_SHOT)
+	sf.shutdown()
+	var idle := not sf.has_pending_saves() and SaveJob.active_task_count() == 0
+	var codes: Array[String] = []
+	for job in attempts:
+		codes.append(job.get_error_code())
+	sf.wait_all()
+	var wrote_retry := FileAccess.file_exists(retry)
+	var next := sf.save_file_async(retry, {"gen": 5})
+	next.wait()
+	return {
+		"idle": idle, "codes": codes, "wrote_retry": wrote_retry, "reusable": next.is_ok(),
+		"finished": running.is_done() and queued.get_error_code() == "cancelled",
+		"sibling_when_notified": observed,
+		"sync_codes": sync_codes,
 	}
 
 

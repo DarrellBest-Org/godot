@@ -63,6 +63,7 @@ var max_section_bytes := MAX_SECTION_BYTES
 
 var _active_job: SaveJob = null
 var _save_queue: Array[SaveJob] = []
+var _shutting_down := false
 
 
 static func backup_path(path: String, index: int) -> String:
@@ -98,6 +99,8 @@ static func file_sha256(path: String) -> String:
 func save_file(
 	path: String, sections: Dictionary, header: Dictionary = {}, version: int = -1, thumbnail: Image = null
 ) -> Dictionary:
+	if _shutting_down:
+		return _err("shutting_down", "cannot submit a save during shutdown")
 	wait_all()
 	var prepared := _prepare_payload(path, sections, header, version, thumbnail, false)
 	if not prepared["ok"]:
@@ -113,12 +116,14 @@ func save_file(
 ## Snapshots `sections`, `header` and optional `thumbnail` on the main thread (O(1) copy-on-write for packed arrays
 ## and image bytes) and queues encoding, compression, checksumming and atomic disk I/O on `WorkerThreadPool`.
 ## Multiple calls execute strictly in FIFO order, one worker task at a time; produces bytes identical to `save_file()`.
-## Set `clone_sections = false` only when transferring ownership of a freshly built detached snapshot (such as
-## `AaaWorldState.capture_diff()`) that the caller will not mutate while the save runs.
+## Set `clone_sections = false` only when transferring ownership of a detached snapshot that the caller
+## will not mutate while the save runs, including any packed arrays in the snapshot.
 func save_file_async(
 	path: String, sections: Dictionary, header: Dictionary = {}, version: int = -1,
 	thumbnail: Image = null, clone_sections: bool = true
 ) -> SaveJob:
+	if _shutting_down:
+		return SaveJob._create_failed(path, _err("shutting_down", "cannot submit a save during shutdown"), 0.0)
 	var t0 := Time.get_ticks_usec()
 	var prepared := _prepare_payload(path, sections, header, version, thumbnail, clone_sections)
 	var snap_ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -172,27 +177,31 @@ func wait_for(target: SaveJob) -> Dictionary:
 
 ## Cancels all queued jobs immediately and asks any running job to abort before renaming `<path>.tmp`.
 func cancel_pending() -> int:
-	var count := 0
-	var queued_copy := _save_queue.duplicate()
-	_save_queue.clear()
-	for queued in queued_copy:
-		var q := queued as SaveJob
-		if not q.is_done():
-			q._prev_job = null
-			q.cancel()
-			count += 1
-	if _active_job != null and not _active_job.is_done():
+	# Callbacks can inspect siblings, wait for a job or submit a new save. Finish cancelling
+	# the original batch before notifying any of them.
+	var queued := _save_queue
+	_save_queue = []
+	var count := queued.size()
+	if _active_job != null:
 		_active_job.cancel()
 		count += 1
+	for job in queued:
+		job._cancel_queued()
+	for job in queued:
+		job._emit_finished()
 	return count
 
 
 ## Cancels all queued jobs and waits for any running worker task to abort cleanly before shutdown.
+## Saves submitted by callbacks during shutdown fail with `shutting_down`. The instance can be reused afterwards.
 func shutdown() -> void:
+	if _shutting_down:
+		return
+	_shutting_down = true
 	cancel_pending()
 	if _active_job != null:
 		_finalize_active(true)
-	_save_queue.clear()
+	_shutting_down = false
 
 
 func has_pending_saves() -> bool:
@@ -236,12 +245,7 @@ func load_file(path: String, fallback_to_backup: bool = true) -> Dictionary:
 
 
 func _remove_queued_job(job: SaveJob) -> void:
-	var idx := _save_queue.find(job)
-	if idx < 0:
-		return
-	_save_queue.remove_at(idx)
-	if idx < _save_queue.size():
-		_save_queue[idx]._prev_job = _save_queue[idx - 1] if idx > 0 else _active_job
+	_save_queue.erase(job)
 
 
 func _pump_queue() -> void:
@@ -251,7 +255,6 @@ func _pump_queue() -> void:
 		var next := _save_queue.pop_front() as SaveJob
 		if next.is_done():
 			continue
-		next._prev_job = null
 		_active_job = next
 		_active_job._start_worker()
 		return
@@ -264,8 +267,7 @@ func _finalize_active(blocking: bool) -> bool:
 		return false
 	var done_job := _active_job
 	_active_job = null
-	if not _save_queue.is_empty():
-		_save_queue[0]._prev_job = null
+	done_job._unlink()
 	if done_job.is_ok() and not cloud_upload_ready.get_connections().is_empty():
 		var res := done_job.result
 		cloud_upload_ready.emit(done_job.path, res["sha256"], res["bytes"], (res["header"] as Dictionary).duplicate(true))
@@ -306,21 +308,19 @@ func _prepare_payload(
 	var total_sections := sections.size() + (1 if thumbnail != null else 0)
 	if total_sections > MAX_SECTIONS:
 		return _err("limit_exceeded", "section count exceeds %d" % MAX_SECTIONS)
-	var sections_copy: Dictionary = {} if deep_copy else (sections.duplicate(false) if thumbnail != null else sections)
 	for key: Variant in sections:
 		if typeof(key) != TYPE_STRING:
 			return _err("invalid_section", "section names must be 1..%d UTF-8 bytes" % MAX_SECTION_NAME_BYTES)
 		var skey := String(key)
 		if skey.is_empty() or skey.length() > MAX_SECTION_NAME_BYTES or (skey.length() > 64 and skey.to_utf8_buffer().size() > MAX_SECTION_NAME_BYTES):
 			return _err("invalid_section", "section names must be 1..%d UTF-8 bytes" % MAX_SECTION_NAME_BYTES)
-		if deep_copy:
-			var val: Variant = sections[key]
-			if val is Dictionary:
-				sections_copy[key] = (val as Dictionary).duplicate(true)
-			elif val is Array:
-				sections_copy[key] = (val as Array).duplicate(true)
-			else:
-				sections_copy[key] = val
+	# Duplicate the whole dictionary so packed arrays at the top level get the same
+	# copy-on-write snapshot as nested ones. A thumbnail needs an untyped container.
+	var sections_copy := sections.duplicate(true) if deep_copy else sections
+	if thumbnail != null and (not deep_copy or sections_copy.is_typed()):
+		var with_thumbnail := {}
+		with_thumbnail.assign(sections_copy)
+		sections_copy = with_thumbnail
 	return {"ok": true, "payload": {
 		"path": path,
 		"ver": ver,

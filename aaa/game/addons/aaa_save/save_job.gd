@@ -31,6 +31,9 @@ var _submitted_usec := 0
 var _worker: _Worker = null
 var _owner_ref: WeakRef = null
 var _prev_job: AaaSaveJob = null
+# Only a later job keeps its predecessors alive. A weak link lets us splice out a
+# cancelled job even after the file object and its queue have been released.
+var _next_job: WeakRef = null
 
 static var _next_job_id := 1
 static var _active_tasks: Dictionary = {}  # int job_id -> _ActiveTask
@@ -53,6 +56,8 @@ static func _create_queued(
 	job._submitted_usec = Time.get_ticks_usec()
 	job._owner_ref = owner_ref
 	job._prev_job = prev_job
+	if prev_job != null:
+		prev_job._next_job = weakref(job)
 	job._worker = _Worker.new(worker_fn, payload)
 	return job
 
@@ -134,13 +139,7 @@ func cancel() -> void:
 	if is_done():
 		return
 	if state == State.QUEUED:
-		if _worker != null:
-			_worker.clear_payload()
-			_worker = null
-		state = State.FAILED
-		total_ms = (Time.get_ticks_usec() - _submitted_usec) / 1000.0
-		result = {"ok": false, "code": "cancelled", "error": "save cancelled before start", "path": path}
-		_prev_job = null
+		_cancel_queued()
 		var owner: Variant = _owner_ref.get_ref() if _owner_ref != null else null
 		if owner != null:
 			owner.call(&"_remove_queued_job", self)
@@ -148,6 +147,26 @@ func cancel() -> void:
 		return
 	if _worker != null:
 		_worker.request_cancel()
+
+
+func _unlink() -> void:
+	var successor: AaaSaveJob = _next_job.get_ref() if _next_job != null else null
+	if successor != null:
+		successor._prev_job = _prev_job
+	if _prev_job != null:
+		_prev_job._next_job = _next_job
+	_prev_job = null
+	_next_job = null
+
+
+func _cancel_queued() -> void:
+	_unlink()
+	if _worker != null:
+		_worker.clear_payload()
+		_worker = null
+	state = State.FAILED
+	total_ms = (Time.get_ticks_usec() - _submitted_usec) / 1000.0
+	result = {"ok": false, "code": "cancelled", "error": "save cancelled before start", "path": path}
 
 
 func _pump_detached(blocking: bool) -> void:
@@ -159,20 +178,16 @@ func _pump_detached(blocking: bool) -> void:
 	for i in range(chain.size() - 1, -1, -1):
 		var j := chain[i]
 		if j.is_done():
-			if i > 0:
-				chain[i - 1]._prev_job = null
 			continue
 		if j._prev_job != null and not j._prev_job.is_done():
 			return
-		j._prev_job = null
 		if j.state == State.QUEUED:
 			j._start_worker()
 		if j.state == State.RUNNING:
 			if not j._collect_worker(blocking):
 				return
+			j._unlink()
 			j._emit_finished()
-			if i > 0:
-				chain[i - 1]._prev_job = null
 
 
 func _start_worker() -> void:
