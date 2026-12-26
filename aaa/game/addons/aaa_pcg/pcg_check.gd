@@ -14,6 +14,7 @@ const PcgGraph := preload("res://addons/aaa_pcg/pcg_graph.gd")
 const GridSource := preload("res://addons/aaa_pcg/nodes/grid_source.gd")
 const PoissonSource := preload("res://addons/aaa_pcg/nodes/poisson_source.gd")
 const CurveSource := preload("res://addons/aaa_pcg/nodes/curve_source.gd")
+const FootprintSource := preload("res://addons/aaa_pcg/nodes/footprint_source.gd")
 const SlopeFilter := preload("res://addons/aaa_pcg/nodes/slope_filter.gd")
 const HeightFilter := preload("res://addons/aaa_pcg/nodes/height_filter.gd")
 const NoiseFilter := preload("res://addons/aaa_pcg/nodes/noise_filter.gd")
@@ -55,6 +56,7 @@ func _run() -> void:
 		"poisson": _check_poisson(),
 		"filters": _check_filters(),
 		"curve_transform": _check_curve_and_transform(),
+		"footprints": _check_footprints(),
 		"prune_merge": _check_prune_and_merge(),
 		"inexact_chain": _check_inexact_chain(),
 		"canonical_limit": _check_canonical_limit(),
@@ -228,6 +230,108 @@ func _check_curve_and_transform() -> Dictionary:
 		"count": pts.size(), "coords": coords, "origin": _v3(xf.origin), "scale": _v3(xf.basis.get_scale()),
 		"basis_x": _v3(xf.basis.x.normalized()), "basis_y": _v3(xf.basis.y.normalized()), "basis_z": _v3(xf.basis.z.normalized()),
 	}
+
+
+## An L with an entrance, a house that touches its east wall, the L's mirror image drawn the other way round, and a spike.
+func _check_footprints() -> Dictionary:
+	var l := PackedVector2Array([Vector2(0, 0), Vector2(20, 0), Vector2(20, 10), Vector2(8, 10), Vector2(8, 24), Vector2(0, 24)])
+	var mirrored := PackedVector2Array()
+	for vertex in l:
+		mirrored.append(Vector2(-10.0 - vertex.x, vertex.y))
+	var footprints: Array[PackedVector2Array] = [
+		l, PackedVector2Array([Vector2(20, -2), Vector2(30, -2), Vector2(30, 12), Vector2(20, 12)]), mirrored,
+		PackedVector2Array([Vector2(40, 0), Vector2(60, 0), Vector2(60, 2)]),
+	]
+	var items := []
+	for part: String in FootprintSource.Part:
+		items.append(_node(FootprintSource, StringName(part), {"part": FootprintSource.Part[part], "footprints": footprints,
+			"entrances": PackedVector3Array([Vector3(0, 0, 10.0), Vector3(2, 0, 10.0)]), "offset": 0.4, "spacing": 2.0}))
+	var g := _graph(1, items)
+	var region := Rect2(-40.0, -10.0, 110.0, 40.0)
+	var report := {"outlines": footprints.map(func(o: PackedVector2Array) -> Array: return Array(o).map(
+		func(v: Vector2) -> Array: return [v.x, v.y]))}
+	var cells := PcgGraph.tile_region(region, PackedFloat32Array([13.7, 40.4, 59.6]), PackedFloat32Array([9.6, 10.4, 20.0]))
+	for part: String in FootprintSource.Part:
+		var whole: PcgPoints = g.evaluate_node(StringName(part), region, _hill_ground())["points"]
+		var tiled := []
+		for cell in cells:
+			tiled.append_array(_id_strings(g.evaluate_node(StringName(part), cell, _hill_ground())["points"]))
+		var rows := []
+		for i in whole.size():
+			var ahead := -Basis(Vector3.UP, whole.yaws[i]).z
+			rows.append([whole.positions[i].x, whole.positions[i].y, whole.positions[i].z, ahead.x, ahead.z])
+		tiled.sort()
+		var ids := _id_strings(whole)
+		ids.sort()
+		report[part] = {"points": rows, "tiled_same": tiled == ids, "unique": _unique(ids)}
+	report["cases"] = _footprint_cases()
+	var errors := []
+	for wrong: Dictionary in [{"entrances": PackedVector3Array([Vector3(0, 0, 21.0)])}, {"entrances": PackedVector3Array([Vector3(9, 0, 1)])},
+			{"entrances": PackedVector3Array([Vector3(0, 0, NAN)])},
+			{"footprints": [PackedVector2Array([Vector2.ZERO, Vector2.ONE, Vector2(2, 0), Vector2.ZERO])] as Array[PackedVector2Array]},
+			{"offset": 0.0}]:
+		var props := {"footprints": footprints}
+		props.merge(wrong, true)
+		errors.append(_graph(1, [_node(FootprintSource, &"bad", props)]).evaluate_node(&"bad", region)["error"])
+	report["errors"] = errors
+	return report
+
+
+static func _unique(ids: Array) -> bool:
+	var seen := {}
+	for id: String in ids:
+		seen[id] = true
+	return seen.size() == ids.size()
+
+
+## Shapes that go wrong easily, each as the [x, z] of its points, whole and cut into 3 m cells.
+func _footprint_cases() -> Dictionary:
+	var box := func(x: float, z: float, w: float, d: float) -> PackedVector2Array:
+		return PackedVector2Array([Vector2(x, z), Vector2(x + w, z), Vector2(x + w, z + d), Vector2(x, z + d)])
+	var tower := func(sides: int) -> PackedVector2Array:
+		var ring := PackedVector2Array()
+		for i in sides:
+			ring.append(Vector2.from_angle(TAU * i / sides) * 4.0)
+		return ring
+	var far := Vector2(100000.0, -70000.0)
+	var moved := PackedVector2Array()
+	for vertex: Vector2 in box.call(0.0, 0.0, 21.0, 11.0):
+		moved.append(vertex + far)
+	var cut := PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(20, 0), Vector2(20, 10), Vector2(0, 10)])
+	var part := FootprintSource.Part
+	var cases := {
+		"door_by_corner": {"part": part.ENTRANCES, "footprints": [box.call(0.0, 0.0, 20.0, 10.0)],
+			"entrances": PackedVector3Array([Vector3(0, 0, 1.0)]), "entrance_clear": 6.0},
+		"two_doors": {"part": part.ENTRANCES, "footprints": [box.call(0.0, 0.0, 20.0, 10.0)],
+			"entrances": PackedVector3Array([Vector3(0, 0, 5.0), Vector3(0, 0, 6.5)])},
+		"narrow_gap": {"part": part.WALLS, "footprints": [box.call(0.0, 0.0, 10.0, 10.0), box.call(10.6, 0.0, 10.0, 10.0)]},
+		"terrace": {"part": part.OUTER_CORNERS, "footprints": [box.call(0.0, 0.0, 10.0, 8.0), box.call(10.0, 0.0, 10.0, 8.0)]},
+		"door_at_vertex": {"part": part.WALLS, "footprints": [cut], "spacing": 2.0, "corner_clear": 0.0,
+			"entrances": PackedVector3Array([Vector3(0, 0, 10.0)]), "entrance_clear": 2.5},
+		"tower_36": {"part": part.WALLS, "footprints": [tower.call(36)], "spacing": 2.0},
+		"tower_24": {"part": part.OUTER_CORNERS, "footprints": [tower.call(24)]},
+		"far": {"part": part.WALLS, "footprints": [moved], "spacing": 2.0},
+	}
+	var report := {}
+	for label: String in cases:
+		var props: Dictionary = cases[label]
+		var outlines: Array[PackedVector2Array] = []
+		outlines.assign(props["footprints"])
+		props["footprints"] = outlines
+		var origin := far if label == "far" else Vector2.ZERO
+		var g := _graph(1, [_node(FootprintSource, &"case", props)])
+		var region := Rect2(origin - Vector2(12, 12), Vector2(48, 48))
+		var steps := PackedFloat32Array(range(3, 48, 3))
+		var whole: PcgPoints = g.evaluate_node(&"case", region)["points"]
+		var tiled := []
+		for cell in PcgGraph.tile_region(region, steps, steps):
+			tiled.append_array(_id_strings(g.evaluate_node(&"case", cell)["points"]))
+		var ids := _id_strings(whole)
+		tiled.sort()
+		ids.sort()
+		report[label] = {"tiled_same": tiled == ids and _unique(ids),
+			"points": Array(whole.positions).map(func(p: Vector3) -> Array: return [p.x - origin.x, p.z - origin.y])}
+	return report
 
 
 func _check_prune_and_merge() -> Dictionary:
