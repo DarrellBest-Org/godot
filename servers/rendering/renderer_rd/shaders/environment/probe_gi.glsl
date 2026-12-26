@@ -217,6 +217,9 @@ void main() {
 	vec3 sum = vec3(0.0);
 	float weight_sum = 0.0;
 	uint backfaces = 0u;
+	// The unused w of the first rotation row counts the slots in this sky refresh.
+	bool refresh_sky = float(update_slot) < v.ray_rotation[0].w;
+	float sky_weight = 0.0;
 	for (int r = 0; r < v.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_data, ivec2(r, update_slot));
 		vec3 ray_dir = probe_ray_direction(uint(r), v);
@@ -224,6 +227,9 @@ void main() {
 			backfaces++;
 		}
 		float w = max(0.0, dot(texel_dir, ray_dir));
+		if (refresh_sky && ray.a >= 1e5) { // Sky misses marked by store_miss().
+			sky_weight += w;
+		}
 		sum += ray.rgb * w;
 		weight_sum += w;
 	}
@@ -233,7 +239,10 @@ void main() {
 	// Big changes (sun moved, a light switched, a wall fell) converge faster than noise does.
 	vec3 delta = abs(irradiance - previous.rgb);
 	if (max(delta.r, max(delta.g, delta.b)) > 0.25 * max(max(previous.r, max(previous.g, previous.b)), 0.02)) {
-		hysteresis *= 0.75;
+		// Forget the old sky in proportion to how much of this direction saw it.
+		// Keep the usual filter in a closed room and for all visibility moments.
+		float sky_fraction = weight_sum > 0.0 ? sky_weight / weight_sum : 0.0;
+		hysteresis *= 0.75 * (1.0 - sky_fraction);
 	}
 	irradiance = mix(irradiance, previous.rgb, hysteresis);
 	// Alpha: 1 = valid, 0.5 = inside geometry (too many backface hits), 0 = never updated.

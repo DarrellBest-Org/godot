@@ -192,6 +192,7 @@ private:
 		RID ubo;
 
 		uint32_t probe_offset = 0;
+		uint32_t sky_refresh_left = 0;
 		VolumeUBO last_ubo = {};
 		uint64_t last_update_frame = UINT64_MAX;
 	};
