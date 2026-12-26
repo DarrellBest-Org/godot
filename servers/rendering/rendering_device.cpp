@@ -56,6 +56,15 @@
 #define ERR_RENDER_THREAD_GUARD() ERR_FAIL_COND_MSG(render_thread_id != Thread::get_caller_id(), ERR_RENDER_THREAD_MSG);
 #define ERR_RENDER_THREAD_GUARD_V(m_ret) ERR_FAIL_COND_V_MSG(render_thread_id != Thread::get_caller_id(), (m_ret), ERR_RENDER_THREAD_MSG);
 
+// For what can also record a part of a draw list, which any thread may do. Declares both for the function.
+#define DRAW_LIST_OR_PART(m_list) \
+	DrawListPart *part = _draw_list_get_part(m_list); \
+	if (part == nullptr) { \
+		ERR_RENDER_THREAD_GUARD(); \
+	} \
+	RDG::InstructionList *instructions = part != nullptr ? &part->instructions : nullptr; \
+	DrawList &draw_list = part != nullptr ? part->draw_list : this->draw_list;
+
 /**************************/
 /**** HELPER FUNCTIONS ****/
 /**************************/
@@ -5806,14 +5815,14 @@ void RenderingDevice::draw_list_set_blend_constants(DrawListID p_list, const Col
 }
 
 void RenderingDevice::draw_list_bind_render_pipeline(DrawListID p_list, RID p_render_pipeline) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
 	const RenderPipeline *pipeline = render_pipeline_owner.get_or_null(p_render_pipeline);
 	ERR_FAIL_NULL(pipeline);
 #ifdef DEBUG_ENABLED
-	ERR_FAIL_COND(pipeline->validation.framebuffer_format != draw_list_framebuffer_format && pipeline->validation.render_pass != draw_list_current_subpass);
+	ERR_FAIL_COND(pipeline->validation.framebuffer_format != (part != nullptr ? part->framebuffer_format : draw_list_framebuffer_format) && pipeline->validation.render_pass != draw_list_current_subpass);
 #endif
 
 	if (p_render_pipeline == draw_list.state.pipeline) {
@@ -5822,7 +5831,7 @@ void RenderingDevice::draw_list_bind_render_pipeline(DrawListID p_list, RID p_re
 
 	draw_list.state.pipeline = p_render_pipeline;
 
-	draw_graph.add_draw_list_bind_pipeline(pipeline->driver_id, pipeline->stage_bits);
+	draw_graph.add_draw_list_bind_pipeline(pipeline->driver_id, pipeline->stage_bits, instructions);
 
 	if (draw_list.state.pipeline_shader != pipeline->shader) {
 		// Shader changed, so descriptor sets may become incompatible.
@@ -5893,7 +5902,7 @@ void RenderingDevice::draw_list_bind_render_pipeline(DrawListID p_list, RID p_re
 }
 
 void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 #ifdef DEBUG_ENABLED
 	ERR_FAIL_COND_MSG(p_index >= driver->limit_get(LIMIT_MAX_BOUND_UNIFORM_SETS) || p_index >= MAX_UNIFORM_SETS,
@@ -5931,7 +5940,7 @@ void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_unifor
 }
 
 void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
@@ -5940,6 +5949,11 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 
 	if (draw_list.state.vertex_array == p_vertex_array) {
 		return; // Already set.
+	}
+
+	if (part != nullptr && !vertex_array->transfer_worker_indices.is_empty()) {
+		part->refused = true;
+		return;
 	}
 
 	_check_transfer_worker_vertex_array(vertex_array);
@@ -5952,10 +5966,10 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 #endif
 	draw_list.validation.vertex_array_size = vertex_array->vertex_count;
 
-	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->driver_format, vertex_array->buffers, vertex_array->offsets, vertex_array->has_dynamic_buffers);
+	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->driver_format, vertex_array->buffers, vertex_array->offsets, vertex_array->has_dynamic_buffers, instructions);
 
 	for (int i = 0; i < vertex_array->draw_trackers.size(); i++) {
-		draw_graph.add_draw_list_usage(vertex_array->draw_trackers[i], RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
+		draw_graph.add_draw_list_usages(vertex_array->draw_trackers[i], RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ, instructions);
 	}
 }
 
@@ -6060,7 +6074,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 }
 
 void RenderingDevice::draw_list_bind_index_array(DrawListID p_list, RID p_index_array) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
@@ -6069,6 +6083,11 @@ void RenderingDevice::draw_list_bind_index_array(DrawListID p_list, RID p_index_
 
 	if (draw_list.state.index_array == p_index_array) {
 		return; // Already set.
+	}
+
+	if (part != nullptr && index_array->transfer_worker_index >= 0) {
+		part->refused = true;
+		return;
 	}
 
 	_check_transfer_worker_index_array(index_array);
@@ -6080,10 +6099,10 @@ void RenderingDevice::draw_list_bind_index_array(DrawListID p_list, RID p_index_
 	draw_list.validation.index_array_count = index_array->indices;
 
 	const uint64_t offset_bytes = index_array->offset * (index_array->format == INDEX_BUFFER_FORMAT_UINT16 ? sizeof(uint16_t) : sizeof(uint32_t));
-	draw_graph.add_draw_list_bind_index_buffer(index_array->driver_id, index_array->format, offset_bytes);
+	draw_graph.add_draw_list_bind_index_buffer(index_array->driver_id, index_array->format, offset_bytes, instructions);
 
 	if (index_array->draw_tracker != nullptr) {
-		draw_graph.add_draw_list_usage(index_array->draw_tracker, RDG::RESOURCE_USAGE_INDEX_BUFFER_READ);
+		draw_graph.add_draw_list_usages(index_array->draw_tracker, RDG::RESOURCE_USAGE_INDEX_BUFFER_READ, instructions);
 	}
 }
 
@@ -6096,7 +6115,7 @@ void RenderingDevice::draw_list_set_line_width(DrawListID p_list, float p_width)
 }
 
 void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
@@ -6105,7 +6124,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void 
 			"This render pipeline requires (" + itos(draw_list.validation.pipeline_push_constant_size) + ") bytes of push constant data, supplied: (" + itos(p_data_size) + ")");
 #endif
 
-	draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, p_data, p_data_size);
+	draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, p_data, p_data_size, instructions);
 
 #ifdef DEBUG_ENABLED
 	draw_list.validation.pipeline_push_constant_supplied = true;
@@ -6113,7 +6132,7 @@ void RenderingDevice::draw_list_set_push_constant(DrawListID p_list, const void 
 }
 
 void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint32_t p_instances, uint32_t p_procedural_vertices) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
@@ -6179,7 +6198,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 		}
 		// Prepare descriptor sets if the API doesn't use pipeline barriers.
 		if (!driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS)) {
-			draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+			draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i, instructions);
 		}
 	}
 
@@ -6195,7 +6214,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 				// All good, see if this requires re-binding.
 				if (i - last_set_index > 1) {
 					// If the descriptor sets are not contiguous, bind the previous ones and start a new batch.
-					draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, valid_descriptor_ids, first_set_index, valid_set_count);
+					draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, valid_descriptor_ids, first_set_index, valid_set_count, instructions);
 
 					first_set_index = i;
 					valid_set_count = 1;
@@ -6208,22 +6227,26 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 
 				UniformSet *uniform_set = uniform_set_owner.get_or_null(draw_list.state.sets[i].uniform_set);
 				ERR_FAIL_NULL(uniform_set);
+				if (part != nullptr && (!uniform_set->shared_textures_to_update.is_empty() || !uniform_set->pending_clear_textures.is_empty())) {
+					part->refused = true;
+					return;
+				}
 				_uniform_set_update_shared(uniform_set);
 				_uniform_set_update_clears(uniform_set);
 
-				draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+				draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage, instructions);
 				draw_list.state.sets[i].bound = true;
 
 				last_set_index = i;
 			} else {
-				draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+				draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i, instructions);
 			}
 		}
 	}
 
 	// Bind the remaining batch.
 	if (descriptor_set_batching && valid_set_count > 0) {
-		draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, valid_descriptor_ids, first_set_index, valid_set_count);
+		draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, valid_descriptor_ids, first_set_index, valid_set_count, instructions);
 	}
 
 	if (p_use_indices) {
@@ -6247,7 +6270,7 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
 #endif
 
-		draw_graph.add_draw_list_draw_indexed(to_draw, p_instances, 0);
+		draw_graph.add_draw_list_draw_indexed(to_draw, p_instances, 0, instructions);
 	} else {
 		uint32_t to_draw;
 
@@ -6269,14 +6292,14 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 				"Vertex amount (" + itos(to_draw) + ") must be a multiple of the amount of vertices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
 #endif
 
-		draw_graph.add_draw_list_draw(to_draw, p_instances);
+		draw_graph.add_draw_list_draw(to_draw, p_instances, instructions);
 	}
 
 	draw_list.state.draw_count++;
 }
 
 void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride) {
-	ERR_RENDER_THREAD_GUARD();
+	DRAW_LIST_OR_PART(p_list);
 
 	ERR_FAIL_COND(!draw_list.active);
 
@@ -6333,7 +6356,7 @@ void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indi
 				continue;
 			}
 
-			draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+			draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i, instructions);
 		}
 	}
 
@@ -6344,14 +6367,18 @@ void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indi
 		}
 		if (!draw_list.state.sets[i].bound) {
 			// All good, see if this requires re-binding.
-			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i, instructions);
 
 			UniformSet *uniform_set = uniform_set_owner.get_or_null(draw_list.state.sets[i].uniform_set);
 			ERR_FAIL_NULL(uniform_set);
+			if (part != nullptr && (!uniform_set->shared_textures_to_update.is_empty() || !uniform_set->pending_clear_textures.is_empty())) {
+				part->refused = true;
+				return;
+			}
 			_uniform_set_update_shared(uniform_set);
 			_uniform_set_update_clears(uniform_set);
 
-			draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+			draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage, instructions);
 
 			draw_list.state.sets[i].bound = true;
 		}
@@ -6369,20 +6396,24 @@ void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indi
 		ERR_FAIL_COND_MSG(p_offset + 20 > buffer->size, "Offset provided (+20) is past the end of buffer.");
 		ERR_FAIL_COND_MSG(p_draw_count > 1 && uint64_t(p_offset) + uint64_t(p_draw_count - 1) * p_stride + 20 > buffer->size, "The last indirect draw is past the end of buffer.");
 
-		draw_graph.add_draw_list_draw_indexed_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride);
+		draw_graph.add_draw_list_draw_indexed_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride, instructions);
 	} else {
 		ERR_FAIL_COND_MSG(p_offset + 16 > buffer->size, "Offset provided (+16) is past the end of buffer.");
 		ERR_FAIL_COND_MSG(p_draw_count > 1 && uint64_t(p_offset) + uint64_t(p_draw_count - 1) * p_stride + 16 > buffer->size, "The last indirect draw is past the end of buffer.");
 
-		draw_graph.add_draw_list_draw_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride);
+		draw_graph.add_draw_list_draw_indirect(buffer->driver_id, p_offset, p_draw_count, p_stride, instructions);
 	}
 
 	draw_list.state.draw_count++;
 
 	if (buffer->draw_tracker != nullptr) {
-		draw_graph.add_draw_list_usage(buffer->draw_tracker, RDG::RESOURCE_USAGE_INDIRECT_BUFFER_READ);
+		draw_graph.add_draw_list_usages(buffer->draw_tracker, RDG::RESOURCE_USAGE_INDIRECT_BUFFER_READ, instructions);
 	}
 
+	if (part != nullptr && buffer->transfer_worker_index >= 0) {
+		part->refused = true;
+		return;
+	}
 	_check_transfer_worker_buffer(buffer);
 }
 
@@ -6489,6 +6520,51 @@ void RenderingDevice::draw_list_end() {
 	}
 
 	draw_list_bound_textures.clear();
+}
+
+void RenderingDevice::draw_list_reserve_parts(uint32_t p_count) {
+	ERR_RENDER_THREAD_GUARD();
+
+	while (draw_list_parts.size() < p_count) {
+		draw_list_parts.push_back(memnew(DrawListPart));
+	}
+}
+
+RenderingDevice::DrawListID RenderingDevice::draw_list_part_begin(uint32_t p_part, FramebufferFormatID p_framebuffer_format) {
+	ERR_FAIL_UNSIGNED_INDEX_V(p_part, draw_list_parts.size(), INVALID_ID);
+
+	DrawListPart *part = draw_list_parts[p_part];
+	part->draw_list = DrawList();
+	part->draw_list.active = true;
+	part->instructions.clear();
+	part->framebuffer_format = p_framebuffer_format;
+	part->refused = false;
+
+	return (int64_t(ID_TYPE_DRAW_LIST) << ID_BASE_SHIFT) + p_part + 1;
+}
+
+bool RenderingDevice::draw_list_part_is_refused(uint32_t p_part) const {
+	ERR_FAIL_UNSIGNED_INDEX_V(p_part, draw_list_parts.size(), true);
+
+	return draw_list_parts[p_part]->refused;
+}
+
+void RenderingDevice::draw_list_add_part(DrawListID p_list, uint32_t p_part) {
+	ERR_RENDER_THREAD_GUARD();
+
+	ERR_FAIL_COND(!draw_list.active);
+	ERR_FAIL_UNSIGNED_INDEX(p_part, draw_list_parts.size());
+
+	const DrawListPart *part = draw_list_parts[p_part];
+	ERR_FAIL_COND(part->refused || !part->draw_list.active);
+
+	draw_graph.add_draw_list_part(part->instructions);
+
+	// The part leaves its own bindings behind: whatever follows binds everything anew.
+	const uint32_t draw_count = draw_list.state.draw_count + part->draw_list.state.draw_count;
+	draw_list.state = DrawList::State();
+	draw_list.validation = DrawList::Validation();
+	draw_list.state.draw_count = draw_count;
 }
 
 /***************************/
@@ -9018,6 +9094,11 @@ uint64_t RenderingDevice::limit_get(Limit p_limit) const {
 }
 
 void RenderingDevice::finalize() {
+	for (DrawListPart *part : draw_list_parts) {
+		memdelete(part);
+	}
+	draw_list_parts.clear();
+
 	ERR_RENDER_THREAD_GUARD();
 
 	if (!frames.is_empty()) {

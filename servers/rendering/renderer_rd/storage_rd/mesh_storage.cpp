@@ -1997,6 +1997,14 @@ void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_
 	r_prev_offset = multimesh->motion_vectors_previous_offset;
 }
 
+bool MeshStorage::_multimesh_find_motion_vectors_offsets(RID p_multimesh, uint32_t &r_current_offset, uint32_t &r_prev_offset) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, true);
+	r_current_offset = multimesh->motion_vectors_current_offset;
+	r_prev_offset = multimesh->motion_vectors_previous_offset;
+	return r_current_offset == r_prev_offset || _multimesh_uses_motion_vectors(multimesh);
+}
+
 bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, false);
@@ -2139,7 +2147,7 @@ void MeshStorage::_multimesh_update_motion_vectors_data_cache(MultiMesh *multime
 	}
 }
 
-bool MeshStorage::_multimesh_uses_motion_vectors(MultiMesh *multimesh) {
+bool MeshStorage::_multimesh_uses_motion_vectors(const MultiMesh *multimesh) const {
 	return (RSG::rasterizer->get_frame_number() - multimesh->motion_vectors_last_change) < 2;
 }
 

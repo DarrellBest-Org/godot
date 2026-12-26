@@ -406,7 +406,7 @@ void RenderForwardClustered::_prefetch_elements(GeometryInstanceSurfaceDataCache
 }
 
 template <RenderForwardClustered::PassMode p_pass_mode, uint32_t p_color_pass_flags>
-void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+bool RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element, bool p_part) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::ParticlesStorage *particles_storage = RendererRD::ParticlesStorage::get_singleton();
 	RD::DrawListID draw_list = p_draw_list;
@@ -496,6 +496,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 #endif
 				material_uniform_set = surf->material_uniform_set;
 				shader = surf->shader;
+				if (unlikely(p_part && surf->material->uses_render_targets())) {
+					return false;
+				}
 				surf->material->set_as_used();
 #ifdef DEBUG_ENABLED
 			}
@@ -583,7 +586,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 			} break;
 			case PASS_MODE_SHADOW_DP: {
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for shadow DP pass");
+				ERR_FAIL_COND_V_MSG(p_params->view_count > 1, true, "Multiview not supported for shadow DP pass");
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_DP;
 			} break;
 			case PASS_MODE_DEPTH_NORMAL_ROUGHNESS: {
@@ -593,16 +596,16 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI_MULTIVIEW : SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI;
 			} break;
 			case PASS_MODE_DEPTH_MATERIAL: {
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for material pass");
+				ERR_FAIL_COND_V_MSG(p_params->view_count > 1, true, "Multiview not supported for material pass");
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_MATERIAL;
 			} break;
 			case PASS_MODE_SDF: {
 				// Note, SDF is prepared in world space, this shouldn't be a multiview buffer even when stereoscopic rendering is used.
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for SDF pass");
+				ERR_FAIL_COND_V_MSG(p_params->view_count > 1, true, "Multiview not supported for SDF pass");
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_SDF;
 			} break;
 			case PASS_MODE_STREAMING_FEEDBACK: {
-				ERR_FAIL_COND_MSG(p_params->view_count > 1, "Multiview not supported for the streaming feedback pass");
+				ERR_FAIL_COND_V_MSG(p_params->view_count > 1, true, "Multiview not supported for the streaming feedback pass");
 				pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_STREAMING_FEEDBACK;
 			} break;
 		}
@@ -624,10 +627,14 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
 			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
+			bool vertex_array_found;
 			if (surf->owner->mesh_instance.is_valid()) {
-				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
+				vertex_array_found = mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format, !p_part);
 			} else {
-				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
+				vertex_array_found = mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format, !p_part);
+			}
+			if (unlikely(!vertex_array_found)) {
+				return false;
 			}
 
 			pipeline_key.vertex_format_id = vertex_format;
@@ -646,7 +653,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
 				// Without an ubershader to draw with in the meantime, wait for the specialized pipeline.
 				const bool wait_for_pipeline = pipeline_key.ubershader || (!use_ubershaders && p_pass_mode != PASS_MODE_STREAMING_FEEDBACK);
-				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, wait_for_pipeline, pipeline_source);
+				if (!p_part) {
+					pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, wait_for_pipeline, pipeline_source);
+				} else if (unlikely(!shader->pipeline_hash_map.find_pipeline(pipeline_hash, pipeline_rd))) {
+					return false;
+				}
 
 				if (pipeline_rd.is_valid()) {
 					pipeline_valid = true;
@@ -703,7 +714,13 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
 			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
-				mesh_storage->_multimesh_get_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+				if (p_part) {
+					if (unlikely(!mesh_storage->_multimesh_find_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset))) {
+						return false;
+					}
+				} else {
+					mesh_storage->_multimesh_get_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+				}
 			} else {
 				push_constant.multimesh_motion_vectors_current_offset = 0;
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
@@ -758,15 +775,17 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	if (should_request_redraw) {
 		RenderingServerDefault::redraw_request();
 	}
+
+	return true;
 }
 
-void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+bool RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element, bool p_part) {
 	//use template for faster performance (pass mode comparisons are inlined)
 
 	switch (p_params->pass_mode) {
 #define VALID_FLAG_COMBINATION(f) \
 	case f: { \
-		_render_list_template<PASS_MODE_COLOR, f>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element); \
+		return _render_list_template<PASS_MODE_COLOR, f>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part); \
 	} break;
 
 		case PASS_MODE_COLOR: {
@@ -784,48 +803,155 @@ void RenderForwardClustered::_render_list(RenderingDevice::DrawListID p_draw_lis
 				VALID_FLAG_COMBINATION(COLOR_PASS_FLAG_SEPARATE_SPECULAR | COLOR_PASS_FLAG_MULTIVIEW | COLOR_PASS_FLAG_MOTION_VECTORS);
 				VALID_FLAG_COMBINATION(COLOR_PASS_FLAG_TRANSPARENT | COLOR_PASS_FLAG_MULTIVIEW | COLOR_PASS_FLAG_MOTION_VECTORS);
 				default: {
-					ERR_FAIL_MSG("Invalid color pass flag combination " + itos(p_params->color_pass_flags));
+					ERR_FAIL_V_MSG(true, "Invalid color pass flag combination " + itos(p_params->color_pass_flags));
 				}
 			}
 
 		} break;
 		case PASS_MODE_SHADOW: {
-			_render_list_template<PASS_MODE_SHADOW>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_SHADOW>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_SHADOW_DP: {
-			_render_list_template<PASS_MODE_SHADOW_DP>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_SHADOW_DP>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_DEPTH: {
-			_render_list_template<PASS_MODE_DEPTH>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_DEPTH>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_DEPTH_NORMAL_ROUGHNESS: {
-			_render_list_template<PASS_MODE_DEPTH_NORMAL_ROUGHNESS>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_DEPTH_NORMAL_ROUGHNESS>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI: {
-			_render_list_template<PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_DEPTH_MATERIAL: {
-			_render_list_template<PASS_MODE_DEPTH_MATERIAL>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_DEPTH_MATERIAL>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_SDF: {
-			_render_list_template<PASS_MODE_SDF>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_SDF>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		case PASS_MODE_STREAMING_FEEDBACK: {
-			_render_list_template<PASS_MODE_STREAMING_FEEDBACK>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+			return _render_list_template<PASS_MODE_STREAMING_FEEDBACK>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element, p_part);
 		} break;
 		default: {
 			// Unknown pass mode.
 		} break;
 	}
+
+	return true;
 }
 
 void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear_color_values, float p_clear_depth_value, uint32_t p_clear_stencil_value, const Rect2 &p_region) {
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(p_framebuffer);
 	p_params->framebuffer_format = fb_format;
 
+	if (p_params->part_count == 0) {
+		_record_lists(p_params, 1);
+	}
+
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region);
-	_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	if (p_params->part_count == 0) {
+		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	}
+	for (uint32_t i = p_params->first_part; i < p_params->first_part + p_params->part_count; i++) {
+		const ListRecorder::Part &part = list_recorder.parts[i];
+		if (part.recorded) {
+			RD::get_singleton()->draw_list_add_part(draw_list, i);
+		} else {
+			_render_list(draw_list, fb_format, p_params, part.from, part.to);
+		}
+	}
 	RD::get_singleton()->draw_list_end();
+
+	// The parts are gone, the same parameters may be used for another list.
+	p_params->part_count = 0;
+}
+
+void RenderForwardClustered::_record_parts() {
+	uint32_t index;
+	while ((index = list_recorder.next_part.postincrement()) < list_recorder.parts.size()) {
+		ListRecorder::Part &part = list_recorder.parts[index];
+		RD::DrawListID draw_list = RD::get_singleton()->draw_list_part_begin(index, part.params->framebuffer_format);
+		part.recorded = _render_list(draw_list, part.params->framebuffer_format, part.params, part.from, part.to, true) && !RD::get_singleton()->draw_list_part_is_refused(index);
+	}
+}
+
+void RenderForwardClustered::_record_parts_task(void *p_self) {
+	RenderForwardClustered *self = static_cast<RenderForwardClustered *>(p_self);
+	self->_record_parts();
+	self->list_recorder.helper_ended.post();
+}
+
+void RenderForwardClustered::_forget_ended_recorder_tasks(bool p_wait) {
+	// WorkerThreadPool wants to be asked about every task once. These have done their work, but may still be on their way out.
+	for (uint32_t i = 0; i < list_recorder.ended_tasks.size();) {
+		const WorkerThreadPool::TaskID task = list_recorder.ended_tasks[i];
+		if (p_wait || WorkerThreadPool::get_singleton()->is_task_completed(task)) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
+			list_recorder.ended_tasks.remove_at_unordered(i);
+		} else {
+			i++;
+		}
+	}
+}
+
+void RenderForwardClustered::_record_lists(RenderListParameters *p_lists, uint32_t p_count) {
+	if (list_recorder.helpers == 0) {
+		return;
+	}
+
+	uint32_t element_count = 0;
+	for (uint32_t i = 0; i < p_count; i++) {
+		if (p_lists[i].pass_mode == PASS_MODE_STREAMING_FEEDBACK) {
+			return; // Numbers the materials in the order it meets them.
+		}
+		element_count += p_lists[i].element_count;
+	}
+	if (element_count < ListRecorder::MIN_ELEMENTS) {
+		return;
+	}
+
+	list_recorder.parts.clear();
+	for (uint32_t i = 0; i < p_count; i++) {
+		RenderListParameters *params = &p_lists[i];
+		params->first_part = list_recorder.parts.size();
+		const uint32_t count = params->element_count;
+		uint32_t from = 0;
+		while (from < count) {
+			uint32_t to = MIN(from + ListRecorder::ELEMENTS_PER_PART, count);
+			// Equal elements are drawn by the first of them. Each knows how many follow, itself included.
+			to = MIN(to + params->element_info[to - 1].repeat - 1, count);
+			ListRecorder::Part part;
+			part.params = params;
+			part.from = from;
+			part.to = to;
+			list_recorder.parts.push_back(part);
+			from = to;
+		}
+		params->part_count = list_recorder.parts.size() - params->first_part;
+	}
+	RD::get_singleton()->draw_list_reserve_parts(list_recorder.parts.size());
+
+	_forget_ended_recorder_tasks(false);
+	list_recorder.next_part.set(0);
+	const uint32_t helpers = MIN(list_recorder.helpers, list_recorder.parts.size() - 1);
+	for (uint32_t i = 0; i < helpers; i++) {
+		list_recorder.tasks.push_back(WorkerThreadPool::get_singleton()->add_native_task(&_record_parts_task, this, true, "RecordDrawLists"));
+	}
+
+	_record_parts();
+
+	// Nothing is left to take. Whoever has not started need not, the others are at their last part.
+	uint32_t started = 0;
+	for (WorkerThreadPool::TaskID task : list_recorder.tasks) {
+		if (!WorkerThreadPool::get_singleton()->try_cancel_task(task)) {
+			list_recorder.ended_tasks.push_back(task);
+			started++;
+		}
+	}
+	list_recorder.tasks.clear();
+	for (uint32_t i = 0; i < started; i++) {
+		list_recorder.helper_ended.wait();
+	}
 }
 
 uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier, bool p_pancake_shadows) {
@@ -3552,9 +3678,20 @@ void RenderForwardClustered::_render_shadow_process() {
 void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
 
+	thread_local LocalVector<RenderListParameters> lists;
+	lists.clear();
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
-		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+		render_list_parameters.framebuffer_format = RD::get_singleton()->framebuffer_get_format(shadow_pass.framebuffer);
+		lists.push_back(render_list_parameters);
+	}
+
+	// Together, because each may be short.
+	_record_lists(lists.ptr(), lists.size());
+
+	for (uint32_t i = 0; i < lists.size(); i++) {
+		const SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
+		_render_list_with_draw_list(&lists[i], shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -5881,6 +6018,11 @@ RenderForwardClustered::RenderForwardClustered() {
 			break;
 	}
 
+	if (GLOBAL_GET("rendering/rendering_device/record_draw_lists_on_threads")) {
+		// One of the threads can be the one that draws.
+		list_recorder.helpers = CLAMP(WorkerThreadPool::get_singleton()->get_thread_count() - 1, 0, int(ListRecorder::MAX_HELPERS));
+	}
+
 	/* SCENE SHADER */
 
 	{
@@ -6024,6 +6166,8 @@ RenderForwardClustered::RenderForwardClustered() {
 }
 
 RenderForwardClustered::~RenderForwardClustered() {
+	_forget_ended_recorder_tasks(true);
+
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;

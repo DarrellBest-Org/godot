@@ -285,7 +285,11 @@ private:
 		SubsurfaceFilter subsurface_filter = SUBSURFACE_FILTER_NONE;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		RendererRD::MeshStorage::IndirectView indirect_view;
+		// The stretches of the list that several threads have recorded (see ListRecorder), or none.
+		uint32_t first_part = 0;
+		uint32_t part_count = 0;
 
+		RenderListParameters() = default; // For LocalVector, which can also grow.
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}) {
 			elements = p_elements;
 			element_info = p_element_info;
@@ -305,6 +309,34 @@ private:
 			base_specialization = p_base_specialization;
 		}
 	};
+
+	// Records long render lists in parts on several threads. The render thread takes parts like the others and never waits for a thread that has not
+	// started, so with no processor to spare it records all of them itself. While it lasts, everyone only reads what the lists point to.
+	// A part that needs anything changed (a pipeline, a vertex array, a texture that was just uploaded) is left to the render thread.
+	struct ListRecorder {
+		static constexpr uint32_t ELEMENTS_PER_PART = 128;
+		static constexpr uint32_t MIN_ELEMENTS = 512; // Fewer are recorded before another thread has woken up.
+		static constexpr uint32_t MAX_HELPERS = 3;
+
+		struct Part {
+			RenderListParameters *params = nullptr;
+			uint32_t from = 0;
+			uint32_t to = 0;
+			bool recorded = false;
+		};
+
+		uint32_t helpers = 0; // None: the render thread records alone, as it draws.
+		LocalVector<Part> parts;
+		SafeNumeric<uint32_t> next_part;
+		LocalVector<WorkerThreadPool::TaskID> tasks;
+		LocalVector<WorkerThreadPool::TaskID> ended_tasks;
+		Semaphore helper_ended;
+	} list_recorder;
+
+	void _record_lists(RenderListParameters *p_lists, uint32_t p_count);
+	void _record_parts();
+	void _forget_ended_recorder_tasks(bool p_wait);
+	static void _record_parts_task(void *p_self);
 
 	// Whether the feedback pass of texture streaming covers the current view.
 	bool using_streaming_feedback = false;
@@ -525,8 +557,9 @@ private:
 	_FORCE_INLINE_ static void _prefetch_elements(GeometryInstanceSurfaceDataCache *const *p_elements, uint32_t p_index, uint32_t p_count, bool p_draw);
 
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
-	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
-	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
+	_FORCE_INLINE_ bool _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element, bool p_part);
+	// Returns false if this is a part of a draw list that only the render thread can record.
+	bool _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element, bool p_part = false);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
 
 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);

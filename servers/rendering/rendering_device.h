@@ -1538,6 +1538,21 @@ private:
 
 	LocalVector<RID> draw_list_bound_textures;
 
+	// A stretch of a draw list, recorded by itself and joined to it afterwards. Its number, from 1, is in the low bits of its DrawListID.
+	struct DrawListPart {
+		DrawList draw_list;
+		RDG::InstructionList instructions;
+		FramebufferFormatID framebuffer_format = INVALID_ID;
+		bool refused = false;
+	};
+
+	LocalVector<DrawListPart *> draw_list_parts;
+
+	_FORCE_INLINE_ DrawListPart *_draw_list_get_part(DrawListID p_list) const {
+		const uint32_t number = uint32_t(p_list);
+		return likely(number == 0) || number > draw_list_parts.size() ? nullptr : draw_list_parts[number - 1];
+	}
+
 	void _draw_list_start(const Rect2i &p_viewport);
 	void _draw_list_end(Rect2i *r_last_viewport = nullptr);
 
@@ -1602,6 +1617,14 @@ public:
 	DrawListID draw_list_switch_to_next_pass();
 
 	void draw_list_end();
+
+	// Draw lists recorded in parts, by several threads at once. The render thread first makes room for the parts and joins them to the open draw list
+	// at the end. In between, any thread may begin a part and record it with draw_list_bind_*(), draw_list_set_push_constant() and draw_list_draw*().
+	// Those only read what the render thread owns. What needs more is refused, and the render thread has to record that stretch itself.
+	void draw_list_reserve_parts(uint32_t p_count);
+	DrawListID draw_list_part_begin(uint32_t p_part, FramebufferFormatID p_framebuffer_format);
+	bool draw_list_part_is_refused(uint32_t p_part) const;
+	void draw_list_add_part(DrawListID p_list, uint32_t p_part);
 
 private:
 	/**************************/

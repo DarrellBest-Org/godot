@@ -266,6 +266,17 @@ public:
 		}
 	}
 
+	// Whether a pipeline is there to draw with, without asking for it or taking in those that were just built. Several threads may ask at once, as long as
+	// the one that uses the rest of this map waits for them.
+	bool find_pipeline(uint32_t p_key_hash, RID &r_pipeline) const {
+		const RBMap<uint32_t, RID>::Element *e = hash_map.find(p_key_hash);
+		if (e == nullptr) {
+			return false;
+		}
+		r_pipeline = e->value();
+		return true;
+	}
+
 	// Delete all cached pipelines. Can stall if background compilation is in progress.
 	void clear_pipelines() {
 		_wait_for_all_pipelines();
