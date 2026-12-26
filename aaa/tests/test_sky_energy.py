@@ -68,8 +68,9 @@ def test_the_energy_scales_every_kind_of_sky_light_once(
             assert cases[energy][part] == pytest.approx(energy * cases[1.0][part], rel=0.08, abs=0.002), (part, cases)
 
 
-def test_probes_read_the_first_sky_and_relight_in_one_sweep(settings: Settings, tmp_path: Path) -> None:
-    cases = _measure(settings, tmp_path, "probe_sweep", "forward_plus")
+@pytest.mark.parametrize("mode", ["probe_sweep", "probe_only"])
+def test_probes_read_the_first_sky_and_relight_in_one_sweep(settings: Settings, tmp_path: Path, mode: str) -> None:
+    cases = _measure(settings, tmp_path, mode, "forward_plus")
     # The first probe sees a filled radiance map, even on the very first draw.
     assert cases[1.0]["first"] == pytest.approx(SKY, rel=0.02), cases
     for energy in (1.0, 2.0, 0.5):

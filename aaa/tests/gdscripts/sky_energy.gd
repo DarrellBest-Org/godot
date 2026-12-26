@@ -59,7 +59,12 @@ func _ready() -> void:
 		camera.attributes = lens
 	camera.position = Vector3(0, 0, 3)
 	add_child(camera)
-	if mode == "probe_sweep":
+	if mode == "probe_sweep" or mode == "probe_only":
+		if mode == "probe_only":
+			# No other pass needs to draw the sky or update its radiance map.
+			get_viewport().transparent_bg = true
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 		run_probe_sweep()
 		return
 	grey = ball(-1.2, Color(0.5, 0.5, 0.5), 0.0, 1.0)
