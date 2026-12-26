@@ -136,7 +136,7 @@ is part of the first feature that needs it.
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
-| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
+| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
 | R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
