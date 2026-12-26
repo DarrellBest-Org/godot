@@ -54,6 +54,8 @@ var _cruise := 0.0  # metres per second between the ramps: `speed`, or what `sec
 ## The path in time, one entry per move or hold: [start s, end s, start m, end m, ramp s]. A move runs from one stop
 ## (the first key, a key with `hold`, the last key) to the next; a hold has the same distance at both ends.
 var _spans: Array[PackedFloat64Array] = []
+const SENSOR_HEIGHT := 0.024  # metres: full frame, for `aim_through_lens`
+
 var _lens: CameraAttributesPractical = null  # this path's own copy of the camera attributes, made at the first focus key
 var _lens_before: CameraAttributes = null  # what the camera had before that
 
@@ -246,6 +248,7 @@ func lens_at(meta: StringName, at: float) -> float:
 ## Puts the path's camera where it is `at` seconds in: pose, and fov and focus when keys carry them.
 func pose_camera(at: float) -> void:
 	var view := camera()
+	view.projection = Camera3D.PROJECTION_PERSPECTIVE  # after `aim_through_lens`
 	view.global_transform = sample(at)
 	var fov := lens_at(&"fov", at)
 	if fov > 0.0:
@@ -270,8 +273,33 @@ func pose_camera(at: float) -> void:
 	lens.dof_blur_far_transition = -1.0
 
 
+## After `pose_camera(at)`: moves the camera to sample `index` of the lens opening of an `f_stop` lens (full frame, 24 mm
+## high) focused where the `focus` keys say, for pictures that are averaged (accumulated depth of field). The view is
+## sheared so the plane in focus stays still, and shifted within a pixel, which smooths edges there. The points are a
+## low-discrepancy sequence, so any number of them from 0 on covers the lens evenly. Real-time depth of field goes off.
+## Returns the point on the lens in metres; nothing changes on a path without `focus` keys.
+func aim_through_lens(at: float, index: int, f_stop: float) -> Vector2:
+	var focus := lens_at(&"focus", at)
+	if focus <= 0.0:
+		return Vector2.ZERO
+	var view := camera()
+	_lens.dof_blur_near_enabled = false
+	_lens.dof_blur_far_enabled = false
+	var half_tangent := tan(deg_to_rad(view.fov) / 2.0)
+	var radius := SENSOR_HEIGHT / 2.0 / half_tangent / f_stop / 2.0
+	var angle := TAU * fposmod(index * 0.5698402909980532, 1.0)
+	var point := Vector2.from_angle(angle) * radius * sqrt(fposmod(0.5 + index * 0.7548776662466927, 1.0))
+	var pixel := 2.0 * view.near * half_tangent / view.get_viewport().get_visible_rect().size.y
+	var within := Vector2(fposmod(0.5 + index * 0.8191725133961645, 1.0), fposmod(0.5 + index * 0.6710436067037893, 1.0))
+	view.set_frustum(2.0 * view.near * half_tangent, -point * view.near / focus + (within - Vector2(0.5, 0.5)) * pixel,
+			view.near, view.far)
+	view.global_position += view.global_basis.orthonormalized() * Vector3(point.x, point.y, 0.0)
+	return point
+
+
 ## Puts back the camera attributes `pose_camera` replaced for a focus key (the harness calls it after playing).
 func release_camera() -> void:
+	camera().projection = Camera3D.PROJECTION_PERSPECTIVE
 	if _lens != null:
 		camera().attributes = _lens_before
 		_lens = null

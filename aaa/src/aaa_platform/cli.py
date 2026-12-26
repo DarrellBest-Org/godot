@@ -405,6 +405,12 @@ def build_parser() -> argparse.ArgumentParser:
     play.add_argument(
         "--camera-shutter", type=float, default=180.0, metavar="DEGREES", help="shutter of --camera-samples (180)"
     )
+    play.add_argument(
+        "--camera-fstop",
+        type=float,
+        metavar="F",
+        help="with --camera-samples: true depth of field at this f-stop, focused by the path's focus keys",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -609,6 +615,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             camera_preroll=args.camera_preroll,
             camera_samples=args.camera_samples,
             camera_shutter=args.camera_shutter,
+            camera_fstop=args.camera_fstop,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,
