@@ -572,7 +572,8 @@ class Godot:
         ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
-        ``camera_path`` plays that camera path ("" the first) after the shots: every frame's pose goes to
+        ``camera_path`` plays that camera path or sequence of paths ("" the first) after the shots: every frame's
+        shot, pose, fov and focus go to
         camera_path.json; with ``record_fps`` the clip is the fly-through.
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
