@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 38 of 100** (rendering and lighting 36, post 42, geometry 37, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 37, post 42, geometry 39, tools 41).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -118,14 +118,14 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 36)
+### Rendering and lighting (average 37)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 39 | Engine C++ on `aaa/4.7` |
-| R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
+| R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 46 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 34 | Engine C++ |
@@ -137,7 +137,7 @@ is part of the first feature that needs it.
 | R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
-| R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
+| R16 | [Many lights](R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
 | R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
 | R19 | [Real-time path tracing](R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
@@ -165,25 +165,25 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 37)
+### Geometry, worlds, content and gameplay systems (average 39)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
-| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 51 | Add-on |
-| G3 | [Virtual geometry](G3-virtual-geometry.md) | 56 | Engine C++; the largest engine job on the list |
+| G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 53 | Add-on |
+| G3 | [Virtual geometry](G3-virtual-geometry.md) | 63 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](G5-texture-streaming.md) | 62 | Engine C++ |
-| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 20 | Add-on first; engine C++ for loading priorities |
+| G6 | [Large worlds and streaming](G6-large-worlds-and-streaming.md) | 40 | Add-on first; engine C++ for loading priorities |
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
-| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 71 | Add-on |
-| G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 54 | Add-on |
+| G8 | [Rubble and debris](G8-rubble-and-debris.md) | 74 | Add-on |
+| G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 59 | Add-on |
 | G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
-| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 37 | Engine C++ and add-ons; RigLogic is MIT |
+| G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
-| G14 | [Destruction](G14-destruction.md) | 26 | Add-on first, engine if needed |
-| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 35 | Add-on |
+| G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
+| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 42 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 35 | Add-on |
@@ -206,7 +206,7 @@ is part of the first feature that needs it.
 | T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 71 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
-| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |
+| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 56 | Tools |
 | T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 25 | Engine C++ |

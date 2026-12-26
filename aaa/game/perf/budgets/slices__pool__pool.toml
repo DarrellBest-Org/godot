@@ -1,0 +1,61 @@
+# The pool's GPU budget: the per-pass table of docs/features/README.md ("Reference hardware and frame budget"), for the
+# target it states. `aaa perf-gate --scene res://slices/pool/pool.tscn --quality high --resolution 2560x1440`.
+
+[for]
+quality = "high"
+resolution = "2560x1440"
+gpu = "RTX 3080"
+
+[limits]
+frame_median_ms = 16.6 # 60 fps
+gpu_median_ms = 14.0   # the table's total, every viewport
+
+# Passes are the main viewport's unless they say `other/` (mirrors, SubViewports) or
+# `frame/` (drawn outside any viewport). Godot shades geometry and
+# its direct light in one pass, so the table's lines for the two (3.0 and 1.5 ms) are one limit here.
+[passes."Geometry and direct light"]
+limit_ms = 4.5
+passes = [
+    "Setup 3D Scene", "Render Depth Pre-Pass", "GI + Render Depth Pre-Pass (Parallel)", "Resolve Depth Pre-Pass (MSAA)",
+    "Render Motion Pass", "Render Motion Vectors", "Update Occlusion Buffer", "Render 3D Cluster Elements",
+    "Pack 3D Cluster Elements", "Pre Opaque Render", "Render Opaque Pass", "Sub-Surface Scattering", "Setup Sky",
+    "Render Sky",
+]
+
+[passes."Shadows"]
+limit_ms = 2.0
+passes = [
+    "Setup Shadows", "Render Shadows", "Render OmniLight Shadows", "Render Directional/SpotLight Shadows",
+    "Render GI + Render Directional/SpotLight Shadows (Parallel)", "Process SSCS",
+]
+
+[passes."Global illumination"]
+limit_ms = 2.5
+passes = [
+    "Render GI", "Render SDFGI", "Render VoxelGI", "Average SDFGI Probes", "Prepare Depth for SSAO/SSIL",
+    "Process SSAO", "Process SSIL",
+]
+
+[passes."Reflections"]
+limit_ms = 1.0
+passes = [
+    "Process SSR", "Merge Specular", "Copy Final Framebuffer (SSIL/SSR)", "other/*",
+    "frame/*ReflectionProbe*",
+]
+
+[passes."Volumetrics and fog"]
+limit_ms = 1.0
+passes = ["Update Volumetric Fog", "Render FogVolumes", "Render Fog", "Filter Fog", "Integrate Fog"]
+
+[passes."Transparency, particles, water"]
+limit_ms = 1.0
+passes = ["Render 3D Transparent Pass", "frame/Update GPUParticles", "Copy Screen Texture", "Copy Depth Texture"]
+
+[passes."Post, AA and upscaling"]
+limit_ms = 1.5
+passes = [
+    "Process Pre Opaque Compositor Effects", "Process Post Opaque Compositor Effects",
+    "Process Post Sky Compositor Effects", "Process Pre Transparent Compositor Effects",
+    "Process Post Transparent Compositor Effects", "Resolve", "Resolve MSAA", "Resolve Color", "Resolve Depth",
+    "Resolve Velocity Buffer", "TAA", "FSR2", "SMAA", "Auto exposure", "Depth of Field", "Glow", "Tonemap",
+]
