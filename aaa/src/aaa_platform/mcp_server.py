@@ -280,6 +280,19 @@ async def import_splats(
 
 
 @server.tool()
+async def generate_lipsync(
+    audio: str,
+    out: str | None = None,
+    text: str = "",
+    fps: int = 60,
+) -> dict[str, Any]:
+    """Analyzes a WAV file into coarticulated 12-viseme curves (.visemes.json) for AaaLipSync: acoustic formant and
+    band classification from audio alone, or English G2P + DTW forced alignment when text is given, with full
+    bilabial closure (p, b, m) and a biomechanical jaw speed limit. Default: artifacts/lipsync/<name>.visemes.json."""
+    return await _call(lambda: platform().lipsync(audio, out, text, fps))
+
+
+@server.tool()
 async def bake_impostor(
     model: str, out: str | None = None, frames: int = 12, frame_size: int = 256, shade_density: float = 0.0
 ) -> dict[str, Any]:

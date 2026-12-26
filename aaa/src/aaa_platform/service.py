@@ -34,6 +34,7 @@ from aaa_platform import (
 )
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
+from aaa_platform import lipsync as audio_lipsync
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
@@ -849,6 +850,19 @@ class Platform:
     ) -> dict[str, Any]:
         """Integrated loudness, loudest moment and peak of a WAV or a recording's clip, against a target."""
         return audio_loudness.measure(self._path(path), target=target, tolerance=tolerance, peak_ceiling=peak_ceiling)
+
+    def lipsync(
+        self,
+        audio: str,
+        out: str | None = None,
+        text: str = "",
+        fps: int = audio_lipsync.DEFAULT_FPS,
+    ) -> dict[str, Any]:
+        """Audio-to-viseme lip sync (.visemes.json) from a WAV file, optionally forced-aligned to ``text``."""
+        wav_path = self._path(audio)
+        default_out = self.settings.artifacts / "lipsync" / f"{wav_path.stem}.visemes.json"
+        destination = self._path(out, write=True) if out else default_out
+        return audio_lipsync.write_visemes(wav_path, destination, text=text, fps=fps)
 
     def compare(
         self,

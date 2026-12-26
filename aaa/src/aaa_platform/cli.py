@@ -158,6 +158,12 @@ def build_parser() -> argparse.ArgumentParser:
     loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
     loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
 
+    lip = commands.add_parser("lipsync", help="audio-to-viseme curves (.visemes.json) for AaaLipSync (G25)")
+    lip.add_argument("audio", help="WAV file to analyze")
+    lip.add_argument("--text", default="", help="optional English transcript for DTW forced alignment")
+    lip.add_argument("-o", "--out", help="output .visemes.json path (default: artifacts/lipsync/<name>.visemes.json)")
+    lip.add_argument("--fps", type=int, default=60, help="curve sample rate in Hz (default 60)")
+
     decal = commands.add_parser("decal", help="procedural decal textures (graffiti tags)")
     decal.add_argument("text", help="the tag, 1-12 letters or digits")
     decal.add_argument("--seed", type=int, default=0)
@@ -576,6 +582,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.keep_glass,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
+        "lipsync": lambda: platform.lipsync(args.audio, args.out, args.text, args.fps),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,

@@ -16,6 +16,17 @@ const MOST := 16
 var expressions := 0
 var _parameters := {}
 var _materials: Array[ShaderMaterial] = []
+## Three rotating buffers so mutating the next slot never triggers Copy-on-Write against ShaderMaterial.param_cache
+## or RenderingServer's MaterialStorage::params holding the previous frame's Variant reference.
+var _packed_ring: Array[PackedVector2Array] = []
+var _ring_idx := 0
+
+
+func _init() -> void:
+	for _i in 3:
+		var buf := PackedVector2Array()
+		buf.resize(MOST)
+		_packed_ring.append(buf)
 
 
 ## The rig in a file, or null (with an error) if it is missing or not one.
@@ -63,17 +74,35 @@ func drive(material: ShaderMaterial) -> void:
 
 
 ## Shows the face with these strengths, one for each expression in the file's order.
+## Zero heap allocations per call: rotates a 3-slot ring to avoid PackedVector2Array Copy-on-Write when passed to
+## ShaderMaterial.set_shader_parameter().
 func pose(strengths: PackedFloat32Array) -> void:
-	var used := []
-	for i in mini(strengths.size(), expressions):
-		if absf(strengths[i]) > 0.001:
-			used.append(Vector2(i, strengths[i]))
-	if used.size() > MOST:
-		used.sort_custom(func(a: Vector2, b: Vector2) -> bool: return absf(a.y) > absf(b.y))
-	var packed := PackedVector2Array(used.slice(0, MOST))
-	packed.resize(MOST)
+	var packed := _packed_ring[_ring_idx]
+	_ring_idx = (_ring_idx + 1) % 3
+	var count := 0
+	var limit := mini(strengths.size(), expressions)
+	for i in limit:
+		var s := strengths[i]
+		var mag := absf(s)
+		if mag <= 0.001:
+			continue
+		if count < MOST:
+			packed[count] = Vector2(i, s)
+			count += 1
+		else:
+			var min_idx := 0
+			var min_mag := absf(packed[0].y)
+			for j in range(1, MOST):
+				var m := absf(packed[j].y)
+				if m < min_mag:
+					min_mag = m
+					min_idx = j
+			if mag > min_mag:
+				packed[min_idx] = Vector2(i, s)
+	for j in range(count, MOST):
+		packed[j] = Vector2.ZERO
 	for material in _materials:
-		material.set_shader_parameter("rig_used", mini(used.size(), MOST))
+		material.set_shader_parameter("rig_used", count)
 		material.set_shader_parameter("rig_strength", packed)
 
 

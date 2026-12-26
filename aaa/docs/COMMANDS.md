@@ -24,6 +24,7 @@ review), 2 usage error or missing tool.
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
+| `aaa lipsync FILE.wav [--text "..."] [-o FILE.visemes.json] [--fps N]` | Audio-to-viseme curves (12 visemes, coarticulation, bilabial closure, jaw speed limit) from WAV audio alone or English G2P + DTW forced alignment (`lipsync.py`, numpy only) |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
@@ -90,6 +91,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
+| `generate_lipsync` | service and CLI (`tests/test_lipsync.py`) | see "Lip sync" under People |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
@@ -1371,6 +1373,16 @@ The face moves:
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
 - `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+- **Lip sync (`aaa lipsync`, `AaaLipSync`)**: `aaa lipsync FILE.wav [--text "..."] -o FILE.visemes.json` produces
+  60 fps coarticulated 12-viseme curves (`sil`, `PP`, `FF`, `TH`, `DD`, `KK`, `CH`, `SS`, `RR`, `AA`, `EE`, `OO`)
+  using numpy only (acoustic formant/band classification alone, or English letter-to-viseme rules + DTW forced
+  alignment when `--text` is given), with full bilabial closure (`p, b, m`) and a biomechanical jaw speed limit
+  (8.0 normalized units/s). `AaaLipSync` plays those curves on `AaaHead` (blending over expressions via
+  `apply_speech`/`clear_speech`), a `MeshInstance3D` with ARKit blend shapes, or any face via its editable
+  `viseme_map` (12 visemes to the 55 ARKit names), synced to `AudioStreamPlayer(3D/2D)` by the latency-compensated
+  audio clock (zero drift, `set_process(false)` when silent, zero per-frame heap allocations). For unprepared speech,
+  `play_live()` provides a clearly marked lesser fallback (`Mode.LIVE_FALLBACK`) driven by an
+  `AudioEffectSpectrumAnalyzer`.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include

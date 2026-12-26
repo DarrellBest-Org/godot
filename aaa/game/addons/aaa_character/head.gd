@@ -61,7 +61,14 @@ var mount := Transform3D.IDENTITY
 
 var _rig: AaaFaceRig
 var _names: PackedStringArray = []
+var _name_index := {}
 var _strengths := {}
+var _ordered := PackedFloat32Array()
+var _speech := PackedFloat32Array()
+var _speech_active := false
+var _idx_jaw_open := -1
+var _idx_mouth_close := -1
+var _eye_idx := PackedInt32Array()  # per side (L, R): blink, squint, lookUp, lookDown, lookOut, lookIn, wide
 var _idle: AaaFaceIdle
 var _eyes: Array[MeshInstance3D] = []
 var _eye_measures: Array = []
@@ -102,6 +109,32 @@ func set_expression(expression: StringName, strength: float) -> bool:
 
 func get_expression(expression: StringName) -> float:
 	return _strengths.get(str(expression), 0.0)
+
+
+## Applies a speech weight layer (aligned to `expressions()`) that blends over user expressions without overwriting
+## them. Copies in place when sized to match (zero per-frame heap allocation).
+func apply_speech(weights: PackedFloat32Array) -> void:
+	if _names.is_empty() or weights.size() != _names.size():
+		return
+	if _speech.size() != _names.size():
+		_speech.resize(_names.size())
+	for i in _names.size():
+		_speech[i] = weights[i]
+	_speech_active = true
+	_stale = true
+
+
+## Removes the speech weight layer, returning the head cleanly to its user expressions.
+func clear_speech() -> void:
+	if not _speech_active:
+		return
+	_speech_active = false
+	_stale = true
+
+
+## True while an external lip-sync driver has an active speech layer on this head.
+func has_speech() -> bool:
+	return _speech_active
 
 
 ## Turns the eyes to a point in the world, as far as eyes go.
@@ -155,6 +188,7 @@ func rebuild() -> bool:
 	if _rig == null:
 		return false
 	_names = PackedStringArray(measures["expressions"])
+	_cache_indices()
 	_eye_measures = measures["eyes"]
 	_eyes.clear()
 	mount = Transform3D.IDENTITY
@@ -202,48 +236,94 @@ func rebuild() -> bool:
 	return true
 
 
-## Puts the current expressions, gaze and idle life on the face.
+## Puts the current expressions, speech layer, gaze and idle life on the face (zero heap allocations per frame).
 func _show() -> void:
 	_stale = false
 	if _rig == null:
 		return
-	var strengths := _strengths.duplicate()
+	var n := _ordered.size()
+	_ordered.fill(0.0)
+	for expression: String in _strengths:
+		var idx: int = _name_index.get(expression, -1)
+		if idx >= 0:
+			_ordered[idx] = _strengths[expression]
+	if _speech_active and _speech.size() == n:
+		# Bilabial closure presses the lips shut even over an open-jaw expression.
+		if _idx_mouth_close >= 0 and _idx_jaw_open >= 0:
+			var close := clampf(_speech[_idx_mouth_close], 0.0, 1.0)
+			if close > 0.0:
+				_ordered[_idx_jaw_open] *= 1.0 - close
+		for i in n:
+			var s := _speech[i]
+			if s > 0.0:
+				_ordered[i] = clampf(_ordered[i] + s, 0.0, 1.0)
 	var look := gaze
 	if _idle != null:
 		look += _idle.drift * alive
 		for expression: String in _idle.play:
-			_add(strengths, expression, _idle.play[expression] * alive)
-		for side in ["L", "R"]:
-			var lid: String = "eyeBlink_" + side
-			strengths[lid] = maxf(strengths.get(lid, 0.0), _idle.blink)
+			var idx: int = _name_index.get(expression, -1)
+			if idx >= 0:
+				_ordered[idx] += _idle.play[expression] * alive
+		for side in 2:
+			var blink_i := _eye_idx[side * 7]
+			if blink_i >= 0:
+				_ordered[blink_i] = maxf(_ordered[blink_i], _idle.blink)
 	look = look.clampf(-LOOK, LOOK)
-	for side in ["L", "R"]:
-		_add(strengths, "eyeLookUp_" + side, maxf(look.y, 0.0) / LOOK)
-		_add(strengths, "eyeLookDown_" + side, maxf(-look.y, 0.0) / LOOK)
-		var out := look.x if side == "L" else -look.x
-		_add(strengths, "eyeLookOut_" + side, maxf(out, 0.0) / LOOK)
-		_add(strengths, "eyeLookIn_" + side, maxf(-out, 0.0) / LOOK)
-	var ordered := PackedFloat32Array()
-	for side in ["L", "R"]:  # lids already down have less way to go
-		var shut: float = clampf(strengths.get("eyeBlink_" + side, 0.0), 0.0, 1.0)
-		for expression in ["eyeSquint_", "eyeLookDown_", "eyeLookUp_", "eyeWide_"]:
-			strengths[expression + side] = strengths.get(expression + side, 0.0) * (1.0 - shut)
-	for expression in _names:
-		ordered.append(strengths.get(expression, 0.0))
-	_rig.pose(ordered)
+	var up_v := maxf(look.y, 0.0) / LOOK
+	var down_v := maxf(-look.y, 0.0) / LOOK
+	for side in 2:
+		var base := side * 7
+		var out := look.x if side == 0 else -look.x
+		_add_idx(_eye_idx[base + 2], up_v)
+		_add_idx(_eye_idx[base + 3], down_v)
+		_add_idx(_eye_idx[base + 4], maxf(out, 0.0) / LOOK)
+		_add_idx(_eye_idx[base + 5], maxf(-out, 0.0) / LOOK)
+		# Lids already down have less way to go.
+		var blink_i := _eye_idx[base]
+		var shut := clampf(_ordered[blink_i] if blink_i >= 0 else 0.0, 0.0, 1.0)
+		var open_share := 1.0 - shut
+		_scale_idx(_eye_idx[base + 1], open_share)
+		_scale_idx(_eye_idx[base + 2], open_share)
+		_scale_idx(_eye_idx[base + 3], open_share)
+		_scale_idx(_eye_idx[base + 6], open_share)
+	_rig.pose(_ordered)
 	for i in _eyes.size():
 		_eyes[i].basis = Basis.from_euler(Vector3(deg_to_rad(-look.y), deg_to_rad(look.x), 0.0))
 		# The shade the lids throw closes with them: the upper one comes down most of the way. In the turned eye's axes.
-		var side: String = "LR"[i]
-		var shut: float = strengths.get("eyeBlink_" + side, 0.0) + 0.4 * strengths.get("eyeSquint_" + side, 0.0)
+		var base := i * 7
+		var blink_i := _eye_idx[base]
+		var squint_i := _eye_idx[base + 1]
+		var shut := (_ordered[blink_i] if blink_i >= 0 else 0.0) + 0.4 * (_ordered[squint_i] if squint_i >= 0 else 0.0)
 		var lids: Array = _eye_measures[i]["lids"]
 		var half: float = lids[1] * maxf(1.0 - shut, 0.1)
 		var shade := Vector3(LID_SHADE, lids[0] - 0.8 * (lids[1] - half) - sin(deg_to_rad(look.y)), half)
 		(_eyes[i].get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("lid_shade", shade)
 
 
-static func _add(strengths: Dictionary, expression: String, amount: float) -> void:
-	strengths[expression] = strengths.get(expression, 0.0) + amount
+func _cache_indices() -> void:
+	_name_index.clear()
+	for i in _names.size():
+		_name_index[_names[i]] = i
+	_ordered.resize(_names.size())
+	_ordered.fill(0.0)
+	_idx_jaw_open = _name_index.get("jawOpen", -1)
+	_idx_mouth_close = _name_index.get("mouthClose", -1)
+	_eye_idx.resize(14)
+	var suffixes := ["L", "R"]
+	var keys := ["eyeBlink_", "eyeSquint_", "eyeLookUp_", "eyeLookDown_", "eyeLookOut_", "eyeLookIn_", "eyeWide_"]
+	for s in 2:
+		for k in 7:
+			_eye_idx[s * 7 + k] = _name_index.get(keys[k] + suffixes[s], -1)
+
+
+func _add_idx(idx: int, amount: float) -> void:
+	if idx >= 0:
+		_ordered[idx] += amount
+
+
+func _scale_idx(idx: int, factor: float) -> void:
+	if idx >= 0:
+		_ordered[idx] *= factor
 
 
 func _centre(eye: int) -> Vector3:
