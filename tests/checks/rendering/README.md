@@ -155,3 +155,10 @@ More things with instance uniforms than there are places for in the buffer must 
     godot --path tests/checks/rendering res://instance_places.tscn
 
 It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
+
+Things with `INSTANCE_FLAG_DRAW_WHEN_COMPILED` that are seen for the first time don't hold up the picture:
+
+    godot --path tests/checks/rendering res://late_things.tscn
+
+It prints OK when they are missing from the first picture, all there in the end and stay when they move. `WAIT=1` leaves the flag off, to compare the longest
+frame. Software Vulkan needs `rendering_device/pipeline_precompilation=1` here too.

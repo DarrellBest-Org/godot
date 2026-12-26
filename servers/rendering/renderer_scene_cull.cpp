@@ -761,6 +761,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_instance_shader_uniforms_offset(instance->instance_uniforms.location());
 				geom->geometry_instance->set_cast_double_sided_shadows(instance->cast_shadows == RSE::SHADOW_CASTING_SETTING_DOUBLE_SIDED);
 				geom->geometry_instance->set_plain_shadow(instance->plain_shadow);
+				geom->geometry_instance->set_draw_when_compiled(instance->draw_when_compiled);
 				if (instance->lightmap_sh.size() == 9) {
 					geom->geometry_instance->set_lightmap_capture(instance->lightmap_sh.ptr());
 				}
@@ -1345,6 +1346,15 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 			}
 			// The shadows of lights that keep theirs until something changes.
 			_instance_queue_update(instance, false, true);
+		} break;
+		case RSE::INSTANCE_FLAG_DRAW_WHEN_COMPILED: {
+			instance->draw_when_compiled = p_enabled;
+
+			if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+				InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+				ERR_FAIL_NULL(geom->geometry_instance);
+				geom->geometry_instance->set_draw_when_compiled(p_enabled);
+			}
 		} break;
 		default: {
 		}

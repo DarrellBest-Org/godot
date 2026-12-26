@@ -593,6 +593,7 @@ private:
 		uint32_t color_pass_inclusion_mask = 0;
 		bool uses_motion_pipelines = false; // Its motion vector pipelines have been asked for.
 		bool motion_pipelines_ready = false;
+		bool was_compiled = false; // For INSTANCE_FLAG_DRAW_WHEN_COMPILED: its pipelines were all there once.
 
 		void *surface = nullptr;
 		RID material_uniform_set;
@@ -763,6 +764,7 @@ private:
 	SurfacePipelineData _get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const;
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
 	bool _request_motion_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache);
+	bool _is_surface_compiled(GeometryInstanceSurfaceDataCache *p_surface_cache);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 

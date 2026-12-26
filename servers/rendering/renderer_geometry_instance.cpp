@@ -140,6 +140,10 @@ void RenderGeometryInstanceBase::set_plain_shadow(bool p_enable) {
 	_mark_dirty();
 }
 
+void RenderGeometryInstanceBase::set_draw_when_compiled(bool p_enable) {
+	data->draw_when_compiled = p_enable;
+}
+
 void RenderGeometryInstanceBase::reset_motion_vectors() {
 }
 

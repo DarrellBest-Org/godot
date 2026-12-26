@@ -1110,6 +1110,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	// Shadow and other secondary passes don't need more detail than what the camera sees.
 	const RendererRD::TextureStreamingDemand streaming_demand = p_render_list == RENDER_LIST_OPAQUE ? RendererRD::TextureStreamingDemand(p_render_data, using_streaming_feedback) : RendererRD::TextureStreamingDemand();
 
+	// What is drawn anew every frame can do without a surface until it is compiled. The shadow map of an omni or spot light may be kept.
+	const bool may_be_late = p_pass_mode == PASS_MODE_COLOR || (p_pass_mode == PASS_MODE_SHADOW && p_render_data->scene_data->cam_projection.is_orthogonal());
+
 	//fill list
 
 	const uint64_t instance_total = p_render_data->instances->size();
@@ -1281,6 +1284,13 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 
 		while (surf) {
+			if (unlikely(may_be_late && inst->data->draw_when_compiled && !surf->was_compiled) && !_is_surface_compiled(surf)) {
+				// Left out until the driver has compiled its pipelines, see INSTANCE_FLAG_DRAW_WHEN_COMPILED.
+				RenderingServerDefault::redraw_request();
+				surf = surf->next;
+				continue;
+			}
+
 			surf->sort.uses_forward_gi = 0;
 			surf->sort.uses_lightmap = 0;
 
@@ -5571,6 +5581,26 @@ bool RenderForwardClustered::_request_motion_pipelines(GeometryInstanceSurfaceDa
 	}
 
 	p_surface_cache->motion_pipelines_ready = true;
+	return true;
+}
+
+// Returns whether everything the surface is drawn with is compiled, and asks for what is not. Those for motion vectors don't count: it is drawn
+// without them until they are there.
+bool RenderForwardClustered::_is_surface_compiled(GeometryInstanceSurfaceDataCache *p_surface_cache) {
+	if (!use_ubershaders) {
+		return true;
+	}
+
+	thread_local Vector<ShaderPipelinePair> pipeline_pairs;
+	pipeline_pairs.clear();
+	_mesh_compile_pipelines_for_surface(_get_surface_pipeline_data(p_surface_cache), global_pipeline_data_required, RSE::PIPELINE_SOURCE_SURFACE, &pipeline_pairs);
+	for (const ShaderPipelinePair &pair : pipeline_pairs) {
+		if (!(pair.second.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) && pair.first->pipeline_hash_map.get_pipeline(pair.second, pair.second.hash(), false, RSE::PIPELINE_SOURCE_SURFACE).is_null()) {
+			return false;
+		}
+	}
+
+	p_surface_cache->was_compiled = true;
 	return true;
 }
 
