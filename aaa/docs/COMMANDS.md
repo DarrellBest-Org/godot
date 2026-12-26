@@ -52,7 +52,7 @@ review), 2 usage error or missing tool.
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
-| `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
+| `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP highest passing 0.05, LPIPS 0.013: both pass the pool's run-to-run noise and fail the Sun at half energy in every view the sun reaches, see "Approved baselines") |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
 | `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
@@ -219,11 +219,29 @@ has the `aaa_harness` feature, so shipped builds carry no test interface.
 
 `<project>/baselines/<scene>/<profile>/<view>.png` and `.json` (run, revision, engine, time, note, camera). The
 profile is renderer + GPU + quality + resolution, so frames from other hardware or settings are never
-compared. Each view comes back `pass`, `fail` (SSIM below the threshold, 0.97 by default), `review` (the view's
+compared. Each view comes back `pass`, `fail` (the `--metric` score past its threshold; SSIM below 0.97 by default), `review` (the view's
 camera pose changed since approval) or `new` (nothing approved). A run passes only if every view passes and
 it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
 a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+The default thresholds of the two difference metrics were measured on the pool (medium, RTX 3080, Windows), each
+frame against the same view of a first run:
+
+| Change | FLIP at 1280x720 | LPIPS at 1280x720 |
+|---|---|---|
+| A repeat run (12 runs, 84 pairs): the noise | up to 0.022 | up to 0.0074 |
+| The Sun at half energy, the five views the sun reaches | 0.120 to 0.160 | 0.023 to 0.029 |
+| The Sun at half energy, entrance and materials (no sun in view) | 0.028 and 0.040 | 0.0024 and 0.0077 |
+| The whole frame one stop darker (pixel values halved) | 0.38 to 0.47 | 0.110 to 0.164 |
+| **Default threshold** (geometric mean of rows 1 and 2) | **0.05** | **0.013** |
+
+At 1920x1080 and 320x180 (3 repeat runs each) the same rows read: noise up to FLIP 0.018 and 0.014, LPIPS 0.0065
+and 0.0029; the sunlit views FLIP 0.119 to 0.158 and 0.115 to 0.167, LPIPS 0.023 to 0.027 and 0.023 to 0.029. Those
+few runs fit the same defaults. All of this is one scene on one GPU: a scene with more noise (particles, heavier
+temporal effects) or another GPU needs its own `--threshold`. In the one measured run, the dimmer sun passed on every metric in the
+two views it does not reach (SSIM 0.996 and 0.992, FLIP within 0.010 of the default in the materials view); no test
+holds that. `tests/test_integration.py` holds the five sunlit views and a repeat run to the defaults.
 
 ## Performance gate
 
