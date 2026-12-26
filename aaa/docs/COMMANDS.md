@@ -2122,3 +2122,33 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Subtitles and captions (`addons/aaa_text`)
+
+Game-agnostic subtitle and closed-caption overlay with zero cost when unused (no autoload, `_process` disabled while
+idle or stopped, pooled row widgets, zero per-frame heap allocation on steady active frames).
+
+- `subtitle_track.gd` (`AaaSubtitleTrack`, extends `Resource`): timed cue track stored in parallel packed arrays sorted
+  stably by start time with a running-maximum end prefix for O(log N + k) zero-allocation active queries
+  (`fill_active`, `fill_constancy_window`). Imports SubRip (`load_srt` / `parse_srt`) and W3C WebVTT (`load_vtt` /
+  `parse_vtt`, supporting `NOTE`/`STYLE`/`REGION` blocks, `<v Speaker>` voice spans, `<c.sfx>` sound captions, and cue
+  settings) via `load_file` / `parse_text`; malformed files return `{"ok": false, "code", "line", "message"}` with the
+  1-based line number and never crash. Includes deterministic balanced line wrapping (`wrap_lines`, default 42
+  characters per line) and UAX #9 Unicode right-to-left detection (`is_rtl_text`).
+- `subtitle_view.gd` (`AaaSubtitleView`, extends `Control`): binds to any `AudioStreamPlayer`, `AudioStreamPlayer2D`,
+  or `AudioStreamPlayer3D` (`bind_audio`, `play_audio`, `pause_audio`, `seek_audio`, `stop_audio`, `sync_audio`) or a
+  manual clock (`set_time`), keeping cues synchronized through play, pause (`stream_paused`), seek, and stop. Stacks
+  overlapping speakers vertically (up to `max_visible_cues`, default 4) with per-speaker colours (custom or
+  deterministic high-contrast palette), four viewport-scaled `TextSize` presets (`SMALL`, `DEFAULT`, `LARGE`,
+  `EXTRA_LARGE`, enforcing `<= 42` visual characters per line at `DEFAULT`), four `BackgroundStyle` modes (`NONE`,
+  `SHADOW_ONLY`, `TRANSLUCENT_BOX`, `SOLID_BOX`), configurable `reading_speed_cps` / `min_cue_duration_sec` extension
+  (clamped so one speaker never self-overlaps), RTL layout and text direction, and directional sound captions
+  (`push_sound_caption`, `compute_bearing_deg`, vector arrow rotating to static bearings or live `Node3D` sources).
+  Setting `debug_overlay = true` draws the title-safe rectangle and row bounds for visual verification.
+- Stated budget: `<= 0.1 ms/frame` with 4 lines shown on a 2,000-cue track (2020 desktop core; test gate 0.2 ms),
+  `0.0 ms/frame` when idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_text/subtitle_check.gd -- <work_dir> main`
+  (`BUILD SUBTITLES {json}`, `tests/test_subtitles.py`).
+- Rendered debug-view proof pictures (`1280x720` and `1280x800`, smallest and largest size; honours
+  `AAA_KEEP_PICTURES`): `godot --path game --script res://addons/aaa_text/subtitle_check.gd -- <out_dir> render`
+  (`BUILD SUBTITLES_RENDER {json}`).
