@@ -155,7 +155,7 @@ is part of the first feature that needs it.
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](P5-depth-of-field.md) | 62 | Add-on first |
+| P5 | [Depth of field](P5-depth-of-field.md) | 65 | Add-on first |
 | P6 | [Motion blur](P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](P8-hdr-display-output.md) | 30 | Add-on |
@@ -186,7 +186,7 @@ is part of the first feature that needs it.
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 42 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
-| G18 | [Cinematics](G18-cinematics.md) | 57 | Add-on |
+| G18 | [Cinematics](G18-cinematics.md) | 59 | Add-on |
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](G21-save-and-world-state.md) (new) | 40 | Add-on |

@@ -18,6 +18,7 @@ extends Node
 ## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
 ## for recordings that must show the exposure, such as P4's walk video)
 ## --aaa-camera-samples=N (with --aaa-camera-path: the frames are samples of a clip's frames, N each)
+## --aaa-camera-fstop=F (with --aaa-camera-samples: each sample from its own point on the lens)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
 ## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
@@ -264,12 +265,31 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	# Accumulation (--aaa-camera-samples, see recording.py): the run draws several frames per frame of the clip and
 	# those are averaged. AaaMotionBlur then smears each over its whole step, so the samples meet (at its
 	# 180 degrees a fast move shows as a row of copies), up to its `max_blur`. One that is off (0) stays off.
+	# With --aaa-camera-fstop, in a shot with `focus` keys, each sample also looks from its own point on the lens
+	# (accumulated depth of field). AaaMotionBlur and TAA would take those hops for motion and smear them, and
+	# AaaDepthOfField would blur a second time: all three are off in such a shot.
+	var samples := int(_args.get("camera-samples", "0"))
+	var f_stop := float(_args.get("camera-fstop", "0")) if samples > 0 else 0.0
+	var through_lens := func(shot: Node3D) -> bool: return f_stop > 0.0 and shot.call(&"lens_at", &"focus", 0.0) > 0.0
+	if f_stop > 0.0:
+		var lens_shots := shots.filter(through_lens)
+		var why := "" if not lens_shots.is_empty() else "--camera-fstop needs a shot with `focus` keys"
+		for shot: Node3D in lens_shots:
+			if (shot.call(&"camera") as Camera3D).projection != Camera3D.PROJECTION_PERSPECTIVE:
+				why = "shot %s: --camera-fstop needs a perspective camera" % shot.name
+		if not why.is_empty():
+			print("CAMERA PATH FAIL %s %s" % [path.name, why])
+			return {"step": "camera_path", "ok": false, "path": String(path.name), "reason": why}
+	var taa_before := get_viewport().use_taa
 	var shutters := {}
-	if _args.has("camera-samples"):
+	var real_time_lenses: Array[CompositorEffect] = []
+	if samples > 0:
 		for effect in _effects_where(func(e: CompositorEffect) -> bool: return e.get(&"shutter_angle") != null):
 			if effect.get(&"shutter_angle") > 0.0:
 				shutters[effect] = effect.get(&"shutter_angle")
-				effect.set(&"shutter_angle", 360.0)
+	if f_stop > 0.0:
+		real_time_lenses = _effects_where(func(e: CompositorEffect) -> bool:
+				return e.enabled and e.get(&"f_stop") != null and e.get(&"focus_distance") != null)
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
@@ -277,6 +297,13 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		var as_take := shot != path and shot.has_meta(&"take_of")
 		var shot_name := str(shot.get_meta(&"take_of")) if as_take else String(shot.name)
 		var seconds := 0.0
+		var drawn := 0  # this shot's frames so far
+		var by_lens: bool = through_lens.call(shot)
+		for effect: CompositorEffect in shutters:
+			effect.set(&"shutter_angle", 0.0 if by_lens else 360.0)
+		for effect in real_time_lenses:
+			effect.enabled = not by_lens
+		get_viewport().use_taa = taa_before and not by_lens
 		var at_start := true
 		while at_start or seconds < total:
 			# Before this frame's nodes process and render: the pose shows this frame. Also before the very first
@@ -322,6 +349,13 @@ func _step_camera_path(path_name: String) -> Dictionary:
 			if shot.call(&"aim_target") != null:  # a shot that follows a target: the point it aimed at this frame
 				var point: Vector3 = shot.call(&"aim_point")
 				frames[-1]["aim_target"] = [point.x, point.y, point.z]
+			if by_lens:
+				frames[-1]["sharp"] = []  # the real-time blur goes off
+				var point: Vector2 = shot.call(&"aim_through_lens", seconds, drawn % samples, f_stop)
+				frames[-1]["lens_point"] = [point.x, point.y]
+			if samples > 0:
+				frames[-1]["shutter_angle"] = shutters.keys()[0].get(&"shutter_angle") if not shutters.is_empty() else 0.0
+			drawn += 1
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
@@ -348,13 +382,18 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		camera_before.make_current()
 	for effect: CompositorEffect in shutters:
 		effect.set(&"shutter_angle", shutters[effect])
+	for effect in real_time_lenses:
+		effect.enabled = true
+	get_viewport().use_taa = taa_before
 	# speed and ease_seconds are the first shot's: one path has no other. A frame's time is path time: each shot's
 	# last frame is a partial step, so after a cut the clip runs up to one frame behind per shot (the list index
 	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
 			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
 			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll,
-			"full_shutters": shutters.size()})
+			"full_shutters": shutters.size(), "after": {"projection": shots[0].call(&"camera").projection,
+			"shutters_restored": shutters.keys().all(func(e: CompositorEffect) -> bool:
+					return e.get(&"shutter_angle") == shutters[e]), "taa_restored": get_viewport().use_taa == taa_before}})
 	var ok := blocked.is_empty()
 	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
 			shots.size(), clock, length, frames.size(), blocked.size()])

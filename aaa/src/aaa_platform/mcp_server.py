@@ -527,6 +527,7 @@ async def playtest(
     camera_preroll: int | None = None,
     camera_samples: int = 1,
     camera_shutter: float = 180.0,
+    camera_fstop: float | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
@@ -537,7 +538,8 @@ async def playtest(
     pose, fov and focus are in camera_path.json,
     and with record_fps the clip is the fly-through. camera_samples (1 to 64, with record_fps) draws that many frames
     per clip frame and averages those inside the shutter (camera_shutter degrees) into true motion blur: slow, for final
-    footage. camera_preroll (0 to 600 frames) makes it a trailer: each
+    footage; camera_fstop also draws each from its own point
+    on the lens (true depth of field; needs focus keys). camera_preroll (0 to 600 frames) makes it a trailer: each
     shot's first pose is drawn that many frames before the shot starts (exposure, fog and reflections settle), and
     the clip and sheet hold the path's own frames only.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
@@ -559,6 +561,7 @@ async def playtest(
             camera_preroll=camera_preroll,
             camera_samples=camera_samples,
             camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
         ),
         _project_lock,
     )

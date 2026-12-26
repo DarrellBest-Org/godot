@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -678,3 +679,99 @@ def test_an_accumulated_clip_exposes_each_frame_over_its_open_samples(settings: 
     exposed = light(Path(recorded["frames_folder"]) / f"frame{middle:08d}.png")
     assert np.abs(exposed - np.mean(samples, axis=0)).max() < 0.005  # half an 8-bit step at the bright end
     assert np.abs(samples[0] - samples[3]).mean() > 0.01, "the camera moved while the shutter was open"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_lens_keeps_what_is_in_focus_still_and_blurs_what_is_behind(settings: Settings) -> None:
+    """The pool's focus pull stands on the duck, in focus at 1.3 m, for its first second. Seen from 16 points on an f/1
+    lens the duck stays put and the wall metres behind it moves, so the mean of the 16 blurs the wall only."""
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="s2_focus_pull",
+        overrides=["--aaa-set=Views/trailer/s2_focus_pull:seconds=2.2"],
+        record_fps=5,
+        camera_samples=16,
+        camera_shutter=360.0,
+        camera_fstop=1.0,
+        resolution=(640, 360),
+        keep_frames=True,
+    )
+    assert report["status"] == "pass", report["steps"]
+    path, recorded = _played(report), report["recording"]
+    assert recorded["f_stop"] == 1.0 and recorded["samples_open"] == 16
+    third = path["frames"][32:48]  # the clip's third frame, inside the hold
+    assert np.ptp([frame["position"] for frame in third], axis=0).max() == 0, "the record has the path's own pose"
+    # A full-frame lens with a 40 degree view is 33 mm long: at f/1 its opening is 16.5 mm from the middle to the rim.
+    points = np.array([frame["lens_point"] for frame in third])
+    radius = 0.012 / np.tan(np.radians(20)) / 2
+    assert 0.8 * radius < np.linalg.norm(points, axis=1).max() <= radius
+    assert np.abs(points.mean(axis=0)).max() < 0.15 * radius, "spread evenly round the middle"
+
+    def grey(file: Path) -> np.ndarray:
+        with Image.open(file) as image:
+            return np.asarray(image.convert("L"), dtype=np.float64)
+
+    drawn = [grey(Path(recorded["samples_folder"]) / f"frame{frame['drawn']:08d}.png") for frame in third]
+
+    def pixels_per_metre(part: tuple[slice, slice], reach: int) -> np.ndarray:
+        """How far that part of the picture moves, right and down, per metre the lens point moves right and up."""
+        still = drawn[0][part][reach:-reach, reach:-reach]
+        moves = []
+        for picture in drawn:
+            seen = np.lib.stride_tricks.sliding_window_view(picture[part], still.shape)
+            seen, wanted = seen - seen.mean(axis=(2, 3), keepdims=True), still - still.mean()
+            match = (seen * wanted).sum(axis=(2, 3)) / np.sqrt((seen**2).sum(axis=(2, 3)) * (wanted**2).sum())
+            down, right = np.unravel_index(match.argmax(), match.shape)
+            moves.append((right - reach, down - reach))
+        return np.array([np.polyfit(points[:, axis], np.array(moves)[:, axis], 1)[0] for axis in (0, 1)])
+
+    # A thin lens focused at 1.3 m moves what is at distance d by 495 px * (1 / 1.3 - 1 / d) per metre: 0 in focus, -32
+    # for the beak, some 10 cm nearer, and 216 to 280 for the wall at 3 to 5 m (up on the lens is up in the picture).
+    beak = pixels_per_metre(np.s_[132:178, 298:352], 6)
+    wall = pixels_per_metre(np.s_[2:150, 470:640], 9)
+    print("LENS px per metre: beak", beak.round(1), "wall", wall.round(1))
+    assert np.abs(beak).max() < 80
+    assert 190 < wall[0] < 300 and 190 < -wall[1] < 300
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_lens_needs_a_shot_with_focus_keys(settings: Settings) -> None:
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="flythrough",
+        record_fps=5,
+        camera_samples=16,
+        camera_fstop=2.8,
+        resolution=(320, 180),
+    )
+    step = next(step for step in report["steps"] if step["step"] == "camera_path")
+    assert report["status"] == "fail" and "focus" in step["reason"]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_only_the_shots_with_focus_keys_go_through_the_lens_and_all_is_put_back(settings: Settings) -> None:
+    """The trailer has one shot with `focus` keys. The others keep the motion blur of an accumulated run."""
+    scene = (settings.project / "slices/pool/pool.tscn").read_text(encoding="utf-8")
+    paths = re.findall(r'name="(s\d_\w+)" type="Node3D" parent="Views/trailer"', scene)
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="trailer",
+        overrides=[f"--aaa-set=Views/trailer/{node}:seconds=2.2" for node in paths],
+        record_fps=2,
+        camera_samples=16,
+        camera_fstop=2.8,
+        resolution=(320, 180),
+    )
+    assert report["status"] == "pass", report["steps"]
+    path = _played(report)
+    by_lens = {frame["shot"]: "lens_point" in frame for frame in path["frames"]}
+    assert len(by_lens) == 6 and [shot for shot, lens in by_lens.items() if lens] == ["s2_focus_pull"]
+    for frame in path["frames"]:
+        assert frame["shutter_angle"] == (0 if by_lens[frame["shot"]] else 360) and frame["sharp"] == []
+    assert path["after"] == {"projection": 0, "shutters_restored": True, "taa_restored": True}
