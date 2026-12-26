@@ -1,8 +1,8 @@
 # G26 Procedural content generation in the engine (added 2026-12-21)
 
-**Rating: 28 / 100.** Goal: 100. Rules that place content in the world.
+**Rating: 30 / 100.** Goal: 100. Rules that place content in the world.
 
-**Rating basis:** Step 1: `aaa_pcg`, a graph of placement rules (sources, filters, transforms, pruning, outputs) that gives the same points cell by cell as in one piece, on any run, and keeps manual edits. A made-up 1 km2 street district of 126,711 points takes 2 to 4 s and comes out byte-identical three times. No editor view, no building rules, CPU only. Step 2 (25 to 28, 2026-12-26): `AaaPcgSource` dresses the tiles of an `AaaWorldStreamer` on worker threads round a moving player, equal to the graph evaluated in one go; no real district streamed yet.
+**Rating basis:** Step 1: `aaa_pcg`, a graph of placement rules (sources, filters, transforms, pruning, outputs) that gives the same points cell by cell as in one piece, on any run, and keeps manual edits. A made-up 1 km2 street district of 126,711 points takes 2 to 4 s and comes out byte-identical three times. No editor view, CPU only. Step 2 (25 to 28, 2026-12-26): `AaaPcgSource` dresses the tiles of an `AaaWorldStreamer` on worker threads round a moving player, equal to the graph evaluated in one go; no real district streamed yet. Step 3 (28 to 30, 2026-12-26): `AaaPcgFootprintSource` reads building outlines (walls, corners, entrances); the outlines are given by hand, not read from a scene.
 
 ## What 100 looks like
 
@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `AaaPcgGraph` with 14 node types, `AaaPcgEdits`, `AaaPcgSource` for streaming, and the earlier scatter tools (`AaaDecalScatter`, rubble fields).
-- **Gap to 100:** A real district dressed with it, rules that know streets and buildings, an editor view, evaluation on the GPU.
+- **Ours:** `AaaPcgGraph` with 15 node types, `AaaPcgEdits`, `AaaPcgSource` for streaming, and the earlier scatter tools (`AaaDecalScatter`, rubble fields).
+- **Gap to 100:** A real district dressed with it, outlines and kerbs read from the scene itself, an editor view, evaluation on the GPU.
 
 ## How it gets built
 
@@ -41,5 +41,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Rules that read streets and buildings (kerbs, corners, walls, entrances)
+1. Building outlines and kerbs taken from the scene, for the rules that read them
 2. An editor view of the graph

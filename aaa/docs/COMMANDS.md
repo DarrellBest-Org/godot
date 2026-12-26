@@ -657,7 +657,8 @@ outside), `height_at_global(position)` in the world. They work before the node i
 ## Procedural placement (`addons/aaa_pcg`)
 
 `AaaPcgGraph` (`addons/aaa_pcg/pcg_graph.gd`) is a Resource holding typed `AaaPcgNode` Resources wired by `node_name`,
-with no editor UI yet. Sources (`AaaPcgGridSource`, `AaaPcgPoissonSource`, `AaaPcgCurveSource`) generate points on
+with no editor UI yet. Sources (`AaaPcgGridSource`, `AaaPcgPoissonSource`, `AaaPcgCurveSource`, `AaaPcgFootprintSource`: along the walls, in the
+corners or beside the entrances of building outlines, never inside a neighbour) generate points on
 any `AaaPcgGround` (`flat`, `from_callable`, `from_physics`); filters (`AaaPcgSlopeFilter`, `AaaPcgHeightFilter`,
 `AaaPcgNoiseFilter`, `AaaPcgPolygonFilter`, `AaaPcgDistanceFilter` to paths or another node's points,
 `AaaPcgDensityFilter`), `AaaPcgTransform` (align to normal, yaw, scale range, offset), `AaaPcgMerge` and

@@ -14,6 +14,7 @@ const PcgGraph := preload("res://addons/aaa_pcg/pcg_graph.gd")
 const GridSource := preload("res://addons/aaa_pcg/nodes/grid_source.gd")
 const PoissonSource := preload("res://addons/aaa_pcg/nodes/poisson_source.gd")
 const CurveSource := preload("res://addons/aaa_pcg/nodes/curve_source.gd")
+const FootprintSource := preload("res://addons/aaa_pcg/nodes/footprint_source.gd")
 const SlopeFilter := preload("res://addons/aaa_pcg/nodes/slope_filter.gd")
 const HeightFilter := preload("res://addons/aaa_pcg/nodes/height_filter.gd")
 const NoiseFilter := preload("res://addons/aaa_pcg/nodes/noise_filter.gd")
@@ -55,6 +56,7 @@ func _run() -> void:
 		"poisson": _check_poisson(),
 		"filters": _check_filters(),
 		"curve_transform": _check_curve_and_transform(),
+		"footprints": _check_footprints(),
 		"prune_merge": _check_prune_and_merge(),
 		"inexact_chain": _check_inexact_chain(),
 		"canonical_limit": _check_canonical_limit(),
@@ -228,6 +230,49 @@ func _check_curve_and_transform() -> Dictionary:
 		"count": pts.size(), "coords": coords, "origin": _v3(xf.origin), "scale": _v3(xf.basis.get_scale()),
 		"basis_x": _v3(xf.basis.x.normalized()), "basis_y": _v3(xf.basis.y.normalized()), "basis_z": _v3(xf.basis.z.normalized()),
 	}
+
+
+## An L with an entrance, a house that touches its east wall, the L's mirror image drawn the other way round, and a spike.
+func _check_footprints() -> Dictionary:
+	var l := PackedVector2Array([Vector2(0, 0), Vector2(20, 0), Vector2(20, 10), Vector2(8, 10), Vector2(8, 24), Vector2(0, 24)])
+	var mirrored := PackedVector2Array()
+	for vertex in l:
+		mirrored.append(Vector2(-10.0 - vertex.x, vertex.y))
+	var footprints: Array[PackedVector2Array] = [
+		l, PackedVector2Array([Vector2(20, -2), Vector2(30, -2), Vector2(30, 12), Vector2(20, 12)]), mirrored,
+		PackedVector2Array([Vector2(40, 0), Vector2(60, 0), Vector2(60, 2)]),
+	]
+	var items := []
+	for part: String in FootprintSource.Part:
+		items.append(_node(FootprintSource, StringName(part), {"part": FootprintSource.Part[part], "footprints": footprints,
+			"entrances": PackedVector3Array([Vector3(0, 0, 10.0), Vector3(2, 0, 10.0)]), "offset": 0.4, "spacing": 2.0}))
+	var g := _graph(1, items)
+	var region := Rect2(-40.0, -10.0, 110.0, 40.0)
+	var report := {"outlines": footprints.map(func(o: PackedVector2Array) -> Array: return Array(o).map(
+		func(v: Vector2) -> Array: return [v.x, v.y]))}
+	var cells := PcgGraph.tile_region(region, PackedFloat32Array([13.7, 40.4, 59.6]), PackedFloat32Array([9.6, 10.4, 20.0]))
+	for part: String in FootprintSource.Part:
+		var whole: PcgPoints = g.evaluate_node(StringName(part), region, _hill_ground())["points"]
+		var tiled := []
+		for cell in cells:
+			tiled.append_array(_id_strings(g.evaluate_node(StringName(part), cell, _hill_ground())["points"]))
+		var rows := []
+		for i in whole.size():
+			var ahead := -Basis(Vector3.UP, whole.yaws[i]).z
+			rows.append([whole.positions[i].x, whole.positions[i].y, whole.positions[i].z, ahead.x, ahead.z])
+		tiled.sort()
+		var ids := _id_strings(whole)
+		ids.sort()
+		report[part] = {"points": rows, "tiled_same": tiled == ids, "unique": ids.size() == whole.size()}
+	var errors := []
+	for wrong: Dictionary in [{"entrances": PackedVector3Array([Vector3(0, 0, 21.0)])}, {"entrances": PackedVector3Array([Vector3(9, 0, 1)])},
+			{"footprints": [PackedVector2Array([Vector2.ZERO, Vector2.ONE, Vector2(2, 0), Vector2.ZERO])] as Array[PackedVector2Array]},
+			{"offset": 0.0}]:
+		var props := {"footprints": footprints}
+		props.merge(wrong, true)
+		errors.append(_graph(1, [_node(FootprintSource, &"bad", props)]).evaluate_node(&"bad", region)["error"])
+	report["errors"] = errors
+	return report
 
 
 func _check_prune_and_merge() -> Dictionary:
