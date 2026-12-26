@@ -192,6 +192,7 @@ void ProbeGI::init(SkyRD *p_sky) {
 	Vector<String> modes;
 	modes.push_back("\n#define MODE_TRACE\n");
 	modes.push_back("\n#define MODE_BLEND_IRRADIANCE\n");
+	modes.push_back("\n#define MODE_BLEND_IRRADIANCE\n#define REFRESH_SKY\n");
 	modes.push_back("\n#define MODE_BLEND_DEPTH\n");
 	modes.push_back("\n#define MODE_BORDER_IRRADIANCE\n");
 	modes.push_back("\n#define MODE_BORDER_DEPTH\n");
@@ -692,7 +693,8 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 			rd->compute_list_dispatch_threads(list, volume->params.rays_per_probe, per_frame, 1);
 			rd->compute_list_end();
 		}
-		const Mode blend_modes[2] = { MODE_BLEND_IRRADIANCE, MODE_BLEND_DEPTH };
+		// Keep sky visibility accounting out of the steady-state per-ray loop.
+		const Mode blend_modes[2] = { refresh > 0 ? MODE_BLEND_IRRADIANCE_SKY : MODE_BLEND_IRRADIANCE, MODE_BLEND_DEPTH };
 		const RID atlases[2] = { volume->irradiance_atlas, volume->depth_atlas };
 		{
 			RD::ComputeListID list = rd->compute_list_begin();
