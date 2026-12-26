@@ -804,7 +804,7 @@ class Platform:
         spot_angle: float | None = None,
         size: int = ies_profiles.DEFAULT_SIZE,
     ) -> dict[str, Any]:
-        """Converts an IESNA LM-63 Type C profile into a Godot SpotLight3D or OmniLight3D projector PNG and JSON
+        """Converts an IESNA LM-63 profile (Type A, B or C) to a Godot SpotLight3D or OmniLight3D projector PNG and JSON
         sidecar (see ies.export)."""
         source_path = self._path(source)
         if kind not in ("spot", "omni"):

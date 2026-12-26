@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
 
-    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies = commands.add_parser("ies", help="IESNA LM-63 profile (Types A, B, C) to a Godot light projector PNG and JSON")
     ies.add_argument("source", help="IESNA LM-63 .ies file")
     ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
     ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
