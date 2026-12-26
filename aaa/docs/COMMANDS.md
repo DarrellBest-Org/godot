@@ -41,7 +41,7 @@ review), 2 usage error or missing tool.
 | `aaa poster TITLE [LINE ...] [--style paper\|sign] [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural old poster (paper) or enamel sign (RGBA decal), see "Decals" |
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
-| `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
+| `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 profile (Types A, B, C) to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; after the first 20 frames only as many frames are read as keep it under 0.05 ms a frame on average. Also in the summary: `gpu_total_ms` (every pass of every viewport), `process_ms`, `physics_ms`, `threads`, `first_frame_ms`, peaks of memory and draw calls, `record_ms` (what recording cost a frame) and `conditions`; see "Performance gate". Vsync is off in these runs; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
@@ -1879,12 +1879,17 @@ What still changes is the outlines of the debris pieces over 2.5 pixels, which a
 ## IES profiles
 
 `aaa ies FILE [--kind spot|omni] [--out PNG] [--spot-angle DEG] [--size PX]` (MCP `import_ies`, `ies.py`) parses
-IESNA LM-63 Type C photometric files (no header, `IESNA91` or any `IESNA:LM-63-<year>`; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
+IESNA LM-63 photometric files of Types C, B and A (no header, `IESNA91` or any `IESNA:LM-63-<year>`; `TILT=NONE` and `TILT=INCLUDE`; 0, 90,
 180 and 360 degree lateral symmetry; candela multiplier and ballast factor) and writes a peak-normalized,
 sRGB-encoded projector PNG plus a JSON sidecar beside it (`peak_candela`, `total_lumens`, `beam_angle_deg`,
 `field_angle_deg`, `spot_angle_deg`). Spot projectors are square perspective maps (`size x size`, half-angle
 `spot_angle` below 90 degrees); omni projectors are 2:1 equirectangular panoramas (`2*size x size`, nadir at the top
 row, zenith at the bottom) which Godot converts to dual-paraboloid when populating `decal_atlas_srgb`.
+
+Types B (floodlights) and A (headlamps) measure from the beam, up to 90 degrees each way. They are resampled with the
+beam as nadir, so a spot light shines along it. `+V` is taken as up and `+H` as right; sources disagree on that sign, so a
+file that is not the same upside down gets an `orientation_note`: if its pattern is upside down, turn the light 180 degrees
+about the beam.
 
 Orientation convention (the same for both light types): for a light aimed straight down — an unrotated `OmniLight3D`,
 or a `SpotLight3D` rotated `(-90, 0, 0)` degrees so its `-Z` points along `-Y` — IES vertical angle 0 degrees (nadir)

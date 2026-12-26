@@ -257,13 +257,90 @@ def test_tilt_include_and_wrapped_comma_separated_numbers() -> None:
     assert tilted.total_lumens() == pytest.approx(0.75 * plain.total_lumens(), rel=1e-6)
 
 
-@pytest.mark.parametrize(("ptype", "name"), [(2, "Type B"), (3, "Type A")])
-def test_type_a_and_b_photometry_give_clear_error(ptype: int, name: str) -> None:
-    text = _make_ies([0.0, 90.0], [0.0], lambda _v, _h: 100.0, photometric_type=ptype)
-    with pytest.raises(AaaError) as error:
-        ies.parse(text)
-    assert error.value.code == "unsupported_photometry"
-    assert name in error.value.message and "Type C" in error.value.message
+def _beam_direction(ptype: int, v_deg: float, h_deg: float) -> np.ndarray:
+    """(right, up, ahead) of a Type B (2) or A (3) angle pair, by turning the beam about one axis, then the other."""
+    v, h = np.radians([v_deg, h_deg])
+    pitch = np.array([[1, 0, 0], [0, np.cos(v), np.sin(v)], [0, -np.sin(v), np.cos(v)]])
+    turn = np.array([[np.cos(h), 0, np.sin(h)], [0, 1, 0], [-np.sin(h), 0, np.cos(h)]])
+    ahead = np.array([0.0, 0.0, 1.0])
+    # B: V turns the whole H plane about the horizontal pole. A: H turns the whole V plane about the vertical one.
+    return pitch @ turn @ ahead if ptype == 2 else turn @ pitch @ ahead
+
+
+def _lopsided_flood(right: float, up: float, ahead: float) -> float:
+    """Smooth, different in all four quarters, dark behind."""
+    return 1000.0 * ahead**2 * (1.0 + 0.5 * right + 0.3 * up + 0.4 * right * up) if ahead > 0 else 0.0
+
+
+@pytest.mark.parametrize("ptype", [2, 3])
+def test_types_a_and_b_give_the_same_light_as_the_directions_they_measure(ptype: int) -> None:
+    angles = [float(angle) for angle in range(-90, 91, 2)]
+    text = _make_ies(
+        angles, angles, lambda v, h: _lopsided_flood(*_beam_direction(ptype, v, h)), photometric_type=ptype
+    )
+    profile = ies.parse(text)
+    assert profile.photometric_type == {2: "B", 3: "A"}[ptype] and profile.half_turn_matters
+    for theta in (0.0, 7.0, 33.0, 61.0, 85.0):
+        for phi in (0.0, 45.0, 101.0, 180.0, 233.0, 270.0, 340.0):
+            sine, cosine = np.sin(np.radians(theta)), np.cos(np.radians(theta))
+            truth = _lopsided_flood(sine * np.cos(np.radians(phi)), sine * np.sin(np.radians(phi)), cosine)
+            assert profile.candela(theta, phi) == pytest.approx(truth, abs=2.0), (theta, phi)
+    assert profile.candela(91.0, 0.0) == 0.0
+    # Its flux: the integral of cos^2 over the half sphere is 2 pi / 3; the lopsided terms cancel.
+    assert profile.total_lumens() == pytest.approx(2000 * np.pi / 3, rel=2e-3)
+
+
+def test_types_a_and_b_differ_off_the_axes_and_a_quarter_table_is_mirrored() -> None:
+    corner = {
+        ptype: ies.parse(
+            _make_ies(
+                [0.0, 30.0, 60.0, 90.0],
+                [0.0, 30.0, 60.0, 90.0],
+                lambda v, h: 900.0 if (v, h) == (60.0, 60.0) else 0.0,
+                photometric_type=ptype,
+            )
+        )
+        for ptype in (2, 3)
+    }
+    for ptype, profile in corner.items():
+        right, up, ahead = _beam_direction(ptype, 60.0, 60.0)
+        theta, phi = np.degrees(np.arccos(ahead)), np.degrees(np.arctan2(up, right))
+        for mirrored in (phi, 180.0 - phi, 180.0 + phi, 360.0 - phi):
+            assert profile.candela(theta, mirrored) > 780.0, "all four quarters have the bright spot"
+        assert not profile.half_turn_matters
+    b_phi = np.degrees(np.arctan2(*_beam_direction(2, 60.0, 60.0)[[1, 0]]))
+    assert corner[3].candela(np.degrees(np.arccos(0.25)), b_phi) < 0.5 * 900.0, "the poles are not the same"
+
+
+@pytest.mark.parametrize("ptype", [2, 3])
+def test_a_flood_file_makes_a_spot_projector_and_says_when_its_orientation_is_a_choice(
+    tmp_path: Path, ptype: int
+) -> None:
+    angles = [float(angle) for angle in range(-90, 91, 5)]
+    source = tmp_path / "flood.ies"
+    # A narrow beam 10 degrees above the axis.
+    source.write_text(
+        _make_ies(angles, angles, lambda v, h: 5000.0 if (v, h) == (10.0, 0.0) else 0.0, photometric_type=ptype)
+    )
+    report = ies.export(source, tmp_path / "flood.png", spot_angle_deg=30.0)
+    assert report["photometric_type"] in "AB" and "180 degrees" in report["orientation_note"]
+    row, column = np.unravel_index(np.asarray(Image.open(tmp_path / "flood.png"))[..., 0].argmax(), (256, 256))
+    assert row == pytest.approx(128 - 128 * np.tan(np.radians(10)) / np.tan(np.radians(30)), abs=2), "up in the picture"
+    assert column == pytest.approx(127.5, abs=1.5)
+
+
+@pytest.mark.parametrize(
+    ("v_angles", "h_angles", "clue"),
+    [
+        ([0.0, 120.0], [0.0, 90.0], "vertical"),
+        ([-90.0, 90.0], [0.0], "horizontal"),
+        ([10.0, 90.0], [0.0, 90.0], "beam axis"),
+    ],
+)
+def test_type_b_angles_that_make_no_beam_are_refused(v_angles: list[float], h_angles: list[float], clue: str) -> None:
+    with pytest.raises(AaaError, match=clue) as error:
+        ies.parse(_make_ies(v_angles, h_angles, lambda _v, _h: 1.0, photometric_type=2))
+    assert error.value.code == "bad_ies" and "Type B" in error.value.message
 
 
 @pytest.mark.parametrize(

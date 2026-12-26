@@ -328,7 +328,7 @@ async def import_ies(
     spot_angle: float | None = None,
     size: int = 256,
 ) -> dict[str, Any]:
-    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    """Imports an IESNA LM-63 photometric profile (Types A, B, C) (.ies) into an sRGB-encoded projector PNG for Godot's
     SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
     peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
     artifacts/ies/<name>_<kind>.png."""
