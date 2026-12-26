@@ -104,7 +104,7 @@ def _assert_footprints(found: dict[str, Any]) -> None:
     south = [1.0, 3.0, 5.0, 7.0, 13.0, 15.0, 17.0, 19.0]
     walls = places["WALLS"]
     assert sorted(x for x, z in walls if z == -0.4 and x < 20) == [-10 - x for x in reversed(south)] + south
-    # Its east wall is inside the neighbour, whose own west wall is free only where it sticks out, a point at either end.
+    # Its east wall is inside the neighbour, whose own west wall is free only where it sticks out.
     between = {at: walls[at] for at in walls if 19 < at[0] < 21}
     assert between == {(19.6, -1.0): (-1.0, 0.0), (19.6, 11.0): (-1.0, 0.0)}
     # 12 m of the L's inner wall face +z, and both directions of drawing give the mirror image.
@@ -123,9 +123,23 @@ def _assert_footprints(found: dict[str, Any]) -> None:
     assert set(places["ENTRANCES"]) == {(8.5, -0.4), (11.5, -0.4), (-18.5, -0.4), (-21.5, -0.4)}
     assert set(places["ENTRANCES"].values()) <= {(0.0, -1.0), (-0.0, -1.0)}
 
+    cases = {label: [[round(x, 3), round(z, 3)] for x, z in case["points"]] for label, case in found["cases"].items()}
+    assert all(case["tiled_same"] for case in found["cases"].values()), found["cases"]
+    assert cases["door_by_corner"] == [[7.0, -0.5]], "the other side would be past the end of the wall"
+    assert sorted(cases["two_doors"]) == [[3.5, -0.5], [8.0, -0.5]], "not in front of the other door"
+    # Between houses 0.6 m apart there is no room; each has three walls of 10 m left, with 3 points each.
+    assert len(cases["narrow_gap"]) == 18 and not [x for x, _z in cases["narrow_gap"] if 10 < x < 10.6]
+    assert sorted(cases["terrace"]) == [[-0.5, -0.5], [-0.5, 8.5], [20.5, -0.5], [20.5, 8.5]], "one flat front"
+    front = sorted(x for x, z in cases["door_at_vertex"] if z == -0.5)
+    assert front == [0.0, 2.0, 4.0, 6.0, 14.0, 16.0, 18.0, 20.0], "one wall of 20 m, though it has a vertex half-way"
+    assert len(cases["tower_36"]) == 12, "25.1 m all the way round, every 2 m"
+    assert all(math.hypot(x, z) == pytest.approx(4.5, abs=0.03) for x, z in cases["tower_36"])
+    assert len(cases["tower_24"]) == 24
+    assert len(cases["far"]) == 2 * 10 + 2 * 5, "100 km from the origin"
+
     errors = found["errors"]
-    assert "entrances[0]" in errors[0] and "entrances[0]" in errors[1], errors
-    assert "repeats vertex 3" in errors[2] and "offset" in errors[3], errors
+    assert all("entrances[0]" in error for error in errors[:3]), errors
+    assert "repeats vertex 3" in errors[3] and "offset" in errors[4], errors
 
 
 @pytest.mark.godot
