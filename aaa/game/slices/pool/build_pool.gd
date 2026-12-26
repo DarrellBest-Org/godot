@@ -941,6 +941,9 @@ func _build_gameplay() -> void:
 	at_breaker.set_meta(&"aaa_action", &"interact")
 	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
+	# Round the edge of the changing cubicles' open door (build_hall.gd), then back behind the next gallery column.
+	_checkpoint(route, "c04a_open_door", Vector3(-4.65, 0, -3.9))
+	_checkpoint(route, "c04b_column", Vector3(-4.6, 0, -4.7))
 	_checkpoint(route, "c05_north_east", Vector3(11.2, 0, -4.4))
 	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 3.75))
 	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 3.75))
