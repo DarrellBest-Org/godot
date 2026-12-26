@@ -360,9 +360,9 @@ or the run failed, the drawn frames are kept anyway.
 `--camera-fstop F` adds true depth of field: each sample looks from its own point on the opening of a full-frame lens
 at that f-stop, with the view sheared so that what is in focus stays still (the method of `aaa dof`'s reference).
 The focus distance comes from the path's `focus` keys, the focal length from its field of view; a shot without `focus`
-keys stays sharp, and a path with none fails. The real-time depth of field, `AaaMotionBlur` and TAA are off for the
-run (they would smear the hops across the lens); the samples also shift within a pixel, which smooths edges in focus.
-So a fast move needs more samples than without it: only the open ones count, and 32 or more look smooth
+keys plays as it does without the flag, and a path with none fails. In a shot with them the real-time depth of field
+(Godot's and `AaaDepthOfField`), `AaaMotionBlur` and TAA are off (they would smear the hops across the lens); the samples also shift within a pixel, which smooths edges in focus.
+So a fast move needs more samples than without it: only the open ones count, 8 are the least taken and 32 or more look smooth
 (`--camera-samples 64` at 180 degrees). FSR 2, if a project uses it, is not turned off.
 
 Limits: the run takes N times as long, and every drawn frame is a PNG on disk until the clip is made (at 4K roughly

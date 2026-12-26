@@ -306,6 +306,7 @@ def test_averaging_equal_frames_changes_no_value(tmp_path: Path) -> None:
         ({"camera_path": "", "record_fps": 23, "camera_samples": 8}, "no count works"),
         ({"camera_path": "", "record_fps": 30, "camera_samples": 1, "camera_fstop": 2.8}, "needs camera_samples"),
         ({"camera_path": "", "record_fps": 30, "camera_fstop": 0.1}, "0.5 to 64"),
+        ({"camera_path": "", "record_fps": 30, "camera_samples": 10, "camera_fstop": 2.8}, "too few"),
     ],
 )
 def test_samples_that_cannot_work_are_refused(settings: Settings, kwargs: dict[str, Any], says: str) -> None:

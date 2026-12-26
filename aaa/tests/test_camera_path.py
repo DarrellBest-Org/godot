@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -742,10 +743,35 @@ def test_a_lens_needs_a_shot_with_focus_keys(settings: Settings) -> None:
         shots=False,
         route=None,
         camera_path="flythrough",
-        record_fps=15,
-        camera_samples=2,
+        record_fps=5,
+        camera_samples=16,
         camera_fstop=2.8,
         resolution=(320, 180),
     )
     step = next(step for step in report["steps"] if step["step"] == "camera_path")
     assert report["status"] == "fail" and "focus" in step["reason"]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_only_the_shots_with_focus_keys_go_through_the_lens_and_all_is_put_back(settings: Settings) -> None:
+    """The trailer has one shot with `focus` keys. The others keep the motion blur of an accumulated run."""
+    scene = (settings.project / "slices/pool/pool.tscn").read_text(encoding="utf-8")
+    paths = re.findall(r'name="(s\d_\w+)" type="Node3D" parent="Views/trailer"', scene)
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="trailer",
+        overrides=[f"--aaa-set=Views/trailer/{node}:seconds=2.2" for node in paths],
+        record_fps=2,
+        camera_samples=16,
+        camera_fstop=2.8,
+        resolution=(320, 180),
+    )
+    assert report["status"] == "pass", report["steps"]
+    path = _played(report)
+    by_lens = {frame["shot"]: "lens_point" in frame for frame in path["frames"]}
+    assert len(by_lens) == 6 and [shot for shot, lens in by_lens.items() if lens] == ["s2_focus_pull"]
+    for frame in path["frames"]:
+        assert frame["shutter_angle"] == (0 if by_lens[frame["shot"]] else 360) and frame["sharp"] == []
+    assert path["after"] == {"projection": 0, "shutters_restored": True, "taa_restored": True}

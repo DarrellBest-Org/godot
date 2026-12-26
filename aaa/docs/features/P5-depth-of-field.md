@@ -2,7 +2,7 @@
 
 **Rating: 65 / 100.** Goal: 100. Focus blur.
 
-**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool, no G18 focus key yet. 62 to 65 (2026-12-26): accumulated depth of field for recordings (`playtest --camera-samples N --camera-fstop F`), focused by the camera path's `focus` keys. On the pool's focus pull the picture moves per metre across the lens as a thin lens says: about 0 in focus, 217 to 219 px for the wall behind (216 at 3 m).
+**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool. 62 to 65 (2026-12-26): accumulated depth of field for recordings (`playtest --camera-samples N --camera-fstop F`), focused by the camera path's `focus` keys. On the pool's focus pull the picture moves per metre across the lens as a thin lens says, within the measurement's 20 px or so: 14 and 45 px for the duck's beak just in front of the focus (32), 217 to 219 px for the wall behind (216 at 3 m).
 
 ## What 100 looks like
 
@@ -40,7 +40,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - **Gap to 100:** PASS-MS is not measured (no GPU here). The edge test is against the accumulation, not Cycles. Rims of
   small discs are soft; true sprites for the brightest lights would sharpen them. Under MSAA up to a fifth of a small
   lamp's light is lost at its rim. Accumulated recordings use a round, full-frame lens only (no blades or cat's eye). Transparent surfaces
-  blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe). Camera paths have no focus key.
+  blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe).
 
 ## How it gets built
 

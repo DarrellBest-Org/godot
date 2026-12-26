@@ -63,6 +63,7 @@ START_SECONDS = 1800.0
 RECORD_SECONDS = 3600.0
 # The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
 PREROLL_MAX = 600
+LENS_POINTS_MIN = 8  # fewer points on the lens are lopsided: 4 lie a quarter of its radius off centre
 WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
@@ -618,6 +619,12 @@ class Godot:
             recording.check_samples(record_fps, camera_samples, camera_shutter)
         if camera_fstop is not None and (camera_samples == 1 or not 0.5 <= camera_fstop <= 64):
             raise AaaError("bad_args", "camera_fstop is 0.5 to 64 and needs camera_samples.")
+        if camera_fstop is not None and round(camera_samples * camera_shutter / 360) < LENS_POINTS_MIN:
+            raise AaaError(
+                "bad_args",
+                f"camera_fstop needs {LENS_POINTS_MIN} samples or more inside the shutter to cover the lens: "
+                f"{camera_samples} at {camera_shutter:g} degrees are too few.",
+            )
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
