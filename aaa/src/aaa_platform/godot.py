@@ -555,6 +555,7 @@ class Godot:
         overrides: list[str] | None = None,
         headless: bool = False,
         scene: str | None = None,
+        camera_path: str | None = None,
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float | None = None,
@@ -571,6 +572,11 @@ class Godot:
         ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
+        ``camera_path`` plays that camera path ("" the first) after the shots: every frame's pose goes to
+        camera_path.json; with ``record_fps`` the clip is the fly-through.
+        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
+        (RECORD_SECONDS for the steps of a recording).
+        ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
         RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
@@ -598,6 +604,8 @@ class Godot:
         ]
         if shots:
             args.append("--aaa-shots")
+        if camera_path is not None:
+            args.append(f"--aaa-camera-path={camera_path}" if camera_path else "--aaa-camera-path")
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
         if perf_seconds is not None:
