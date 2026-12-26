@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -62,6 +63,7 @@ START_SECONDS = 1800.0
 RECORD_SECONDS = 3600.0
 # The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
 PREROLL_MAX = 600
+WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
 HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
@@ -561,6 +563,8 @@ class Godot:
         scene: str | None = None,
         camera_path: str | None = None,
         camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float | None = None,
@@ -585,11 +589,15 @@ class Godot:
         has settled when it does, and a recording's clip and sheet hold the path's own frames only, without those
         frames and without the rest of the run. A recording is as large as ``resolution`` (the harness sets Movie
         Maker's size); ``recording.size_warning`` says when it is not.
+        ``camera_samples`` (with ``camera_path`` and ``record_fps``; 1 to MAX_SAMPLES) draws that many frames per frame
+        of the clip and averages those inside the shutter (``camera_shutter`` degrees of 360) in linear light: true
+        motion blur (``recording.accumulate``). The clip is then cut to the path's own frames as with a pre-roll,
+        whose frames stay frames of the clip's rate.
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
-        RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
+        RUN_SECONDS (RECORD_SECONDS in a recording, times ``camera_samples``), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
         allows more for the first frames).
         """
@@ -601,6 +609,10 @@ class Godot:
                 raise AaaError("bad_args", "Perf and recording exclude each other: Movie Maker fixes frame times.")
         if camera_preroll is not None and (camera_path is None or not 0 <= camera_preroll <= PREROLL_MAX):
             raise AaaError("bad_args", f"camera_preroll is 0 to {PREROLL_MAX} frames and needs camera_path.")
+        if camera_samples != 1:
+            if camera_path is None or record_fps is None:
+                raise AaaError("bad_args", "camera_samples needs camera_path and record_fps.")
+            recording.check_samples(record_fps, camera_samples, camera_shutter)
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
@@ -620,7 +632,10 @@ class Godot:
         if camera_path is not None:
             args.append(f"--aaa-camera-path={camera_path}" if camera_path else "--aaa-camera-path")
         if camera_preroll is not None:
-            args.append(f"--aaa-camera-preroll={camera_preroll}")
+            args.append(f"--aaa-camera-preroll={camera_preroll * camera_samples}")
+        if camera_samples > 1:
+            args.append(f"--aaa-camera-samples={camera_samples}")
+            args.append(f"--aaa-warmup={WARMUP_FRAMES * camera_samples}")  # the same time in shorter frames
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
         if perf_seconds is not None:
@@ -631,12 +646,12 @@ class Godot:
             args.append(spot_arg(spot))
         args += overrides or []
         movie_folder = artifacts / "movie"
-        movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
+        movie = recording.movie_args(movie_folder, record_fps, camera_samples) if record_fps is not None else []
         # Per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second. No vsync:
         # it rounds every frame up to the screen's refresh, which hides a slowdown until a whole refresh is lost.
         timestamps = ["--gpu-profile", "--disable-vsync"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
-        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
+        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS * camera_samples
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
         try:
             result = process.run(
@@ -667,7 +682,7 @@ class Godot:
         except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
             if record_fps is not None:
                 error.details["recording"] = recording.finish(
-                    movie_folder, record_fps, keep_frames=True, complete=False
+                    movie_folder, record_fps * camera_samples, keep_frames=True, complete=False
                 )
             raise
         if record_fps is not None:
@@ -675,7 +690,9 @@ class Godot:
             only: list[int] | None = None
             cut_problem = ""
             played = artifacts / "camera_path.json"
-            if camera_preroll is not None and played.is_file():  # no file: the path did not play, the clip is the run
+            cut = camera_preroll is not None or camera_samples > 1
+            frames: list[dict[str, Any]] = []
+            if cut and played.is_file():  # no file: the path did not play, the clip is the run
                 try:
                     frames = json.loads(played.read_text(encoding="utf-8"))["frames"]
                     only = [int(frame["drawn"]) for frame in frames]
@@ -683,7 +700,35 @@ class Godot:
                     cut_problem = (
                         "camera_path.json names no frame numbers (an older harness?): the clip is the whole run"
                     )
-            finished = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete, only=only)
+            drawn_fps = record_fps * camera_samples
+            averaged: int | None = None
+            source = movie_folder
+            if camera_samples > 1 and only:
+                try:
+                    groups = recording.sample_groups(frames, camera_samples)
+                    source = artifacts / "averaged"
+                    averaged = recording.accumulate(movie_folder, groups, camera_shutter, camera_samples, source)
+                    drawn_fps, only = record_fps, None
+                except (
+                    OSError,
+                    ValueError,
+                    IndexError,
+                    MemoryError,
+                ) as error:  # a broken or missing frame, a full disk
+                    shutil.rmtree(source, ignore_errors=True)
+                    source = movie_folder
+                    cut_problem = f"the samples could not be averaged ({error}): the clip is the frames as drawn"
+            # Samples that were not averaged are kept: they took N times a recording's time, and can be tried again.
+            keep = keep_frames or (camera_samples > 1 and (averaged is None or not complete))
+            finished = recording.finish(source, drawn_fps, keep_frames=keep, complete=complete, only=only)
+            if averaged is not None:
+                finished |= {"samples": camera_samples, "samples_open": averaged}
+                finished["shutter"] = round(360 * averaged / camera_samples, 1)  # what it came to in whole samples
+                finished["frames_recorded"] = len(recording.frames_in(movie_folder))
+                if keep:
+                    finished["samples_folder"] = str(movie_folder)
+                else:
+                    shutil.rmtree(movie_folder)
             if cut_problem:
                 finished["cut_warning"] = cut_problem
             if finished.get("size") and list(finished["size"]) != list(resolution):
