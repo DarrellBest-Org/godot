@@ -262,7 +262,8 @@ def test_migrations_v1_through_v4_and_world_state_with_5000_nodes(
     assert w["unknown_shrine_preserved"] and w["unknown_barrel_preserved"]
     assert (work_dir / "world.aaasave").read_bytes() == (work_dir / "world_resaved.aaasave").read_bytes()
     assert (
-        w["disallowed_scene_code"] == "disallowed_scene"
+        w["allowed_by_uid"]
+        and w["disallowed_scene_code"] == "disallowed_scene"
         and w["bad_parent_code"] == "invalid_parent"
         and w["untouched_after_refusal"]
     )

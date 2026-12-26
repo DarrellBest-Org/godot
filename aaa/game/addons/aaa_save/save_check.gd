@@ -258,6 +258,10 @@ func _check_world(work_dir: String) -> Dictionary:
 	var prop_packed := ResourceLoader.load(prop_tscn) as PackedScene
 	var ws := WorldState.new()
 	ws.allow_scene(prop_tscn)
+	var uid := ResourceUID.create_id()
+	ResourceUID.add_id(uid, prop_tscn)
+	var by_uid := WorldState.new()
+	by_uid.allow_scene(ResourceUID.id_to_text(uid))
 	var world_a := _build_test_world(prop_packed)
 	root.add_child(world_a)
 	ws.capture_baseline(world_a)
@@ -320,6 +324,7 @@ func _check_world(work_dir: String) -> Dictionary:
 		"unknown_shrine_preserved": diff_again["diff"]["changed"].get("unknown_shrine", {}) == {"set": {"lit": true, "offerings": 3}},
 		"unknown_barrel_preserved": "unknown_barrel" in diff_again["diff"]["removed"],
 		"resaved_sha_matches": SaveFile.file_sha256(p1) == SaveFile.file_sha256(p2),
+		"allowed_by_uid": by_uid.is_scene_allowed(prop_tscn) and not by_uid.is_scene_allowed(forbidden_tscn),
 		"disallowed_scene_code": bad_scene.get("code", ""), "bad_parent_code": bad_parent.get("code", ""),
 		"untouched_after_refusal": untouched,
 	}

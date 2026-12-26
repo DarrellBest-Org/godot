@@ -27,13 +27,23 @@ var _preserved_changed: Dictionary = {}  # unknown id -> patch Dictionary
 var _preserved_removed: Dictionary = {}  # unknown id -> true
 
 
+## `scene_path` may be a res://, uid:// or system path, with either slash.
 func allow_scene(scene_path: String) -> void:
-	if not scene_path.is_empty() and not scene_path.contains("..") and not allowed_scenes.has(scene_path):
-		allowed_scenes.append(scene_path)
+	var path := _scene_name(scene_path)
+	if not path.is_empty() and not allowed_scenes.has(path):
+		allowed_scenes.append(path)
 
 
 func is_scene_allowed(scene_path: String) -> bool:
-	return not scene_path.is_empty() and not scene_path.contains("..") and allowed_scenes.has(scene_path)
+	var path := _scene_name(scene_path)
+	return not path.is_empty() and allowed_scenes.has(path)
+
+
+## A scene's path as Godot gives it in `scene_file_path`, which is what a save names; "" for one with "..".
+static func _scene_name(scene_path: String) -> String:
+	if scene_path.is_empty() or scene_path.contains(".."):
+		return ""
+	return ProjectSettings.localize_path(ResourceUID.ensure_path(scene_path))
 
 
 ## Records the freshly authored scene's initial state as the diff baseline.

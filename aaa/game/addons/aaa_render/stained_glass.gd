@@ -183,6 +183,7 @@ func _meshes(target: Node3D) -> Array[MeshInstance3D]:
 ## call finishes: a newer one (a property changed) makes this one stop at its next wait.
 func _build() -> void:
 	_generation += 1
+	_placed = false  # not `ready` until the new lights stand, though the old ones shine on until then
 	var generation := _generation
 	var light := get_node_or_null(sun) as DirectionalLight3D
 	apply_glass()
