@@ -118,6 +118,34 @@ def test_live_world_mutation_during_save_does_not_change_file(
 
 
 @pytest.mark.godot
+def test_queued_packed_sections_keep_their_submitted_values(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    packed = report["packed_sections"]
+    assert packed["queued"] and packed["saved"], packed
+    assert (packed["byte"], packed["name"]) == (7, "before"), packed
+    assert packed["typed_thumbnail"] and packed["typed_bytes"] and packed["typed_sync_matches"], packed
+
+
+@pytest.mark.godot
+def test_cancelling_a_detached_middle_job_preserves_fifo(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    chain = report["detached_cancel"]
+    assert chain["cancelled"] and chain["saved"] and chain["idle"], chain
+    assert chain["drained"] and chain["order"] == [1, 3], chain
+
+
+@pytest.mark.godot
+def test_shutdown_rejects_saves_from_finish_callbacks(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    shutdown = report["shutdown_callbacks"]
+    assert shutdown["finished"] and shutdown["idle"], shutdown
+    assert shutdown["codes"] == ["shutting_down", "shutting_down"], shutdown
+    assert shutdown["sync_codes"] == ["shutting_down"], shutdown
+    assert shutdown["sibling_when_notified"] == ["cancelled"], shutdown
+    assert not shutdown["wrote_retry"] and shutdown["reusable"], shutdown
+
+
+@pytest.mark.godot
 def test_two_saves_queue_in_fifo_order(async_save_report: tuple[Path, dict[str, Any]]) -> None:
     _, report = async_save_report
     q = report["queue"]

@@ -54,6 +54,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G14 | Support graph: pieces cut off from the ground fall, per wall and across joined walls | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
 | T5 | Budget gate: `aaa perf-gate` holds a run to per-scene limits (frame, pass, memory, load) and fails on a seeded 10% slowdown | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 |  |
 | G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | claimed | `feature/project-thread-kkmqfy` | | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
+| G21 | Keep async save snapshots stable and queued writes in order through cancellation and shutdown | Codex | in review | `codex/g21-save-queue` | #354 | 2026-12-26 14:38 | Stacked on #291 (`aaa/save-async`) |
 
 ## Free to claim (highest impact first)
 
