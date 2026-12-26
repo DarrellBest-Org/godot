@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from aaa_platform.errors import AaaError
 
 FRAME_PATTERN = "frame%08d.png"
 MAX_FPS = 120
+AVERAGED_AT_ONCE = min(4, os.cpu_count() or 1)  # clip frames
 MAX_SAMPLES = 64  # frames drawn per frame of an accumulated clip
 # Movie Maker's audio rate. shortcut: Godot's default, not the project's editor/movie_writer/mix_rate; read that when a
 # project sets another one (its sound could then run up to 1 % short of an accumulated clip).
@@ -61,6 +63,12 @@ def movie_args(folder: Path, fps: int, samples: int = 1) -> list[str]:
 
 def frames_in(folder: Path) -> list[Path]:
     return sorted(folder.glob("frame[0-9]*.png"))
+
+
+def frames_drawn(folder: Path) -> int:
+    """How many frames a run drew, also when ``Averager`` has deleted the first ones: the last one's number tells."""
+    frames = frames_in(folder)
+    return int(frames[-1].stem.removeprefix("frame")) + 1 if frames else 0
 
 
 def ffmpeg() -> str | None:
@@ -109,36 +117,48 @@ def _to_srgb() -> np.ndarray:
     return np.rint(value * 255.0).astype(np.uint8)
 
 
-def accumulate(folder: Path, groups: list[list[int]], shutter: float, samples: int, out: Path) -> int:
+def _expose(folder: Path, numbers: list[int], file: Path, stop: threading.Event | None = None) -> None:
+    """The mean light of the drawn frames ``numbers`` as one picture (about 0.4 GB while a 4K one is summed).
+    ``stop`` ends it between two samples with InterruptedError."""
+    light, srgb = _to_light(), _to_srgb()
+    total: np.ndarray | None = None
+    for number in numbers:
+        if stop is not None and stop.is_set():
+            raise InterruptedError("the run ended")
+        with Image.open(folder / (FRAME_PATTERN % number)) as image:
+            exposure = light[np.asarray(image.convert("RGB"))]
+        total = exposure if total is None else total + exposure
+    assert total is not None
+    picture = srgb[np.rint(total / len(numbers) * 65535.0).astype(np.uint16)]
+    Image.fromarray(picture).save(file, compress_level=1)
+
+
+def open_samples(samples: int, shutter: float) -> int:
+    """How many of a clip frame's samples are drawn while the shutter is open: at least one."""
+    return max(1, round(samples * shutter / 360))
+
+
+def accumulate(folder: Path, groups: list[list[int]], shutter: float, samples: int, out: Path, done: int = 0) -> int:
     """A Movie Maker folder drawn at ``samples`` times the clip's rate made into one at the clip's rate, in ``out``.
     Each clip frame is the mean light of the drawn frames that fall while the shutter is open (``shutter`` degrees of
     360, from the frame's start; at least one), as film exposes it, so everything that moves is blurred along its true
     path. The sound is that of the clip frames' full times. Returns how many drawn frames each clip frame averages.
+    ``done``: the first clip frames, which ``Averager`` made while the run drew (their samples may be gone).
 
     The mean is of the finished picture, after tonemapping: a lamp brighter than white streaks dimmer than on film."""
-    is_open = max(1, round(samples * shutter / 360))
-    drawn = frames_in(folder)
-    light, srgb = _to_light(), _to_srgb()
+    is_open = open_samples(samples, shutter)
     out.mkdir(parents=True, exist_ok=True)
 
     def expose(index: int) -> None:
-        numbers = groups[index][:is_open]
-        total: np.ndarray | None = None
-        for number in numbers:
-            with Image.open(drawn[number]) as image:
-                exposure = light[np.asarray(image.convert("RGB"))]
-            total = exposure if total is None else total + exposure
-        assert total is not None
-        picture = srgb[np.rint(total / len(numbers) * 65535.0).astype(np.uint16)]
-        Image.fromarray(picture).save(out / (FRAME_PATTERN % index), compress_level=1)
+        _expose(folder, groups[index][:is_open], out / (FRAME_PATTERN % index))
 
-    # Decoding and numpy let go of the interpreter. Four at a time: a 4K frame takes about 0.4 GB while it is summed.
-    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        list(pool.map(expose, range(len(groups))))
+    # Decoding and numpy let go of the interpreter.
+    with ThreadPoolExecutor(max_workers=AVERAGED_AT_ONCE) as pool:
+        list(pool.map(expose, range(done, len(groups))))
     audio = folder / "frame.wav"
     if audio.is_file() and groups:
         rate, sound = wavfile.read(audio)
-        step = len(sound) // len(drawn)  # audio samples per drawn frame
+        step = len(sound) // frames_drawn(folder)  # audio samples per drawn frame
         if step == 0:  # the game died before Movie Maker wrote the sound's length: a silent clip, not an empty one
             return is_open
         parts = [sound[group[0] * step : (group[0] + samples) * step] for group in groups]
@@ -147,6 +167,74 @@ def accumulate(folder: Path, groups: list[list[int]], shutter: float, samples: i
         padding = [(0, missing)] + [(0, 0)] * (joined.ndim - 1)
         wavfile.write(out / "frame.wav", rate, np.pad(joined, padding))
     return is_open
+
+
+class Averager:
+    """Averages an accumulated recording while the game still draws it, and deletes the samples it has used (unless
+    ``keep``), so the disk does not hold the whole run's. Frames drawn before the path (warm-up,
+    pre-roll) go with the next clip frame made, frames drawn after it stay until the run ends.
+    ``with`` runs it in a thread.
+
+    ``notes`` is the harness's camera_frames.txt: a line "number shot" for each frame of the path, as it is drawn.
+    A clip frame is made once a later frame's file exists, because Movie Maker writes them one after the other. What
+    is left when the run ends is for ``accumulate(..., done=self.done)``."""
+
+    def __init__(self, folder: Path, notes: Path, samples: int, shutter: float, out: Path, keep: bool) -> None:
+        self.folder, self.notes, self.out, self.keep = folder, notes, out, keep
+        self.samples, self.is_open = samples, open_samples(samples, shutter)
+        self.done = 0  # clip frames made so far: the first ones, without gaps
+        self._used = 0  # drawn frames below this number are not needed any more
+        self._deleted = 0  # and those below this one are gone
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._work, name="averager", daemon=True)
+
+    def __enter__(self) -> Averager:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def played(self) -> list[dict[str, Any]]:
+        """The path's frames noted so far, as ``sample_groups`` takes them."""
+        if not self.notes.is_file():
+            return []
+        lines = self.notes.read_text(encoding="utf-8", errors="replace").split("\n")[
+            :-1
+        ]  # the last may be half written
+        return [{"drawn": int(number), "shot": shot} for number, _, shot in (line.partition(" ") for line in lines)]
+
+    def _work(self) -> None:
+        while not self._stop.wait(0.5):
+            try:
+                self.step()
+            except (OSError, ValueError, MemoryError):
+                continue  # a file a virus scanner holds passes; what does not (a full disk) the run's end reports
+
+    def step(self) -> None:
+        """Makes every clip frame whose samples are all on disk."""
+        self._free()  # what was locked, or made before a failure, the last time
+        groups = sample_groups(self.played(), self.samples)
+        if groups and len(groups[-1]) < self.samples:
+            groups.pop()  # still being drawn, or a very short last shot: the end of the run knows which
+        ready = [group for group in groups[self.done :] if (self.folder / (FRAME_PATTERN % (group[-1] + 1))).is_file()]
+        self.out.mkdir(parents=True, exist_ok=True)
+        for first in range(0, len(ready), AVERAGED_AT_ONCE):
+            batch = ready[first : first + AVERAGED_AT_ONCE]
+            files = [self.out / (FRAME_PATTERN % (self.done + index)) for index in range(len(batch))]
+            with ThreadPoolExecutor(max_workers=AVERAGED_AT_ONCE) as pool:
+                opened = [group[: self.is_open] for group in batch]
+                made = pool.map(_expose, [self.folder] * len(batch), opened, files, [self._stop] * len(batch))
+                for group, _ in zip(batch, made, strict=True):  # up to the first that fails, which raises here
+                    self.done += 1
+                    self._used = group[-1] + 1
+            self._free()
+
+    def _free(self) -> None:
+        while not self.keep and self._deleted < self._used:
+            (self.folder / (FRAME_PATTERN % self._deleted)).unlink(missing_ok=True)
+            self._deleted += 1
 
 
 def finish(

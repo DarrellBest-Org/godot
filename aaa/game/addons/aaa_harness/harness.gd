@@ -283,7 +283,10 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var taa_before := get_viewport().use_taa
 	var shutters := {}
 	var real_time_lenses: Array[CompositorEffect] = []
+	# Each path frame's number and shot, written as it is drawn: recording.py averages the samples while the run goes on.
+	var noted: FileAccess = null
 	if samples > 0:
+		noted = FileAccess.open(artifacts_dir.path_join("camera_frames.txt"), FileAccess.WRITE)
 		for effect in _effects_where(func(e: CompositorEffect) -> bool: return e.get(&"shutter_angle") != null):
 			if effect.get(&"shutter_angle") > 0.0:
 				shutters[effect] = effect.get(&"shutter_angle")
@@ -341,6 +344,9 @@ func _step_camera_path(path_name: String) -> Dictionary:
 					# process frames (not of frames drawn, which stops while a window is minimized). Measured: the
 					# file with this number is the first to show a shot's first pose, with and without steps before.
 					"drawn": Engine.get_process_frames()})
+			if noted != null:
+				noted.store_line("%d %s" % [frames[-1]["drawn"], shot_name])
+				noted.flush()
 			if shot.get(&"shake") > 0.0:  # handheld: what the hand added (degrees: pitch, yaw, roll) and the aim without it
 				var wander: Vector3 = shot.call(&"shake_at", seconds)
 				var aim: Vector3 = -(shot.call(&"steady", seconds) as Transform3D).basis.z

@@ -365,8 +365,12 @@ keys plays as it does without the flag, and a path with none fails. In a shot wi
 So a fast move needs more samples than without it: only the open ones count, 8 are the least taken and 32 or more look smooth
 (`--camera-samples 64` at 180 degrees). FSR 2, if a project uses it, is not turned off.
 
-Limits: the run takes N times as long, and every drawn frame is a PNG on disk until the clip is made (at 4K roughly
-6 to 13 MB each: 30 s at 30 fps with 16 samples is 90 to 190 GB, so use 1080p or play the shots one by one). FPS x N must divide the
+The averaging runs while the game draws and deletes the samples it has used, so the disk does not hold the whole path.
+It does hold the frames drawn before the path until its first clip frame is made (a warm-up of 30 x N, the pre-roll, also
+at each cut), and every frame of steps after it: leave `--route`, `--smoke` and `--shots` out of such a run. `--keep-frames` keeps them all (at 4K roughly 6 to 13 MB each: 30 s at 30 fps with 16 samples is 90
+to 190 GB). When a run fails, its clip holds the clip frames made until then, and only the samples not yet used are kept.
+
+Limits: the run takes N times as long. FPS x N must divide the
 48000 Hz sound evenly (the error names the nearest N that does). The mean is of the finished picture, after
 tonemapping, so a lamp brighter than white streaks dimmer than on film. Bodies move once per physics step: at rates
 above it a fast one shows as copies unless physics interpolation is on.
