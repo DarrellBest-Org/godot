@@ -14,9 +14,15 @@ extends EditorScenePostImport
 ## Slots listed in the project setting `aaa/assets/probe_lit_slots` (carved stone, glazing bars, railings) move to a
 ## child "<name>_detail" node in the same way: it casts shadows but is lit by the bake's probes. Fine detail holds most
 ## of an ornate piece's triangles, and a lightmap bake slows with every one of them without showing it.
+##
+## Slots listed in the project setting `aaa/assets/crack_slots` (boards laid side by side) get the faces in their cracks
+## marked when the piece is split, so they are not lit like open surfaces (see crack_shade.gd). Only those: on a railing or
+## a clock a narrow face close to another one is often in plain view.
 
+const CrackShade := preload("res://addons/aaa_assets/crack_shade.gd")
 const MATERIAL_DIR_SETTING := "aaa/assets/material_dir"
 const PROBE_LIT_SETTING := "aaa/assets/probe_lit_slots"
+const CRACK_SETTING := "aaa/assets/crack_slots"
 const NO_GI_SLOTS: PackedStringArray = ["glass"]
 
 
@@ -86,10 +92,15 @@ static func _split_off(instance: MeshInstance3D, part: String, mesh: Mesh, root:
 static func _subset(mesh: Mesh, surfaces: Array[int]) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	out.resource_name = mesh.resource_name
+	var crack_slots: PackedStringArray = ProjectSettings.get_setting(CRACK_SETTING, PackedStringArray())
 	for surface in surfaces:
-		out.add_surface_from_arrays(mesh.surface_get_primitive_type(surface), mesh.surface_get_arrays(surface))
+		var material := mesh.surface_get_material(surface)
+		var arrays := mesh.surface_get_arrays(surface)
+		if material != null and crack_slots.has(material.resource_path.get_file().get_basename()):
+			arrays = CrackShade.marked(arrays, mesh.generate_triangle_mesh())
+		out.add_surface_from_arrays(mesh.surface_get_primitive_type(surface), arrays)
 		var index := out.get_surface_count() - 1
-		out.surface_set_material(index, mesh.surface_get_material(surface))
+		out.surface_set_material(index, material)
 		if mesh is ArrayMesh:
 			out.surface_set_name(index, (mesh as ArrayMesh).surface_get_name(surface))
 	if mesh is ArrayMesh:

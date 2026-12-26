@@ -25,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from aaa_platform import process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
+from aaa_platform.world import Flight
 
 T = TypeVar("T")
 
@@ -279,12 +280,15 @@ async def import_splats(
 
 
 @server.tool()
-async def bake_impostor(model: str, out: str | None = None, frames: int = 12, frame_size: int = 256) -> dict[str, Any]:
+async def bake_impostor(
+    model: str, out: str | None = None, frames: int = 12, frame_size: int = 256, shade_density: float = 0.0
+) -> dict[str, Any]:
     """Bakes an octahedral impostor of a model (res:// scene or mesh): frames x frames views over the upper
     hemisphere into an albedo and a normal atlas, and a scene (<out>.tscn) that draws the model as one quad with
     the aaa_render addon's impostor shader, shadows included. For trees and props seen only far off, or as the
-    far level of detail. Needs a renderer. Default prefix: res://impostors/<model name>."""
-    return await _call(lambda: platform().impostor(model, out, frames, frame_size), _project_lock)
+    far level of detail. shade_density: for a tree, how fast light dies behind the first leaves of its crown
+    (4 to 7, matched to the model by eye or measure). Needs a renderer. Default prefix: res://impostors/<model name>."""
+    return await _call(lambda: platform().impostor(model, out, frames, frame_size, shade_density), _project_lock)
 
 
 @server.tool()
@@ -371,6 +375,42 @@ async def lod_gate(paths: list[str], max_drop: float = 0.02, threshold: float = 
     LODs; ok is false when any model's worst switch_drop is over max_drop (0.02) or its run failed. Worst first.
     Needs a renderer; about 7 s a model once warm (62 pool models: 7 min 20 s on an RTX 3080)."""
     return await _call(lambda: platform().lod_gate(paths, max_drop, threshold))
+
+
+@server.tool()
+async def measure_world_stream(
+    manifest: str | None = None,
+    speed: float = 60.0,
+    distance: float = 3000.0,
+    laps: int = 2,
+    view: float = 512.0,
+    load_radius: float | None = None,
+    unload_radius: float | None = None,
+    budget_ms: float = 2.0,
+    origin_threshold: float = 2048.0,
+    shift_every: float = 2.5,
+    naive: bool = False,
+    rendered: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """A camera flown through a streamed world (addons/aaa_world) at speed m/s, laps of distance metres: worst and p99
+    frame time, the streamer's share against budget_ms, tiles, memory, pop_in_m (how near a tile appeared; must be
+    beyond view), thrash and shift_frames: the frames in which the floating origin moved, one every shift_every seconds
+    by origin_threshold metres. manifest is a tile manifest; without one a synthetic city is made. naive is the control
+    without a budget. passed gives each gate. Headless unless rendered."""
+    flight = Flight(
+        speed=speed,
+        distance=distance,
+        laps=laps,
+        view=view,
+        load_radius=load_radius,
+        unload_radius=unload_radius,
+        budget_ms=budget_ms,
+        origin_threshold=origin_threshold,
+        shift_every=shift_every,
+        naive=naive,
+    )
+    return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
 
 
 @server.tool()
@@ -550,6 +590,50 @@ async def baseline_approve(run_id: str, views: list[str] | None = None, note: st
 async def baseline_list() -> dict[str, Any]:
     """The approved baselines: scene, profile, view, the run and revision they came from, the note."""
     return await _call(lambda: platform().baseline_list())
+
+
+@server.tool()
+async def perf_gate(
+    runs: list[str] | None = None,
+    budget: str | None = None,
+    against: list[str] | None = None,
+    use_baseline: bool = True,
+    repeats: int = 7,
+    seconds: float = 10.0,
+    route: str | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    scene: str | None = None,
+    headless: bool = False,
+) -> dict[str, Any]:
+    """Holds finished perf runs of one setup (or, without `runs`, `repeats` new ones) to the scene's budget file and
+    its approved baseline (or the runs in `against`, e.g. from before a change). status: pass, fail or cannot_tell
+    (too few or too noisy runs: never a pass). `report` is the text, one line per limit; view chart.png too. On a
+    software renderer GPU limits stay not_checked. Refuses to mix hardware, resolution, quality or engine builds."""
+    return await _call(
+        lambda: platform().perf_gate(
+            runs,
+            budget=budget,
+            against=against,
+            use_baseline=use_baseline,
+            repeats=repeats,
+            seconds=seconds,
+            route=route,
+            quality=quality,
+            resolution=(width, height),
+            scene=scene,
+            headless=headless,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def perf_approve(runs: list[str], note: str = "") -> dict[str, Any]:
+    """Makes finished perf runs (5 or more of one setup, 10 is better) the performance baseline of their scene and
+    profile. Only when their speed is accepted; say why in `note`."""
+    return await _call(lambda: platform().perf_approve(runs, note), _project_lock)
 
 
 @server.tool()

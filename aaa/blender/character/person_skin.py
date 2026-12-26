@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import bones
 import folds
 import numpy as np
 from ageing import years
@@ -50,7 +51,7 @@ def scatter_profile(who: Person) -> int:
 
 def eye_white(who: Person) -> list[float]:
     """Tint (sRGB) of the white of the eye: never white, yellower with age, and browner in dark-skinned people."""
-    tint = np.array([0.83, 0.80, 0.77]) - who.melanin * np.array([0.06, 0.08, 0.11])
+    tint = np.array([0.76, 0.725, 0.69]) - who.melanin * np.array([0.06, 0.08, 0.11])
     return (tint - years(who) * np.array([0.02, 0.04, 0.08])).round(3).tolist()
 
 
@@ -119,7 +120,7 @@ def places(p: np.ndarray, regions: Regions, noise: QuickNoise) -> Places:
     rims = np.concatenate([polyline(m[[*range(a, a + 6), a]], 24) for a in (36, 42)])
     up = p[..., 1] - m[[19, 24], 1].mean()
     return Places(
-        lips=regions.lips(near_lips),
+        lips=regions.lips(near_lips, soft=0.11),
         lip_inside=near(p, np.concatenate([polyline(m[60:65], 12), polyline(m[[64, 65, 66, 67, 60]], 12)]), 0.55),
         beard=regions.beard(p),
         nose=near(ragged, m[[30]], 2.1),
@@ -192,7 +193,7 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     uneven = 1.0 + 0.7 * old
     melanin = who.melanin + uneven * (0.035 * wide + 0.02 * mid + 0.01 * small + 0.02 * grain + 0.03 * dust)
     melanin += 0.05 * pale * (sun - 0.3) - 0.03 * at.neck
-    melanin += 0.15 * at.lids + (0.09 + 0.03 * old) * at.under_eyes
+    melanin += 0.24 * at.lids + (0.09 + 0.03 * old) * at.under_eyes
     # Dark skin is unevenly dark: more around the eyes and mouth and at the edges of the face, less on the cheeks.
     ring = np.maximum(at.lids, 0.9 * at.under_eyes)
     deep = 4.0 * who.melanin * (1.15 - who.melanin)
@@ -201,20 +202,21 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     melanin += marks * skin
 
     # Blood.
-    patchy = 0.30 + 0.95 * smooth(-0.35, 0.40, patches + 0.5 * mid)
-    flush = 0.85 * at.cheeks * patchy + 1.05 * at.nose + 0.55 * at.wings + 1.30 * at.ears + 0.12 * at.neck
-    flush += 0.25 * at.mouth * patchy - 0.10 * at.forehead
+    patchy = 0.55 + 0.45 * smooth(-0.70, 0.70, patches + 0.5 * mid)
+    flush = 0.85 * at.cheeks * patchy + 0.85 * at.nose + 0.55 * at.wings + 1.30 * at.ears + 0.12 * at.neck
+    flush += 0.32 * at.mouth * patchy - 0.10 * at.forehead
     # Even a face that never flushes has a redder nose, ears and cheeks than forehead.
     blood = 0.10 + 0.25 * who.redness + (0.25 + who.redness) * flush
-    blood += 0.60 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
+    blood += 0.80 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
     # Skin is mottled from a millimetre up, where blood pools in the small vessels: photographs of cheeks have as much
     # contrast in red as in light at 1 to 3 mm.
     mottled = 0.22 * noise.octaves(p, 3.1, 2) + 0.24 * noise.octaves(p, 6.3, 2) + 0.16 * noise(p, 13.0, 7.0)
-    blood += 0.26 * other + 0.22 * mid + 0.24 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
+    # Broad patches stay faint: under an open sky they read as blotches.
+    blood += 0.09 * other + 0.10 * mid + 0.09 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
     blood += _spots_of_blood(p, at, who, noise)
 
     # The middle of the face is pink to lilac, its rim yellow.
-    yellow = 0.22 * wide + 0.24 * other + 0.18 * mid - 0.16 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
+    yellow = 0.13 * wide + 0.12 * other + 0.09 * mid - 0.08 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
     yellow += 0.12 * noise.octaves(p, 4.7, 2)
     yellow += 0.02 + 0.06 * at.lids - 0.20 * at.under_eyes - 0.20 * at.nose - 0.14 * at.cheeks * patchy + 0.15 * old
 
@@ -230,6 +232,15 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     )
     height -= (0.018 + 0.038 * old) * lines * skin
     height += fold * skin + raised
+    above, deep_there = bones.lid_crease(p, regions.marks)
+    crease = deep_there * np.exp(-(((above + 0.03 * mid) / 0.035) ** 2))
+    height -= 0.35 * crease
+    valleys = np.maximum(valleys, 0.8 * crease)
+    for side, corner in ((-1.0, regions.marks[48]), (1.0, regions.marks[54])):
+        fold_in = polyline(
+            corner + np.array([[side * -0.10, 0.0, 0.0], [side * 0.12, -0.03, 0.0], [side * 0.25, -0.18, 0.0]]), 12
+        )
+        valleys = np.maximum(valleys, 0.7 * near(p, fold_in, 0.20))
     across = (p[..., 0] - regions.marks[48:60, 0].mean()) + 0.10 * noise.octaves(p, 3.0, 2)
     cracks = np.abs(np.sin(across * 15.0 + 2.6 * noise(p, 1.4))) ** 7 * np.clip(0.7 + 1.2 * noise(p, 1.9), 0.1, 1.3)
     cracks += 0.5 * np.abs(np.sin(across * 37.0 + 3.0 * noise(p, 2.3))) ** 4
