@@ -331,6 +331,7 @@ def test_a_half_covered_texel_keeps_its_colour() -> None:
 TWO_CARDS = """[gd_scene format=3]
 
 [sub_resource type="QuadMesh" id="quad"]
+add_uv2 = true
 
 [sub_resource type="StandardMaterial3D" id="wood"]
 albedo_color = Color(0.4, 0.3, 0.2, 1)
@@ -364,11 +365,15 @@ def test_the_leaf_mask_marks_the_leaves_and_not_the_wood(settings: Settings) -> 
     folder.mkdir(parents=True)
     try:
         (folder / "plant.tscn").write_text(TWO_CARDS, encoding="utf-8")
-        report = Platform(settings).impostor(f"{FOLDER}/plant.tscn", f"{FOLDER}/plant_far", frames=4, frame_size=64)
-        mask = np.asarray(Image.open(folder / "plant_far_leaf.png").convert("L")).astype(float) / 255
+        report = Platform(settings).impostor(f"{FOLDER}/plant.tscn", f"{FOLDER}/plant_far", 4, 64, shade_density=4.5)
+        picture = np.asarray(Image.open(folder / "plant_far_leaf.png").convert("RGB")).astype(float) / 255
         scene = (folder / "plant_far.tscn").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     assert report["leaves"] and "leaf_atlas" in scene
+    assert "shader_parameter/self_shadow_density = 4.5\n" in scene
+    mask, hidden = picture[..., 0], picture[..., 1]
     front = mask[:32, 96:]  # half size; column 3, row 0 of 4 x 4: from +Z, wood on the left, leaves on the right
     assert front[16, 10] < 0.05 and front[16, 21] > 0.95, (front[16, 10], front[16, 21])
+    across = hidden[16, 96 + 18 : 96 + 25]
+    assert across[0] + 0.3 < across[-1], "how much sky is hidden comes from the second UVs' x"

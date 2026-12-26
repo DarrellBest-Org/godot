@@ -14,6 +14,7 @@ shader_parameter/piece_normal = ExtResource("5")
 shader_parameter/piece_orm = ExtResource("6")
 shader_parameter/scan_color = Color(0.77, 0.77, 0.77, 1)
 shader_parameter/finish_is_saturated = 0.0
+shader_parameter/finish_wear = 0.5
 shader_parameter/dust = 0.5
 shader_parameter/soiling = 0.45
 

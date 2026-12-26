@@ -25,8 +25,9 @@ review), 2 usage error or missing tool.
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
-| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
+| `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
+| `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
@@ -43,7 +44,7 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 Type C profile to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
-| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--camera-preroll FRAMES] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--camera-preroll N` (0 to 600) makes the run a trailer: each shot's first pose is drawn N frames before the shot starts, so exposure, fog and reflections have settled when it does, and with `--record` the clip and the sheet hold the path's own frames only (no warm-up, no pre-roll, nothing after; `recording.frames_recorded` counts all that were drawn). A recording is as large as `--resolution` asks (`recording.size`): Godot's Movie Maker takes its size from the project settings, so the harness sets the window size override in memory before the movie starts. Godot ignores that for a project whose stretch mode is `viewport` (its movie is the base viewport size); `recording.size_warning` says when the size is not the one asked for. A 4K recording writes a PNG of about 3 s a frame: pass `--timeout` (a 30 s trailer at 4K needs more than the 3600 s a recording's steps get by default). `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--camera-preroll FRAMES] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length; a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--camera-preroll N` (0 to 600) makes the run a trailer: each shot's first pose is drawn N frames before the shot starts, so exposure, fog and reflections have settled when it does, and with `--record` the clip and the sheet hold the path's own frames only (no warm-up, no pre-roll, nothing after; `recording.frames_recorded` counts all that were drawn). A recording is as large as `--resolution` asks (`recording.size`): Godot's Movie Maker takes its size from the project settings, so the harness sets the window size override in memory before the movie starts. Godot ignores that for a project whose stretch mode is `viewport` (its movie is the base viewport size); `recording.size_warning` says when the size is not the one asked for. A 4K recording writes a PNG of about 3 s a frame: pass `--timeout` (a 30 s trailer at 4K needs more than the 3600 s a recording's steps get by default). `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; after the first 20 frames only as many frames are read as keep it under 0.05 ms a frame on average. Also in the summary: `gpu_total_ms` (every pass of every viewport), `process_ms`, `physics_ms`, `threads`, `first_frame_ms`, peaks of memory and draw calls, `record_ms` (what recording cost a frame) and `conditions`; see "Performance gate". Vsync is off in these runs; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
@@ -54,6 +55,8 @@ review), 2 usage error or missing tool.
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP and LPIPS highest, threshold required) |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
+| `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
+| `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 
@@ -67,7 +70,7 @@ render scaled into a smaller window turns at the same rate.
 
 ## MCP tools
 
-All 37 tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
+All tools are listed by `tests/test_mcp.py`; `tests/test_mcp_stdio.py` launches the installed `aaa-mcp`
 over stdio. The ones marked below were exercised end to end in `tests/test_mcp_e2e.py` or
 `tests/test_acceptance.py` on 2026-12-19 (Linux, software Vulkan). Paths are scoped (SETUP.md, "Scope").
 Tools that write the project or run its Godot take turns; each live run takes turns with itself; reads and
@@ -102,6 +105,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
+| `perf_gate`, `perf_approve` | service, CLI and MCP (`tests/test_perf_gate.py`) | see "Performance gate" |
 | `survey` | service yes (tests), MCP wrapper no | |
 | `compare_images` | yes | |
 | `view_image` | yes | |
@@ -116,6 +120,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
+| `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -219,6 +224,87 @@ camera pose changed since approval) or `new` (nothing approved). A run passes on
 it shot every approved view (`baselines_without_shot` lists the others; delete the files of a view you removed);
 a run that itself failed (errors, a crash) fails, whatever its frames look like (`run_failed`). Look
 at the side-by-sides (`view_image`, or `baseline/REVIEW.md` in the run's artifacts) before approving.
+
+## Performance gate
+
+`aaa perf-gate` answers one question: may this build be this slow? It takes repeated `--perf` runs of one setup and holds
+them to two things, each kept with the game under `<project>/perf/` (which carries a `.gdignore`):
+
+- **a budget**, `perf/budgets/<scene>.toml` (or `.json`; `<scene>` is the path with `__` for `/`), written by hand;
+- **a baseline**, `perf/baselines/<scene>/<profile>.json`, written by `--approve` from 5 runs or more (10 is better).
+  `--against RUN ...` compares with other finished runs instead, such as those from before a change.
+
+```toml
+[for]                      # optional: runs of another setup are refused
+quality = "high"
+resolution = "2560x1440"
+gpu = "RTX 3080"           # part of the GPU's name
+
+[limits]
+frame_median_ms = 16.6     # also gpu_, render_cpu_, process_ and physics_, each _median_ms, _p95_ms or _p99_ms
+gpu_median_ms = 14.0
+main_thread_cpu_ms = 8.0   # also all_threads_cpu_ms
+video_memory_mb = 6000     # also texture_memory_mb: the highest of the recording
+draw_calls = 3000          # the most in one frame
+load_ms = 8000
+
+[passes]
+Glow = 0.5                 # one pass of the main viewport
+[passes."Reflections"]     # or several together
+limit_ms = 1.0
+passes = ["Process SSR", "other/*", "frame/*ReflectionProbe*"]
+
+[[hitches]]
+over_ms = 50
+max = 0                    # frames in a run
+
+[baseline]                 # optional
+tolerance_percent = 3      # a smaller change never fails
+detect_percent = 10        # a pass means a slowdown this big is ruled out
+metrics = ["frame_median_ms", "gpu_median_ms"]   # default: medians, frame p95, main thread CPU, load, memory, draw calls
+```
+
+Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
+SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
+Godot know is an error that gives the closest one, as is any unknown key. A pass limit is compared with the baseline
+too. `perf/budgets/slices__pool__pool.toml` holds the per-pass table of `features/README.md`.
+
+What each number is:
+
+| Metric | From | Limits |
+|---|---|---|
+| `process_*` | the main thread from `process_frame` to `frame_pre_draw`: every `_process`, deferred call, timer, tween, navigation | Script time alone is not to be had: Godot times scripts only under a debugger |
+| `physics_*` | a physics step, from `physics_frame` to its end | leaves out contact callbacks of a frame's first step, flushed before that signal |
+| `main_thread_cpu_ms`, `all_threads_cpu_ms` | the system's own count per thread (`threads` in the summary lists each by name), a frame's mean | Linux only. Time on the CPU, so a wait does not count, and another program's work hardly shows |
+| `load_ms` | process start to the first frame drawn with the scene loaded (`first_frame_ms`) | the first run after a change also compiles shaders: runs the gate makes start with an uncounted one |
+| `gpu_*` | all passes of all viewports | needs a GPU |
+
+**Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
+limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
+slowdown that is surely above zero (5 % false alarms over all lines together) and at least the tolerance, `pass` needs
+a slowdown of `detect_percent` ruled out at 95 % by runs even enough to have shown it. The 95 % does not hold against a mildly
+uneven baseline: with half its runs 5 to 15 % slow, about 1 in 7 slowdowns of 11.5 % still passed in simulation. Everything else is `cannot_tell`, exit 3: fewer than 5 runs, runs too
+noisy, a limit inside the interval, no approved baseline (use `--no-baseline` to judge the budget alone). The report
+gives for each comparison the smallest slowdown it would catch. A small change fails nothing by itself, so slow creep
+under the tolerance shows only against an old baseline: re-approve for a reason, not by habit.
+
+On recorded noise (`tests/test_perf_gate.py`, 200 simulated gates each, 7 runs against 10): with runs 1 % apart an
+unchanged game passed 171 times, 28 could not be told and 1 was a false alarm; a GPU 10 % slower failed all 200. When
+half the baseline came from a slow stretch of the machine, a main thread 11 % slower passed 1 time in 300. With the
+9 % spread of a container that was compiling, an unchanged game gave 3 false alarms and no slower one passed; most gates
+there say `cannot_tell`. Measure on a machine that does nothing else.
+
+**Refused** (`perf_mismatch`, exit 2): runs that differ in scene, renderer, GPU, CPU, preset, resolution, engine build,
+route, spot, overrides, frame cap or revision among themselves; a baseline or `[for]` of another setup. A changed driver
+or system version is only noted. So the approved baseline cannot judge a change to the engine itself: another build is
+another setup. Compare the frame times of two engine builds by hand until there is a switch for it.
+
+**`--approve` warns** (`warnings`) of each metric whose own runs lie too far apart to show a 10 % slowdown. Approve
+again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
+
+**Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
+GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
+nothing could be checked the gate cannot tell.
 
 ## Reality survey
 
@@ -346,25 +432,35 @@ and seed give the same bytes; another seed is another tree. Then:
     aaa import
     aaa impostor res://foliage/trees/white_alder.glb --out res://foliage/trees/white_alder_far --frames 8 --frame-size 256
 
+`--shade-density` sets how fast light dies inside the far crown. A tree stand uses 4.5 without it, which
+suits every tree here (within 12 % of the mesh's light with the sun in front or behind, but for the alder, 16 %, and the toyon, 25 %, over from behind).
+
 In the new `.glb.import` set `meshes/light_baking=0`, `import_script/path=""` and `gltf/embedded_image_handling=2`, as the
 other trees have: no lightmap coordinates for leaves, and no second copy of the textures. Knobs that matter most for a
 crown's look: `crown.clumped` and `clump_radius` (billows and gaps), `sprigs.length`, `spacing` and `most` with `leaves.spacing` and `side_twigs` (grain and cost: a sprig whose leaves touch blurs into one big leaf from 20 m, so leave gaps a few leaves wide),
-`sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m.
+`sprigs.bends` (1: four triangles a sprig, right for sprigs under a metre; 2: eight, and the card droops in a curve; the
+saving pays for more sprigs), `sprigs.round` and `bunch` (how much a bunch shades as one). Judge it against photographs of whole trees at 25 to 35 m:
+in those of these species 1 to 14 % of the inside of the crown is open sky, mostly 5 to 12.
 
-Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the three kinds in dry grass with 34 more behind,
-six views.
+Every vertex carries how much of the sky the crown hides from it in the x of its second UVs (Beer's law through the sprigs
+before it). `AaaTreeStand` darkens the sky's light and its mirror image by it (`crown_shade`, 1 by default), and `aaa
+impostor` bakes it into the stand-in's leaf atlas (green), so the inside of a crown is dark near and far.
+
+Slice: `slices/grove/` (`aaa build res://slices/grove/build_grove.gd`), the nine kinds in dry grass with 34 more behind,
+nine views. Another `--seed` is another tree of the same species: grow two or three of a kind that fills a street.
 
 ## Tree stands (`addons/aaa_foliage/tree_stand.gd`)
 
 `AaaTreeStand` scatters scanned trees or bushes (`models`, from `aaa foliage-reduce` or `aaa grow-tree`) over a rectangle, seeded and spaced.
 Give it `far_models` (each model's impostor, from `aaa impostor`) and every tree hands over to its stand-in at `far_radii`
 times its own bounding sphere. The handover is a per-pixel dissolve over 10 % of the distance either side
-(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike: Godot's own range fades multiply alpha, so
+(`aaa_render/shaders/lod_dissolve.gdshaderinc`), on leaves and bark alike and in the shadow map too: Godot's own range fades multiply alpha, so
 cut-out leaves vanish half way in one frame. `viewers` (a box, world space) says where cameras can be; stand-ins nobody
 in it can see are not built. `slices/pool/pool_trees.gd` is the example. Placement check, headless:
 `godot --headless --path game --script res://addons/aaa_foliage/tree_stand_check.gd`. Film of one handover, and the same
 move with the mesh all the way (what the second film does not show is the handover's own):
 `... tree_stand_check.gd -- swap <model.glb> <model_far.tscn> <dir> <radii> <sun yaw>`.
+The ground shadow halfway through it, beside each version's own: `... tree_stand_check.gd -- shadow <model.glb> <model_far.tscn>`.
 
 ## Quality presets and plants (`addons/aaa_render/quality_presets.gd`)
 
@@ -400,27 +496,36 @@ irregular slump instead of a dome.
 kind: `res://addons/aaa_rubble/pieces/brick.tres` (whole, half and chipped bricks, mortared lumps of 3 to 12),
 `stucco.tres` (cement stucco up to 0.9 m with its wire, and plaster on wood lath), `concrete.tres` (chips, chunks, slabs
 up to 1.9 m, two with bent bars, and whole and broken block), `timber.tres` (splinters, broken studs, joists up to 2.4 m,
-boards, plywood and a piece of framing) and `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
-stack). Timber and roof tile have no cut shape: give them the fifth and sixth entries of `kind_shares`, which count only with
-those sets. From code: `field.piece_sets = [load(...)]`,
-before `prepare_offline_data()` where that is used. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
+boards, plywood and a piece of framing), `rooftile.tres` (clay barrel and S tiles, whole, broken, chipped and a mortared
+stack) and `shingle.tres` (composition shingles: scraps, strips, torn mats, and pieces of the deck up to 2.4 m on snapped
+rafters, for the heap of a wood house). Timber, roof tile and shingles have no cut shape: give them the fifth, sixth and
+eighth entries of `kind_shares` (the seventh is the litter's and stays 0), which count only with those sets. From code: `field.piece_sets = [load(...)]`,
+before `prepare_offline_data()` where that is used. `litter.tres` is not rubble but what lies on it: handfuls of splinters,
+crumbs and paper scraps, single sheets and rags. With it in `piece_sets` a heap gets `litter_density` handfuls a square meter
+(20), laid on the highest thing under them, never over a gap, and thinning out on the floor round the heap; `cloth_colors`
+colours the rags, and the `litter` count in the state is apart from the fragments. Not on a `soil` bank, where
+`aaa_litter` does it. Pieces keep their real size: a brick is never scaled past 0.9 to 1.1,
 block not at all, concrete from 0.75 to 1.4, timber from 0.7 to 1.25 in length only, and stucco slabs stretch to 2 times (about 1.8 m) without getting thicker.
 `paint_colors` colours the stucco's painted face and 15% of the concrete's cast faces, `concrete_color` the rest of those and
-`brick_color` and `roof_tile_color` the clay; broken cement, mortar, wood and wire keep the scan's colour. The heap's body becomes crushed mortar
-(`pieces/fines_*.jpg`) that small pieces lie on; the threaded path has no body, as before. Each piece holds three levels
+`brick_color` and `roof_tile_color` the clay, `shingle_color` the granules; broken cement, mortar, wood and wire keep the scan's colour. The paint on concrete has flaked and faded
+(`finish_wear` of the set's material, 0 for none). The heap's body becomes dust and grit (`pieces/fines_*.jpg`) in the
+colour of the pieces that fills the hollows between them, and every piece is let down until it lies on it or on another
+piece (`heap_fill.gd`; not on a `soil` bank). The threaded path has no such body, as before. Each piece holds three levels
 of detail that the engine picks by distance per cell, so `triangles` in the state (all of them near) is far above what a
 frame draws. All shapes of a set about as long are one draw a cell: the mesh only counts corners and
 `rubble_piece.gdshader` looks them up in a texture, so another material on those multimeshes shows nothing. A 40 x 60 m field
 of three sets takes 119 multimeshes. Large pieces, and medium ones within about 12 m, cast shadows from their far version.
 A new set is a `rubble_piece_set.gd` resource: a scene with `<name>`, `<name>_mid` and `<name>_far` meshes, and a material of
 that shader. The sets are made by `blender/rubble_brick.py`, `rubble_stucco.py`, `rubble_concrete.py`,
-`rubble_timber.py` and `rubble_rooftile.py`; sources are in
+`rubble_timber.py`, `rubble_rooftile.py`, `rubble_litter.py` and `rubble_shingle.py`; sources are in
 `pieces/SOURCES_*.md`. Godot 4.7.2 counts the triangles of a multimesh with levels of detail for one instance only, so
 do not measure heaps by its primitive counter.
 `piece_check.gd` checks them headless.
 
 Every piece takes soil at its foot and a film of dirt (`rubble_common.gdshaderinc`:
 `soil_color`, `soiling`, `dust`, `grime`), and pieces on the floor get a soft dark contact blot (`contact_min_size`).
+Give `soil_color` and `concrete_color` as dry materials: `wetness` darkens them. Real ones reflect 22 to 34 % (dry soil), 7 to
+14 % (dark wet soil), 20 to 30 % (rough concrete) and 10 to 15 % (red brick), as linear luminance ([Engineering Toolbox](https://www.engineeringtoolbox.com/light-material-reflecting-factor-d_1842.html)); `tests/test_debris_albedo.py` keeps ours there.
 Thin litter: `rectangular` spreads it into the corners, and `soil` (a node with `cover_at`/`height_at`, such as
 `addons/aaa_drift`) makes it lie in the banked soil at walls and corners, all but `open_share` of it.
 `dust_bed` adds a decal of settled dust (`dust_color`, optional `dust_normal`/`dust_orm`) round the heap. The state
@@ -604,9 +709,61 @@ freeze static after `settle_time` seconds of stillness. Global caps bound both l
 and settled (`max_settled_bodies` / exported `settled_body_cap`, default 512, 0 unbounded) chunks across all walls,
 retiring the oldest first; retiring a chunk (by small-piece expiry or either cap) transitively wakes any settled pieces
 resting on or stacked above it so nothing stays frozen in mid-air. Chunks farther than `hold_radius` stay fixed until
-hit directly and never count against either cap; pieces smaller than `small_piece_size` expire after
+hit directly or until nothing holds them up (below), and never count against either cap; pieces smaller than `small_piece_size` expire after
 `small_piece_lifetime` seconds; reparenting preserves chunk tracking. Emits `broken(point, chunk_count)` for sound and
 VFX hooks.
+
+**What falls without being hit** (`support_graph.gd`, `AaaSupportGraph`: no nodes, usable on a worker thread). Pieces
+that share a cut face are linked. Supports are the pieces that touch a static body (within 8 cm, or sunk into it) and
+those on `anchor_sides` or in `anchor_boxes`. After every hit:
+
+- A held piece with no way to a support falls, with all the others in the same step.
+- Each piece passes its weight and what it carries to the pieces nearer a support. A link holds its shared area times
+  `link_strength` (80,000 N/m^2) in shear or pull, and up to 20 times that when one piece sits on the other. A piece with
+  more to carry cracks loose, unless the pieces beside and above it, up to 3 links away, can help. That may bring down
+  more, one round every `crack_interval`. The strength is far below real concrete's on purpose: a wall end sticking out
+  about 4 m holds and 6 m does not. Turning moments, and rubble landing on held pieces, are not counted.
+- `collapsed(point, count)` is sent when pieces come down this way, `broken` only for hits. Falling pieces slide a little
+  out of line (`fall_shake`) or a wall would sink straight down and stand there as loose blocks. Each falls as its own
+  body, not joined into larger lumps.
+
+`needs_support = false` keeps the old way: held pieces hang until hit.
+
+**Several walls** (`structure.gd`, `AaaStructure`): put walls and slabs under one, sides touching within `joint_gap`, and
+they hold each other up. Knock out the ground wall and the one above falls. A whole wall counts as one piece; when it
+loses `open_share` (15%) of what held it, it is cut into held pieces so only the part over the gap comes down, and when
+nothing holds it, it is cut and dropped (after the cutting time below). Walls of one structure must lie flat against
+each other, not overlap. Without a structure, other breakable walls count as fixed ground. `collapsed` on the structure
+repeats that of its walls. A wall nothing held before the first hit is left alone until it is hit itself.
+
+The first hit adds the structure's walls to the graph, 16 in each physics tick (`WALLS_PER_TICK`), so nothing unsupported
+comes down until they are all in: 0.1 s with 96 walls, a third of a second with 294. Hits that land and walls that are
+freed meanwhile count as soon as the last wall is in.
+
+Nothing is built and nothing runs until a hit: untouched walls no longer process at all, and broken ones stop when their
+pieces are at rest. The same seed and hits bring down the same pieces.
+
+```gdscript
+var building := AaaStructure.new()
+for wall in [ground_wall, slab, upper_wall]:   # AaaFractureBody each, with hold_radius set
+    building.add_child(wall)
+add_child(building)
+building.collapsed.connect(func(point, count): rumble(point, count))
+ground_wall.break_at(hit_point, 900.0)
+```
+
+Measured headless on a shared Xeon at 2.3 GHz, three runs, medians: links of 200 pieces worked out in 1.1 ms on a worker
+thread; on the main thread 0.9 ms once to find the ground and join the wall and 0.8 ms for its first solve, then 0.14 ms
+after a hit (0.34 ms at the 90th percentile). In a 5,000-piece building a hit takes 1.4 ms (4.6 ms at the 90th
+percentile, 5.8 ms at worst); solving all of it at once would take 23 ms. Letting 200 pieces go takes 1.7 ms. The graph
+is 142 bytes a piece, and each cut wall keeps 820 bytes a piece of links and outlines.
+
+The most expensive physics tick of a structure after the first hit on it (`tick_ms`, the structure's own work on the main
+thread), at worst in 24 runs: 3.7 ms with 96 walls, 3.5 ms with 294. All walls in one tick, each compared with all the
+others, took 18 ms and 71 ms on the same machine.
+
+Check (`tests/test_support_graph.py`):
+`godot --headless --path game --script res://addons/aaa_destruction/support_check.gd`.
 
 **Measured timing** (4 x 3 x 0.3 m concrete wall, all defaults on — relief, dust, crumbs, foot rubble, lazy thread —
 Godot 4.7.2-stable Forward+ with Jolt Physics on Ubuntu 24.04.5 LTS, AMD Ryzen 9 9950X3D 16-core / 32-thread; rendered
@@ -1256,9 +1413,20 @@ python portrait_reference.py ../../game smile.png --view view_2_close --face mou
 ```
 
 `--person` makes up somebody instead of using a scan: a JSON file with any of the settings in `person.py`. Such a head is
-nobody's likeness and needs no credit. Six examples are in
+nobody's likeness and needs no credit. The `seed` decides the bones of the face. Choose it before building: this draws
+40 clay faces with the person's other settings in a minute, the first seed at the top left, then along the rows
+(`docs/images/portrait-candidates.jpg`):
+
+```bash
+python candidates.py <ICT-FaceKit>/FaceXModel people/short_beard_38.json faces.jpg --first 1000
+```
+
+Seven examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
-`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men. `--size 4096` needs more
+`brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
+is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
 
@@ -1270,7 +1438,8 @@ godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x8
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
 `--neck body.json`. The head's neck then ends exactly on the ring, with the body's slope and colour, and goes on for 8 mm
-inside. In the game, hide the body's own head above the ring and hang the new one from the head bone:
+inside. Measure it as the game draws the body: multiply the colours by any tint of its shader, and if its skin reflects
+lights less than ours, say so with `shine` (`docs/images/portrait-other-shader.jpg`: before and after). In the game, hide the body's own head above the ring and hang the new one from the head bone:
 
 ```gdscript
 var strip := func(pose: Transform3D) -> Transform3D: return Transform3D(pose.basis.orthonormalized(), pose.origin)
@@ -1302,6 +1471,46 @@ path-traced edge (it leaks at narrow gaps, such as a collar with a light behind 
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: stock Godot 4.7.2 applies that one
 twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
 `docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
+
+## Shadow tuning (`AaaShadowTuning`) and contact shadows
+
+**Which to use (measured 2026-12-23, software renderer).** Tune the sun's shadow map first: `AaaShadowTuning.tighten(sun)`
+(`addons/aaa_render/shadow_tuning.gd`) sets a directional light's bias, normal bias and blur (0.06, 0.6, 0.6). Nothing
+calls it by itself. On real assets (`slices/contact/assets_check.gd`: a railing, a fence, a ladder, a rack, a crate,
+chairs and plants from `assets/polyhaven`, the pool sun's shadow settings, 4096 atlas, 960x540, no MSAA) it halves the
+error on the pixels shadows change, as mean linear luminance error against a 16384 shadow map fitted to the view
+(26,821 pixels; a reviewer reproduced these to the fourth digit):
+
+| Setup | Shadow pixels | Whole frame |
+|---|---|---|
+| no effect | 0.0435 | 0.00239 |
+| `AaaShadowTuning` only | **0.0197** | **0.00118** |
+| engine contact shadows, length 0 / 1 / 2 | 0.0496 / 0.0532 / 0.0544 | 0.0036 to 0.0042 |
+| engine, length 2, thickness 0.003 | 0.0449 | 0.00264 |
+| engine, length 2, thickness 0.03 | 0.0636 | 0.00759 |
+| engine, length 2, blur 0 / 4 | 0.0535 / 0.0528 | |
+
+The engine's own contact shadows (this fork's master only: `rendering/lights_and_shadows/contact_shadow/enabled`, which
+4.7.2 and `aaa/4.7` do not have) move the frame further from the reference than having none. On Thor's integrated AMD
+GPU (RADV, 960x540, one process per case, 3 rounds, median, 2026-12-23) they cost 3.05 ms off, 6.19 ms at length 2
+(+3.1) and 4.28 ms at length 0 (+1.2); they change 1.9% to 2.7% of the pixels and score 0.0471 (length 0) and 0.0611
+(length 2) on the shadow pixels against 0.0386 with nothing. Do not switch them on to ground props; tune the shadow map.
+
+A screen-space add-on (`AaaContactShadows`, a CompositorEffect marching a ray per pixel through the depth buffer) was
+built for this and left out: on these assets it changed 0.07% of the pixels and the error stayed 0.0438; its only gain was
+on a synthetic stair of 2 cm slats (0.088 to 0.040), at +0.8 to 1.0 ms on the iGPU. It can come back when a real scene
+needs it (commit 8a44751d5b of the PR that carried it, fork #203). Picture of the cases:
+`docs/images/contact-shadows-assets.png`.
+
+Reproduce: one case per process, because toggling the engine's project setting in one process gave order-dependent frames:
+
+    godot --path game --script res://slices/contact/assets_check.gd -- out.png '{"msaa":0,"tight":true}'
+
+Case keys are in the script's header (`engine`, `length`, `thickness`, `blur`, `tight`, `reference`, `msaa`); it prints
+`GPU_MS`. `slices/contact/assets_compare.py DIR off reference tight` scores the frames. `pytest tests/test_contact_shadows.py`
+renders `off`, `tight` and `reference` and checks tuning closes at least 30% of the error.
+
+llvmpipe leaves the depth buffer empty at 2x MSAA, so a screen-space effect does nothing there: use `"msaa":0`.
 
 ## Motion blur (`AaaMotionBlur`)
 
@@ -1395,6 +1604,9 @@ on the Compositor after AaaMotionBlur and before AaaLens. At its defaults the fr
 - `middle_grey`: the scene light that comes out as middle grey, 0.18 divided by the Environment's `tonemap_exposure`.
   Every zone is measured in stops from it, so set this first.
 - `temperature`, `tint` (white balance in the eye's cone space), `contrast` (turns about middle grey).
+  Use this contrast, never the Environment's `adjustment_contrast`: that one works on display values about 0.5, so 1.2
+  cuts everything under 8 % to pure black. In the pool that was most of the near black (12.1 % of view 5 with it, 1.1 %
+  without).
 - `shadow_`, `midtone_` and `highlight_` `stops`, `tint` and `saturation`. Shadows are full at 5 stops under middle
   grey, highlights at 4 over it. A tint moves hue only.
 - Local exposure: `local_highlights` and `local_shadows` bring each bright or dark region part of the way to middle
@@ -1719,6 +1931,56 @@ flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: 
 bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
 `view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
 
+## State trees (`addons/aaa_ai`)
+
+How a character decides. An `AaaStateTree` is a Resource, one for each kind of character: states nested in states, each
+an `AaaStateTreeState` with enter conditions, tasks, transitions and children. All states from the root to the innermost
+one are active together. What belongs to one agent is in its `AaaStateTreeRunner` (about 5 KB). Build trees in the inspector or in code
+(`state_tree_example_guard.gd` is a whole one: 15 states, patrol, investigate, chase, search, return); there is no graph editor.
+
+```gdscript
+var run := manager.add(self, tree)              # an AaaStateTreeManager node in the scene; null if the tree is bad
+run.blackboard.set_value(&"noise_at", place)    # any sense or script may write
+run.send_event(&"noise")                        # seen by the agent's next tick only
+run.history()                                   # last 16 changes: time, from, to, reason
+```
+
+- **Extend** `AaaStateTreeTask` (`enter`, `tick` -> RUNNING, SUCCEEDED or FAILED, `exit`), `AaaStateTreeCondition` (`test`),
+  `AaaStateTreeScore` (`score`) and `AaaStateTreeEvaluator` (`update`, run first in each tick; where a sense plugs in). They are shared by all agents:
+  what a task remembers for one agent goes in `run.memory[slot]`. Ready-made: `AaaStateTreeCall` and `AaaStateTreeCallEvaluator` (methods
+  of the agent), `AaaStateTreeWait`, `AaaStateTreeCompare` (a blackboard value against a fixed one).
+- **Transitions** fire when tasks succeed, fail or finish, on an event, or while conditions hold, each with a `priority` and a `delay`. Highest
+  priority first, then the deepest state, then list order. A finished state that nothing answers for chooses again from the top.
+  A condition whose target is already active is ignored, so "when I see you: chase" can sit on the root.
+- **Children** are chosen in order, by best score (with `switch_margin` also while running) or at random by score.
+- **Ticks**: 10 a second by default (`default_interval`, `set_interval` for one agent, say far away), spread over the frames by taking
+  turns. The manager does not process without agents. A freed agent is dropped by itself, without `exit` calls.
+- **Repeatable**: use `run.random()`, never `randf()`. The same `random_seed`, order of adding and frame times give the same decisions; set `in_physics`
+  for fixed frame times.
+- **`tree.validate()`** returns each problem with its state's path. Fatal, and refused by `add`: missing or ambiguous target, a
+  loop of instant transitions within one tick, a state inside itself, bad names or settings. Only told: unreachable states,
+  transitions never taken, unknown blackboard keys, a choice by score without children. A loop made by custom conditions is not foreseen; it is cut off
+  after 8 changes a tick with a warning. Call `rebuild()` after changing a tree in code.
+- **Debug view**: add an `AaaStateTreeLabel` (a `Label3D`) under the agent and set its `run`.
+
+Check: `godot --headless --path game --script res://addons/aaa_ai/state_tree_check.gd -- <work dir>`; picture sheet:
+`godot --path game --script res://addons/aaa_ai/state_tree_render_check.gd -- <out dir>`. Test: `tests/test_state_tree.py`
+(set `AAA_KEEP_PICTURES` to keep the pictures).
+
+Cost at 60 frames a second, 10 ticks a second an agent, the guard's 15 states and its simple sight, without moving bodies
+(Xeon 2.30 GHz shared with an engine build, middle of five runs of 900 frames):
+
+| Agents | mean a frame | p99 | longest |
+|---|---|---|---|
+| 100 | 0.12 ms | 0.17 to 0.19 ms | 0.2 to 1.0 ms |
+| 1,000 | 1.4 to 1.5 ms | 2.2 to 2.4 ms | 5.5 to 5.7 ms |
+
+Another shared machine (2.1 GHz) took about twice that: 0.29 ms (p99 0.50) for 100 agents, 3.2 ms (4.8) for 1,000.
+
+The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
+
+Not yet: a graph editor, saving a running agent, trees inside trees, ready-made movement tasks.
+
 ## Save and world state (`addons/aaa_save`)
 
 - `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
@@ -1737,3 +1999,126 @@ bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` 
   and scenes before mutating `world_root`.
 - Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
   (`tests/test_save.py`).
+
+## World streaming (`addons/aaa_world`)
+
+Worlds bigger than memory: scene tiles on a square grid, loaded round moving points and let go behind them.
+
+- `AaaWorldStreamer` (`world_streamer.gd`, a `Node3D`): put it under the world's root at the identity, give it a `source`
+  and `add_focus(node)` (none: the current camera). A tile loads while a focus is within `load_radius` of its nearest edge
+  and goes once every focus has been past `unload_radius` for `unload_delay` seconds. Files are read by `ResourceLoader`
+  threads, scenes instantiated on a worker thread, and their nodes added a few at a time within `budget_ms` a frame
+  (everything the node does counts, unloading too; it is sure of a quarter). A tile is hidden until it is whole. Near
+  tiles come first, and of equally near ones those ahead (`look_ahead` seconds). `pool_size` keeps unloaded tiles for
+  reuse. Signals: `tile_loaded`, `tile_unloading` (save its state now), `tile_unloaded`, `tile_failed`.
+  `stats()` has loaded, loading, attaching, unloading, queue, pooled, failed, `last_instantiate_ms`,
+  `worst_instantiate_ms`, `last_frame_ms`, `worst_frame_ms` and `over_budget_steps`; `clear_distance()` is the distance
+  to the nearest tile still missing, which must stay beyond the camera's far plane.
+- Only the children of plain, scriptless `Node3D` and `Node` nodes are added one by one. A mesh, a body, a skeleton or a node
+  with a script goes in whole with all below it, so its `_ready` finds its children; a tile whose root has a script is
+  therefore one step. Metadata `aaa_whole` on a node asks for the same.
+- `AaaWorldSource` (`world_source.gd`): `from_manifest("tiles.json")`, JSON `{"cell_size": 128, "tiles": {"3,-7":
+  "tile_3_-7.scn"}}`, and/or `procedural`, a `func(cell: Vector2i) -> Node` that runs on a worker thread.
+- `AaaFloatingOrigin` (`floating_origin.gd`): a node beside the world's others. When `focus` is `threshold` metres out it
+  moves every top-level node back in one physics tick, whole metres, and emits `shifted(shift, offset)`; `to_world` and
+  `to_scene` convert (world positions are 64-bit). Characters and moving platforms are put in place at once in the
+  physics server, and the streamer places its tiles from their cells. Plain `Node3D` folders at the identity are looked
+  into; the groups `aaa_origin_folder` and `aaa_origin_fixed` force either way. The streamer moves at once only the tiles
+  within `shift_near` (192 m) of a focus or in the frustum of any camera that draws this world, and the others within
+  `budget_ms` in the frames after (7 of them at 60 fps with 80 tiles left). A tile left for later is, where it still is and
+  where it belongs, outside every frustum, and its old place is beyond all loaded tiles; this is checked each frame and
+  again right before drawing. For that the shift must be long: keep `threshold` at least twice `unload_radius` and three
+  `cell_size` (1,920 m for 768 and 128; the default is 2,048), or more tiles move at once, in the worst case all, as before.
+  `tile_at` puts a late tile in place before it returns it; `shift_near = INF` turns all this off. The game corrects any position it keeps
+  itself, and shaders and particles that use world positions, on `shifted`.
+- `AaaWorldGrid` (`world_grid.gd`): the grid arithmetic alone.
+
+`aaa world-stream` flies triangular laps through a manifest or a synthetic city (`slices/world/build_city.gd`: 1,600 tiles of
+265 nodes, 240 mesh boxes, 200 MultiMesh boxes and 8 bodies, 128 m each; written once into the artifacts, about 88 MB, never
+committed). Frames are paced at 60 a second and the wait is not counted. An origin shift of
+`--origin-threshold` metres is made every `--shift-every` seconds, back and forth, far more often than a game would need;
+`shift_frames` has their number, median, p99 and worst ms, and how many tiles moved at once and later. A frame is measured
+from one wait to the next, and the wait comes after the last `_process`: a shift, its upkeep and that frame's streaming are
+in one frame. `passed`: `budget` (no frame over the budget and 4 ms
+on instantiation, and at most 1 in 1,000 with the streamer as a whole over it), `pop_in` (no tile appeared or was missing
+nearer than `--view`), `thrash` (none loaded and gone within `--thrash-seconds`), `shift` (no frame with a shift takes 16 ms more
+than the median frame), `unload` (after leaving, the object count is
+within 2 % of before and no node is orphaned) and `tiles` (none failed). `--naive` is the control: tiles instantiated on
+the main thread and added without a budget. Headless, it measures the main thread only; `--rendered` draws too.
+
+Measured headless on a 4-core cloud machine, 2026-12-22, view 512 m, load 640 m, unload 768 m, two 3 km laps at 60 m/s (naive:
+with `--shift-near inf`):
+
+| | budget 2 ms | naive |
+|---|---|---|
+| Instantiation a frame, p99 / worst | 1.9 / 2.5 ms | 4.0 / 5.6 ms |
+| Streamer a frame, p99 / worst | 2.0 / 2.9 ms | 4.7 / 8.4 ms |
+| Frames with the streamer over 6 ms | 0 of 5,914 | 14 of 5,910 |
+| Whole frame, worst without an origin shift | 4.9 ms | 9.1 ms |
+| Whole frame with one, median / worst of 38 | 8.0 / 11.0 ms | 19.1 / 25.2 ms |
+| Frames over 16.7 ms (all with a shift) | 0 | 35 |
+| Tiles settled / peak | 101 / 126 | 101 / 126 |
+| Nearest a tile appeared | 628 m | 634 m |
+| Thrash | 0 | 0 |
+| Static memory empty / settled / peak / after leaving | 60 / 180 / 212 / 84 MB | 60 / 180 / 211 / 85 MB |
+| Objects before / peak / after leaving | 1,546 / 68,530 / 1,548 | 1,546 / 68,454 / 1,548 |
+
+The 25 MB left after leaving are unexplained; they do not build up (201.0 MB after lap 1, 201.4 after lap 2, recorder included).
+
+What a shift costs (ms, same machine). `before` is the add-on that moved every tile in the shift's frame, on the same flights:
+
+| | shifts | median | p99 | worst | worst frame without a shift |
+|---|---|---|---|---|---|
+| 60 m/s, before | 38 | 22.3 | 29.5 | 31.6 | 5.1 |
+| 60 m/s, three runs | 38 each | 8.0 to 8.4 | 10.1 to 10.7 | 10.4 to 11.0 | 4.9 to 5.5 |
+| 120 m/s, before | 18 | 22.8 | 26.2 | 26.3 | 5.6 |
+| 120 m/s, three runs | 18 or 19 | 8.4 to 8.5 | 10.1 to 10.8 | 10.1 to 10.9 | 5.9 to 11.5 |
+
+Where that time goes, 120 tiles moved at once and nothing else going on (`slices/world/shift_profile.gd`, medians of 20; run to
+run the first row was 12.7 to 20.8 ms, so compare rows, not digits). `write` is setting the tiles' positions, `notify` Godot
+telling each moved node that wants to know, `render` the rendering server's culling tree, `physics` the longer next step:
+
+| Tiles | Nodes | Mesh instances | write | notify | render | physics | total |
+|---|---|---|---|---|---|---|---|
+| as they are | 31,680 | 29,160 | 2.3 | 9.9 | 2.2 | 0.2 | 14.6 |
+| all under one parent, moved once | 31,680 | 29,160 | 2.1 | 9.6 | 2.2 | 0.2 | 14.1 |
+| without bodies | 29,760 | 29,160 | 2.1 | 8.5 | 2.1 | 0.0 | 12.7 |
+| bodies only | 2,520 | 0 | 0.2 | 0.6 | 0.0 | 0.2 | 1.0 |
+| empty `Node3D`s in place of the meshes | 29,760 | 0 | 0.9 | 0.0 | 0.0 | 0.0 | 1.0 |
+| hidden | 31,680 | 29,160 | 1.1 | 2.4 | 0.0 | 0.1 | 3.7 |
+| a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
+| boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
+
+So visiting nodes is cheap; each **visible mesh instance** that has to tell the rendering server is what costs. **Guideline:** for
+a cheap shift build tiles of few `VisualInstance3D` nodes: merge repeated meshes into a `MultiMeshInstance3D` a tile and static
+ones into one mesh (at the price of culling and LOD by the tile, not by the object). Folders, one common parent and bodies
+hardly matter. Tried and dropped: sending each tile's transforms by hand (`force_update_transform`; within the noise, or slower),
+touching the tiles' memory in the frames before (under 5 %), `--render-thread separate` (52 ms, not 21) and worker threads (Godot 4.7
+refuses changes to nodes in the tree from other threads, and hands their notifications back to the main thread).
+
+Precision (`world_check.gd`, corner of a box within 35 m of the camera, 40 km out on x and 24 km on z): 0.02 mm with the
+origin moved, 11.7 mm without; 10 s of walking in steps of 23 mm comes out 0.09 mm wrong with it and 62.5 mm without.
+
+Limits:
+
+- An origin shift is still the longest frame: about 0.2 ms for each tile (265 nodes) in view or near, 42 of 120 here. It grows
+  with the view distance, the field of view, a second camera and a steep pitch (a frustum is looked at 512 m up and down).
+- For up to about ten frames after a shift, tiles that no camera sees and no focus is near are out of place, with their bodies: a ray
+  shot 500 m backwards misses them. What leaves its tile (a car driven away) must be reparented, as for unloading. Not
+  seen to: `ReflectionProbe`s that update always, and shadows of casters farther than `shift_near` (raise it for a low sun).
+- 2 ms is not enough at 300 m/s with these tiles: tiles appeared at 18 to 108 m, with origin shifts or without, before and after
+  this change, and shift frames took 13 to 16 ms (39 to 49 before). At that speed the 128 m between the radii take 0.4 s to
+  cross: raise the budget, lower `--thrash-seconds` or widen the gap.
+- The budget is per frame, so few frames a second stream less: at 10 frames a second (llvmpipe) tiles came as near as 397 m
+  at 60 m/s.
+- `max_loads` is 1: in Godot 4.7.2 without a renderer, `ResourceLoader` threads that load scenes at the same time now and then
+  mix up RIDs ("Attempting to initialize the wrong RID", then "Parameter "material" is null"). Not seen with Vulkan. With one load at a time it still happened once in about 40
+  flights here (a tile was being freed while another loaded), and `aaa world-stream` then fails with that error: run it again.
+  Fixed on `aaa/4.7` by PR 193 (threads can create resources at the same time) for the several-loads case: with 144 city-like
+  tiles of 264 nodes each (`slices/world/build_city.gd`, `ResourceLoader.load_threaded_request` only, no add-on, headless), the
+  4.7.2-based build used until now failed 3 of 8 runs with 4 loads at once, and a build of `aaa/4.7` at 02ceca30ea gave 0 errors
+  in 8 runs with 4 loads and 0 in 8 runs with 8 loads. Simple box tiles did not reproduce the error on either build. The
+  one-load "material is null" above is neither reproduced nor claimed fixed. Use that build before raising `max_loads`; the
+  default stays 1 until the flight tests have been rerun with more.
+- A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
+  tiles beyond the load radius.
