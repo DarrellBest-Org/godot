@@ -145,6 +145,20 @@ def build_parser() -> argparse.ArgumentParser:
     bake.add_argument("--quality", choices=("low", "medium", "high", "ultra"))
     bake.add_argument("--texel-scale", type=float)
 
+    blk = commands.add_parser("blockout", help="editor level blockout tools").add_subparsers(
+        dest="blockout_command", required=True
+    )
+    blk_bake = blk.add_parser(
+        "bake",
+        help="merge AaaBlockout nodes in a scene into one static mesh with collision, lightmap UVs and level metres",
+    )
+    blk_bake.add_argument("scene", help="res:// scene containing AaaBlockout node(s)")
+    blk_bake.add_argument("--out", help="res:// output scene path (default: overwrite scene in place)")
+    blk_bake.add_argument("--node", default="", help="node path relative to scene root (default: merge all)")
+    blk_bake.add_argument(
+        "--texel-size", type=float, default=0.1, metavar="M", help="lightmap UV2 texel size in metres (default 0.1)"
+    )
+
     export = commands.add_parser("export", help="export a packaged build and smoke it where it can run")
     export.add_argument("target", nargs="?", default="linux", choices=("linux", "windows", "macos"))
     export.add_argument("--mode", choices=("release", "debug"), default="release")
@@ -609,6 +623,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
         return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "blockout":
+        return platform.blockout_bake(args.scene, args.out, node=args.node, texel_size=args.texel_size)
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)

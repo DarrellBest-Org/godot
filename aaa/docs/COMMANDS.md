@@ -20,6 +20,7 @@ review), 2 usage error or missing tool.
 | `aaa scene tree res://SCENE.tscn [--depth N]` | Prints a scene's node tree |
 | `aaa scene edit res://SCENE.tscn OPS.json [--dry-run] [--create] [--save-as res://...]` | Applies scene ops, all or nothing |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor. On Godot 4.7 (stock and our `aaa/4.7`), whose lightmapper reads the sky 180 degrees off, it corrects the scene's sky for the bake (`BAKE SKY` line); a LightmapGI custom sky is only warned about (`BAKE WARNING`) |
+| `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` | Merges `AaaBlockout` nodes in a scene into one static `MeshInstance3D` with `ConcavePolygonShape3D` collision, non-overlapping lightmap UV2 and level-metre UV1, removing the source editor blockout nodes. See "Level blockout" |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
@@ -86,6 +87,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scene_tree` | CLI `aaa scene tree` | |
 | `scene_edit` | yes | save_as into a new folder, reopen and read back |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
+| `blockout_bake` | CLI `aaa blockout bake` (`tests/test_blockout.py`) | see "Level blockout" |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
@@ -2122,3 +2124,29 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Level blockout (`addons/aaa_blockout`)
+
+Editor-only greybox modelling inside Godot: draw rooms, push and pull faces, cut doors and windows (including doors
+through two walls, touching or separated by a cavity), add stairs and ramps, and bake everything into one static mesh
+with collision, lightmap UVs and level-metre coordinates. Nothing of the add-on ships in an export.
+
+- `blockout_mesh.gd` (`AaaBlockoutMesh`, pure mesh logic, no editor dependencies): stores interior-disjoint closed
+  convex cells and resolves their exposed boundary via plane-bucketed 2D coplanar subtraction, O(E) axis-hashed
+  T-junction stitching, and convex ear clipping so every operation leaves a closed, outward-wound (Godot CW) 2-manifold
+  with zero internal faces. World-scale metre UVs (`UV`, 1.0 unit = 1.0 m) are computed per planar face; lightmap UVs
+  (`UV2`) use deterministic shelf packing into `[0, 1]^2` with uniform texel density and 2-texel gutters. Undo/redo
+  stores canonical little-endian binary snapshots (`AAAB`), so undo and redo restore byte-identical geometry.
+- `blockout_node.gd` (`AaaBlockout`, `@tool` `Node3D`): persists `mesh_bytes`, draws a procedural 1 m grid preview
+  (`blockout_grid.gdshader`, no external textures) and an on-demand wireframe + outward-normal debug view (`debug_view`).
+  Costs nothing when idle: no autoload, no `_process` or `_physics_process`, and no per-frame allocation.
+- `plugin.gd` (`EditorPlugin`): 3D spatial toolbar and viewport face picking wired to `EditorUndoRedoManager`, plus an
+  `EditorExportPlugin` (`AaaBlockoutExportStrip`) that skips `res://addons/aaa_blockout/*` and strips any unbaked
+  `AaaBlockout` nodes during export. `aaa export`'s temporary presets also set `exclude_filter="addons/aaa_blockout/*"`.
+- `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` (MCP `blockout_bake`):
+  merges all `AaaBlockout` nodes in a scene (or `--node`) into one static `MeshInstance3D` (`GI_MODE_STATIC`) with a
+  `StaticBody3D` + `ConcavePolygonShape3D` child, lightmap `UV2` at `--texel-size` m (default 0.1 m) and metre `UV1`,
+  and removes the source `AaaBlockout` nodes.
+- Headless check: `godot --headless --path game --script res://addons/aaa_blockout/blockout_check.gd -- <work_dir>`
+  (`tests/test_blockout.py`). Budget: worst single push/pull + mesh rebuild on a >=200-face room <= 5 ms on a 2020
+  desktop core (test gate allows 2x = 10 ms).

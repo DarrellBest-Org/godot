@@ -17,6 +17,7 @@ import numpy as np
 
 from aaa_platform import (
     assets,
+    blockout,
     decals,
     depth_of_field,
     foliage,
@@ -195,6 +196,17 @@ class Platform:
 
     def bake(self, scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
         return self.godot.bake(scene, quality=quality, texel_scale=texel_scale)
+
+    def blockout_bake(
+        self,
+        scene: str,
+        out: str | None = None,
+        *,
+        node: str = "",
+        texel_size: float = blockout.DEFAULT_TEXEL_SIZE,
+    ) -> dict[str, Any]:
+        """Merges `AaaBlockout` nodes in `scene` into one static mesh with collision, lightmap UVs and level metres."""
+        return blockout.bake(self.godot, scene, out, node=node, texel_size=texel_size)
 
     def export(
         self, target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0

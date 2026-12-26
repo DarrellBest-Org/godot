@@ -94,6 +94,8 @@ def templates_root(editor: Path, env: dict[str, str] | None = None) -> Path:
 
 # Files add-ons read themselves, which Godot does not count as resources: grooms and face rigs, and their measures.
 RAW_FILES = "*.hair, *.rig, *.json"
+# Editor-only add-ons that must never ship in a packaged game export.
+EDITOR_ONLY_EXCLUDES = "addons/aaa_blockout/*"
 
 
 def preset_text(target: Target, export_path: Path) -> str:
@@ -108,7 +110,7 @@ def preset_text(target: Target, export_path: Path) -> str:
         "runnable=true",
         'export_filter="all_resources"',
         f'include_filter="{RAW_FILES}"',
-        'exclude_filter=""',
+        f'exclude_filter="{EDITOR_ONLY_EXCLUDES}"',
         f'export_path="{export_path.as_posix()}"',
         "",
         "[preset.0.options]",
@@ -183,6 +185,13 @@ def left_out(project: Path, log: str, excluded: str = "") -> list[dict[str, str]
             if file not in found and any(names_file(string, file) for string in named):
                 found[file] = source
     return [{"file": file, "named_in": found[file]} for file in sorted(found)]
+
+
+def leaked_editor_files(log: str) -> list[str]:
+    """Editor-only files (such as `addons/aaa_blockout/*`) that were unexpectedly packed into an export."""
+    stored = {name.strip().removesuffix(".import").removesuffix(".remap") for name in STORED.findall(log)}
+    patterns = [f.strip().removeprefix("res://") for f in EDITOR_ONLY_EXCLUDES.split(",") if f.strip()]
+    return sorted(file for file in stored if any(fnmatchcase(file, pat) for pat in patterns))
 
 
 def host_can_run(target: Target) -> bool:
@@ -272,6 +281,7 @@ class Exporter:
             presets.write_text(preset_text(spec, binary), encoding="utf-8")
             temporary = True
             preset_name = spec.godot_platform
+            excluded = EDITOR_ONLY_EXCLUDES
 
         # Godot keeps the scenes it converted for the last export and does not open one again while its own file is
         # unchanged, so a scene that lost a texture or script since then exported without an error.
@@ -308,8 +318,9 @@ class Exporter:
             )
         files = sorted(p.name for p in out_dir.iterdir())
         lost = left_out(project, result.output, excluded)
+        leaked = leaked_editor_files(result.output)
         report: dict[str, Any] = {
-            "ok": not lost,
+            "ok": not lost and not leaked,
             "run_id": run_id,
             "target": target,
             "mode": mode,
@@ -324,13 +335,15 @@ class Exporter:
         }
         if lost:
             report["left_out"] = lost
+        if leaked:
+            report["editor_only_leaked"] = leaked
         if smoke_seconds is None:
             report["smoke"] = {"status": "skipped"}
         elif not host_can_run(spec):
             report["smoke"] = {"status": "blocked", "reason": f"a {target} build does not run on this machine"}
         else:
             report["smoke"] = self._smoke(binary, mode, out_dir.parent / f"smoke-{target}", smoke_seconds)
-            report["ok"] = not lost and report["smoke"]["status"] == "pass"
+            report["ok"] = not lost and not leaked and report["smoke"]["status"] == "pass"
         return report
 
     def _smoke(self, binary: Path, mode: str, artifacts: Path, seconds: float) -> dict[str, Any]:

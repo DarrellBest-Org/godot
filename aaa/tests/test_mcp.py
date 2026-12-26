@@ -21,6 +21,7 @@ EXPECTED = {
     "scene_tree",
     "scene_edit",
     "bake",
+    "blockout_bake",
     "export",
     "export_templates",
     "validate_assets",
@@ -142,6 +143,7 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
     ("tool", "arguments", "method"),
     [
         ("bake_wear", {"scene": "res://a.tscn"}, "wear"),
+        ("blockout_bake", {"scene": "res://a.tscn"}, "blockout_bake"),
         ("bake_impostor", {"model": "res://a.tscn"}, "impostor"),
         ("measure_lod_pop", {"model": "res://a.tscn"}, "lod_pop"),
         ("measure_sky_day", {}, "sky_day"),
