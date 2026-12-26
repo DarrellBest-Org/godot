@@ -76,14 +76,22 @@ const GUESS_MARGIN := 1.5
 
 var source: AaaWorldSource:
 	set(value):
-		source = value
+		if value != source:
+			source = value
+			_size_checked = false
+			remake()
 		_dirty = true
+
+## Null with a renderer. Without one, two threads that create and free meshes, MultiMeshes or instances at the same time
+## mix up their RIDs (Godot 4.7.2): this node frees under this lock, and a `procedural` that makes such things takes it.
+static var rid_lock: Mutex = Mutex.new() if DisplayServer.get_name() == "headless" else null
 
 var _foci: Array[Node3D] = []
 var _points: Array[PackedFloat64Array] = []  # per focus: world x, z, velocity x, z
 var _planned_at: Array[PackedFloat64Array] = []
 var _offset := PackedFloat64Array([0.0, 0.0, 0.0])
 var _dirty := true
+var _size_checked := false
 var _now := 0.0
 var _tiles: Dictionary[Vector2i, Tile] = {}
 var _queue: Array[Vector2i] = []  # the most urgent last
@@ -258,6 +266,26 @@ func failures() -> Dictionary[Vector2i, String]:
 ## Failed cells are not asked for again until this is called.
 func retry_failed() -> void:
 	_failed.clear()
+	_dirty = true
+
+
+## Has the tiles that `source.procedural` made in these cells (none given: in all) made again, as what they are made from
+## has changed. The old ones go first, so a cell in view is empty for some frames.
+func remake(cells: Array[Vector2i] = []) -> void:
+	var old: Array[Tile] = []
+	old.append_array(_tiles.values())
+	old.append_array(_detaching)
+	old.append_array(_pool)
+	for job in _jobs:
+		old.append(job.tile)
+	for tile in old:
+		if tile.key.begins_with("cell:") and (cells.is_empty() or tile.cell in cells):
+			tile.key = ""  # so it is not pooled
+			if tile in _pool:
+				_pool.erase(tile)
+				_detaching.append(tile)
+			elif _tiles.get(tile.cell) == tile:
+				_drop(tile)
 	_dirty = true
 
 
@@ -495,6 +523,10 @@ func _plan() -> void:
 	if _points.is_empty():
 		return
 	_dirty = false
+	if not _size_checked:
+		_size_checked = true
+		if source.cell_size > 0.0 and not is_equal_approx(source.cell_size, cell_size):
+			push_error("AaaWorldStreamer: cell_size is %s m, but its source's tiles are %s m." % [cell_size, source.cell_size])
 	_planned_at.clear()
 	for point in _points:
 		_planned_at.append(point.duplicate())
@@ -783,7 +815,7 @@ func _gone(tile: Tile) -> void:
 
 ## False: out of budget.
 func _detach(tile: Tile, limit_ms: float) -> bool:
-	var pooling := pool_size > 0 and tile.in_tree and _is_whole(tile)
+	var pooling := pool_size > 0 and tile.key != "" and tile.in_tree and _is_whole(tile)
 	while not pooling and not tile.parts.is_empty() or pooling and tile.attached > 0:
 		var index := tile.attached - 1 if pooling else tile.parts.size() - 1
 		var part := tile.parts[index]
@@ -799,7 +831,7 @@ func _detach(tile: Tile, limit_ms: float) -> bool:
 			if is_instance_valid(part.node) and (
 				index >= tile.attached or is_instance_valid(part.parent) and part.node.get_parent() == part.parent
 			):
-				part.node.free()
+				_free(part.node)
 			tile.attached = mini(tile.attached, index)
 		_free_ms = _learned(_free_ms, Time.get_ticks_usec() - began, part.count)
 	if not _may_step(_free_ms, limit_ms):
@@ -811,8 +843,16 @@ func _detach(tile: Tile, limit_ms: float) -> bool:
 		if _pool.size() > pool_size:
 			_detaching.append(_pool.pop_front())
 	elif is_instance_valid(tile.root):
-		tile.root.free()
+		_free(tile.root)
 	return true
+
+
+static func _free(node: Node) -> void:
+	if rid_lock != null:
+		rid_lock.lock()
+	node.free()
+	if rid_lock != null:
+		rid_lock.unlock()
 
 
 ## Whether a tile is still as it was added, so that it can be pooled.
