@@ -63,6 +63,7 @@ START_SECONDS = 1800.0
 RECORD_SECONDS = 3600.0
 # The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
 PREROLL_MAX = 600
+LENS_POINTS_MIN = 8  # fewer points on the lens are lopsided: 4 lie a quarter of its radius off centre
 WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
@@ -565,6 +566,7 @@ class Godot:
         camera_preroll: int | None = None,
         camera_samples: int = 1,
         camera_shutter: float = 180.0,
+        camera_fstop: float | None = None,
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float | None = None,
@@ -593,6 +595,8 @@ class Godot:
         of the clip and averages those inside the shutter (``camera_shutter`` degrees of 360) in linear light: true
         motion blur (``recording.accumulate``). The clip is then cut to the path's own frames as with a pre-roll,
         whose frames stay frames of the clip's rate.
+        ``camera_fstop`` (with ``camera_samples``) also gives each sample its own point on the lens: true depth of
+        field at that f-stop, focused by the path's ``focus`` keys.
         ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
         (RECORD_SECONDS for the steps of a recording).
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
@@ -613,6 +617,14 @@ class Godot:
             if camera_path is None or record_fps is None:
                 raise AaaError("bad_args", "camera_samples needs camera_path and record_fps.")
             recording.check_samples(record_fps, camera_samples, camera_shutter)
+        if camera_fstop is not None and (camera_samples == 1 or not 0.5 <= camera_fstop <= 64):
+            raise AaaError("bad_args", "camera_fstop is 0.5 to 64 and needs camera_samples.")
+        if camera_fstop is not None and round(camera_samples * camera_shutter / 360) < LENS_POINTS_MIN:
+            raise AaaError(
+                "bad_args",
+                f"camera_fstop needs {LENS_POINTS_MIN} samples or more inside the shutter to cover the lens: "
+                f"{camera_samples} at {camera_shutter:g} degrees are too few.",
+            )
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
@@ -635,6 +647,8 @@ class Godot:
             args.append(f"--aaa-camera-preroll={camera_preroll * camera_samples}")
         if camera_samples > 1:
             args.append(f"--aaa-camera-samples={camera_samples}")
+            if camera_fstop is not None:
+                args.append(f"--aaa-camera-fstop={camera_fstop}")
             args.append(f"--aaa-warmup={WARMUP_FRAMES * camera_samples}")  # the same time in shorter frames
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
@@ -723,6 +737,8 @@ class Godot:
             finished = recording.finish(source, drawn_fps, keep_frames=keep, complete=complete, only=only)
             if averaged is not None:
                 finished |= {"samples": camera_samples, "samples_open": averaged}
+                if camera_fstop is not None:
+                    finished["f_stop"] = camera_fstop
                 finished["shutter"] = round(360 * averaged / camera_samples, 1)  # what it came to in whole samples
                 finished["frames_recorded"] = len(recording.frames_in(movie_folder))
                 if keep:

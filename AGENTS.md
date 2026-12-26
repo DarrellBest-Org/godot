@@ -273,7 +273,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 62 | Add-on first |
+| P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 65 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](aaa/docs/features/P8-hdr-display-output.md) | 30 | Add-on |
@@ -304,7 +304,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 42 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](aaa/docs/features/G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
-| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 57 | Add-on |
+| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 59 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
