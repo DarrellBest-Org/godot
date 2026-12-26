@@ -394,6 +394,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --camera-path: draw each shot's first pose this many frames before it starts, and cut a "
         "recording's clip to the path's own frames (a trailer)",
     )
+    play.add_argument(
+        "--camera-samples",
+        type=int,
+        default=1,
+        metavar="N",
+        help="with --camera-path and --record: draw N frames per clip frame and average those inside the shutter "
+        "(true motion blur; 16 is a good start)",
+    )
+    play.add_argument(
+        "--camera-shutter", type=float, default=180.0, metavar="DEGREES", help="shutter of --camera-samples (180)"
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -596,6 +607,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             route=args.route,
             camera_path=args.camera_path,
             camera_preroll=args.camera_preroll,
+            camera_samples=args.camera_samples,
+            camera_shutter=args.camera_shutter,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,
