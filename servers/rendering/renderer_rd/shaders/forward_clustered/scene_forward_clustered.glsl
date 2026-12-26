@@ -228,14 +228,15 @@ void skin_multimesh_vertex(uint multimesh_offset, inout vec3 vertex
 		inout vec3 normal, inout vec3 tangent, inout vec3 binormal
 #endif
 ) {
-	// The custom data comes last in an item: where its bones are, and the size of what each vertex has.
+	// The custom data comes last in an item: where its bones are, the size of what each vertex has, and where that is.
 	uint stride = multimesh_stride();
 	vec4 item = transforms.data[stride * (INSTANCE_INDEX + multimesh_offset) + stride - 1];
 	uint bones_offset = uint(item.x);
 	uint vertex_size = uint(item.y);
+	uint vertex_offset = uint(item.z) + uint(VERTEX_INDEX) * vertex_size;
 	mat3x4 m = mat3x4(0.0); // Rows of the transform.
 	for (uint i = 0; i < vertex_size; i++) {
-		uvec4 skin = multimesh_skin.data[uint(VERTEX_INDEX) * vertex_size + i];
+		uvec4 skin = multimesh_skin.data[vertex_offset + i];
 		uvec4 bones = uvec4(skin.x & 0xFFFF, skin.x >> 16, skin.y & 0xFFFF, skin.y >> 16) * 3 + bones_offset;
 		vec4 weights = vec4(unpackUnorm2x16(skin.z), unpackUnorm2x16(skin.w));
 		for (uint j = 0; j < 4; j++) {
@@ -2433,98 +2434,42 @@ void fragment_shader(in SceneData scene_data) {
 					if (use_rt_sun_shadow) {
 						shadow = texelFetch(sampler2D(rt_sun_shadow_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).r;
 					} else if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
-						//version with soft shadows, more expensive
-						uint blend_count = 0;
-						const uint blend_max = directional_lights.data[i].blend_splits ? 2 : 1;
+						// Version with soft shadows, more expensive.
+						// Where splits blend, only the last tenth of a split looks up the next one too, as without soft shadows.
+						const bool blend_splits = directional_lights.data[i].blend_splits;
+						const vec4 split_offsets = directional_lights.data[i].shadow_split_offsets;
+						float next_split_weight = 1.0; // What the splits taken so far leave to the next one.
+						shadow = 0.0;
 
-						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-							vec4 v = vec4(vertex, 1.0);
+#define SOFT_SHADOW_SPLIT(m_idx, m_matrix, m_range_begin, m_uv_scale, m_next)                                                                                                                \
+	{                                                                                                                                                                                        \
+		vec4 v = vec4(vertex, 1.0);                                                                                                                                                          \
+		BIAS_FUNC(v, m_idx)                                                                                                                                                                  \
+		vec4 pssm_coord = (directional_lights.data[i].m_matrix * v);                                                                                                                         \
+		pssm_coord /= pssm_coord.w;                                                                                                                                                          \
+		float range_pos = dot(directional_lights.data[i].direction, v.xyz);                                                                                                                  \
+		float test_radius = (range_pos - directional_lights.data[i].shadow_range_begin.m_range_begin) * directional_lights.data[i].softshadow_angle;                                         \
+		vec2 tex_scale = directional_lights.data[i].m_uv_scale * test_radius;                                                                                                                \
+		float split_shadow = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count); \
+		float beyond = (blend_splits && split_offsets.m_next > split_offsets[m_idx]) ? smoothstep(split_offsets[m_idx] * 0.9, split_offsets[m_idx], depth_z) : 0.0;                          \
+		shadow += split_shadow * next_split_weight * (1.0 - beyond);                                                                                                                         \
+		next_split_weight *= beyond;                                                                                                                                                         \
+	}
 
-							BIAS_FUNC(v, 0)
-
-							vec4 pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
-							pssm_coord /= pssm_coord.w;
-
-							float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-							float range_begin = directional_lights.data[i].shadow_range_begin.x;
-							float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-							vec2 tex_scale = directional_lights.data[i].uv_scale1 * test_radius;
-							shadow = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
-							blend_count++;
+						if (depth_z < split_offsets.x) {
+							SOFT_SHADOW_SPLIT(0, shadow_matrix1, x, uv_scale1, y)
+						}
+						if (next_split_weight > 0.0 && depth_z < split_offsets.y) {
+							SOFT_SHADOW_SPLIT(1, shadow_matrix2, y, uv_scale2, z)
+						}
+						if (next_split_weight > 0.0 && depth_z < split_offsets.z) {
+							SOFT_SHADOW_SPLIT(2, shadow_matrix3, z, uv_scale3, w)
+						}
+						if (next_split_weight > 0.0) {
+							SOFT_SHADOW_SPLIT(3, shadow_matrix4, w, uv_scale4, w)
 						}
 
-						if (blend_count < blend_max && depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-							vec4 v = vec4(vertex, 1.0);
-
-							BIAS_FUNC(v, 1)
-
-							vec4 pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-							pssm_coord /= pssm_coord.w;
-
-							float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-							float range_begin = directional_lights.data[i].shadow_range_begin.y;
-							float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-							vec2 tex_scale = directional_lights.data[i].uv_scale2 * test_radius;
-							float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
-
-							if (blend_count == 0) {
-								shadow = s;
-							} else {
-								//blend
-								float blend = smoothstep(0.0, directional_lights.data[i].shadow_split_offsets.x, depth_z);
-								shadow = mix(shadow, s, blend);
-							}
-
-							blend_count++;
-						}
-
-						if (blend_count < blend_max && depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-							vec4 v = vec4(vertex, 1.0);
-
-							BIAS_FUNC(v, 2)
-
-							vec4 pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-							pssm_coord /= pssm_coord.w;
-
-							float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-							float range_begin = directional_lights.data[i].shadow_range_begin.z;
-							float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-							vec2 tex_scale = directional_lights.data[i].uv_scale3 * test_radius;
-							float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
-
-							if (blend_count == 0) {
-								shadow = s;
-							} else {
-								//blend
-								float blend = smoothstep(directional_lights.data[i].shadow_split_offsets.x, directional_lights.data[i].shadow_split_offsets.y, depth_z);
-								shadow = mix(shadow, s, blend);
-							}
-
-							blend_count++;
-						}
-
-						if (blend_count < blend_max) {
-							vec4 v = vec4(vertex, 1.0);
-
-							BIAS_FUNC(v, 3)
-
-							vec4 pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-							pssm_coord /= pssm_coord.w;
-
-							float range_pos = dot(directional_lights.data[i].direction, v.xyz);
-							float range_begin = directional_lights.data[i].shadow_range_begin.w;
-							float test_radius = (range_pos - range_begin) * directional_lights.data[i].softshadow_angle;
-							vec2 tex_scale = directional_lights.data[i].uv_scale4 * test_radius;
-							float s = sample_directional_soft_shadow(directional_shadow_atlas, pssm_coord.xyz, tex_scale * directional_lights.data[i].soft_shadow_scale, scene_data.taa_frame_count);
-
-							if (blend_count == 0) {
-								shadow = s;
-							} else {
-								//blend
-								float blend = smoothstep(directional_lights.data[i].shadow_split_offsets.y, directional_lights.data[i].shadow_split_offsets.z, depth_z);
-								shadow = mix(shadow, s, blend);
-							}
-						}
+#undef SOFT_SHADOW_SPLIT
 
 					} else { //no soft shadows
 
@@ -2783,7 +2728,38 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #ifndef USE_VERTEX_LIGHTING
-	{ //omni lights
+	// Lights that the many lights pass took over have no shadow map. Their light on this pixel is in its buffers, computed
+	// with the Burley and Lambert light models. Materials with another one add the lights here, and only take the shadows from there.
+#if !defined(SHADOWS_DISABLED) && !defined(USE_SHADOW_TO_OPACITY)
+#define USE_MANY_LIGHTS
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(LIGHT_ANISOTROPY_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON)
+#define USE_MANY_LIGHTS_SHADING
+#endif
+#endif
+
+	bool use_light_clusters = true;
+#ifdef USE_MANY_LIGHTS
+	const bool use_many_lights = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_MANY_LIGHTS);
+	vec4 many_lights_diffuse = vec4(0.0, 0.0, 0.0, 1.0);
+	if (use_many_lights) {
+		many_lights_diffuse = texelFetch(sampler2D(many_lights_diffuse_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
+#ifdef USE_MANY_LIGHTS_SHADING
+		use_light_clusters = !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_MANY_LIGHTS_HAS_ALL);
+#ifdef DIFFUSE_BURLEY
+		diffuse_light += many_lights_diffuse.rgb;
+#else
+		diffuse_light += texelFetch(sampler2D(many_lights_lambert_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0).rgb;
+#endif
+#ifndef SPECULAR_DISABLED
+		vec4 many_lights_specular = texelFetch(sampler2D(many_lights_specular_buffer, SAMPLER_NEAREST_CLAMP), ivec2(gl_FragCoord.xy), 0);
+		float many_lights_f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0);
+		direct_specular_light += many_lights_specular.rgb * (f0 + (many_lights_f90 - f0) * many_lights_specular.a) * energy_compensation;
+#endif
+#endif
+	}
+#endif
+
+	if (use_light_clusters) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -2820,6 +2796,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && omni_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_omni(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2840,11 +2828,17 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && omni_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}
 
-	{ //spot lights
+	if (use_light_clusters) { //spot lights
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
@@ -2881,6 +2875,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && spot_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_spot(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2901,11 +2907,17 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && spot_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}
 
-	if (sc_cluster_has_area_light()) { // area lights
+	if (use_light_clusters && sc_cluster_has_area_light()) { // area lights
 
 		uint cluster_area_offset = cluster_offset + implementation_data.cluster_type_size * 2;
 
@@ -2942,6 +2954,18 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef USE_MANY_LIGHTS
+				const bool is_sampled = use_many_lights && area_lights.data[light_index].sampled_id != 0;
+#ifdef USE_MANY_LIGHTS_SHADING
+				if (is_sampled) {
+					continue;
+				}
+#else
+				const vec3 previous_diffuse_light = diffuse_light;
+				const vec3 previous_specular_light = direct_specular_light;
+#endif
+#endif
+
 				light_process_area(light_index, vertex, view, normal, vertex_ddx, vertex_ddy, f0, roughness, metallic, scene_data.taa_frame_count, albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 						backlight,
@@ -2962,6 +2986,12 @@ void fragment_shader(in SceneData scene_data) {
 						binormal, tangent, anisotropy,
 #endif
 						diffuse_light, direct_specular_light);
+#if defined(USE_MANY_LIGHTS) && !defined(USE_MANY_LIGHTS_SHADING)
+				if (is_sampled && area_lights.data[light_index].shadow_opacity <= 0.001) {
+					diffuse_light = mix(previous_diffuse_light, diffuse_light, many_lights_diffuse.a);
+					direct_specular_light = mix(previous_specular_light, direct_specular_light, many_lights_diffuse.a);
+				}
+#endif
 			}
 		}
 	}

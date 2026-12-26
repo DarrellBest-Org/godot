@@ -145,6 +145,7 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 	} else {
 		int used_planes = 1 + lsource.cascade_count; // 2 for ortho (near+far), 3 for pssm2 (near+mid+far), 5 for pssm4 (near+3mids+far).
 		Plane boundary_planes[5];
+		Plane near_planes[5]; // Where each cascade begins: at its boundary, or before it where the one nearer blends into it.
 		{
 			constexpr const int MAX_PLANES = 5;
 			// Orthogonal cameras have fixed max shadow distance, determined by the camera far plane.
@@ -179,6 +180,10 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 				boundary_planes[i] = Plane(
 						camera_normal,
 						data.camera_transform.origin + camera_normal * -plane_distance);
+				real_t near_distance = (lsource.blend_splits && i > 0) ? plane_distance * DIRECTIONAL_SPLIT_BLEND_BEGIN : plane_distance;
+				near_planes[i] = Plane(
+						camera_normal,
+						data.camera_transform.origin + camera_normal * -near_distance);
 			}
 		}
 
@@ -195,7 +200,7 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 			};
 			*/
 			Plane cull_planes[6] = {
-				boundary_planes[MAX(i - (lsource.blend_splits ? 1 : 0), 0)],
+				near_planes[i],
 				Plane(-boundary_planes[i + 1].normal, -boundary_planes[i + 1].d), // Normal flip to ensure far is outward-facing.
 				data.frustum_planes[2],
 				data.frustum_planes[3],

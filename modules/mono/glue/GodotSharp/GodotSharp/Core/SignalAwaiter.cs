@@ -17,6 +17,9 @@ namespace Godot
                 (godot_string_name)(signal?.NativeValue ?? default));
             NativeFuncs.godotsharp_internal_signal_awaiter_connect(GodotObject.GetPtr(source), in signalSrc,
                 GodotObject.GetPtr(target), GCHandle.ToIntPtr(awaiterGcHandle));
+            GC.KeepAlive(source);
+            GC.KeepAlive(signal);
+            GC.KeepAlive(target);
         }
 
         public bool IsCompleted => _completed;

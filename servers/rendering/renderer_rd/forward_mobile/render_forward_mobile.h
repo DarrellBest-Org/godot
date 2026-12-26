@@ -480,6 +480,7 @@ protected:
 			FLAG_USES_DOUBLE_SIDED_SHADOWS = 32768,
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_STENCIL = 131072,
+			FLAG_USES_PLAIN_SHADOW = 262144,
 		};
 
 		union {
@@ -735,6 +736,7 @@ public:
 	virtual bool free(RID p_rid) override;
 
 	virtual void update() override;
+	virtual void update_dirty_geometry() override;
 
 	virtual void base_uniforms_changed() override;
 

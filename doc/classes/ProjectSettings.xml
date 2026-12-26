@@ -697,6 +697,12 @@
 		<member name="debug/settings/crash_handler/message.editor" type="String" setter="" getter="" default="&quot;Please include this when reporting the bug on: https://github.com/godotengine/godot/issues&quot;">
 			Editor-only override for [member debug/settings/crash_handler/message]. Does not affect exported projects in debug or release mode.
 		</member>
+		<member name="debug/settings/crash_handler/write_report_file" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], an exported project that crashes leaves a text file in the [code]crash_reports[/code] folder of its user data folder (see [method OS.get_user_data_dir]), in debug and release mode. It holds the kind of crash, the thread, the engine and operating system versions, and a backtrace. The newest 10 files are kept. Nothing is sent anywhere.
+			The backtrace of a release build has addresses instead of names. [code]misc/scripts/read_crash_report.py[/code] in the engine's source finds the names, with the symbols of the same build.
+			On Windows, if the project was not started from a console, the file also takes what C# code and .NET print to the standard error stream. When .NET ends the project itself, this names the exception and the C# functions that led to it.
+			[b]Note:[/b] This setting is only implemented on Windows and Linux.
+		</member>
 		<member name="debug/settings/gdscript/always_track_call_stacks" type="bool" setter="" getter="" default="false">
 			Whether GDScript call stacks will be tracked in release builds, thus allowing [method Engine.capture_script_backtraces] to function.
 			[b]Note:[/b] This setting has no effect on editor builds or debug builds, where GDScript call stacks are tracked regardless.
@@ -3269,6 +3275,21 @@
 			[b]Note:[/b] The gathered light already contains what [member Environment.ssao_enabled] and [member Environment.ssil_enabled] approximate, so neither is applied to it. Ambient occlusion still affects reflections, other surfaces, and direct light if [member Environment.ssao_light_affect] is above [code]0.0[/code].
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
 		</member>
+		<member name="rendering/ray_tracing/many_lights/denoise" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the shadows of [member rendering/ray_tracing/many_lights/enabled] are smoothed over several frames and over neighboring pixels. Turn it off, with a high [member rendering/ray_tracing/many_lights/samples_per_pixel], to get a reference image to compare with.
+		</member>
+		<member name="rendering/ray_tracing/many_lights/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, opaque surfaces take the light of all [OmniLight3D]s, [SpotLight3D]s and [AreaLight3D]s from one pass over the screen that traces a fixed number of shadow rays per pixel, however many lights there are. Every light with [member Light3D.shadow_enabled] casts a shadow, with a soft edge that follows [member Light3D.light_size] or the size of the area, and these lights no longer render a shadow map or need room in the shadow atlas. All lights still add their full light to every pixel in their range. Only the choice of which lights to trace a shadow for is random, and lights that were not blocked in the last frame are preferred.
+			A light keeps its shadow map and the usual shading if [member Light3D.light_negative] or [member Light3D.shadow_reverse_cull_face] is [code]true[/code], if its [member Light3D.light_bake_mode] is [constant Light3D.BAKE_STATIC], or if its [member Light3D.light_cull_mask] or [member Light3D.shadow_caster_mask] leaves out any layer. All lights do so in viewports that use MSAA or XR, in reflection probes, and if [member rendering/driver/depth_prepass/enable] is [code]false[/code]. Shadow maps are also still rendered for lights that affect volumetric fog.
+			The Burley (the default of [BaseMaterial3D]) and Lambert (the default of [ShaderMaterial]) diffuse models are supported. Materials with a custom [code]light()[/code] function, or with backlight, transmittance, rim, clearcoat, anisotropy or a toon or wrapped light model, shade each light themselves and darken all of them by the same average shadow.
+			As in shadow maps, faces that point away from a light do not block it, so a light inside of a closed lamp mesh shines through it. This does not apply to materials that disable culling, or if [member GeometryInstance3D.cast_shadow] is [constant GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED]. Blended materials cast no shadow.
+			[b]Note:[/b] Transparent surfaces receive these lights without shadows, unless the light still renders a shadow map.
+			[b]Note:[/b] Only instances of the ray tracing scene cast these shadows (see [member rendering/ray_tracing/enabled]). Particles do not, and meshes moved by a vertex shader cast the shadow of their undeformed mesh.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
+		<member name="rendering/ray_tracing/many_lights/samples_per_pixel" type="int" setter="" getter="" default="2">
+			Number of shadow rays per pixel and frame for [member rendering/ray_tracing/many_lights/enabled]. More rays give less noise where many lights overlap, and take more time.
+		</member>
 		<member name="rendering/ray_tracing/reflections" type="bool" setter="" getter="" default="true">
 			If [code]true[/code] and [member rendering/ray_tracing/enabled] is active, screen-space reflections are completed with ray traced reflections: every pixel that SSR could not resolve on screen traces a ray against the scene, and the hit is shaded with its material from the surface cache, the sun (with a ray traced shadow) and its lightmap, the lightmap probes, the [ProbeGIVolume]s around it or the environment ambient. Requires [member Environment.ssr_enabled]; rays that hit nothing still show the sky or reflection probes.
 		</member>
@@ -3399,6 +3420,10 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>
+		<member name="rendering/rendering_device/pipeline_compilation/max_threads" type="int" setter="" getter="" default="0">
+			The most pipelines that are compiled at the same time. If [code]0[/code], one for each logical CPU core, up to 8.
+			Graphics drivers can hold hundreds of megabytes of memory for each pipeline they are compiling. A higher value can shorten the first launch, when no pipeline is cached yet, on a CPU with many cores, but it uses more memory. Other tasks run on the threads set by [member threading/worker_pool/max_threads] and are not affected.
+		</member>
 		<member name="rendering/rendering_device/pipeline_precompilation" type="int" setter="" getter="" default="0">
 			Whether the Forward+ renderer compiles every pipeline a surface might need as soon as its mesh or material is loaded, and draws with a general one (an ubershader) until the exact one is ready.
 			[b]Automatic[/b] does so on GPUs, where it prevents stutter. It does not on a software renderer such as llvmpipe, which keeps many megabytes of memory for each pipeline: only the pipelines that are drawn with get compiled, and drawing waits for them.
@@ -3435,6 +3460,10 @@
 			Try the [url=https://darksylinc.github.io/vsync_simulator/]V-Sync Simulator[/url], an interactive interface that simulates presentation to better understand how it is affected by different variables under various conditions.
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
+		</member>
+		<member name="rendering/rendering_device/vulkan/dynamic_vertex_formats" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the vertex format of a mesh is set when drawing instead of being part of each render pipeline, on devices that support [code]VK_EXT_vertex_input_dynamic_state[/code]. Meshes with different vertex formats then share their pipelines, so far fewer pipelines have to be compiled. If [code]false[/code] or not supported, each shader is compiled again for each vertex format it is used with.
+			[b]Note:[/b] This setting is only effective when using the Vulkan driver.
 		</member>
 		<member name="rendering/rendering_device/vulkan/max_descriptors_per_pool" type="int" setter="" getter="" default="64">
 			The number of descriptors per pool. Godot's Vulkan backend uses linear pools for descriptors that will be created and destroyed within a single frame. Instead of destroying every single descriptor every frame, they all can be destroyed at once by resetting the pool they belong to.

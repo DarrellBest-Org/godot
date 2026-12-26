@@ -137,6 +137,10 @@ public:
 			float packed_2;
 			float luminance_multiplier;
 		};
+
+		bool operator==(const ShaderSpecialization &p_other) const {
+			return packed_0 == p_other.packed_0 && packed_1 == p_other.packed_1 && packed_2 == p_other.packed_2;
+		}
 	};
 
 	struct UbershaderConstants {
@@ -304,6 +308,11 @@ public:
 		// front of it: then nothing can be left out because the mesh itself can't be seen.
 		_FORCE_INLINE_ bool can_cull_by_mesh() const {
 			return depth_test == DEPTH_TEST_ENABLED && !writes_modelview_or_projection && !uses_vertex && !uses_position;
+		}
+
+		// Whether the shadow can be the mesh's own, as INSTANCE_FLAG_PLAIN_SHADOW asks.
+		_FORCE_INLINE_ bool can_use_plain_shadow() const {
+			return cull_mode != RSE::CULL_MODE_FRONT && !uses_particle_trails && !uses_point_size && !wireframe && !stencil_enabled;
 		}
 
 		_FORCE_INLINE_ bool uses_shared_shadow_material() const {

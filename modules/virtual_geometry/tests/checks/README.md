@@ -17,3 +17,11 @@ Skinned meshes must follow their skeleton without cracks, in poses of the model'
     python3 modules/virtual_geometry/tests/checks/compare.py characters /tmp/characters
 
 The `CUT` lines it prints are the triangles drawn in each view.
+
+Skinned meshes streamed from a file of pages must look like those in memory, in five poses:
+
+    godot --path modules/virtual_geometry/tests/checks skinned_pages.tscn -- out=/tmp/skinned_pages influences=8
+    python3 modules/virtual_geometry/tests/checks/compare.py pages /tmp/skinned_pages
+
+It draws a made-up arm; `/path/to/animated.glb` draws a character instead. The `squeezed` pictures have too little memory and
+are not compared.

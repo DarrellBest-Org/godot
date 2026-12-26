@@ -1254,6 +1254,8 @@ String RenderingDevice::get_perf_report() const {
 	perf_report_text += " bytes:" + String::num_int64(copy_bytes_count);
 
 	perf_report_text += " lazily alloc:" + String::num_int64(driver->get_lazily_memory_used());
+	// Since the start, unlike the copies above. Each one empties the card, so a running game should not add any.
+	perf_report_text += " full waits:" + String::num_uint64(full_wait_count.get());
 	return perf_report_text;
 }
 
@@ -1789,7 +1791,9 @@ RID RenderingDevice::texture_create_shared(const TextureView &p_view, RID p_with
 
 	// Create view.
 
+	texture_transfer_operations_mutex.lock(); // The render thread may use the texture for the first time meanwhile.
 	Texture texture = *src_texture;
+	texture_transfer_operations_mutex.unlock();
 	texture.slice_trackers = nullptr;
 	texture.shared_fallback = nullptr;
 
@@ -1942,7 +1946,9 @@ RID RenderingDevice::texture_create_shared_from_slice(const TextureView &p_view,
 		slice_layers = 6;
 	}
 
+	texture_transfer_operations_mutex.lock(); // The render thread may use the texture for the first time meanwhile.
 	Texture texture = *src_texture;
+	texture_transfer_operations_mutex.unlock();
 	texture.slice_trackers = nullptr;
 	texture.shared_fallback = nullptr;
 
@@ -2157,12 +2163,13 @@ Error RenderingDevice::_texture_initialize(RID p_texture, uint32_t p_layer, cons
 		const bool copy_pass = (pass == 1);
 		if (copy_pass) {
 			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
-			texture->transfer_worker_index = transfer_worker->index;
 
+			uint64_t transfer_operation = 0;
 			{
 				MutexLock lock(transfer_worker->operations_mutex);
-				texture->transfer_worker_operation = ++transfer_worker->operations_counter;
+				transfer_operation = ++transfer_worker->operations_counter;
 			}
+			_add_transfer_operation(texture, transfer_worker->index, transfer_operation);
 
 			staging_local_offset = 0;
 
@@ -3983,7 +3990,36 @@ RenderingDevice::VertexFormatID RenderingDevice::vertex_format_create(const Vect
 	ce.vertex_formats = vertex_descriptions;
 	ce.bindings = std::move(bindings);
 	ce.driver_id = driver_id;
+	ce.pipeline_format = id;
+	if (dynamic_vertex_formats) {
+		uint64_t location_mask = 0;
+		bool maskable = true;
+		for (const VertexAttribute &attr : vertex_descriptions) {
+			maskable = maskable && attr.location < 64;
+			location_mask |= uint64_t(1) << (attr.location & 63);
+		}
+		if (maskable) {
+			HashMap<uint64_t, VertexFormatID>::Iterator it = pipeline_vertex_formats.find(location_mask);
+			if (it) {
+				ce.pipeline_format = it->value;
+			} else {
+				pipeline_vertex_formats.insert(location_mask, id);
+			}
+		}
+	}
 	return id;
+}
+
+RenderingDevice::VertexFormatID RenderingDevice::vertex_format_get_pipeline_format(VertexFormatID p_vertex_format) {
+	if (!dynamic_vertex_formats) {
+		return p_vertex_format;
+	}
+
+	_THREAD_SAFE_METHOD_
+
+	const VertexDescriptionCache *vd = vertex_formats.getptr(p_vertex_format);
+	ERR_FAIL_NULL_V(vd, INVALID_ID);
+	return vd->pipeline_format;
 }
 
 RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID p_vertex_format, const Vector<RID> &p_src_buffers, const Vector<uint64_t> &p_offsets) {
@@ -4003,6 +4039,10 @@ RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID
 
 	vertex_array.vertex_count = p_vertex_count;
 	vertex_array.description = p_vertex_format;
+	vertex_array.pipeline_format = vd.pipeline_format;
+	if (dynamic_vertex_formats) {
+		vertex_array.driver_format = vd.driver_id;
+	}
 	vertex_array.max_instances_allowed = 0xFFFFFFFF; // By default as many as you want.
 	vertex_array.buffers.resize(p_src_buffers.size());
 
@@ -4045,6 +4085,7 @@ RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID
 		}
 
 		vertex_array.buffers.write[atf.binding] = buffer->driver_id;
+		vertex_array.has_dynamic_buffers = vertex_array.has_dynamic_buffers || buffer->usage.has_flag(RDD::BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT);
 
 		if (unique_buffers.has(buf)) {
 			// No need to add dependencies multiple times.
@@ -4924,6 +4965,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	RDD::VertexFormatID driver_vertex_format;
+#ifdef DEBUG_ENABLED
+	VertexFormatID pipeline_vertex_format = INVALID_ID;
+#endif
 	if (p_vertex_format != INVALID_ID) {
 		// Uses vertices, else it does not.
 		const VertexDescriptionCache *vd;
@@ -4934,6 +4978,9 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 		ERR_FAIL_NULL_V(vd, RID());
 
 		driver_vertex_format = vd->driver_id;
+#ifdef DEBUG_ENABLED
+		pipeline_vertex_format = vd->pipeline_format;
+#endif
 
 		// Validate with inputs.
 		for (uint32_t i = 0; i < 64; i++) {
@@ -5006,6 +5053,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	}
 
 	RenderPipeline pipeline;
+	pipelines_in_driver.increment();
 	pipeline.driver_id = driver->render_pipeline_create(
 			shader->driver_id,
 			driver_vertex_format,
@@ -5019,6 +5067,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 			fb_format.render_pass,
 			p_for_render_pass,
 			p_specialization_constants);
+	pipelines_in_driver.decrement();
 
 	// Don't print error when it's expected.
 	if (unlikely(!pipeline.driver_id && driver->get_driver_workarounds().dont_print_on_render_pipeline_creation_failure)) {
@@ -5042,7 +5091,7 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 	pipeline.validation.dynamic_state = p_dynamic_state_flags;
 	pipeline.validation.framebuffer_format = p_framebuffer_format;
 	pipeline.validation.render_pass = p_for_render_pass;
-	pipeline.validation.vertex_format = p_vertex_format;
+	pipeline.validation.vertex_format = pipeline_vertex_format;
 	pipeline.validation.uses_restart_indices = p_render_primitive == RENDER_PRIMITIVE_TRIANGLE_STRIPS_WITH_RESTART_INDEX;
 
 	static const uint32_t primitive_divisor[RENDER_PRIMITIVE_MAX] = {
@@ -5112,7 +5161,9 @@ RID RenderingDevice::compute_pipeline_create(RID p_shader, const Vector<Pipeline
 	}
 
 	ComputePipeline pipeline;
+	pipelines_in_driver.increment();
 	pipeline.driver_id = driver->compute_pipeline_create(shader->driver_id, p_specialization_constants);
+	pipelines_in_driver.decrement();
 	ERR_FAIL_COND_V(!pipeline.driver_id, RID());
 
 	if (pipeline_cache_enabled) {
@@ -5896,12 +5947,12 @@ void RenderingDevice::draw_list_bind_vertex_array(DrawListID p_list, RID p_verte
 	draw_list.state.vertex_array = p_vertex_array;
 
 #ifdef DEBUG_ENABLED
-	draw_list.validation.vertex_format = vertex_array->description;
+	draw_list.validation.vertex_format = vertex_array->pipeline_format;
 	draw_list.validation.vertex_max_instances_allowed = vertex_array->max_instances_allowed;
 #endif
 	draw_list.validation.vertex_array_size = vertex_array->vertex_count;
 
-	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->buffers, vertex_array->offsets);
+	draw_graph.add_draw_list_bind_vertex_buffers(vertex_array->driver_format, vertex_array->buffers, vertex_array->offsets, vertex_array->has_dynamic_buffers);
 
 	for (int i = 0; i < vertex_array->draw_trackers.size(); i++) {
 		draw_graph.add_draw_list_usage(vertex_array->draw_trackers[i], RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
@@ -5994,7 +6045,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 
 	draw_list.state.vertex_array = RID();
 
-	draw_graph.add_draw_list_bind_vertex_buffers(driver_buffers, offsets_span);
+	draw_graph.add_draw_list_bind_vertex_buffers(dynamic_vertex_formats ? vertex_description->driver_id : RDD::VertexFormatID(), driver_buffers, offsets_span);
 
 	for (RDG::ResourceTracker *tracker : draw_trackers) {
 		draw_graph.add_draw_list_usage(tracker, RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
@@ -6003,7 +6054,7 @@ void RenderingDevice::draw_list_bind_vertex_buffers_format(DrawListID p_list, Ve
 	draw_list.validation.vertex_array_size = p_vertex_count;
 
 #ifdef DEBUG_ENABLED
-	draw_list.validation.vertex_format = p_vertex_format;
+	draw_list.validation.vertex_format = vertex_description->pipeline_format;
 	draw_list.validation.vertex_max_instances_allowed = max_instances_allowed;
 #endif
 }
@@ -7367,12 +7418,13 @@ void RenderingDevice::_wait_for_transfer_worker(TransferWorker *p_transfer_worke
 	p_transfer_worker->staging_buffer_size_in_use = 0;
 	p_transfer_worker->submitted = false;
 
+	// Before the operations count as processed: from then on the end of a frame expects their barriers in the pool.
+	_flush_barriers_for_transfer_worker(p_transfer_worker);
+
 	{
 		MutexLock lock(p_transfer_worker->operations_mutex);
 		p_transfer_worker->operations_processed = p_transfer_worker->operations_submitted;
 	}
-
-	_flush_barriers_for_transfer_worker(p_transfer_worker);
 }
 
 void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker) {
@@ -7385,6 +7437,18 @@ void RenderingDevice::_flush_barriers_for_transfer_worker(TransferWorker *p_tran
 
 		p_transfer_worker->texture_barriers.clear();
 	}
+}
+
+void RenderingDevice::_add_transfer_operation(Texture *p_texture, uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation) {
+	MutexLock lock(texture_transfer_operations_mutex);
+	for (TransferOperation &transfer : p_texture->transfer_operations) {
+		if (transfer.worker_index == p_transfer_worker_index) {
+			transfer.operation = p_transfer_worker_operation;
+			return;
+		}
+	}
+
+	p_texture->transfer_operations.push_back({ p_transfer_worker_index, p_transfer_worker_operation });
 }
 
 void RenderingDevice::_check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation) {
@@ -7402,9 +7466,13 @@ void RenderingDevice::_check_transfer_worker_buffer(Buffer *p_buffer) {
 }
 
 void RenderingDevice::_check_transfer_worker_texture(Texture *p_texture) {
-	if (p_texture->transfer_worker_index >= 0) {
-		_check_transfer_worker_operation(p_texture->transfer_worker_index, p_texture->transfer_worker_operation);
-		p_texture->transfer_worker_index = -1;
+	if (!p_texture->transfer_operations.is_empty()) {
+		MutexLock lock(texture_transfer_operations_mutex);
+		for (const TransferOperation &transfer : p_texture->transfer_operations) {
+			_check_transfer_worker_operation(transfer.worker_index, transfer.operation);
+		}
+
+		p_texture->transfer_operations.reset();
 	}
 }
 
@@ -8376,6 +8444,7 @@ void RenderingDevice::_stall_for_previous_frames() {
 }
 
 void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+	full_wait_count.increment();
 	_stall_for_previous_frames();
 	_end_frame();
 	_execute_frame(false);
@@ -8444,6 +8513,8 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	device = context->device_get(device_index);
 	err = driver->initialize(device_index, frame_count);
 	ERR_FAIL_COND_V_MSG(err != OK, FAILED, "Failed to initialize driver for device.");
+
+	dynamic_vertex_formats = driver->has_feature(SUPPORTS_DYNAMIC_VERTEX_FORMAT);
 
 	if (is_main_instance) {
 		// Only the singleton instance with a display should print this information.
@@ -8684,8 +8755,26 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	}
 }
 
+void RenderingDevice::stop_building_pipelines() {
+	// With the lock, no thread is between looking at this and adding its task to save the cache. While the engine closes, WorkerThreadPool
+	// holds up new tasks until everything is freed, and what is freed waits for the pipelines: that thread would never return.
+	_THREAD_SAFE_METHOD_
+
+	pipelines_stopped.set();
+}
+
+void RenderingDevice::save_pipeline_cache_for_exit() {
+	if (pipeline_cache_enabled) {
+		update_pipeline_cache(true);
+	}
+}
+
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	_THREAD_SAFE_METHOD_
+
+	if (!p_closing && are_pipelines_stopped()) {
+		return; // finalize() saves it.
+	}
 
 	{
 		bool still_saving = pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task);

@@ -958,10 +958,13 @@ void fragment() {
 }
 
 void SceneShaderForwardMobile::set_default_specialization(const ShaderSpecialization &p_specialization) {
+	if (default_specialization == p_specialization) {
+		return;
+	}
 	default_specialization = p_specialization;
 
 	for (SelfList<ShaderData> *E = shader_list.first(); E; E = E->next()) {
-		E->self()->pipeline_hash_map.clear_pipelines();
+		E->self()->pipeline_hash_map.clear_specialized_pipelines();
 	}
 }
 

@@ -49,6 +49,7 @@ public:
 	enum DependencyChangedNotification {
 		DEPENDENCY_CHANGED_AABB,
 		DEPENDENCY_CHANGED_MATERIAL,
+		DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET, // Only the set its textures are bound with was made anew, as when a streamed texture gets other mipmaps.
 		DEPENDENCY_CHANGED_MESH,
 		DEPENDENCY_CHANGED_MULTIMESH,
 		DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES,

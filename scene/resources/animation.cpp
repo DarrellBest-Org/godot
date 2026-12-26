@@ -3857,6 +3857,9 @@ void Animation::set_length(double p_length) {
 }
 
 void Animation::set_loop_mode(Animation::LoopMode p_loop_mode) {
+	if (loop_mode == p_loop_mode) {
+		return; // Every player of the animation builds its caches again when it changes.
+	}
 	loop_mode = p_loop_mode;
 	emit_changed();
 }

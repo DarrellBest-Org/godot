@@ -77,7 +77,7 @@ private:
 	LocalVector<AABB> pose_bounds; // Of each pose, in mesh space.
 	LocalVector<AABB> bone_bounds; // Of the vertices each bone moves, in the bind pose.
 	uint32_t vertex_skin_stride = 0; // In vec4.
-	uint32_t vertex_skin_size = 0; // Of all vertices, in vec4.
+	uint32_t poses_size = 0; // Two sets of all poses, in vec4. The vertices come after them.
 	uint32_t pose_stride = 0; // In vec4.
 	uint32_t pose_set = 0; // The one of two that holds the last poses.
 	bool pose_sets_empty = false; // Neither has been written yet.

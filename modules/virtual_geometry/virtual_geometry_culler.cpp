@@ -142,7 +142,7 @@ struct Cut {
 	RID budget;
 	RID page_slots;
 	RID page_requests;
-	RID skin; // Of the vertices, then two sets of poses. The multimesh uses it too.
+	RID skin; // Two sets of poses, then bones and weights of the vertices. The multimesh uses it too.
 	RID poses;
 	RID cluster_skin;
 	RID pool; // Owned by the mesh.
@@ -150,7 +150,7 @@ struct Cut {
 	RID pyramid; // Owned by the culler.
 	RID sets[PASS_MAX];
 
-	uint32_t vertex_skin_size = 0; // Bytes before the poses.
+	uint32_t poses_size = 0; // Bytes before the vertices in skin.
 	uint32_t pose_header[4] = {}; // Of the poses buffer, see the shader.
 
 	uint32_t pool_triangles = 0; // Room for the cut.
@@ -232,7 +232,7 @@ RD::Uniform make_sampled(int p_binding, RID p_sampler, RID p_texture) {
 
 // Where the parts of a page go, in the order they have in the page.
 struct PageBuffers {
-	static constexpr uint32_t PART_MAX = 4;
+	static constexpr uint32_t PART_MAX = 5;
 	struct Part {
 		RID buffer;
 		uint32_t offset = 0; // Of the first slot.
@@ -249,8 +249,24 @@ struct PageBuffers {
 		parts[1] = { vertices, settings.slot_count * pages.page_vertices * pages.position_stride, pages.page_vertices * pages.normal_stride };
 		parts[2] = { mesh_storage->mesh_surface_get_attribute_buffer_rd_rid(settings.mesh, 0), 0, pages.page_vertices * pages.attribute_stride };
 		parts[3] = { p_cut->indices, 0, pages.page_indices * uint32_t(sizeof(uint16_t)) };
+		// Left out if the mesh is drawn in its bind pose.
+		parts[4] = { p_cut->skin, p_cut->poses_size, p_cut->skin.is_valid() ? pages.page_vertices * pages.skin_stride : 0 };
 	}
 };
+
+uint32_t get_skin_size(const Cut *p_cut, uint32_t p_slot_count) {
+	const VirtualGeometryPages &pages = *p_cut->settings.pages.ptr();
+	return p_cut->poses_size + p_slot_count * pages.page_vertices * pages.skin_stride;
+}
+
+// Puts p_skin, with room for the slots there are from now on, in the place of the one before.
+void replace_skin(Cut *p_cut, RID p_skin, uint32_t p_kept_slots) {
+	RenderingDevice *rd = RD::get_singleton();
+	rd->buffer_copy(p_cut->skin, p_skin, 0, 0, get_skin_size(p_cut, p_kept_slots));
+	rd->free_rid(p_cut->skin);
+	p_cut->skin = p_skin;
+	RendererRD::MeshStorage::get_singleton()->multimesh_set_skin_buffer(p_cut->settings.multimesh, p_skin);
+}
 
 // Both shader files. Making this is cheap: a version is compiled, or loaded from
 // the shader cache, when the first of its shaders is asked for.
@@ -1173,13 +1189,15 @@ bool Culler::add_slots(Cut *p_cut, uint32_t p_slot_count) {
 	CutSettings &settings = p_cut->settings;
 	const VirtualGeometryPages &pages = *settings.pages.ptr();
 	const uint32_t index_size = pages.page_indices * sizeof(uint16_t);
-	const RID indices = rd->storage_buffer_create(p_slot_count * index_size);
-	if (indices.is_null()) {
+	RID indices = rd->storage_buffer_create(p_slot_count * index_size);
+	RID skin = p_cut->skin.is_valid() ? rd->storage_buffer_create(get_skin_size(p_cut, p_slot_count)) : RID();
+	if (indices.is_null() || (p_cut->skin.is_valid() && skin.is_null()) || !RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
+		free_if_valid(indices);
+		free_if_valid(skin);
 		return false;
 	}
-	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
-		rd->free_rid(indices);
-		return false;
+	if (skin.is_valid()) {
+		replace_skin(p_cut, skin, settings.slot_count);
 	}
 	rd->buffer_copy(p_cut->indices, indices, 0, 0, settings.slot_count * index_size);
 	rd->free_rid(p_cut->indices); // Frees the uniform sets too.
@@ -1203,8 +1221,10 @@ bool Culler::_remove_slots(Cut *p_cut, uint32_t p_slot_count) {
 	RID indices = rd->storage_buffer_create(p_slot_count * index_size);
 	// Pages that move go through another buffer, as one can't be copied to itself.
 	RID between = rd->storage_buffer_create((settings.slot_count - p_slot_count) * page_size);
-	if (indices.is_null() || between.is_null()) {
+	RID skin = p_cut->skin.is_valid() ? rd->storage_buffer_create(get_skin_size(p_cut, p_slot_count)) : RID();
+	if (indices.is_null() || between.is_null() || (p_cut->skin.is_valid() && skin.is_null())) {
 		free_if_valid(indices);
+		free_if_valid(skin);
 		free_if_valid(between);
 		return false;
 	}
@@ -1241,8 +1261,12 @@ bool Culler::_remove_slots(Cut *p_cut, uint32_t p_slot_count) {
 	p_cut->stats.loaded_pages.set(p_cut->residency.get_loaded_count());
 	if (!RendererRD::MeshStorage::get_singleton()->mesh_surface_resize_vertices(settings.mesh, 0, p_slot_count * pages.page_vertices)) {
 		rd->free_rid(indices);
+		free_if_valid(skin);
 		p_cut->residency.add_slots(settings.slot_count - p_slot_count); // They are still there.
 		return false;
+	}
+	if (skin.is_valid()) {
+		replace_skin(p_cut, skin, p_slot_count);
 	}
 	rd->buffer_copy(p_cut->indices, indices, 0, 0, p_slot_count * index_size);
 	rd->free_rid(p_cut->indices); // Frees the uniform sets too.
@@ -1411,9 +1435,6 @@ void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_grou
 		cut->residency.setup(page_count, pages->root_page_count, settings.slot_count, pages->needs, pages->needs_offset);
 		cut->stats.loaded_pages.set(pages->root_page_count);
 		cut->stats.slots.set(settings.slot_count);
-		if (previous != nullptr && previous->settings.pages == settings.pages) {
-			Culler::take_over_pages(cut, previous);
-		}
 	} else {
 		cut->indices = storage_from(p_indices);
 	}
@@ -1445,8 +1466,8 @@ void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const P
 	const CutSettings &settings = cut->settings;
 	cut->cluster_skin = storage_from(p_cluster_skin);
 	cut->poses = rd->storage_buffer_create(sizeof(cut->pose_header) + settings.instance_count * 4 * sizeof(float));
-	cut->vertex_skin_size = p_vertex_skin.size();
-	cut->skin = rd->storage_buffer_create(cut->vertex_skin_size + 2 * settings.instance_count * settings.pose_stride * 4 * sizeof(float));
+	cut->poses_size = 2 * settings.instance_count * settings.pose_stride * 4 * sizeof(float);
+	cut->skin = rd->storage_buffer_create(cut->poses_size + p_vertex_skin.size());
 	if (cut->skin.is_null() || cut->poses.is_null() || cut->cluster_skin.is_null()) {
 		free_if_valid(cut->skin);
 		cut->skin = RID();
@@ -1454,12 +1475,24 @@ void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const P
 		ERR_FAIL_MSG("Not enough video memory for the poses of a VirtualMultiMeshInstance3D: it is not drawn.");
 	}
 	cut->table_size += uint64_t(p_cluster_skin.size()) * sizeof(uint32_t);
-	cut->other_size += cut->vertex_skin_size + uint64_t(settings.instance_count) * (2 * settings.pose_stride + 1) * 4 * sizeof(float);
-	rd->buffer_update(cut->skin, 0, cut->vertex_skin_size, p_vertex_skin.ptr());
+	// With streaming, the vertices count as part of the pages.
+	cut->other_size += (settings.pages.is_valid() ? 0 : p_vertex_skin.size()) + cut->poses_size + uint64_t(settings.instance_count) * 4 * sizeof(float);
+	rd->buffer_update(cut->skin, cut->poses_size, p_vertex_skin.size(), p_vertex_skin.ptr());
 	cut->pose_header[1] = settings.pose_stride;
 	cut->pose_header[2] = settings.bone_count;
 	cut->pose_header[3] = p_first_chunk;
 	RendererRD::MeshStorage::get_singleton()->multimesh_set_skin_buffer(settings.multimesh, cut->skin);
+#endif
+}
+
+void cut_take_over_pages(uint64_t p_cut, uint64_t p_previous) {
+#ifdef VIRTUAL_GEOMETRY_GPU_ENABLED
+	Cut *cut = reinterpret_cast<Cut *>(p_cut);
+	const Cut *previous = reinterpret_cast<const Cut *>(p_previous);
+	// The bones and weights are only there if the poses were drawn before too.
+	if (cut->ready && previous->ready && previous->settings.pages == cut->settings.pages && previous->skin.is_valid() == cut->skin.is_valid()) {
+		Culler::take_over_pages(cut, previous);
+	}
 #endif
 }
 
@@ -1470,7 +1503,7 @@ void cut_set_poses(uint64_t p_cut, const PackedFloat32Array &p_poses, uint32_t p
 		return;
 	}
 	const uint32_t size = p_poses.size() * sizeof(float);
-	const uint32_t offset = cut->vertex_skin_size + p_set * size;
+	const uint32_t offset = p_set * size;
 	RD::get_singleton()->buffer_update(cut->skin, offset, size, p_poses.ptr());
 	cut->pose_header[0] = offset / (4 * sizeof(float));
 #endif

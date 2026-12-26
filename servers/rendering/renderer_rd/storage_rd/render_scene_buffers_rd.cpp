@@ -41,11 +41,7 @@ RenderSceneBuffersRD::RenderSceneBuffersRD() {
 }
 
 RenderSceneBuffersRD::~RenderSceneBuffersRD() {
-	cleanup();
-
-	data_buffers.clear();
-
-	RendererRD::MaterialStorage::get_singleton()->samplers_rd_free(samplers);
+	release();
 }
 
 void RenderSceneBuffersRD::_bind_methods() {
@@ -150,6 +146,16 @@ void RenderSceneBuffersRD::cleanup() {
 		mfx_spatial_context = nullptr;
 	}
 #endif
+}
+
+void RenderSceneBuffersRD::release() {
+	cleanup();
+	data_buffers.clear();
+
+	const RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	if (material_storage != nullptr) { // Else the renderer is gone already, and a script held on until now.
+		material_storage->samplers_rd_free(samplers);
+	}
 }
 
 void RenderSceneBuffersRD::configure(const RenderSceneBuffersConfiguration *p_config) {

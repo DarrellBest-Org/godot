@@ -30,6 +30,7 @@
 
 #include "virtual_geometry_pages.h"
 
+#include "virtual_geometry_culler.h"
 #include "virtual_mesh.h"
 
 #include "core/io/compression.h"
@@ -471,13 +472,28 @@ bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count,
 	}
 	Array arrays = p_arrays.duplicate();
 	arrays[Mesh::ARRAY_INDEX] = Variant();
+	PackedByteArray skin;
+	if (arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL) {
+		const PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+		const PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+		const uint32_t influences = bones.size() / p_vertex_count;
+		const int bone_count = VirtualMesh::count_bones(p_ranges.size() / VirtualMesh::RANGE_STRIDE, cluster_skin, bone_pairs);
+		if (bone_count == 0 || (influences != 4 && influences != 8) || uint64_t(bones.size()) != uint64_t(p_vertex_count) * influences || weights.size() != bones.size()) {
+			return false;
+		}
+		skin = VirtualGeometryCuller::build_vertex_skin(bones, weights);
+		skin_stride = influences * 2 * sizeof(uint16_t);
+		bone_bounds = measure_bone_bounds(arrays, bone_count);
+		arrays[Mesh::ARRAY_BONES] = Variant();
+		arrays[Mesh::ARRAY_WEIGHTS] = Variant();
+	}
 	RenderingServerTypes::SurfaceData surface;
 	const RenderingServer *rs = RenderingServer::get_singleton();
 	ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, arrays) != OK, false);
 	format = surface.format;
 	uint32_t offsets[RSE::ARRAY_MAX];
-	uint32_t skin_stride = 0;
-	rs->mesh_surface_make_offsets_from_format(format, p_vertex_count, 0, offsets, position_stride, normal_stride, attribute_stride, skin_stride);
+	uint32_t surface_skin_stride = 0;
+	rs->mesh_surface_make_offsets_from_format(format, p_vertex_count, 0, offsets, position_stride, normal_stride, attribute_stride, surface_skin_stride);
 	ERR_FAIL_COND_V(uint64_t(surface.vertex_data.size()) != uint64_t(p_vertex_count) * (position_stride + normal_stride) || uint64_t(surface.attribute_data.size()) != uint64_t(p_vertex_count) * attribute_stride, false);
 
 	// Vertices can differ in the arrays and still be the same for the renderer.
@@ -488,6 +504,9 @@ bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count,
 		if (strides[i] > 0) {
 			streams.push_back({ parts[i], strides[i], strides[i] });
 		}
+	}
+	if (skin_stride > 0) {
+		streams.push_back({ skin.ptr(), skin_stride, skin_stride });
 	}
 	LocalVector<uint32_t> number_of; // Each vertex, equal ones have the same.
 	number_of.resize(p_vertex_count);
@@ -521,6 +540,10 @@ bool VirtualGeometryPages::build(const Array &p_arrays, uint32_t p_vertex_count,
 		}
 		memcpy(out, &indices[size_t(page) * page_indices], page_indices * sizeof(uint16_t));
 		out += page_indices * sizeof(uint16_t);
+		for (uint32_t v = 0; skin_stride > 0 && v < page_vertices; v++) {
+			memcpy(out, skin.ptr() + uint64_t(source[v]) * skin_stride, skin_stride);
+			out += skin_stride;
+		}
 	}
 	source_vertices.reset(); // Only needed to get here.
 	indices.reset();
@@ -533,11 +556,40 @@ uint32_t VirtualGeometryPages::measure_vertex_size(const Array &p_arrays, uint32
 	first.push_back(0);
 	RenderingServerTypes::SurfaceData surface;
 	ERR_FAIL_COND_V(RenderingServer::get_singleton()->mesh_create_surface_data_from_arrays(&surface, RSE::PRIMITIVE_TRIANGLES, gather_vertices(p_arrays, first, p_vertex_count)) != OK, 0);
-	return surface.vertex_data.size() + surface.attribute_data.size();
+	return surface.vertex_data.size() + surface.attribute_data.size() + surface.skin_data.size();
+}
+
+PackedFloat32Array VirtualGeometryPages::measure_bone_bounds(const Array &p_arrays, uint32_t p_bone_count) {
+	const PackedVector3Array vertices = p_arrays[Mesh::ARRAY_VERTEX];
+	const PackedInt32Array bones = p_arrays[Mesh::ARRAY_BONES];
+	const PackedFloat32Array weights = p_arrays[Mesh::ARRAY_WEIGHTS];
+	const int influences = bones.size() / vertices.size();
+	LocalVector<AABB> boxes;
+	boxes.resize(p_bone_count);
+	for (AABB &box : boxes) {
+		box.size = Vector3(-1, -1, -1); // Moves nothing.
+	}
+	for (int i = 0; i < bones.size(); i++) {
+		const uint32_t bone = bones[i];
+		if (weights[i] <= 0.0f || bone >= p_bone_count) {
+			continue;
+		}
+		const Vector3 &vertex = vertices[i / influences];
+		if (boxes[bone].size.x >= 0) {
+			boxes[bone].expand_to(vertex);
+		} else {
+			boxes[bone] = AABB(vertex, Vector3());
+		}
+	}
+	PackedFloat32Array bounds;
+	for (const AABB &box : boxes) {
+		bounds.append_array({ float(box.position.x), float(box.position.y), float(box.position.z), float(box.size.x), float(box.size.y), float(box.size.z) });
+	}
+	return bounds;
 }
 
 uint32_t VirtualGeometryPages::get_page_size() const {
-	return page_vertices * get_vertex_size() + page_indices * sizeof(uint16_t);
+	return page_vertices * (get_vertex_size() + skin_stride) + page_indices * sizeof(uint16_t);
 }
 
 const uint8_t *VirtualGeometryPages::get_page(uint32_t p_page) const {
@@ -548,6 +600,11 @@ const uint8_t *VirtualGeometryPages::get_page(uint32_t p_page) const {
 const uint16_t *VirtualGeometryPages::get_root_indices(uint32_t p_page) const {
 	ERR_FAIL_COND_V(p_page >= root_page_count, nullptr);
 	return reinterpret_cast<const uint16_t *>(get_page(p_page) + page_vertices * get_vertex_size());
+}
+
+const uint8_t *VirtualGeometryPages::get_root_skin(uint32_t p_page) const {
+	ERR_FAIL_COND_V(p_page >= root_page_count, nullptr);
+	return get_page(p_page) + page_vertices * get_vertex_size() + page_indices * sizeof(uint16_t);
 }
 
 void VirtualGeometryPages::_update_stamp() {
@@ -582,13 +639,17 @@ struct Header {
 	uint32_t normal_stride = 0;
 	uint32_t attribute_stride = 0;
 	uint32_t packed_table_size = 0;
+	uint32_t skin_stride = 0; // This and the rest are 0 if the mesh isn't skinned.
+	uint32_t cluster_skin_size = 0;
+	uint32_t bone_pairs_size = 0;
+	uint32_t bone_count = 0;
 
 	bool is_known() const { return memcmp(magic, Header().magic, sizeof(magic)) == 0 && version == VirtualGeometryPages::FILE_VERSION; }
 	uint64_t get_table_size() const {
-		return uint64_t(cluster_count) * (VirtualMesh::LOD_STRIDE + VirtualMesh::CULL_STRIDE + VirtualMesh::RANGE_STRIDE) * 4 + uint64_t(cluster_count) * sizeof(VirtualGeometryPages::ClusterPage) + uint64_t(needs_count) * 4 + (uint64_t(page_count) + 1) * (4 + 8);
+		return uint64_t(cluster_count) * (VirtualMesh::LOD_STRIDE + VirtualMesh::CULL_STRIDE + VirtualMesh::RANGE_STRIDE) * 4 + uint64_t(cluster_count) * sizeof(VirtualGeometryPages::ClusterPage) + uint64_t(needs_count) * 4 + (uint64_t(page_count) + 1) * (4 + 8) + (uint64_t(cluster_skin_size) + bone_pairs_size + uint64_t(bone_count) * 6) * 4;
 	}
 };
-static_assert(sizeof(Header) == 64);
+static_assert(sizeof(Header) == 80);
 
 template <typename T>
 void add_table(LocalVector<uint8_t> &r_tables, const T &p_table) {
@@ -662,6 +723,8 @@ bool decode_references(const uint8_t *p_references, uint32_t p_count, uint32_t p
 			return spread_values<8>(p_references, p_count, p_stride, p_value_count, r_values);
 		case 12:
 			return spread_values<12>(p_references, p_count, p_stride, p_value_count, r_values);
+		case 16:
+			return spread_values<16>(p_references, p_count, p_stride, p_value_count, r_values);
 		default:
 			return spread_values<0>(p_references, p_count, p_stride, p_value_count, r_values);
 	}
@@ -671,7 +734,7 @@ bool decode_references(const uint8_t *p_references, uint32_t p_count, uint32_t p
 
 LocalVector<uint8_t> VirtualGeometryPages::_encode_page(const uint8_t *p_page) const {
 	LocalVector<uint8_t> encoded; // A PackedPart for each part, then the parts.
-	encoded.resize(PART_MAX * sizeof(PackedPart));
+	encoded.resize_initialized(PART_MAX * sizeof(PackedPart)); // Parts that are left out have no size.
 	LocalVector<uint8_t> part;
 	LocalVector<uint32_t> value_of; // Each vertex.
 	value_of.resize(page_vertices);
@@ -683,6 +746,7 @@ LocalVector<uint8_t> VirtualGeometryPages::_encode_page(const uint8_t *p_page) c
 			const uint16_t *part_indices = reinterpret_cast<const uint16_t *>(p_page);
 			part.resize(meshopt_encodeIndexSequenceBound(page_indices, page_vertices));
 			info.size = meshopt_encodeIndexSequence(part.ptr(), part.size(), part_indices, page_indices);
+			p_page += page_indices * sizeof(uint16_t);
 		} else if (stride > 0) {
 			info.value_count = meshopt_generateVertexRemap(value_of.ptr(), nullptr, page_vertices, p_page, page_vertices, stride);
 			values.resize(info.value_count * stride);
@@ -731,6 +795,7 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 	memcpy(parts, r_buffer.ptr(), sizeof(parts));
 	const uint8_t *from = r_buffer.ptr() + sizeof(parts);
 	uint32_t left = encoded_size - sizeof(parts);
+	const uint16_t *decoded_indices = nullptr;
 	for (uint32_t i = 0; i < PART_MAX; i++) {
 		const uint32_t size = parts[i].size;
 		const uint32_t value_count = parts[i].value_count;
@@ -749,6 +814,8 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 					return false;
 				}
 			}
+			decoded_indices = part_indices;
+			r_page += page_indices * sizeof(uint16_t);
 		} else if (stride > 0) {
 			if (value_count == 0 || value_count > page_vertices || meshopt_decodeVertexBuffer(r_page, value_count, stride, from, size) != 0) {
 				return false;
@@ -760,6 +827,9 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 				from += page_vertices * 2;
 				left -= page_vertices * 2;
 			}
+			if (i == PART_SKIN && !_check_bones(reinterpret_cast<const uint16_t *>(r_page), decoded_indices)) {
+				return false;
+			}
 			r_page += page_vertices * stride;
 		}
 		from += size;
@@ -767,8 +837,25 @@ bool VirtualGeometryPages::_decode_page(const LocalVector<uint8_t> &p_packed, Lo
 	return true;
 }
 
+// False if a vertex that is drawn refers to a bone that no pose has.
+bool VirtualGeometryPages::_check_bones(const uint16_t *p_skin, const uint16_t *p_indices) const {
+	const uint32_t bone_count = get_bone_count();
+	const uint32_t values = skin_stride / sizeof(uint16_t);
+	for (uint32_t i = 0; i < page_indices; i++) {
+		const uint16_t *vertex = p_skin + p_indices[i] * values;
+		for (uint32_t k = 0; k < values; k += 8) { // Four bones, then their weights.
+			for (uint32_t j = k; j < k + 4; j++) {
+				if (vertex[j + 4] > 0 && vertex[j] >= bone_count) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 uint32_t VirtualGeometryPages::_get_part_stride(uint32_t p_part) const {
-	const uint32_t strides[PART_MAX] = { position_stride, normal_stride, attribute_stride, sizeof(uint16_t) };
+	const uint32_t strides[PART_MAX] = { position_stride, normal_stride, attribute_stride, sizeof(uint16_t), skin_stride };
 	return strides[p_part];
 }
 
@@ -787,6 +874,10 @@ Error VirtualGeometryPages::save(const String &p_path) const {
 	header.position_stride = position_stride;
 	header.normal_stride = normal_stride;
 	header.attribute_stride = attribute_stride;
+	header.skin_stride = skin_stride;
+	header.cluster_skin_size = cluster_skin.size();
+	header.bone_pairs_size = bone_pairs.size();
+	header.bone_count = get_bone_count();
 
 	ERR_FAIL_COND_V(header.get_table_size() > MAX_TABLE_DATA, ERR_CANT_CREATE);
 
@@ -809,6 +900,9 @@ Error VirtualGeometryPages::save(const String &p_path) const {
 	add_table(tables, needs);
 	add_table(tables, needs_offset);
 	add_table(tables, offsets);
+	add_table(tables, cluster_skin);
+	add_table(tables, bone_pairs);
+	add_table(tables, bone_bounds);
 	LocalVector<uint8_t> packed_tables;
 	packed_tables.resize(Compression::get_max_compressed_buffer_size(tables.size()));
 	const int64_t packed_table_size = Compression::compress(packed_tables.ptr(), tables.ptr(), tables.size());
@@ -841,7 +935,7 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	Header header;
 	ERR_FAIL_COND_V_MSG(!read_table(f, &header, 1) || !header.is_known(), ERR_FILE_UNRECOGNIZED, vformat("\"%s\" has no virtual geometry of this engine version. Import or save it again.", p_path));
 	const uint64_t length = f->get_length();
-	const uint64_t page_size = uint64_t(header.page_vertices) * (uint64_t(header.position_stride) + header.normal_stride + header.attribute_stride) + uint64_t(header.page_indices) * sizeof(uint16_t);
+	const uint64_t page_size = uint64_t(header.page_vertices) * (uint64_t(header.position_stride) + header.normal_stride + header.attribute_stride + header.skin_stride) + uint64_t(header.page_indices) * sizeof(uint16_t);
 	ERR_FAIL_COND_V(header.page_vertices == 0 || header.page_vertices > 65536 || page_size > MAX_PAGE_SIZE || header.position_stride == 0 || header.page_indices == 0 || header.page_indices % 6 != 0, ERR_FILE_CORRUPT);
 	ERR_FAIL_COND_V(header.cluster_count == 0 || header.root_page_count == 0 || header.root_page_count > header.page_count || sizeof(Header) + uint64_t(header.packed_table_size) > length || header.get_table_size() > MAX_TABLE_DATA, ERR_FILE_CORRUPT);
 	ERR_FAIL_COND_V(header.root_page_count * page_size > MAX_ROOT_DATA, ERR_FILE_CORRUPT);
@@ -852,6 +946,8 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	uint32_t strides[4];
 	RenderingServer::get_singleton()->mesh_surface_make_offsets_from_format(header.format, header.page_vertices, 0, array_offsets, strides[0], strides[1], strides[2], strides[3]);
 	ERR_FAIL_COND_V(header.position_stride != strides[0] || header.normal_stride != strides[1] || header.attribute_stride != strides[2] || strides[3] != 0, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V(header.skin_stride != 0 && header.skin_stride != 16 && header.skin_stride != 32, ERR_FILE_CORRUPT);
+	ERR_FAIL_COND_V((header.skin_stride != 0) != (header.bone_count != 0) || (header.skin_stride == 0 && (header.cluster_skin_size != 0 || header.bone_pairs_size != 0)), ERR_FILE_CORRUPT);
 
 	// Filled in only when all of it is right, so a broken file leaves no pages.
 	const uint32_t clusters = header.cluster_count;
@@ -862,6 +958,9 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	LocalVector<uint32_t> needed;
 	LocalVector<uint32_t> needed_offset;
 	LocalVector<uint64_t> offsets;
+	PackedInt32Array skin;
+	PackedFloat32Array pairs;
+	PackedFloat32Array bounds;
 	lod.resize(clusters * VirtualMesh::LOD_STRIDE);
 	cull.resize(clusters * VirtualMesh::CULL_STRIDE);
 	ranges.resize(clusters * VirtualMesh::RANGE_STRIDE);
@@ -869,6 +968,9 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	needed.resize(header.needs_count);
 	needed_offset.resize(header.page_count + 1);
 	offsets.resize(header.page_count + 1);
+	skin.resize(header.cluster_skin_size);
+	pairs.resize(header.bone_pairs_size);
+	bounds.resize(header.bone_count * 6);
 	LocalVector<uint8_t> packed_tables;
 	LocalVector<uint8_t> tables;
 	packed_tables.resize(header.packed_table_size);
@@ -882,6 +984,9 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	take_table(from, needed.ptr(), needed.size());
 	take_table(from, needed_offset.ptr(), needed_offset.size());
 	take_table(from, offsets.ptr(), offsets.size());
+	take_table(from, skin.ptrw(), skin.size());
+	take_table(from, pairs.ptrw(), pairs.size());
+	take_table(from, bounds.ptrw(), bounds.size());
 
 	for (const float &value : lod) {
 		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
@@ -889,6 +994,10 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	for (const float &value : cull) {
 		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
 	}
+	for (const float &value : bounds) {
+		ERR_FAIL_COND_V(!Math::is_finite(value), ERR_FILE_CORRUPT);
+	}
+	ERR_FAIL_COND_V(header.skin_stride != 0 && VirtualMesh::count_bones(clusters, skin, pairs) != int(header.bone_count), ERR_FILE_CORRUPT);
 	const int32_t *range = ranges.ptr();
 	const float *sphere = lod.ptr();
 	for (uint32_t c = 0; c < clusters; c++, range += VirtualMesh::RANGE_STRIDE, sphere += VirtualMesh::LOD_STRIDE) {
@@ -915,6 +1024,8 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	position_stride = header.position_stride;
 	normal_stride = header.normal_stride;
 	attribute_stride = header.attribute_stride;
+	skin_stride = header.skin_stride;
+	bone_bounds = bounds; // Pages are checked against it.
 	file_path = p_path;
 	file_offsets = offsets;
 	LocalVector<uint32_t> roots;
@@ -929,6 +1040,8 @@ Error VirtualGeometryPages::open(const String &p_path) {
 	cluster_lod = lod;
 	cluster_cull = cull;
 	cluster_ranges = ranges;
+	cluster_skin = skin;
+	bone_pairs = pairs;
 	cluster_pages = in_pages;
 	needs = needed;
 	needs_offset = needed_offset;
@@ -976,7 +1089,7 @@ bool VirtualGeometryPages::restore(Array &r_arrays, PackedInt32Array &r_ranges, 
 	const uint32_t page_size = get_page_size();
 	const uint64_t vertex_count = uint64_t(page_count) * page_vertices;
 	const uint64_t index_count = uint64_t(page_count) * page_indices;
-	if (page_count == 0 || vertex_count * get_vertex_size() > uint64_t(INT32_MAX) || index_count > uint64_t(INT32_MAX)) {
+	if (page_count == 0 || vertex_count * (get_vertex_size() + skin_stride) > uint64_t(INT32_MAX) || index_count > uint64_t(INT32_MAX)) {
 		return false;
 	}
 	RenderingServerTypes::SurfaceData surface;
@@ -990,6 +1103,13 @@ bool VirtualGeometryPages::restore(Array &r_arrays, PackedInt32Array &r_ranges, 
 	uint8_t *vertices = surface.vertex_data.ptrw();
 	uint8_t *attributes = surface.attribute_data.ptrw();
 	int32_t *w_indices = indices.ptrw();
+	const uint32_t influences = skin_stride / (2 * sizeof(uint16_t));
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	bones.resize(vertex_count * influences);
+	weights.resize(vertex_count * influences);
+	int32_t *w_bones = bones.ptrw();
+	float *w_weights = weights.ptrw();
 
 	LocalVector<uint32_t> one;
 	one.resize(1);
@@ -1019,9 +1139,20 @@ bool VirtualGeometryPages::restore(Array &r_arrays, PackedInt32Array &r_ranges, 
 		for (uint32_t i = 0; i < page_indices; i++) {
 			*w_indices++ = page * page_vertices + local[i];
 		}
+		const uint16_t *skin = local + page_indices;
+		for (uint32_t i = 0; i < page_vertices * influences; i += 4, skin += 8) {
+			for (uint32_t k = 0; k < 4; k++) {
+				*w_bones++ = skin[k];
+				*w_weights++ = float(skin[4 + k] / 65535.0); // Rounds back to the same.
+			}
+		}
 	}
 	r_indices = indices;
 	r_arrays = RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(surface);
+	if (skin_stride > 0) {
+		r_arrays[Mesh::ARRAY_BONES] = bones;
+		r_arrays[Mesh::ARRAY_WEIGHTS] = weights;
+	}
 	r_ranges = cluster_ranges;
 	int32_t *w_ranges = r_ranges.ptrw();
 	for (uint32_t c = 0; c < cluster_pages.size(); c++) {

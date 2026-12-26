@@ -1792,7 +1792,7 @@ RD::VertexFormatID MeshStorage::_mesh_surface_generate_vertex_format(uint64_t p_
 
 void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis, uint32_t p_current_buffer, uint32_t p_previous_buffer) {
 	uint32_t position_stride = 0;
-	v.vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
+	RD::VertexFormatID vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, mis != nullptr, p_input_motion_vectors, p_point_size_emulated, position_stride);
 
 	Vector<RID> buffers;
 	Vector<uint64_t> offsets;
@@ -1857,7 +1857,8 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask(Mesh::Surface::V
 	v.previous_buffer = p_previous_buffer;
 	v.input_motion_vectors = p_input_motion_vectors;
 	v.point_size_emulated = p_point_size_emulated;
-	v.vertex_array = RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : s->vertex_count, v.vertex_format, buffers, offsets);
+	v.vertex_array = RD::get_singleton()->vertex_array_create(p_point_size_emulated ? 0 : s->vertex_count, vertex_format, buffers, offsets);
+	v.vertex_format = RD::get_singleton()->vertex_format_get_pipeline_format(vertex_format);
 }
 
 ////////////////// MULTIMESH
@@ -1926,6 +1927,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->ray_tracing_buffer = Vector<float>();
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
+	multimesh->aabb_skipped = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
 	if (multimesh->indirect) {
 		// Keep the commands when the mesh was set before the data was allocated.
@@ -1935,6 +1937,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->motion_vectors_previous_offset = 0;
 	multimesh->motion_vectors_last_change = -1;
 	multimesh->motion_vectors_enabled = false;
+	multimesh->motion_vectors_moved = false;
 
 	if (multimesh->instances) {
 		uint32_t buffer_size = multimesh->instances * multimesh->stride_cache * sizeof(float);
@@ -2000,6 +2003,12 @@ bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
 	return _multimesh_uses_motion_vectors(multimesh);
 }
 
+bool MeshStorage::_multimesh_has_moved(RID p_multimesh) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, false);
+	return multimesh->motion_vectors_moved;
+}
+
 int MeshStorage::_multimesh_get_instance_count(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, 0);
@@ -2054,13 +2063,7 @@ void MeshStorage::_multimesh_set_mesh(RID p_multimesh, RID p_mesh) {
 		//we have a data cache, just mark it dirt
 		_multimesh_mark_all_dirty(multimesh, false, true);
 	} else if (multimesh->instances) {
-		//need to re-create AABB unfortunately, calling this has a penalty
-		if (multimesh->buffer_set) {
-			Vector<uint8_t> buffer = RD::get_singleton()->buffer_get_data(multimesh->buffer);
-			const uint8_t *r = buffer.ptr() + multimesh->motion_vectors_current_offset * multimesh->stride_cache * sizeof(float);
-			const float *data = reinterpret_cast<const float *>(r);
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
-		}
+		_multimesh_read_back_aabb(multimesh);
 	}
 
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
@@ -2113,6 +2116,7 @@ void MeshStorage::_multimesh_update_motion_vectors_data_cache(MultiMesh *multime
 
 	uint32_t frame = RSG::rasterizer->get_frame_number();
 	if (multimesh->motion_vectors_last_change != frame) {
+		multimesh->motion_vectors_moved = multimesh->motion_vectors_last_change != uint64_t(-1);
 		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 		multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
 		multimesh->motion_vectors_last_change = frame;
@@ -2184,11 +2188,28 @@ void MeshStorage::_multimesh_mark_all_dirty(MultiMesh *multimesh, bool p_data, b
 	}
 }
 
+// Without a data cache the instances are only on the GPU, and reading them back waits until it has finished everything it
+// was given. A custom AABB makes that unnecessary, so what swaps meshes while it is running should have one.
+void MeshStorage::_multimesh_read_back_aabb(MultiMesh *multimesh) {
+	if (!multimesh->buffer_set || multimesh->mesh.is_null()) {
+		return;
+	}
+	if (multimesh->custom_aabb != AABB()) {
+		multimesh->aabb_skipped = true;
+		return;
+	}
+	Vector<uint8_t> buffer = RD::get_singleton()->buffer_get_data(multimesh->buffer);
+	const float *data = reinterpret_cast<const float *>(buffer.ptr()) + multimesh->motion_vectors_current_offset * multimesh->stride_cache;
+	_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
+}
+
 void MeshStorage::_multimesh_re_create_aabb(MultiMesh *multimesh, const float *p_data, int p_instances) {
 	ERR_FAIL_COND(multimesh->mesh.is_null());
 	if (multimesh->custom_aabb != AABB()) {
+		multimesh->aabb_skipped = true;
 		return;
 	}
+	multimesh->aabb_skipped = false;
 	AABB aabb;
 	AABB mesh_aabb = mesh_get_aabb(multimesh->mesh);
 	for (int i = 0; i < p_instances; i++) {
@@ -2483,6 +2504,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		uint32_t frame = RSG::rasterizer->get_frame_number();
 
 		if (multimesh->motion_vectors_last_change != frame) {
+			multimesh->motion_vectors_moved = multimesh->motion_vectors_last_change != uint64_t(-1);
 			multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 			multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
 			multimesh->motion_vectors_last_change = frame;
@@ -2514,8 +2536,8 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		//if we have a mesh set, we need to re-generate the AABB from the new data
 		const float *data = p_buffer.ptr();
 
+		_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
 		if (multimesh->custom_aabb == AABB()) {
-			_multimesh_re_create_aabb(multimesh, data, multimesh->instances);
 			multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 		}
 	}
@@ -2633,6 +2655,14 @@ void MeshStorage::_multimesh_set_custom_aabb(RID p_multimesh, const AABB &p_aabb
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
 	multimesh->custom_aabb = p_aabb;
+	if (p_aabb == AABB() && multimesh->aabb_skipped) {
+		// The buffer or the mesh changed under the custom AABB.
+		if (multimesh->data_cache.size()) {
+			_multimesh_mark_all_dirty(multimesh, false, true);
+		} else {
+			_multimesh_read_back_aabb(multimesh);
+		}
+	}
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 }
 
@@ -2703,8 +2733,8 @@ void MeshStorage::_update_dirty_multimeshes() {
 			if (multimesh->aabb_dirty) {
 				//aabb is dirty..
 				multimesh->aabb_dirty = false;
+				_multimesh_re_create_aabb(multimesh, data, visible_instances);
 				if (multimesh->custom_aabb == AABB()) {
-					_multimesh_re_create_aabb(multimesh, data, visible_instances);
 					multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 				}
 			}

@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+
+config/name="Occluder checks"
+config/features=PackedStringArray("4.7", "Forward Plus")
+run/main_scene="res://many_occluders.tscn"
+
+[display]
+
+window/size/viewport_width=320
+window/size/viewport_height=180
+
+[rendering]
+
+occlusion_culling/use_occlusion_culling=true
+
+[threading]
+
+worker_pool/max_threads=4

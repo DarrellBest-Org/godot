@@ -4,6 +4,7 @@
 compare.py cull DIR        cull.gd: culling on, and by the frustum only, against off. Fails on any pixel off by more than 8 of 255.
 compare.py characters DIR  characters.gd: virtual against ordinary meshes. Fails on holes in a character. A pixel or two may open
                            between pieces the model never joined, such as an eye and its lid.
+compare.py pages DIR       skinned_pages.gd: paged against whole, and culling on against off. Fails like cull.
 """
 
 import pathlib
@@ -13,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 BACKGROUND = (255, 0, 255)  # characters.gd's
-ALLOWED = {"cull": 0, "characters": 2}  # Pixels in the worst picture.
+ALLOWED = {"cull": 0, "characters": 2, "pages": 0}  # Pixels in the worst picture.
 
 
 def picture(path: pathlib.Path) -> np.ndarray:
@@ -39,6 +40,20 @@ def cull(folder: pathlib.Path) -> tuple[int, int]:
     return pictures, worst
 
 
+def pages(folder: pathlib.Path) -> tuple[int, int]:
+    pictures = worst = 0
+    for of, to in (("_paged_", "_whole_"), ("_on_", "_off_")):
+        for path in sorted(folder.glob(f"*{of}*.png")):
+            difference = np.abs(picture(path) - picture(folder / path.name.replace(of, to, 1))).max(axis=2)
+            wrong = int((difference > 8).sum())
+            pictures, worst = pictures + 1, max(worst, wrong)
+            print(
+                f"{path.stem} against {to.strip('_')}: largest difference {difference.max()}, "
+                f"pixels that differ: {int((difference > 0).sum())}, over 8: {wrong}"
+            )
+    return pictures, worst
+
+
 def characters(folder: pathlib.Path) -> tuple[int, int]:
     pictures = worst = 0
     for path in sorted(folder.glob("*_virt.png")):
@@ -54,7 +69,7 @@ def characters(folder: pathlib.Path) -> tuple[int, int]:
 
 
 def main() -> int:
-    checks = {"cull": cull, "characters": characters}
+    checks = {"cull": cull, "characters": characters, "pages": pages}
     if len(sys.argv) != 3 or sys.argv[1] not in checks:
         print(__doc__)
         return 2

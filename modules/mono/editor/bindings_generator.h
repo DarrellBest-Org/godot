@@ -376,6 +376,13 @@ class BindingsGenerator {
 		String c_type;
 
 		/**
+		 * A statement after the native call for parameters that lend it memory they own.
+		 * Formatting elements:
+		 * %0: name of the parameter
+		 */
+		String c_in_keep_alive;
+
+		/**
 		 * Determines the type used for parameters in function signatures.
 		 */
 		String c_type_in;
@@ -400,6 +407,12 @@ class BindingsGenerator {
 		bool cs_in_expr_is_unsafe = false;
 
 		/**
+		 * Whether [cs_in_expr] borrows native memory that the managed parameter owns. The parameter is then kept from the
+		 * garbage collector until the internal call returns.
+		 */
+		bool cs_in_expr_is_borrowed = false;
+
+		/**
 		 * One or more statements that transform the parameter before being passed to the internal call.
 		 * If the statement adds a local that must be passed as the argument instead of the parameter,
 		 * the expression with the name of that local must be specified with [cs_in_expr].
@@ -419,7 +432,7 @@ class BindingsGenerator {
 		 * %1: internal method call arguments without surrounding parenthesis
 		 * %2: [cs_type] of the return type
 		 * %3: [c_type_out] of the return type
-		 * %4: reserved
+		 * %4: declaration of the local that takes the result ("Type ret =")
 		 * %5: indentation text
 		 */
 		String cs_out;

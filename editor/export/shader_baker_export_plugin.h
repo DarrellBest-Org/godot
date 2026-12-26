@@ -52,6 +52,8 @@ class ShaderBakerExportPlugin : public EditorExportPlugin {
 	GDSOFTCLASS(ShaderBakerExportPlugin, EditorExportPlugin);
 
 protected:
+	static constexpr uint32_t MAX_WAITING_PER_THREAD = 4;
+
 	struct WorkItem {
 		String cache_path;
 		String shader_name;

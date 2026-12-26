@@ -136,11 +136,6 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 		msg = GLOBAL_GET("debug/settings/crash_handler/message");
 	}
 
-	// Tell MainLoop about the crash. This can be handled by users too in Node.
-	if (OS::get_singleton()->get_main_loop()) {
-		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
-	}
-
 	print_error("\n================================================================");
 	print_error(vformat("%s: Program crashed", __FUNCTION__));
 
@@ -154,6 +149,9 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 
 	// Load the symbols:
 	if (!SymInitialize(process, nullptr, false)) {
+		if (OS::get_singleton()->get_main_loop()) {
+			OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
+		}
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
@@ -253,6 +251,12 @@ DWORD CrashHandlerException(EXCEPTION_POINTERS *ep) {
 			print_error(vformat("-- END OF %s BACKTRACE --", backtrace->get_language_name().to_upper()));
 			print_error("================================================================");
 		}
+	}
+
+	// Tell MainLoop about the crash. This can be handled by users too in Node.
+	// After the report, because their code can crash or wait forever.
+	if (OS::get_singleton()->get_main_loop()) {
+		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 
 	// Pass the exception to the OS

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/prefetch.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
@@ -149,7 +150,7 @@ private:
 				uint32_t previous_buffer = 0;
 				bool input_motion_vectors = false;
 				bool point_size_emulated = false;
-				RD::VertexFormatID vertex_format = 0;
+				RD::VertexFormatID vertex_format = 0; // The one to ask pipelines for.
 				RID vertex_array;
 			};
 
@@ -298,6 +299,7 @@ private:
 		AABB aabb;
 		AABB custom_aabb;
 		bool aabb_dirty = false;
+		bool aabb_skipped = false; // Not kept up to date, because custom_aabb was in use.
 		bool buffer_set = false;
 		bool indirect = false;
 		uint32_t indirect_draw_count = 1; // Indirect commands per surface (multi-draw).
@@ -308,6 +310,7 @@ private:
 		uint32_t motion_vectors_current_offset = 0;
 		uint32_t motion_vectors_previous_offset = 0;
 		uint64_t motion_vectors_last_change = -1;
+		bool motion_vectors_moved = false; // Changed after it was filled.
 		uint32_t stride_cache = 0;
 		uint32_t color_offset_cache = 0;
 		uint32_t custom_data_offset_cache = 0;
@@ -345,6 +348,7 @@ private:
 	_FORCE_INLINE_ bool _multimesh_uses_motion_vectors(MultiMesh *multimesh);
 	_FORCE_INLINE_ void _multimesh_mark_dirty(MultiMesh *multimesh, int p_index, bool p_aabb);
 	_FORCE_INLINE_ void _multimesh_mark_all_dirty(MultiMesh *multimesh, bool p_data, bool p_aabb);
+	void _multimesh_read_back_aabb(MultiMesh *multimesh);
 	_FORCE_INLINE_ void _multimesh_re_create_aabb(MultiMesh *multimesh, const float *p_data, int p_instances);
 
 	/* Skeleton */
@@ -597,6 +601,20 @@ public:
 		}
 	}
 
+	// For a loop over many surfaces: a surface has to be in the cache before its versions can be asked for.
+	_FORCE_INLINE_ static void mesh_surface_prefetch(const void *p_surface) {
+		const uint8_t *surface = reinterpret_cast<const uint8_t *>(p_surface);
+		prefetch_memory(surface);
+		prefetch_memory(surface + 64);
+		prefetch_memory(surface + 128);
+	}
+
+	_FORCE_INLINE_ static void mesh_surface_prefetch_versions(const void *p_surface) {
+		const Mesh::Surface::Version *versions = reinterpret_cast<const Mesh::Surface *>(p_surface)->versions;
+		prefetch_memory(versions);
+		prefetch_memory(versions + 1);
+	}
+
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 
@@ -733,7 +751,7 @@ public:
 	_FORCE_INLINE_ RD::VertexFormatID mesh_surface_get_vertex_format(void *p_surface, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		uint32_t position_stride = 0;
-		return _mesh_surface_generate_vertex_format(s->format, p_input_mask, p_instanced_surface, p_input_motion_vectors, p_point_size_emulated, position_stride);
+		return RD::get_singleton()->vertex_format_get_pipeline_format(_mesh_surface_generate_vertex_format(s->format, p_input_mask, p_instanced_surface, p_input_motion_vectors, p_point_size_emulated, position_stride));
 	}
 
 	Dependency *mesh_get_dependency(RID p_mesh) const;
@@ -799,8 +817,8 @@ public:
 	// shadows keep drawing everything. With p_late, the early set may leave out
 	// visible geometry that cull_late() then adds. Render thread only.
 	void multimesh_set_indirect_view(RID p_multimesh, RID p_render_target, bool p_late);
-	// Each item gets a pose of its own: p_buffer holds the bones and weights of the vertices, then bones.
-	// The custom data of an item says where its bones start, in vec4, and how many vec4 each vertex has.
+	// Each item gets a pose of its own: p_buffer holds bones, and the bones and weights of the vertices.
+	// The custom data of an item says where its bones start, in vec4, how many vec4 each vertex has, and where those start.
 	// Only the Forward+ vertex shader does this. The owner keeps the buffer as long as the multimesh.
 	void multimesh_set_skin_buffer(RID p_multimesh, RID p_buffer);
 	void set_indirect_view_culler(IndirectViewCuller *p_culler) { indirect_view_culler = p_culler; }
@@ -858,6 +876,7 @@ public:
 	void _update_dirty_multimeshes();
 	void _multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_t &r_current_offset, uint32_t &r_prev_offset);
 	bool _multimesh_uses_motion_vectors_offsets(RID p_multimesh);
+	bool _multimesh_has_moved(RID p_multimesh) const;
 	bool _multimesh_uses_motion_vectors(RID p_multimesh);
 
 	_FORCE_INLINE_ bool multimesh_uses_indirect(RID p_multimesh) const {

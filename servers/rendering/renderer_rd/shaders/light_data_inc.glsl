@@ -20,7 +20,8 @@ struct LightData { //this structure needs to be as packed as possible
 
 	float specular_amount;
 	float shadow_opacity;
-	float pad[2];
+	float traced_shadow_opacity; // The opacity of the shadow that the many lights pass traces.
+	uint sampled_id; // Not 0 if the many lights pass lights the opaque surfaces from this light. Stays the same between frames.
 
 	vec4 atlas_rect; // rect in the shadow atlas
 	mat4 shadow_matrix;

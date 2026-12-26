@@ -199,8 +199,20 @@ TEST_CASE("[RayTracingScene] Rays stop to look at masked and see-through instanc
 	CHECK_FALSE(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
 	record.flags = RayTracingScene::INSTANCE_FLAG_ALPHA_MASK | (5 << RayTracingScene::INSTANCE_FLAGS_MASK_LAYER_SHIFT);
 	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
+	record.flags = RayTracingScene::INSTANCE_FLAG_NO_SHADOW_MAP;
+	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
 	record.flags = RayTracingScene::INSTANCE_FLAG_NO_PROBE_RAYS;
 	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT));
+}
+
+TEST_CASE("[RayTracingScene] Rays that cull by facing follow the material's cull mode") {
+	RayTracingScene::InstanceRecord record;
+	CHECK_FALSE(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT));
+	CHECK_FALSE(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FLIP_FACING_BIT));
+	record.flags = RayTracingScene::INSTANCE_FLAG_CULL_FRONT;
+	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FLIP_FACING_BIT));
+	record.flags = RayTracingScene::INSTANCE_FLAG_CULL_FRONT | RayTracingScene::INSTANCE_FLAG_TWO_SIDED;
+	CHECK(RayTracingScene::get_tlas_instance_flags(record).has_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT));
 }
 
 } // namespace TestRayTracingScene

@@ -3284,6 +3284,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_USE_DYNAMIC_GI);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_DRAW_NEXT_FRAME_IF_VISIBLE);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_IGNORE_OCCLUSION_CULLING);
+	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_PLAIN_SHADOW);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_OFF);
@@ -3570,6 +3571,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_USED);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_MEM_WANTED);
 	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_TEXTURE_STREAMING_PENDING);
+	BIND_ENUM_CONSTANT(RSE::RENDERING_INFO_PIPELINE_COMPILATIONS_PENDING);
 
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_CANVAS);
 	BIND_ENUM_CONSTANT(RSE::PIPELINE_SOURCE_MESH);
@@ -3730,6 +3732,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/debug_view", PROPERTY_HINT_ENUM, "Lit,Albedo,Normals,Instances"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/deformed_triangles_per_frame", PROPERTY_HINT_RANGE, "1000,4000000,1000,or_greater"), 500000);
 	GLOBAL_DEF("rendering/ray_tracing/final_gather", true);
+	GLOBAL_DEF("rendering/ray_tracing/many_lights/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/ray_tracing/many_lights/samples_per_pixel", PROPERTY_HINT_RANGE, "1,64,1"), 2);
+	GLOBAL_DEF("rendering/ray_tracing/many_lights/denoise", true);
 	GLOBAL_DEF("rendering/ray_tracing/reflections", true);
 	GLOBAL_DEF("rendering/ray_tracing/sun_shadows", true);
 

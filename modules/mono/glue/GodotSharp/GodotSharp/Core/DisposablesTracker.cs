@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Godot.NativeInterop;
 
 #nullable enable
@@ -55,8 +56,23 @@ namespace Godot
                     self.Dispose();
             }
 
+            // Objects that were collected but not finalized yet can't be found above. The engine is about to
+            // be torn down, so the finalizer thread has to be done with them first.
+            if (!WaitForPendingFinalizers(TimeSpan.FromSeconds(5)))
+                GD.PushWarning("Unloading: Some finalizers are still running. The engine closes without waiting for them.");
+
             if (isStdoutVerbose)
                 GD.Print("Unloading: Finished disposing tracked instances.");
+        }
+
+        /// <summary>
+        /// Like <see cref="GC.WaitForPendingFinalizers"/>, but a finalizer that never returns can't keep the game open.
+        /// </summary>
+        private static bool WaitForPendingFinalizers(TimeSpan timeout)
+        {
+            var waiter = new Thread(GC.WaitForPendingFinalizers) { IsBackground = true, Name = "Godot shutdown" };
+            waiter.Start();
+            return waiter.Join(timeout);
         }
 
         private static ConcurrentDictionary<WeakReference<GodotObject>, byte> GodotObjectInstances { get; } =

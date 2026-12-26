@@ -418,6 +418,7 @@ public:
 		float lod_bias;
 
 		bool ignore_occlusion_culling;
+		bool plain_shadow = false;
 		bool ignore_all_culling;
 
 		Vector<RID> materials;
@@ -503,6 +504,9 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
 					singleton->_instance_queue_update(instance, false, true);
+				} break;
+				case Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET: {
+					singleton->_instance_textures_changed(instance);
 				} break;
 				case Dependency::DEPENDENCY_CHANGED_MESH:
 				case Dependency::DEPENDENCY_CHANGED_PARTICLES:
@@ -621,6 +625,7 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
+	void _instance_textures_changed(const Instance *p_instance) const;
 
 	struct InstanceGeometryData : public InstanceBaseData {
 		RenderGeometryInstance *geometry_instance = nullptr;
@@ -650,6 +655,10 @@ public:
 		SelfList<InstanceReflectionProbeData> update_list;
 
 		int render_step;
+		int faces_rendered = 0; // Of the picture being taken: step 0 lasts until all six are.
+		bool spread_faces = false; // One a frame.
+		bool faces_restarted = false;
+		Transform3D render_transform; // Where all the faces of the picture being taken are seen from.
 
 		InstanceReflectionProbeData() :
 				update_list(this) {
@@ -1158,7 +1167,7 @@ public:
 	static void _scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
 
-	bool _render_reflection_probe_step(Instance *p_instance, int p_step);
+	bool _render_reflection_probe_step(Instance *p_instance, int p_step, bool p_all_faces);
 
 	// All of a scenario's mesh instances that a ray may hit (not only those in the camera's frustum).
 	LocalVector<RendererSceneRender::RayTracingInstance> ray_tracing_instances;

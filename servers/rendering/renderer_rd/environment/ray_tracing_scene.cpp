@@ -721,8 +721,11 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 			const float energy = energy_param.get_type() == Variant::FLOAT ? float(energy_param) : 1.0f;
 			emission = Color(emission_param).srgb_to_linear() * energy;
 		}
-		if (material_storage->material_get_cull_mode(p_material) == RSE::CULL_MODE_DISABLED) {
+		const RSE::CullMode cull_mode = material_storage->material_get_cull_mode(p_material);
+		if (cull_mode == RSE::CULL_MODE_DISABLED) {
 			record.flags |= INSTANCE_FLAG_TWO_SIDED;
+		} else if (cull_mode == RSE::CULL_MODE_FRONT) {
+			record.flags |= INSTANCE_FLAG_CULL_FRONT;
 		}
 		// A shader material without an albedo parameter counts as transparent if it blends.
 		const float alpha = albedo_param.get_type() == Variant::COLOR ? albedo.a : 0.0f;
@@ -730,6 +733,9 @@ void RayTracingScene::_material_record(RID p_material, InstanceRecord &r_record)
 		const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
 		if (shader_data && is_see_through(shader_data->casts_shadows(), alpha)) {
 			record.flags |= INSTANCE_FLAG_NO_PROBE_RAYS;
+		}
+		if (shader_data && !shader_data->casts_shadows()) {
+			record.flags |= INSTANCE_FLAG_NO_SHADOW_MAP;
 		}
 	}
 
@@ -776,8 +782,14 @@ bool RayTracingScene::is_transform_traceable(const Transform3D &p_transform) {
 }
 
 BitField<RD::AccelerationStructureInstanceFlagBits> RayTracingScene::get_tlas_instance_flags(const InstanceRecord &p_record) {
-	BitField<RD::AccelerationStructureInstanceFlagBits> flags = RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT;
-	if (p_record.flags & (INSTANCE_FLAG_ALPHA_MASK | INSTANCE_FLAG_NO_PROBE_RAYS)) {
+	// These only matter to rays that cull by facing (rt_visible_from_light()), the others hit both sides of everything.
+	BitField<RD::AccelerationStructureInstanceFlagBits> flags = {};
+	if (p_record.flags & INSTANCE_FLAG_TWO_SIDED) {
+		flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT);
+	} else if (p_record.flags & INSTANCE_FLAG_CULL_FRONT) {
+		flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FLIP_FACING_BIT);
+	}
+	if (p_record.flags & (INSTANCE_FLAG_ALPHA_MASK | INSTANCE_FLAG_NO_PROBE_RAYS | INSTANCE_FLAG_NO_SHADOW_MAP)) {
 		// Rays decide in rt_candidate_covered.
 		flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_FORCE_NO_OPAQUE_BIT);
 	}
@@ -902,6 +914,9 @@ void RayTracingScene::_add_instance(ScenarioData &p_data, const RendererSceneRen
 		as_instance.id = instance_records.size();
 		as_instance.mask = mask;
 		as_instance.flags = get_tlas_instance_flags(record);
+		if (geometry->data->cast_double_sided_shadows) {
+			as_instance.flags.set_flag(RD::ACCELERATION_STRUCTURE_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT);
+		}
 		as_instance.blas = g.blas;
 		instance_records.push_back(record);
 

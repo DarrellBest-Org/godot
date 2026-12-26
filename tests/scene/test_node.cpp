@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_node)
 #include "core/object/class_db.h"
 #include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
+#include "core/math/random_pcg.h"
 #include "scene/main/window.h"
 #include "scene/resources/packed_scene.h"
 #include "tests/test_utils.h"
@@ -845,6 +846,86 @@ TEST_CASE("[SceneTree][Node] Test the processing") {
 	}
 
 	memdelete(node);
+}
+
+static void _collect_process_nodes(Node *p_node, LocalVector<Node *> &r_nodes) {
+	TestNode *node = Object::cast_to<TestNode>(p_node);
+	if (node && node->is_processing()) {
+		r_nodes.push_back(node);
+	}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_collect_process_nodes(p_node->get_child(i), r_nodes);
+	}
+}
+
+TEST_CASE("[SceneTree][Node] Nodes that come, go and move are processed in the order of the tree") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	RandomPCG random(7);
+	List<Node *> processed;
+	LocalVector<TestNode *> nodes;
+
+	for (int step = 0; step < 300; step++) {
+		// Take some out, with all below them.
+		for (int i = random.rand() % 4; i > 0 && nodes.size() > 150; i--) {
+			TestNode *gone = nodes[random.rand() % nodes.size()];
+			for (uint32_t j = nodes.size(); j-- > 0;) {
+				if (nodes[j] == gone || gone->is_ancestor_of(nodes[j])) {
+					nodes.remove_at(j);
+				}
+			}
+			memdelete(gone);
+		}
+		// Give one another place now and then, and another priority.
+		if (nodes.size() > 0 && random.rand() % 5 == 0) {
+			Node *moved = nodes[random.rand() % nodes.size()];
+			if (moved->get_internal_mode() == Node::INTERNAL_MODE_DISABLED) {
+				moved->get_parent()->move_child(moved, random.rand() % moved->get_parent()->get_child_count(false));
+			}
+		}
+		if (nodes.size() > 0 && random.rand() % 5 == 0) {
+			nodes[random.rand() % nodes.size()]->set_process_priority(int(random.rand() % 3) - 1);
+		}
+		// Add some, a few of them internal. The order is worked out again when nodes are added.
+		for (int i = 1 + random.rand() % 5; i > 0; i--) {
+			TestNode *node = memnew(TestNode);
+			node->callback_list = &processed;
+			node->set_process(random.rand() % 8 != 0);
+			Node *parent = nodes.is_empty() || random.rand() % 3 == 0 ? (Node *)root : (Node *)nodes[random.rand() % nodes.size()];
+			const Node::InternalMode mode = Node::InternalMode(random.rand() % 10 < 8 ? 0 : 1 + random.rand() % 2);
+			parent->add_child(node, false, parent == root ? Node::INTERNAL_MODE_DISABLED : mode);
+			nodes.push_back(node);
+		}
+		TestNode *last = memnew(TestNode);
+		last->callback_list = &processed;
+		last->set_process(true);
+		root->add_child(last);
+		nodes.push_back(last);
+
+		processed.clear();
+		SceneTree::get_singleton()->process(0);
+
+		LocalVector<Node *> tree_order;
+		_collect_process_nodes(root, tree_order);
+		LocalVector<Node *> expected;
+		for (int priority = -1; priority <= 1; priority++) {
+			for (Node *node : tree_order) {
+				if (node->get_process_priority() == priority) {
+					expected.push_back(node);
+				}
+			}
+		}
+		REQUIRE_EQ(processed.size(), (int)expected.size());
+		bool same = true;
+		uint32_t at = 0;
+		for (Node *node : processed) {
+			same = same && node == expected[at++];
+		}
+		CHECK_MESSAGE(same, "Step ", step);
+	}
+
+	while (root->get_child_count() > 0) {
+		memdelete(root->get_child(0));
+	}
 }
 
 TEST_CASE("[SceneTree][Node] Test the process priority") {

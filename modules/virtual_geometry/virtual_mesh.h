@@ -106,7 +106,6 @@ private:
 	void _pages_changed();
 	void _restore() const;
 	bool _saves_pages_only() const;
-	int _count_bones() const;
 	_FORCE_INLINE_ static bool _error_acceptable(const float *p_sphere, const CameraState &p_camera);
 	bool _posed_error_acceptable(const float *p_sphere, const int32_t *p_skin, const CameraState &p_camera, const Pose &p_pose) const;
 
@@ -164,6 +163,8 @@ public:
 	// Bones deform it, and how is known well enough to pick a cut for a pose.
 	bool is_skinned() const { return bone_count > 0; }
 	int get_bone_count() const { return bone_count; } // That a pose needs at least.
+	// How many bones the clusters refer to; 0 if anything about them is missing or wrong.
+	static int count_bones(int p_cluster_count, const PackedInt32Array &p_skin, const PackedFloat32Array &p_pairs);
 	// Fills in the rest of r_pose from its bones. False if there are too few of them.
 	bool measure_pose(Pose &r_pose) const;
 

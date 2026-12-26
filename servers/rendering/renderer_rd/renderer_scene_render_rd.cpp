@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
@@ -173,6 +174,18 @@ RID RendererSceneRenderRD::reflection_probe_create_framebuffer(RID p_color, RID 
 	return RD::get_singleton()->framebuffer_create(fb);
 }
 
+uint32_t RendererSceneRenderRD::reflection_probe_get_color_usage_bits(bool p_storage) {
+	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
+}
+
+RD::DataFormat RendererSceneRenderRD::reflection_probe_get_depth_format() {
+	return RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ? RD::DATA_FORMAT_D32_SFLOAT : RD::DATA_FORMAT_X8_D24_UNORM_PACK32;
+}
+
+uint32_t RendererSceneRenderRD::reflection_probe_get_depth_usage_bits() {
+	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+}
+
 /* FOG VOLUME INSTANCE */
 
 RID RendererSceneRenderRD::fog_volume_instance_create(RID p_fog_volume) {
@@ -295,6 +308,15 @@ bool RendererSceneRenderRD::_has_compositor_effect(RSE::CompositorEffectCallback
 	return effects.size() > 0;
 }
 
+Mutex RendererSceneRenderRD::drawn_effects_mutex;
+LocalVector<Ref<RefCounted>> RendererSceneRenderRD::drawn_effects;
+
+void RendererSceneRenderRD::_let_go_of_drawn_effects() {
+	LocalVector<Ref<RefCounted>> effects; // Ends after the lock: the end of an effect runs its script.
+	MutexLock lock(drawn_effects_mutex);
+	SWAP(effects, drawn_effects);
+}
+
 void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data) {
 	RendererCompositorStorage *comp_storage = RendererCompositorStorage::get_singleton();
 
@@ -312,8 +334,25 @@ void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCal
 
 	for (RID rid : re_rids) {
 		Callable callback = comp_storage->compositor_effect_get_callback(rid);
+		// The main thread may drop the effect while it draws on this one.
+		Ref<RefCounted> effect;
+		if (callback.get_object_id().is_ref_counted()) {
+			effect = ObjectDB::get_ref<RefCounted>(callback.get_object_id());
+			if (effect.is_null()) {
+				continue; // Dropped already, and the command that frees its RID is on its way.
+			}
+		}
 		Array arr = { p_callback_type, p_render_data };
 		callback.callv(arr);
+
+		if (effect.is_valid() && RSG::threaded) {
+			// This may be the last reference by now, and scripts expect an effect to end on the main thread.
+			MutexLock lock(drawn_effects_mutex);
+			if (drawn_effects.is_empty()) {
+				callable_mp_static(&RendererSceneRenderRD::_let_go_of_drawn_effects).call_deferred();
+			}
+			drawn_effects.push_back(std::move(effect));
+		}
 	}
 }
 
@@ -1166,6 +1205,10 @@ RD::DataFormat RendererSceneRenderRD::_render_buffers_get_preferred_color_format
 	return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 }
 
+bool RendererSceneRenderRD::_is_scene_drawn() const {
+	return RSG::rasterizer->get_frame_number() <= last_scene_frame.get() + 2;
+}
+
 bool RendererSceneRenderRD::_render_buffers_can_be_storage() {
 	return true;
 }
@@ -1535,6 +1578,8 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	ERR_FAIL_COND(p_render_buffers.is_null());
 	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
 	ERR_FAIL_COND(rb.is_null());
+
+	last_scene_frame.set(RSG::rasterizer->get_frame_number());
 
 	// setup scene data
 	RenderSceneDataRD scene_data;
@@ -1992,6 +2037,9 @@ void RendererSceneRenderRD::init() {
 	ray_tracing_card_capturer.renderer = this;
 	probe_volume_uniforms.init(is_using_radiance_octmap_array());
 	ray_tracing_scene.init(&ray_tracing_card_capturer, &probe_volume_uniforms, get_roughness_layers(), is_using_radiance_octmap_array());
+	if (ray_tracing_scene.is_enabled()) {
+		many_lights.init(ray_tracing_scene.get_shader_defines());
+	}
 	if (ray_tracing_scene.is_enabled() && is_dynamic_gi_supported()) {
 		gi.probe_gi.init_ray_tracing(ray_tracing_scene.get_shader_defines());
 	}
@@ -2123,6 +2171,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	}
 
 	final_gather.free();
+	many_lights.free();
 	ray_tracing_scene.free();
 	probe_volume_uniforms.free();
 

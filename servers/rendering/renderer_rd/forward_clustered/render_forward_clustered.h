@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/prefetch.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
@@ -48,6 +49,7 @@
 
 #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
 #define RB_SCOPE_RT_SUN_SHADOWS SNAME("rt_sun_shadows")
+#define RB_SCOPE_RT_MANY_LIGHTS SNAME("rt_many_lights")
 #define RB_SCOPE_RT_GATHER SNAME("rt_gather")
 
 #define RB_TEX_SPECULAR SNAME("specular")
@@ -138,6 +140,16 @@ public:
 			RID last_light;
 			float last_sun_tan_radius = 0.0;
 		} sun_shadow_data;
+
+		struct ManyLightsData : ScreenPassHistory {
+			uint64_t last_drawn = 0; // Render frame number.
+			RID last_scenario;
+			RID diffuse;
+			RID lambert;
+			RID specular;
+			bool active = false; // Whether the three textures hold this frame's light.
+			bool all_lights = false; // They hold every light but the directional ones.
+		} many_lights_data;
 
 		enum DepthFrameBufferType {
 			DEPTH_FB,
@@ -245,6 +257,13 @@ private:
 	struct GeometryInstanceSurfaceDataCache;
 	struct RenderElementInfo;
 
+	// Which surfaces of a list the color pass draws, by whether they use subsurface scattering.
+	enum SubsurfaceFilter {
+		SUBSURFACE_FILTER_NONE,
+		SUBSURFACE_FILTER_WITHOUT,
+		SUBSURFACE_FILTER_ONLY,
+	};
+
 	struct RenderListParameters {
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
 		RenderElementInfo *element_info = nullptr;
@@ -263,6 +282,7 @@ private:
 		RD::FramebufferFormatID framebuffer_format = 0;
 		uint32_t element_offset = 0;
 		bool use_directional_soft_shadow = false;
+		SubsurfaceFilter subsurface_filter = SUBSURFACE_FILTER_NONE;
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		RendererRD::MeshStorage::IndirectView indirect_view;
 
@@ -502,6 +522,8 @@ private:
 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);
 	static_assert(std::is_trivially_constructible_v<RenderElementInfo>);
 
+	_FORCE_INLINE_ static void _prefetch_elements(GeometryInstanceSurfaceDataCache *const *p_elements, uint32_t p_index, uint32_t p_count, bool p_draw);
+
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
@@ -535,6 +557,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_USES_PLAIN_SHADOW = 524288, // Shares the shadow material by INSTANCE_FLAG_PLAIN_SHADOW: in shadows only, not in the depth pass.
 		};
 
 		union {
@@ -568,6 +591,8 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		uint32_t color_pass_inclusion_mask = 0;
+		bool uses_motion_pipelines = false; // Its motion vector pipelines have been asked for.
+		bool motion_pipelines_ready = false;
 
 		void *surface = nullptr;
 		RID material_uniform_set;
@@ -599,6 +624,8 @@ private:
 
 		uint32_t gi_offset_cache = 0;
 		bool store_transform_cache = true;
+		bool is_placed = false; // It has been given its first transform.
+		bool has_moved = false; // Its transform has changed since.
 		RID transforms_uniform_set;
 		uint32_t instance_count = 0;
 		uint32_t trail_steps = 1;
@@ -662,6 +689,8 @@ private:
 		bool uses_transparent = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
+		bool uses_motion = false;
+		bool uses_sss = false;
 	};
 
 	struct GlobalPipelineData {
@@ -672,7 +701,9 @@ private:
 				uint32_t texture_samples : 3;
 				uint32_t use_reflection_probes : 1;
 				uint32_t use_separate_specular : 1;
+				uint32_t use_separate_specular_without_sss : 1;
 				uint32_t use_motion_vectors : 1;
+				uint32_t use_motion_vectors_on_static : 1;
 				uint32_t use_normal_and_roughness : 1;
 				uint32_t use_lightmaps : 1;
 				uint32_t use_voxelgi : 1;
@@ -685,6 +716,36 @@ private:
 			};
 		};
 	};
+
+	// All that decides which pipelines a surface needs. Most surfaces that appear need the same as many before them, and
+	// working out the formats of twenty or so pipelines, only to find each one submitted already, is slow.
+	struct SurfacePipelineRequest {
+		uint64_t shader_generation = 0;
+		uint64_t shader_shadow_generation = 0;
+		uint64_t surface_format = 0;
+		uint64_t surface_shadow_format = 0;
+		uint32_t global_key = 0;
+		uint32_t color_format = 0;
+		uint32_t flags = 0;
+
+		bool operator==(const SurfacePipelineRequest &p_other) const {
+			return shader_generation == p_other.shader_generation && shader_shadow_generation == p_other.shader_shadow_generation && surface_format == p_other.surface_format && surface_shadow_format == p_other.surface_shadow_format && global_key == p_other.global_key && color_format == p_other.color_format && flags == p_other.flags;
+		}
+
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(shader_generation);
+			h = hash_murmur3_one_64(shader_shadow_generation, h);
+			h = hash_murmur3_one_64(surface_format, h);
+			h = hash_murmur3_one_64(surface_shadow_format, h);
+			h = hash_murmur3_one_32(global_key, h);
+			h = hash_murmur3_one_32(color_format, h);
+			h = hash_murmur3_one_32(flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	static const uint32_t MAX_SURFACE_PIPELINE_REQUESTS = 16384; // Forgotten beyond this: shaders that are edited leave theirs behind.
+	HashSet<SurfacePipelineRequest> surface_pipeline_requests;
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
@@ -699,7 +760,9 @@ private:
 	void _geometry_instance_update(RenderGeometryInstance *p_geometry_instance);
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
+	SurfacePipelineData _get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const;
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _request_motion_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
 
@@ -722,23 +785,24 @@ private:
 			element_info.clear();
 		}
 
-		//should eventually be replaced by radix
+		// The keys lie beside each other while they are sorted: reading them through the elements waits for memory at every comparison.
+		struct KeyedElement {
+			uint64_t keys[2];
+			GeometryInstanceSurfaceDataCache *element;
 
-		struct SortByKey {
-			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
-				return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
+			_FORCE_INLINE_ bool operator<(const KeyedElement &p_other) const {
+				return (keys[1] == p_other.keys[1]) ? (keys[0] < p_other.keys[0]) : (keys[1] < p_other.keys[1]);
 			}
 		};
 
+		LocalVector<KeyedElement> keyed_elements;
+		LocalVector<KeyedElement> keyed_elements_swap;
+
 		void sort_by_key() {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr(), elements.size());
+			sort_by_key_range(0, elements.size());
 		}
 
-		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKey> sorter;
-			sorter.sort(elements.ptr() + p_from, p_size);
-		}
+		void sort_by_key_range(uint32_t p_from, uint32_t p_size);
 
 		struct SortByDepth {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
@@ -821,10 +885,13 @@ private:
 	FinalGatherMode _get_final_gather_mode(const RenderDataRD *p_render_data) const;
 	void _process_final_gather(const RenderDataRD *p_render_data, RID p_normal_roughness, FinalGatherMode p_mode);
 	void _process_ray_traced_sun_shadows(const RenderDataRD *p_render_data, RID p_normal_roughness);
+	bool _can_sample_lights(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;
+	void _process_many_lights(const RenderDataRD *p_render_data, RID p_normal_roughness);
+	void _ensure_ltc_textures();
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
 	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
-	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera);
+	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_other_surfaces_have_specular);
 
 	/* Debug */
 	void _debug_draw_cluster(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -861,6 +928,10 @@ public:
 
 	/* callback from updating our lighting UBOs, used to populate cluster builder */
 	virtual void setup_added_reflection_probe(const Transform3D &p_transform, const Vector3 &p_half_size) override;
+	virtual RID reflection_probe_create_framebuffer(RID p_color, RID p_depth) override;
+	virtual uint32_t reflection_probe_get_color_usage_bits(bool p_storage) override;
+	virtual RD::DataFormat reflection_probe_get_depth_format() override;
+	virtual uint32_t reflection_probe_get_depth_usage_bits() override;
 	virtual void setup_added_light(const RSE::LightType p_type, const Transform3D &p_transform, float p_radius, float p_spot_aperture, const Vector2 &p_area_size) override;
 	virtual void setup_added_decal(const Transform3D &p_transform, const Vector3 &p_half_size) override;
 
@@ -873,6 +944,10 @@ public:
 	virtual AABB sdfgi_get_pending_region_bounds(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	virtual uint32_t sdfgi_get_pending_region_cascade(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const override;
 	RID sdfgi_get_ubo() const { return gi.sdfgi_ubo; }
+
+	/* MANY LIGHTS */
+
+	virtual bool light_shadow_map_is_replaced(RID p_light, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment) const override;
 
 	/* GEOMETRY INSTANCE */
 
@@ -894,6 +969,7 @@ public:
 	virtual bool free(RID p_rid) override;
 
 	virtual void update() override;
+	virtual void update_dirty_geometry() override;
 
 	RenderForwardClustered();
 	~RenderForwardClustered();

@@ -136,6 +136,7 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports() 
 void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 	if (p_viewport->render_buffers.is_valid()) {
 		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
+			p_viewport->render_buffers->release();
 			p_viewport->render_buffers.unref();
 		} else {
 			const float EPSILON = 0.0001;
@@ -1579,14 +1580,14 @@ float RendererViewport::viewport_get_measured_render_time_cpu(RID p_viewport) co
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL_V(viewport, 0);
 
-	return double(viewport->time_cpu_end - viewport->time_cpu_begin) / 1000.0;
+	return double(viewport->measured_cpu_usec.get()) / 1000.0;
 }
 
 float RendererViewport::viewport_get_measured_render_time_gpu(RID p_viewport) const {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL_V(viewport, 0);
 
-	return double((viewport->time_gpu_end - viewport->time_gpu_begin) / 1000) / 1000.0;
+	return double(viewport->measured_gpu_usec.get()) / 1000.0;
 }
 
 void RendererViewport::viewport_set_snap_2d_transforms_to_pixel(RID p_viewport, bool p_enabled) {
@@ -1663,6 +1664,7 @@ bool RendererViewport::free(RID p_rid) {
 		RSG::texture_storage->render_target_free(viewport->render_target);
 		RSG::light_storage->shadow_atlas_free(viewport->shadow_atlas);
 		if (viewport->render_buffers.is_valid()) {
+			viewport->render_buffers->release();
 			viewport->render_buffers.unref();
 		}
 
@@ -1702,13 +1704,18 @@ void RendererViewport::handle_timestamp(String p_timestamp, uint64_t p_cpu_time,
 	}
 
 	if (p_timestamp.begins_with("vp_begin")) {
-		viewport->time_cpu_begin = p_cpu_time;
-		viewport->time_gpu_begin = p_gpu_time;
+		viewport->time_begun = true;
+		viewport->time_cpu_begun = p_cpu_time;
+		viewport->time_gpu_begun = p_gpu_time;
 	}
 
-	if (p_timestamp.begins_with("vp_end")) {
-		viewport->time_cpu_end = p_cpu_time;
-		viewport->time_gpu_end = p_gpu_time;
+	// Without a begin before it, this end belongs to one that never arrived. Keep the last whole measurement then.
+	if (p_timestamp.begins_with("vp_end") && viewport->time_begun) {
+		viewport->time_begun = false;
+		if (p_cpu_time >= viewport->time_cpu_begun && p_gpu_time >= viewport->time_gpu_begun) {
+			viewport->measured_cpu_usec.set(p_cpu_time - viewport->time_cpu_begun);
+			viewport->measured_gpu_usec.set((p_gpu_time - viewport->time_gpu_begun) / 1000);
+		}
 	}
 }
 

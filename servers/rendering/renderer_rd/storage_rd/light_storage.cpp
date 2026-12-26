@@ -508,6 +508,24 @@ uint64_t LightStorage::light_get_version(RID p_light) const {
 	return light->version;
 }
 
+bool LightStorage::light_can_be_sampled(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, false);
+
+	// The pass works on what is on screen and does not know which object a pixel belongs to, and the rays do not know which
+	// lights an object casts shadows for. So lights that leave out some layers, or that surfaces with a lightmap already
+	// hold, are left to the scene shader. The rays also always skip the faces that shadow maps skip by default.
+	const uint32_t all_layers = (1 << 20) - 1;
+	return light->type != RSE::LIGHT_DIRECTIONAL && !light->negative && !light->reverse_cull && light->bake_mode != RSE::LIGHT_BAKE_STATIC && (light->cull_mask & all_layers) == all_layers && (light->shadow_caster_mask & all_layers) == all_layers;
+}
+
+bool LightStorage::sampled_light_needs_shadow_map(RID p_light, bool p_volumetric_fog) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, true);
+
+	return !light_can_be_sampled(p_light) || (p_volumetric_fog && light->param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY] > 0.0);
+}
+
 uint32_t LightStorage::light_get_cull_mask(RID p_light) const {
 	const Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL_V(light, 0);
@@ -765,7 +783,7 @@ void LightStorage::_update_directional_projector(const Light *p_light, const Vec
 	directional_projector = texture;
 }
 
-void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows, bool p_sample_lights, bool p_keep_fog_shadow_maps) {
 	ForwardIDStorage *forward_id_storage = ForwardIDStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 
@@ -777,6 +795,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	omni_light_count = 0;
 	spot_light_count = 0;
 	area_light_count = 0;
+	sampled_light_count = 0;
 
 	r_directional_light_soft_shadows = false;
 	directional_projector = RID();
@@ -1200,8 +1219,20 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			light_data.cos_spot_angle = MIN(Math::floor(Math::log2(MAX(MIN(texture_size.x, texture_size.y), 1.0f))), texture_storage->area_light_atlas_get_mipmaps()) - 1.0f; // max mipmaps
 		}
 
+		const bool sampled = p_sample_lights && light_can_be_sampled(light_instance->light);
+		light_data.sampled_id = 0;
+		light_data.traced_shadow_opacity = 0.0;
+		if (sampled) {
+			light_data.sampled_id = light_instance->self.get_local_index() + 1;
+			if (light->shadow) {
+				light_data.traced_shadow_opacity = light->param[RSE::LIGHT_PARAM_SHADOW_OPACITY] * shadow_opacity_fade;
+			}
+			sampled_light_count++;
+		}
+
 		const bool needs_shadow =
 				p_using_shadows &&
+				(!sampled || sampled_light_needs_shadow_map(light_instance->light, p_keep_fog_shadow_maps)) &&
 				owns_shadow_atlas(p_shadow_atlas) &&
 				shadow_atlas_owns_light_instance(p_shadow_atlas, light_instance->self) &&
 				light->shadow;
@@ -1293,6 +1324,22 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		} else {
 			light_data.shadow_opacity = 0.0;
+
+			if (sampled && projector.is_valid() && type != RSE::LIGHT_AREA) {
+				// Projectors use the shadow map's matrix.
+				const Transform3D modelview = (inverse_transform * light_transform).inverse();
+				if (type == RSE::LIGHT_OMNI) {
+					RendererRD::MaterialStorage::store_transform(modelview, light_data.shadow_matrix);
+				} else {
+					Projection bias;
+					bias.set_light_bias();
+					Projection correction;
+					correction.set_depth_correction(false, true, false);
+					Projection camera;
+					camera.set_perspective(spot_angle * 2.0, 1.0, MIN(0.025f, radius), radius); // As RendererSceneCull sets it up.
+					RendererRD::MaterialStorage::store_camera(bias * correction * camera * modelview, light_data.shadow_matrix);
+				}
+			}
 		}
 
 		light_instance->cull_mask = light->cull_mask;
@@ -1840,6 +1887,11 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		for (int i = 0; i < 6; i++) {
 			atlas->color_views[i] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), atlas->color_buffer, i, 0);
 			atlas->color_fbs[i] = RendererSceneRenderRD::get_singleton()->reflection_probe_create_framebuffer(atlas->color_views[i], atlas->depth_buffer);
+
+			Vector<RID> color_only_fb;
+			color_only_fb.push_back(atlas->color_views[i]);
+			color_only_fb.push_back(atlas->depth_buffer);
+			atlas->color_only_fbs[i] = RD::get_singleton()->framebuffer_create(color_only_fb);
 		}
 
 		Vector<RID> fbs;
@@ -1961,6 +2013,18 @@ RID LightStorage::reflection_probe_instance_get_framebuffer(RID p_instance, int 
 	ERR_FAIL_COND_V_MSG(rpi->atlas_index < 0, RID(), "Reflection probe atlas index invalid. Maximum amount of reflection probes in use (" + itos(atlas->count) + ") may have been exceeded, reflections will not display properly. Consider increasing Rendering > Reflections > Reflection Atlas > Reflection Count in the Project Settings.");
 
 	return atlas->color_fbs[p_index];
+}
+
+RID LightStorage::reflection_probe_instance_get_color_only_framebuffer(RID p_instance, int p_index) {
+	ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(rpi, RID());
+	ERR_FAIL_INDEX_V(p_index, 6, RID());
+
+	ReflectionAtlas *atlas = reflection_atlas_owner.get_or_null(rpi->atlas);
+	ERR_FAIL_NULL_V(atlas, RID());
+	ERR_FAIL_COND_V_MSG(rpi->atlas_index < 0, RID(), "Reflection probe atlas index invalid. Maximum amount of reflection probes in use (" + itos(atlas->count) + ") may have been exceeded, reflections will not display properly. Consider increasing Rendering > Reflections > Reflection Atlas > Reflection Count in the Project Settings.");
+
+	return atlas->color_only_fbs[p_index];
 }
 
 RID LightStorage::reflection_probe_instance_get_depth_framebuffer(RID p_instance, int p_index) {
@@ -2110,15 +2174,15 @@ RD::DataFormat LightStorage::get_reflection_probe_color_format() {
 }
 
 uint32_t LightStorage::get_reflection_probe_color_usage_bits(bool p_storage) {
-	return RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | (p_storage ? RD::TEXTURE_USAGE_STORAGE_BIT : 0);
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_color_usage_bits(p_storage);
 }
 
 RD::DataFormat LightStorage::get_reflection_probe_depth_format() {
-	return RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ? RD::DATA_FORMAT_D32_SFLOAT : RD::DATA_FORMAT_X8_D24_UNORM_PACK32;
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_depth_format();
 }
 
 uint32_t LightStorage::get_reflection_probe_depth_usage_bits() {
-	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	return RendererSceneRenderRD::get_singleton()->reflection_probe_get_depth_usage_bits();
 }
 
 /* LIGHTMAP API */

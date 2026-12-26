@@ -303,6 +303,7 @@ private:
 		bool must_update_buffer_materials = false;
 
 		HashMap<RID, int32_t> instance_buffer_pos;
+		uint32_t instance_search_from = 0; // Where the search for an instance's place starts: before it there is none.
 	} global_shader_uniforms;
 
 	int32_t _global_shader_uniform_allocate(uint32_t p_elements);
@@ -330,6 +331,8 @@ private:
 	mutable RID_Owner<Shader, true> shader_owner;
 	HashSet<RID> embedded_set;
 	Mutex embedded_set_mutex;
+	LocalVector<ShaderData *> unfinished_shaders;
+	bool keep_unfinished_shaders = true;
 	Shader *get_shader(RID p_rid) { return shader_owner.get_or_null(p_rid); }
 
 	/* MATERIAL API */
@@ -521,6 +524,8 @@ public:
 	virtual RID shader_allocate() override;
 	virtual void shader_initialize(RID p_shader, bool p_embedded = true) override;
 	virtual void shader_free(RID p_rid) override;
+	// Deletes what shader_free() kept while the engine closes, and from then on it keeps nothing.
+	void free_unfinished_shaders();
 
 	virtual void shader_set_code(RID p_shader, const String &p_code) override;
 	virtual void shader_set_path_hint(RID p_shader, const String &p_path) override;

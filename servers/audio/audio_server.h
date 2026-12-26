@@ -31,6 +31,8 @@
 #pragma once
 
 #include "core/math/audio_frame.h"
+#include "core/os/mutex.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/safe_list.h"
 #include "core/variant/variant.h"
 #include "servers/audio/audio_effect.h"
@@ -309,14 +311,20 @@ private:
 	};
 
 	SafeList<AudioStreamPlaybackListNode *> playback_list;
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard;
 	void _delete_stream_playback(Ref<AudioStreamPlayback> p_playback);
 	void _delete_stream_playback_list_node(AudioStreamPlaybackListNode *p_node);
 
 	void _cleanup_lists();
 
-	// TODO document if this is necessary.
-	SafeList<AudioStreamPlaybackBusDetails *> bus_details_graveyard_frame_old;
+	// Odd while a mix step runs.
+	std::atomic<uint64_t> mix_step_serial = 0;
+
+	// Bus details that were replaced. Not used by the audio thread.
+	Mutex bus_details_graveyard_mutex;
+	LocalVector<AudioStreamPlaybackBusDetails *> bus_details_graveyard;
+	// No mix step from here on can find these. The serial is from after they were put here.
+	LocalVector<AudioStreamPlaybackBusDetails *> bus_details_graveyard_old;
+	uint64_t graveyard_mix_step_serial = 0;
 
 	Vector<Vector<AudioFrame>> temp_buffer; //temp_buffer for each level
 	Vector<AudioFrame> mix_buffer;

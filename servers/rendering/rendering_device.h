@@ -45,6 +45,8 @@
 #include "servers/rendering/rendering_device_enums.h"
 #include "servers/rendering/rendering_device_graph.h"
 
+#include <atomic>
+
 class RDTextureFormat;
 class RDTextureView;
 class RDAttachmentFormat;
@@ -205,6 +207,7 @@ private:
 	uint32_t copy_bytes_count = 0;
 	uint32_t prev_gpu_copy_count = 0;
 	uint32_t prev_copy_bytes_count = 0;
+	SafeNumeric<uint64_t> full_wait_count; // Times the processor waited for the card to finish everything, since the start.
 
 	RID_Owner<Buffer, true> uniform_buffer_owner;
 	RID_Owner<Buffer, true> storage_buffer_owner;
@@ -333,6 +336,11 @@ public:
 	// or slices of a texture (a mipmap, a layer, a 3D slice)
 	// for a framebuffer to render into it.
 
+	struct TransferOperation {
+		uint32_t worker_index = 0;
+		uint64_t operation = 0;
+	};
+
 	struct Texture {
 		struct SharedFallback {
 			uint32_t revision = 1;
@@ -375,8 +383,8 @@ public:
 		RDG::ResourceTracker *draw_tracker = nullptr;
 		HashMap<Rect2i, RDG::ResourceTracker *> *slice_trackers = nullptr;
 		SharedFallback *shared_fallback = nullptr;
-		int32_t transfer_worker_index = -1;
-		uint64_t transfer_worker_operation = 0;
+		// The last operation of each worker that still has to upload a part of the texture. Every layer can have another worker.
+		TightLocalVector<TransferOperation> transfer_operations;
 
 		RDD::TextureSubresourceRange barrier_range() const {
 			RDD::TextureSubresourceRange r;
@@ -811,13 +819,20 @@ private:
 		Vector<VertexAttribute> vertex_formats;
 		VertexAttributeBindingsMap bindings;
 		RDD::VertexFormatID driver_id;
+		VertexFormatID pipeline_format = INVALID_ID;
 	};
 
 	HashMap<VertexFormatID, VertexDescriptionCache> vertex_formats;
 
+	// With SUPPORTS_DYNAMIC_VERTEX_FORMAT, the first format created for each set of attribute locations. It stands for the others in pipelines.
+	bool dynamic_vertex_formats = false;
+	HashMap<uint64_t, VertexFormatID> pipeline_vertex_formats;
+
 	struct VertexArray {
 		RID buffer;
 		VertexFormatID description;
+		VertexFormatID pipeline_format = INVALID_ID;
+		RDD::VertexFormatID driver_format; // Null unless the driver sets vertex formats when drawing.
 		int vertex_count = 0;
 		uint32_t max_instances_allowed = 0;
 
@@ -827,6 +842,7 @@ private:
 		Vector<int32_t> transfer_worker_indices;
 		Vector<uint64_t> transfer_worker_operations;
 		HashSet<RID> untracked_buffers;
+		bool has_dynamic_buffers = false;
 	};
 
 	RID_Owner<VertexArray, true> vertex_array_owner;
@@ -873,6 +889,8 @@ public:
 
 	// This ID is warranted to be unique for the same formats, does not need to be freed
 	VertexFormatID vertex_format_create(const Vector<VertexAttribute> &p_vertex_descriptions);
+	// The format to ask pipelines for: formats that can share a pipeline return the same one. Vertex arrays need the format itself.
+	VertexFormatID vertex_format_get_pipeline_format(VertexFormatID p_vertex_format);
 	RID vertex_array_create(uint32_t p_vertex_count, VertexFormatID p_vertex_format, const Vector<RID> &p_src_buffers, const Vector<uint64_t> &p_offsets = Vector<uint64_t>());
 
 	RID index_buffer_create(uint32_t p_index_count, IndexBufferFormat p_format, Span<uint8_t> p_data = {}, bool p_use_restart_indices = false, BitField<BufferCreationBits> p_creation_bits = 0);
@@ -1237,6 +1255,8 @@ private:
 	size_t pipeline_cache_size = 0;
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+	SafeFlag pipelines_stopped;
+	SafeNumeric<uint32_t> pipelines_in_driver;
 
 	Vector<uint8_t> _load_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);
@@ -1296,6 +1316,15 @@ public:
 	bool raytracing_pipeline_is_valid(RID p_pipeline);
 
 	void update_pipeline_cache(bool p_closing = false);
+
+	// For closing: pipelines that wait to be built in the background are skipped, and the cache is saved once more only, by finalize().
+	void stop_building_pipelines();
+	_FORCE_INLINE_ bool are_pipelines_stopped() const { return pipelines_stopped.is_set(); }
+
+	// A driver can take many seconds for one pipeline, and can't be told to stop.
+	_FORCE_INLINE_ bool is_driver_building_pipelines() const { return pipelines_in_driver.get() > 0; }
+	// Saves the pipelines that are done. For a process that ends without finalize().
+	void save_pipeline_cache_for_exit();
 
 private:
 	/****************/
@@ -1722,6 +1751,7 @@ private:
 	LocalVector<RDD::TextureBarrier> transfer_worker_pool_texture_barriers;
 	BinaryMutex transfer_worker_pool_mutex;
 	BinaryMutex transfer_worker_pool_texture_barriers_mutex;
+	BinaryMutex texture_transfer_operations_mutex;
 	ConditionVariable transfer_worker_pool_condition;
 
 	TransferWorker *_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset);
@@ -1730,6 +1760,7 @@ private:
 	void _submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores = VectorView<RDD::SemaphoreID>());
 	void _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker);
+	void _add_transfer_operation(Texture *p_texture, uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
 	void _check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
 	void _check_transfer_worker_buffer(Buffer *p_buffer);
 	void _check_transfer_worker_texture(Texture *p_texture);
@@ -1864,7 +1895,7 @@ private:
 	// This is important for when the user requested for the logic loop to still be updated while
 	// graphics should not (e.g. headless Multiplayer servers, minimized windows that need to still
 	// process something on the background).
-	uint32_t frames_pending_resources_for_processing = 0u;
+	std::atomic<uint32_t> frames_pending_resources_for_processing = 0u; // The main thread asks for it between frames.
 
 public:
 	bool has_pending_resources_for_processing() const { return frames_pending_resources_for_processing != 0u; }
@@ -1872,8 +1903,9 @@ public:
 private:
 	void _free_pending_resources(int p_frame);
 
-	uint64_t texture_memory = 0;
-	uint64_t buffer_memory = 0;
+	// Atomic, because textures and buffers are made on any thread.
+	std::atomic<uint64_t> texture_memory = 0;
+	std::atomic<uint64_t> buffer_memory = 0;
 
 protected:
 	void execute_chained_cmds(bool p_present_swap_chain,

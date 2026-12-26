@@ -331,6 +331,9 @@ public:
 	Point2i get_position_with_decorations() const;
 	Size2i get_size_with_decorations() const;
 
+	// What happens when the user closes the window: a game can save, ask first, or refuse.
+	void notify_close_request();
+
 	void set_max_size(const Size2i &p_max_size);
 	Size2i get_max_size() const;
 

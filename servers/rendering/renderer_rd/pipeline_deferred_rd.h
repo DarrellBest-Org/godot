@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/object/worker_thread_pool.h"
+#include "servers/rendering/renderer_rd/pipeline_compilation_pool.h"
 #include "servers/rendering/rendering_device.h"
 
 // Helper class for automatically deferring compilation of a pipeline to a background task.
@@ -62,16 +64,19 @@ protected:
 		} else {
 			pipeline = RD::get_singleton()->render_pipeline_create(c.shader, c.framebuffer_format, c.vertex_format, c.render_primitive, c.rasterization_state, c.multisample_state, c.depth_stencil_state, c.blend_state, c.dynamic_state_flags, c.for_render_pass, c.specialization_constants);
 		}
+		PipelineCompilationPool::remove_needed();
 	}
 
 	void _start(const CreationParameters &c) {
 		free();
-		task = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
+		PipelineCompilationPool::add_needed();
+		task = PipelineCompilationPool::get()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
 	}
 
 	void _wait() {
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
+			PipelineCompilationPool::get()->expedite_task(task);
+			PipelineCompilationPool::get()->wait_for_task_completion(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}
 	}
@@ -118,6 +123,10 @@ public:
 	}
 
 	void free() {
+		if (task != WorkerThreadPool::INVALID_TASK_ID && PipelineCompilationPool::get()->try_cancel_task(task)) {
+			PipelineCompilationPool::remove_needed();
+			task = WorkerThreadPool::INVALID_TASK_ID;
+		}
 		_wait();
 
 		if (pipeline.is_valid()) {

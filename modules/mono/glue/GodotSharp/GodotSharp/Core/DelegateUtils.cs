@@ -492,6 +492,7 @@ namespace Godot
                                 var variantValue = GD.BytesToVarWithObjects(valueBuffer);
                                 object? managedValue = RuntimeTypeConversionHelper.ConvertToObjectOfType(
                                     (godot_variant)variantValue.NativeVar, fieldInfo.FieldType);
+                                variantValue.KeepAlive();
                                 fieldInfo.SetValue(recreatedTarget, managedValue);
                             }
                         }

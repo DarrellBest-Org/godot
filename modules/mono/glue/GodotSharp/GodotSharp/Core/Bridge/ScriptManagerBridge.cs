@@ -73,6 +73,9 @@ namespace Godot.Bridge
         private static ScriptTypeBiMap _scriptTypeBiMap = new();
         private static PathScriptTypeBiMap _pathTypeBiMap = new();
 
+        // Scripts that are in the bimap but have no class information yet. Guarded by the lock of the bimap.
+        private static readonly System.Collections.Generic.Dictionary<IntPtr, UnfinishedScript> _unfinishedScripts = new();
+
         private static ConcurrentDictionary<IntPtr, (string? assemblyName, string classFullName)>
             _scriptDataForReload = new();
 
@@ -190,6 +193,7 @@ namespace Godot.Bridge
                 }
 
                 *outRes = NativeFuncs.godotsharp_string_name_new_copy((godot_string_name)nativeName.NativeValue);
+                GC.KeepAlive(nativeName);
             }
             catch (Exception e)
             {
@@ -207,7 +211,7 @@ namespace Godot.Bridge
             string scriptPathStr = Marshaling.ConvertStringToManaged(*scriptPath);
             Debug.Assert(!string.IsNullOrEmpty(scriptPathStr), "Script path can't be empty.");
 
-            if (!_pathTypeBiMap.TryGetScriptType(scriptPathStr, out Type? scriptType))
+            if (!TryGetScriptTypeByPath(scriptPathStr, out Type? scriptType))
             {
                 // Script at the given path does not exist, or it's not a C# type.
                 // This is fine, it may be a path to a generic script and those can't be global classes.
@@ -462,12 +466,25 @@ namespace Godot.Bridge
             return true;
         }
 
+        private static bool TryGetScriptTypeByPath(string scriptPath, [MaybeNullWhen(false)] out Type scriptType)
+        {
+            _scriptTypeBiMap.ReadWriteLock.EnterReadLock();
+            try
+            {
+                return _pathTypeBiMap.TryGetScriptType(scriptPath, out scriptType);
+            }
+            finally
+            {
+                _scriptTypeBiMap.ReadWriteLock.ExitReadLock();
+            }
+        }
+
         [UnmanagedCallersOnly]
         internal static unsafe void GetOrCreateScriptBridgeForPath(godot_string* scriptPath, godot_ref* outScript)
         {
             string scriptPathStr = Marshaling.ConvertStringToManaged(*scriptPath);
 
-            if (!_pathTypeBiMap.TryGetScriptType(scriptPathStr, out Type? scriptType))
+            if (!TryGetScriptTypeByPath(scriptPathStr, out Type? scriptType))
             {
                 NativeFuncs.godotsharp_internal_new_csharp_script(outScript);
                 return;
@@ -480,25 +497,59 @@ namespace Godot.Bridge
 
         private static unsafe void GetOrCreateScriptBridgeForType(Type scriptType, godot_ref* outScript)
         {
+            bool isExisting;
+            UnfinishedScript? unfinished;
+
             _scriptTypeBiMap.ReadWriteLock.EnterUpgradeableReadLock();
             try
             {
-                if (_scriptTypeBiMap.TryGetScriptPtr(scriptType, out IntPtr scriptPtr))
+                isExisting = TryGetExistingScript(scriptType, outScript, out unfinished);
+                if (!isExisting)
                 {
-                    // Use existing
-                    NativeFuncs.godotsharp_ref_new_from_ref_counted_ptr(out *outScript, scriptPtr);
-                    return;
+                    // This path is slower, but it's only executed for the first instantiation of the type
+                    CreateScriptBridgeForType(scriptType, outScript);
                 }
-
-                // This path is slower, but it's only executed for the first instantiation of the type
-                CreateScriptBridgeForType(scriptType, outScript);
             }
             finally
             {
                 _scriptTypeBiMap.ReadWriteLock.ExitUpgradeableReadLock();
             }
 
-            NativeFuncs.godotsharp_internal_reload_registered_script(outScript->Reference);
+            if (isExisting)
+                unfinished?.WaitUntilFinished();
+            else
+                FinishScriptBridge(outScript->Reference);
+        }
+
+        /// <summary>
+        /// Must be called inside the upgradeable lock of the bimap. Wait for <paramref name="unfinished"/> outside it.
+        /// </summary>
+        private static unsafe bool TryGetExistingScript(Type scriptType, godot_ref* outScript, out UnfinishedScript? unfinished)
+        {
+            unfinished = null;
+
+            if (!_scriptTypeBiMap.TryGetScriptPtr(scriptType, out IntPtr scriptPtr))
+                return false;
+
+            NativeFuncs.godotsharp_ref_new_from_ref_counted_ptr(out *outScript, scriptPtr);
+            if (outScript->IsNull)
+            {
+                // Another thread is deleting the script and waits in RemoveScriptBridge. The type needs a new one.
+                _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
+                try
+                {
+                    _scriptTypeBiMap.Remove(scriptPtr);
+                }
+                finally
+                {
+                    _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
+                }
+
+                return false;
+            }
+
+            _unfinishedScripts.TryGetValue(scriptPtr, out unfinished);
+            return true;
         }
 
         internal static unsafe void GetOrLoadOrCreateScriptForType(Type scriptType, godot_ref* outScript)
@@ -506,40 +557,43 @@ namespace Godot.Bridge
             static bool GetPathOtherwiseGetOrCreateScript(Type scriptType, godot_ref* outScript,
                 [MaybeNullWhen(false)] out string scriptPath)
             {
+                bool isExisting;
+                UnfinishedScript? unfinished;
+
                 _scriptTypeBiMap.ReadWriteLock.EnterUpgradeableReadLock();
                 try
                 {
-                    if (_scriptTypeBiMap.TryGetScriptPtr(scriptType, out IntPtr scriptPtr))
+                    isExisting = TryGetExistingScript(scriptType, outScript, out unfinished);
+                    if (!isExisting)
                     {
-                        // Use existing
-                        NativeFuncs.godotsharp_ref_new_from_ref_counted_ptr(out *outScript, scriptPtr);
-                        scriptPath = null;
-                        return false;
-                    }
+                        // This path is slower, but it's only executed for the first instantiation of the type
 
-                    // This path is slower, but it's only executed for the first instantiation of the type
-
-                    if (_pathTypeBiMap.TryGetScriptPath(scriptType, out scriptPath))
-                        return true;
-
-                    if (scriptType.IsConstructedGenericType)
-                    {
-                        // If the script type is generic, also try looking for the path of the generic type definition
-                        // since we can use it to create the script.
-                        Type genericTypeDefinition = scriptType.GetGenericTypeDefinition();
-                        if (_pathTypeBiMap.TryGetGenericTypeDefinitionPath(genericTypeDefinition, out scriptPath))
+                        if (_pathTypeBiMap.TryGetScriptPath(scriptType, out scriptPath))
                             return true;
-                    }
 
-                    CreateScriptBridgeForType(scriptType, outScript);
-                    scriptPath = null;
+                        if (scriptType.IsConstructedGenericType)
+                        {
+                            // If the script type is generic, also try looking for the path of the generic type definition
+                            // since we can use it to create the script.
+                            Type genericTypeDefinition = scriptType.GetGenericTypeDefinition();
+                            if (_pathTypeBiMap.TryGetGenericTypeDefinitionPath(genericTypeDefinition, out scriptPath))
+                                return true;
+                        }
+
+                        CreateScriptBridgeForType(scriptType, outScript);
+                    }
                 }
                 finally
                 {
                     _scriptTypeBiMap.ReadWriteLock.ExitUpgradeableReadLock();
                 }
 
-                NativeFuncs.godotsharp_internal_reload_registered_script(outScript->Reference);
+                if (isExisting)
+                    unfinished?.WaitUntilFinished();
+                else
+                    FinishScriptBridge(outScript->Reference);
+
+                scriptPath = null;
                 return false;
             }
 
@@ -574,7 +628,9 @@ namespace Godot.Bridge
                     _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
                     try
                     {
-                        _pathTypeBiMap.Add(scriptPath, scriptType);
+                        // Another thread may have been here first
+                        if (!_pathTypeBiMap.TryGetScriptType(scriptPath, out _))
+                            _pathTypeBiMap.Add(scriptPath, scriptType);
                     }
                     finally
                     {
@@ -606,7 +662,7 @@ namespace Godot.Bridge
         }
 
         /// <summary>
-        /// WARNING: We need to make sure that after unlocking the bimap, we call godotsharp_internal_reload_registered_script
+        /// WARNING: We need to make sure that after unlocking the bimap, we call <see cref="FinishScriptBridge"/>
         /// </summary>
         private static unsafe void CreateScriptBridgeForType(Type scriptType, godot_ref* outScript)
         {
@@ -619,10 +675,39 @@ namespace Godot.Bridge
                 IntPtr scriptPtr = outScript->Reference;
 
                 _scriptTypeBiMap.Add(scriptPtr, scriptType);
+                _unfinishedScripts.Add(scriptPtr, new UnfinishedScript());
             }
             finally
             {
                 _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
+            }
+        }
+
+        /// <summary>
+        /// Fills in the class information, and lets the threads go on that wait for it.
+        /// Must be called outside the lock of the bimap, because it can load the script of the base type.
+        /// </summary>
+        private static void FinishScriptBridge(IntPtr scriptPtr)
+        {
+            try
+            {
+                NativeFuncs.godotsharp_internal_reload_registered_script(scriptPtr);
+            }
+            finally
+            {
+                UnfinishedScript? unfinished;
+
+                _scriptTypeBiMap.ReadWriteLock.EnterWriteLock();
+                try
+                {
+                    _unfinishedScripts.Remove(scriptPtr, out unfinished);
+                }
+                finally
+                {
+                    _scriptTypeBiMap.ReadWriteLock.ExitWriteLock();
+                }
+
+                unfinished?.SetFinished();
             }
         }
 
@@ -723,6 +808,7 @@ namespace Godot.Bridge
             godot_string_name nativeBaseName = nativeBase != null
                 ? NativeFuncs.godotsharp_string_name_new_copy((godot_string_name)nativeBase.NativeValue)
                 : default;
+            GC.KeepAlive(nativeBase);
 
             bool isTool = scriptType.IsDefined(typeof(ToolAttribute), inherit: false);
 
@@ -835,6 +921,7 @@ namespace Godot.Bridge
 
                 *outMethodsDest = NativeFuncs.godotsharp_array_new_copy(
                     (godot_array)methods.NativeValue);
+                GC.KeepAlive(methods);
 
                 // RPC functions
 
@@ -876,6 +963,7 @@ namespace Godot.Bridge
 
                 *outRpcFunctionsDest = NativeFuncs.godotsharp_dictionary_new_copy(
                     (godot_dictionary)rpcFunctions.NativeValue);
+                GC.KeepAlive(rpcFunctions);
 
                 // Event signals
 
@@ -923,6 +1011,7 @@ namespace Godot.Bridge
 
                 *outEventSignalsDest = NativeFuncs.godotsharp_dictionary_new_copy(
                     (godot_dictionary)signals.NativeValue);
+                GC.KeepAlive(signals);
 
                 // Base script
 
@@ -1272,40 +1361,6 @@ namespace Godot.Bridge
             catch (Exception e)
             {
                 ExceptionUtils.LogException(e);
-            }
-        }
-
-        [UnmanagedCallersOnly]
-        internal static unsafe godot_bool SwapGCHandleForType(IntPtr oldGCHandlePtr, IntPtr* outNewGCHandlePtr,
-            godot_bool createWeak)
-        {
-            try
-            {
-                var oldGCHandle = GCHandle.FromIntPtr(oldGCHandlePtr);
-
-                object? target = oldGCHandle.Target;
-
-                if (target == null)
-                {
-                    CustomGCHandle.Free(oldGCHandle);
-                    *outNewGCHandlePtr = IntPtr.Zero;
-                    return godot_bool.False; // Called after the managed side was collected, so nothing to do here
-                }
-
-                // Release the current weak handle and replace it with a strong handle.
-                var newGCHandle = createWeak.ToBool() ?
-                    CustomGCHandle.AllocWeak(target) :
-                    CustomGCHandle.AllocStrong(target);
-
-                CustomGCHandle.Free(oldGCHandle);
-                *outNewGCHandlePtr = GCHandle.ToIntPtr(newGCHandle);
-                return godot_bool.True;
-            }
-            catch (Exception e)
-            {
-                ExceptionUtils.LogException(e);
-                *outNewGCHandlePtr = IntPtr.Zero;
-                return godot_bool.False;
             }
         }
     }

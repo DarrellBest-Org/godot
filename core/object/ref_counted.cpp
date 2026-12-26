@@ -73,9 +73,16 @@ int RefCounted::get_reference_count() const {
 
 bool RefCounted::reference() {
 	uint32_t rc_val = refcount.refval();
-	bool success = rc_val != 0;
+	if (rc_val == 0) {
+		return false;
+	}
 
-	if (success && rc_val <= 2 /* higher is not relevant */) {
+	_notify_referenced(rc_val);
+	return true;
+}
+
+void RefCounted::_notify_referenced(uint32_t p_refcount) {
+	if (p_refcount <= 2 /* higher is not relevant */) {
 		if (get_script_instance()) {
 			get_script_instance()->refcount_incremented();
 		}
@@ -85,8 +92,6 @@ bool RefCounted::reference() {
 
 		_instance_binding_reference(true);
 	}
-
-	return success;
 }
 
 bool RefCounted::unreference() {
@@ -134,21 +139,45 @@ RefCounted::RefCounted() :
 	dereference_count.set(0);
 }
 
+RefCounted *ObjectDB::_reference_instance(ObjectID p_instance_id) {
+	const uint64_t id = p_instance_id;
+	const uint32_t slot = id & OBJECTDB_SLOT_MAX_COUNT_MASK;
+	const uint64_t validator = (id >> OBJECTDB_SLOT_MAX_COUNT_BITS) & OBJECTDB_VALIDATOR_MASK;
+
+	ERR_FAIL_COND_V(slot >= slot_max, nullptr); // This should never happen unless RID is corrupted.
+
+	RefCounted *object = nullptr;
+	uint32_t rc_val = 0;
+
+	spin_lock.lock();
+	if (object_slots[slot].validator == validator && object_slots[slot].is_ref_counted) {
+		// The object can't be freed before it is taken out of its slot, which needs the lock.
+		object = static_cast<RefCounted *>(object_slots[slot].object);
+		rc_val = object->refcount.refval();
+	}
+	spin_lock.unlock();
+
+	if (rc_val == 0) {
+		return nullptr; // Gone, or being deleted.
+	}
+
+	object->_notify_referenced(rc_val); // Not under the lock, because it runs code of scripts and extensions.
+	return object;
+}
+
 Variant WeakRef::get_ref() const {
 	if (ref.is_null()) {
 		return Variant();
 	}
 
-	Object *obj = ObjectDB::get_instance(ref);
-	if (!obj) {
-		return Variant();
-	}
-	RefCounted *r = cast_to<RefCounted>(obj);
-	if (r) {
-		return Ref<RefCounted>(r);
+	// Nothing, not a null object: scripts can tell those apart, in `match` or as a key.
+	if (ref.is_ref_counted()) {
+		const Ref<RefCounted> ref_counted = ObjectDB::get_ref<RefCounted>(ref);
+		return ref_counted.is_valid() ? Variant(ref_counted) : Variant();
 	}
 
-	return obj;
+	Object *object = ObjectDB::get_instance(ref);
+	return object ? Variant(object) : Variant();
 }
 
 void WeakRef::set_obj(Object *p_object) {

@@ -1608,7 +1608,11 @@ MaterialStorage::~MaterialStorage() {
 /* GLOBAL SHADER UNIFORM API */
 
 int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
-	int32_t idx = 0;
+	// A place for an instance is looked for where the last search ended. Going through all of them for each new instance
+	// takes longer the more there are.
+	const bool for_instance = p_elements == ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES;
+	uint32_t &search_from = global_shader_uniforms.instance_search_from;
+	int32_t idx = for_instance ? search_from : 0;
 	while (idx + p_elements <= global_shader_uniforms.buffer_size) {
 		if (global_shader_uniforms.buffer_usage[idx].elements == 0) {
 			bool valid = true;
@@ -1624,12 +1628,18 @@ int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
 				continue; //if not valid, idx is in new position
 			}
 
+			if (for_instance || (search_from > uint32_t(idx) && search_from < idx + p_elements)) {
+				search_from = idx + p_elements; // Never inside something allocated: only its first element is marked.
+			}
 			return idx;
 		} else {
 			idx += global_shader_uniforms.buffer_usage[idx].elements;
 		}
 	}
 
+	if (for_instance) {
+		search_from = global_shader_uniforms.buffer_size;
+	}
 	return -1;
 }
 
@@ -1905,6 +1915,7 @@ void MaterialStorage::global_shader_parameter_remove(const StringName &p_name) {
 
 	if (gv.buffer_index >= 0) {
 		global_shader_uniforms.buffer_usage[gv.buffer_index].elements = 0;
+		global_shader_uniforms.instance_search_from = 0;
 		global_shader_uniforms.must_update_buffer_materials = true;
 	} else {
 		global_shader_uniforms.must_update_texture_materials = true;
@@ -2097,8 +2108,12 @@ GLuint MaterialStorage::global_shader_parameters_get_uniform_buffer() const {
 int32_t MaterialStorage::global_shader_parameters_instance_allocate(RID p_instance) {
 	ERR_FAIL_COND_V(global_shader_uniforms.instance_buffer_pos.has(p_instance), -1);
 	int32_t pos = _global_shader_uniform_allocate(ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES);
-	global_shader_uniforms.instance_buffer_pos[p_instance] = pos; //save anyway
-	ERR_FAIL_COND_V_MSG(pos < 0, -1, vformat("Too many instances using shader instance variables. Consider increasing rendering/limits/global_shader_variables/buffer_size in the Project Settings. Maximum items supported by this hardware is: %d.", Config::get_singleton()->max_uniform_buffer_size / sizeof(GlobalShaderUniforms::Value)));
+	if (pos < 0) {
+		// Not saved, so that it is asked for again when the instance changes: there may be a place by then.
+		ERR_PRINT_ONCE(vformat("Too many instances using shader instance variables. Consider increasing rendering/limits/global_shader_variables/buffer_size in the Project Settings. Maximum items supported by this hardware is: %d.", Config::get_singleton()->max_uniform_buffer_size / sizeof(GlobalShaderUniforms::Value)));
+		return -1;
+	}
+	global_shader_uniforms.instance_buffer_pos[p_instance] = pos;
 	global_shader_uniforms.buffer_usage[pos].elements = ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES;
 	return pos;
 }
@@ -2108,6 +2123,7 @@ void MaterialStorage::global_shader_parameters_instance_free(RID p_instance) {
 	int32_t pos = global_shader_uniforms.instance_buffer_pos[p_instance];
 	if (pos >= 0) {
 		global_shader_uniforms.buffer_usage[pos].elements = 0;
+		global_shader_uniforms.instance_search_from = MIN(global_shader_uniforms.instance_search_from, uint32_t(pos));
 	}
 	global_shader_uniforms.instance_buffer_pos.erase(p_instance);
 }

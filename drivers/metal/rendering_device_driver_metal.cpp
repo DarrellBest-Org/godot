@@ -932,8 +932,11 @@ Error RenderingDeviceDriverMetal::swap_chain_resize(CommandQueueID p_cmd_queue, 
 
 	DataFormat new_data_format = DATA_FORMAT_MAX;
 	ColorSpace new_color_space = COLOR_SPACE_MAX;
+	// Cleared before the size and the mode are read: a change that the main thread makes from here on must lead to another resize.
+	context_driver->surface_set_needs_resize(swap_chain->surface, false);
 	Error err = surface->resize(p_desired_framebuffer_count, new_data_format, new_color_space);
 	if (err != OK) {
+		context_driver->surface_set_needs_resize(swap_chain->surface, true);
 		return err;
 	}
 
@@ -941,15 +944,13 @@ Error RenderingDeviceDriverMetal::swap_chain_resize(CommandQueueID p_cmd_queue, 
 		_swap_chain_release(swap_chain);
 		swap_chain->render_pass = _swap_chain_create_render_pass(new_data_format);
 		if (!swap_chain->render_pass) {
+			context_driver->surface_set_needs_resize(swap_chain->surface, true);
 			return ERR_INVALID_DATA;
 		}
 	}
 
 	swap_chain->data_format = new_data_format;
 	swap_chain->color_space = new_color_space;
-
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
 
 	return OK;
 }

@@ -500,15 +500,14 @@ PackedInt32Array VirtualMesh::get_cut_clusters(const Vector3 &p_position, float 
 	return out;
 }
 
-// How many bones the clusters refer to; 0 if anything about them is missing or wrong.
-int VirtualMesh::_count_bones() const {
-	const int count = get_cluster_count();
-	const int size = cluster_skin.size();
-	if (count == 0 || size < count * SKIN_STRIDE || bone_pairs.size() % PAIR_STRIDE != 0) {
+int VirtualMesh::count_bones(int p_cluster_count, const PackedInt32Array &p_skin, const PackedFloat32Array &p_pairs) {
+	const int count = p_cluster_count;
+	const int size = p_skin.size();
+	if (count == 0 || size < count * SKIN_STRIDE || p_pairs.size() % PAIR_STRIDE != 0) {
 		return 0;
 	}
 	int bones = 0;
-	const int32_t *skin = cluster_skin.ptr();
+	const int32_t *skin = p_skin.ptr();
 	for (int i = 0; i < count * 2; i++) {
 		const int32_t *s = &skin[i * 3];
 		if (s[0] < count * SKIN_STRIDE || s[1] <= 0 || s[2] < 0 || int64_t(s[0]) + s[1] + int64_t(s[2]) * 2 > size) {
@@ -516,7 +515,7 @@ int VirtualMesh::_count_bones() const {
 		}
 		for (int k = 0; k < s[1] + s[2]; k++) {
 			const int32_t value = skin[s[0] + k];
-			if (value < 0 || value >= (k < s[1] ? int(UINT16_MAX) + 1 : bone_pairs.size() / PAIR_STRIDE)) {
+			if (value < 0 || value >= (k < s[1] ? int(UINT16_MAX) + 1 : p_pairs.size() / PAIR_STRIDE)) {
 				return 0;
 			}
 			bones = k < s[1] ? MAX(bones, value + 1) : bones;
@@ -528,13 +527,13 @@ int VirtualMesh::_count_bones() const {
 			}
 		}
 	}
-	for (int i = 0; i < bone_pairs.size(); i += PAIR_STRIDE) {
+	for (int i = 0; i < p_pairs.size(); i += PAIR_STRIDE) {
 		for (int k = 2; k < PAIR_STRIDE; k++) {
-			if (!Math::is_finite(bone_pairs[i + k])) {
+			if (!Math::is_finite(p_pairs[i + k])) {
 				return 0;
 			}
 		}
-		if (!(bone_pairs[i + PAIR_STRIDE - 1] >= 0.0f && bone_pairs[i] >= 0.0f && bone_pairs[i] < bones && bone_pairs[i + 1] >= 0.0f && bone_pairs[i + 1] < bones)) {
+		if (!(p_pairs[i + PAIR_STRIDE - 1] >= 0.0f && p_pairs[i] >= 0.0f && p_pairs[i] < bones && p_pairs[i + 1] >= 0.0f && p_pairs[i + 1] < bones)) {
 			return 0;
 		}
 	}
@@ -542,7 +541,7 @@ int VirtualMesh::_count_bones() const {
 }
 
 void VirtualMesh::_clusters_changed() {
-	bone_count = _count_bones();
+	bone_count = count_bones(get_cluster_count(), cluster_skin, bone_pairs);
 	{
 		MutexLock lock(pages_mutex);
 		if (is_in_memory() || pages_resource.is_null()) { // Else they are all there is.
@@ -561,12 +560,13 @@ void VirtualMesh::_clusters_changed() {
 
 Ref<VirtualGeometryPages> VirtualMesh::get_pages() {
 	MutexLock lock(pages_mutex);
-	// Pages have no room for bones yet.
-	if (pages.is_null() && !pages_failed && is_in_memory() && !is_empty() && arrays[Mesh::ARRAY_BONES].get_type() == Variant::NIL) {
+	if (pages.is_null() && !pages_failed && is_in_memory() && !is_empty()) {
 		Ref<VirtualGeometryPages> built;
 		built.instantiate();
 		built->cluster_lod = cluster_lod;
 		built->cluster_cull = cluster_cull;
+		built->cluster_skin = cluster_skin;
+		built->bone_pairs = bone_pairs;
 		if (built->build(arrays, get_vertex_count(), cluster_lod, cluster_ranges, cluster_indices)) {
 			pages = built;
 		} else {
@@ -638,9 +638,9 @@ void VirtualMesh::_pages_changed() {
 		cluster_ranges = pages.is_valid() ? pages->cluster_ranges : PackedInt32Array();
 		cluster_lod = pages.is_valid() ? pages->cluster_lod : PackedFloat32Array();
 		cluster_cull = pages.is_valid() ? pages->cluster_cull : PackedFloat32Array();
-		cluster_skin.clear();
-		bone_pairs.clear();
-		bone_count = 0;
+		cluster_skin = pages.is_valid() ? pages->cluster_skin : PackedInt32Array();
+		bone_pairs = pages.is_valid() ? pages->bone_pairs : PackedFloat32Array();
+		bone_count = pages.is_valid() ? pages->get_bone_count() : 0;
 	}
 	emit_changed();
 }

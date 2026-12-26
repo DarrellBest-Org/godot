@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/effects/bokeh_dof.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
@@ -43,6 +44,7 @@
 #include "servers/rendering/renderer_rd/effects/vrs.h"
 #include "servers/rendering/renderer_rd/environment/final_gather.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
+#include "servers/rendering/renderer_rd/environment/many_lights.h"
 #include "servers/rendering/renderer_rd/environment/ray_tracing_scene.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -77,6 +79,8 @@ protected:
 #endif
 	double time = 0.0;
 	double time_step = 0.0;
+
+	SafeNumeric<uint64_t> last_scene_frame; // Read by threads that load meshes.
 
 	/* ENVIRONMENT */
 
@@ -117,6 +121,11 @@ protected:
 	bool _compositor_effects_has_flag(const RenderDataRD *p_render_data, RSE::CompositorEffectFlags p_flag, RSE::CompositorEffectCallbackType p_callback_type = RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY);
 	bool _has_compositor_effect(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data);
 	void _process_compositor_effects(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data);
+
+	// The effects a separate render thread called, for the main thread to let go of.
+	static Mutex drawn_effects_mutex;
+	static LocalVector<Ref<RefCounted>> drawn_effects;
+	static void _let_go_of_drawn_effects();
 	void _render_buffers_ensure_screen_texture(const RenderDataRD *p_render_data);
 	void _render_buffers_copy_screen_texture(const RenderDataRD *p_render_data);
 	void _render_buffers_ensure_depth_texture(const RenderDataRD *p_render_data);
@@ -134,6 +143,7 @@ protected:
 	RendererRD::ProbeVolumeUniforms probe_volume_uniforms;
 	RendererRD::RayTracingScene ray_tracing_scene;
 	RendererRD::FinalGather final_gather;
+	RendererRD::ManyLights many_lights;
 
 	// Draws meshes into the surface cache through the material pass.
 	class RayTracingCardCapturer : public RendererRD::RayTracingSurfaceCache::Capturer {
@@ -248,6 +258,9 @@ public:
 	/* REFLECTION PROBE */
 
 	virtual RID reflection_probe_create_framebuffer(RID p_color, RID p_depth);
+	virtual uint32_t reflection_probe_get_color_usage_bits(bool p_storage);
+	virtual RD::DataFormat reflection_probe_get_depth_format();
+	virtual uint32_t reflection_probe_get_depth_usage_bits();
 
 	/* FOG VOLUMES */
 
@@ -272,6 +285,9 @@ public:
 	/* render buffers */
 	virtual RD::DataFormat _render_buffers_get_preferred_color_format();
 	virtual bool _render_buffers_can_be_storage();
+
+	// False while no 3D scene is drawn, as behind a loading screen.
+	bool _is_scene_drawn() const;
 	virtual Ref<RenderSceneBuffers> render_buffers_create() override;
 	virtual void gi_set_use_half_resolution(bool p_enable) override;
 

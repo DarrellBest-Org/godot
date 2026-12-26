@@ -8,6 +8,7 @@ import platform_linuxbsd_builders
 common_linuxbsd = [
     "crash_handler_linuxbsd.cpp",
     "os_linuxbsd.cpp",
+    "termination_signal_linuxbsd.cpp",
     "freedesktop_portal_desktop.cpp",
     "freedesktop_screensaver.cpp",
     "freedesktop_at_spi_monitor.cpp",
@@ -47,5 +48,5 @@ elif env["library_type"] == "shared_library":
 else:
     prog = env.add_program("#bin/godot", common_linuxbsd)
 
-if env["debug_symbols"] and env["separate_debug_symbols"]:
+if env["separate_debug_symbols"]:
     env.AddPostAction(prog, env.Run(platform_linuxbsd_builders.make_debug_linuxbsd))

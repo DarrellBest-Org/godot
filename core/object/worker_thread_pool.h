@@ -91,6 +91,7 @@ private:
 		uint32_t waiting_pool = 0;
 		uint32_t waiting_user = 0;
 		bool low_priority = false;
+		bool holds_low_priority_thread = false; // Low priority, but among those next in line for a thread.
 		BaseTemplateUserdata *template_userdata = nullptr;
 		int pool_thread_index = -1;
 
@@ -187,6 +188,7 @@ private:
 	void _notify_threads(const ThreadData *p_current_thread_data, uint32_t p_process_count, uint32_t p_promote_count);
 
 	bool _try_promote_low_priority_task();
+	void _take_waiting_task(Task *p_task);
 
 	static WorkerThreadPool *singleton;
 
@@ -253,6 +255,10 @@ public:
 
 	bool is_task_completed(TaskID p_task_id) const;
 	Error wait_for_task_completion(TaskID p_task_id);
+	// Puts a task that has not started, whatever its priority, before all others that wait for a thread. For a task that is about to be waited for.
+	void expedite_task(TaskID p_task_id);
+	// Drops a task that has not started and nobody waits for. When it returns true the ID is gone and must not be waited for.
+	bool try_cancel_task(TaskID p_task_id);
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
@@ -284,7 +290,8 @@ public:
 	}
 
 	// Note: Do not use this unless you know what you are doing, and it is absolutely necessary. Main thread pool (`get_singleton()`) should be preferred instead.
-	static WorkerThreadPool *get_named_pool(const StringName &p_name);
+	// The thread count and ratio only matter to the call that creates the pool.
+	static WorkerThreadPool *get_named_pool(const StringName &p_name, int p_thread_count = -1, float p_low_priority_task_ratio = 0.3);
 
 	static WorkerThreadPool *get_singleton() { return singleton; }
 	int get_thread_index() const;

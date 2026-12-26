@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/aabb.h"
 #include "core/object/ref_counted.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/array.h"
@@ -54,7 +55,7 @@ class VirtualGeometryPages : public RefCounted {
 
 public:
 	static constexpr uint32_t NO_PAGE = 0xFFFFFFFF;
-	static constexpr uint32_t FILE_VERSION = 2; // Raise it when what is in the files changes.
+	static constexpr uint32_t FILE_VERSION = 3; // Raise it when what is in the files changes.
 	static constexpr uint32_t TARGET_VERTICES = 4096; // Per page, more if one group needs it.
 
 	struct ClusterPage {
@@ -74,6 +75,11 @@ public:
 	PackedFloat32Array cluster_cull;
 	PackedInt32Array cluster_ranges; // Also, but offsets are inside the page.
 
+	// Empty if the mesh isn't skinned.
+	PackedInt32Array cluster_skin; // This and the next as in VirtualMesh.
+	PackedFloat32Array bone_pairs;
+	PackedFloat32Array bone_bounds; // For each bone the box around the vertices it moves: position and size, below 0 if there are none.
+
 	// The pages page i needs are needs[needs_offset[i]] to needs[needs_offset[i + 1] - 1].
 	LocalVector<uint32_t> needs;
 	LocalVector<uint32_t> needs_offset;
@@ -86,9 +92,10 @@ public:
 	uint32_t position_stride = 0;
 	uint32_t normal_stride = 0;
 	uint32_t attribute_stride = 0;
+	uint32_t skin_stride = 0; // Of the bones and weights, which aren't in the format.
 
 private:
-	// In a page: positions, normals and tangents, attributes, indices.
+	// In a page: positions, normals and tangents, attributes, indices, bones and weights.
 	LocalVector<uint8_t> data; // Of all pages, or only of the roots.
 	String file_path; // Null if all pages are in memory.
 	LocalVector<uint64_t> file_offsets; // Of each page, and the end of the last one.
@@ -98,27 +105,34 @@ private:
 		PART_NORMALS,
 		PART_ATTRIBUTES,
 		PART_INDICES,
+		PART_SKIN, // As from VirtualGeometryCuller::build_vertex_skin().
 		PART_MAX,
 	};
 
 	void _update_stamp();
 	uint32_t _get_part_stride(uint32_t p_part) const;
 	LocalVector<uint8_t> _encode_page(const uint8_t *p_page) const; // Empty if it fails.
+	bool _check_bones(const uint16_t *p_skin, const uint16_t *p_indices) const;
 	bool _decode_page(const LocalVector<uint8_t> &p_packed, LocalVector<uint8_t> &r_buffer, uint8_t *r_page) const;
 
 public:
 	// Both return false if the clusters don't form groups, as in hand-made data.
+	// If the arrays have bones, cluster_skin and bone_pairs have to be set before.
 	bool build(const Array &p_arrays, uint32_t p_vertex_count, const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices);
 	bool build_layout(const PackedFloat32Array &p_lod, const PackedInt32Array &p_ranges, const PackedInt32Array &p_indices, uint32_t p_vertex_count, uint32_t p_target_vertices = TARGET_VERTICES);
 
 	// In bytes, of a vertex with these arrays.
 	static uint32_t measure_vertex_size(const Array &p_arrays, uint32_t p_vertex_count);
+	// See bone_bounds.
+	static PackedFloat32Array measure_bone_bounds(const Array &p_arrays, uint32_t p_bone_count);
 
-	uint32_t get_vertex_size() const { return position_stride + normal_stride + attribute_stride; } // In bytes.
+	uint32_t get_vertex_size() const { return position_stride + normal_stride + attribute_stride; } // In bytes, without the bones and weights.
+	uint32_t get_bone_count() const { return bone_bounds.size() / 6; }
 	uint32_t get_page_size() const; // In bytes.
 
 	// Null if the page has to be read from the file.
 	const uint8_t *get_page(uint32_t p_page) const;
+	const uint8_t *get_root_skin(uint32_t p_page) const;
 	const uint16_t *get_root_indices(uint32_t p_page) const;
 	bool is_in_file() const { return !file_path.is_empty(); }
 	const String &get_file_path() const { return file_path; }

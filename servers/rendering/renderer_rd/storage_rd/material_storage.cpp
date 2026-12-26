@@ -1780,7 +1780,11 @@ bool MaterialStorage::free(RID p_rid) {
 /* GLOBAL SHADER UNIFORM API */
 
 int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
-	int32_t idx = 0;
+	// A place for an instance is looked for where the last search ended. Going through all of them for each new instance
+	// takes longer the more there are.
+	const bool for_instance = p_elements == ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES;
+	uint32_t &search_from = global_shader_uniforms.instance_search_from;
+	int32_t idx = for_instance ? search_from : 0;
 	while (idx + p_elements <= global_shader_uniforms.buffer_size) {
 		if (global_shader_uniforms.buffer_usage[idx].elements == 0) {
 			bool valid = true;
@@ -1796,12 +1800,18 @@ int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
 				continue; //if not valid, idx is in new position
 			}
 
+			if (for_instance || (search_from > uint32_t(idx) && search_from < idx + p_elements)) {
+				search_from = idx + p_elements; // Never inside something allocated: only its first element is marked.
+			}
 			return idx;
 		} else {
 			idx += global_shader_uniforms.buffer_usage[idx].elements;
 		}
 	}
 
+	if (for_instance) {
+		search_from = global_shader_uniforms.buffer_size;
+	}
 	return -1;
 }
 
@@ -2077,6 +2087,7 @@ void MaterialStorage::global_shader_parameter_remove(const StringName &p_name) {
 
 	if (gv.buffer_index >= 0) {
 		global_shader_uniforms.buffer_usage[gv.buffer_index].elements = 0;
+		global_shader_uniforms.instance_search_from = 0;
 		global_shader_uniforms.must_update_buffer_materials = true;
 	} else {
 		global_shader_uniforms.must_update_texture_materials = true;
@@ -2269,8 +2280,12 @@ RID MaterialStorage::global_shader_uniforms_get_storage_buffer() const {
 int32_t MaterialStorage::global_shader_parameters_instance_allocate(RID p_instance) {
 	ERR_FAIL_COND_V(global_shader_uniforms.instance_buffer_pos.has(p_instance), -1);
 	int32_t pos = _global_shader_uniform_allocate(ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES);
-	global_shader_uniforms.instance_buffer_pos[p_instance] = pos; //save anyway
-	ERR_FAIL_COND_V_MSG(pos < 0, -1, "Too many instances using shader instance variables. Increase buffer size in Project Settings.");
+	if (pos < 0) {
+		// Not saved, so that it is asked for again when the instance changes: there may be a place by then.
+		ERR_PRINT_ONCE("Too many instances using shader instance variables. Increase buffer size in Project Settings.");
+		return -1;
+	}
+	global_shader_uniforms.instance_buffer_pos[p_instance] = pos;
 	global_shader_uniforms.buffer_usage[pos].elements = ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES;
 	return pos;
 }
@@ -2280,6 +2295,7 @@ void MaterialStorage::global_shader_parameters_instance_free(RID p_instance) {
 	int32_t pos = global_shader_uniforms.instance_buffer_pos[p_instance];
 	if (pos >= 0) {
 		global_shader_uniforms.buffer_usage[pos].elements = 0;
+		global_shader_uniforms.instance_search_from = MIN(global_shader_uniforms.instance_search_from, uint32_t(pos));
 	}
 	global_shader_uniforms.instance_buffer_pos.erase(p_instance);
 }
@@ -2418,6 +2434,14 @@ void MaterialStorage::shader_initialize(RID p_rid, bool p_embedded) {
 	}
 }
 
+void MaterialStorage::free_unfinished_shaders() {
+	keep_unfinished_shaders = false;
+	for (ShaderData *data : unfinished_shaders) {
+		memdelete(data);
+	}
+	unfinished_shaders.clear();
+}
+
 void MaterialStorage::shader_free(RID p_rid) {
 	Shader *shader = shader_owner.get_or_null(p_rid);
 	ERR_FAIL_NULL(shader);
@@ -2432,7 +2456,12 @@ void MaterialStorage::shader_free(RID p_rid) {
 
 		//clear data if exists
 		if (shader->data) {
-			memdelete(shader->data);
+			if (keep_unfinished_shaders && RD::get_singleton()->are_pipelines_stopped() && RD::get_singleton()->is_driver_building_pipelines()) {
+				// The engine closes. Deleting it waits for its pipelines, which the driver may need many seconds for. See Main::cleanup().
+				unfinished_shaders.push_back(shader->data);
+			} else {
+				memdelete(shader->data);
+			}
 		}
 	}
 
@@ -2646,7 +2675,7 @@ void MaterialStorage::_material_uniform_set_erased(void *p_material) {
 			// if a texture is deleted, so re-create it.
 			MaterialStorage::get_singleton()->_material_queue_update(material, false, true);
 		}
-		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 	}
 }
 
@@ -2687,7 +2716,7 @@ void MaterialStorage::_update_queued_materials() {
 
 		if (uniforms_changed) {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
-			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 		}
 	}
 }
@@ -2928,7 +2957,8 @@ void MaterialStorage::material_update_dependency(RID p_material, DependencyTrack
 MaterialStorage::Samplers MaterialStorage::samplers_rd_allocate(float p_mipmap_bias, RSE::ViewportAnisotropicFiltering anisotropic_filtering_level) const {
 	Samplers samplers;
 	samplers.mipmap_bias = p_mipmap_bias;
-	samplers.anisotropic_filtering_level = (int)anisotropic_filtering_level;
+	// The level is a power of two. A project that asks for 16 instead of 4 to get 16x would end up at 65536x.
+	samplers.anisotropic_filtering_level = CLAMP((int)anisotropic_filtering_level, 0, (int)RSE::VIEWPORT_ANISOTROPY_MAX - 1);
 	samplers.use_nearest_mipmap_filter = GLOBAL_GET_CACHED(bool, "rendering/textures/default_filters/use_nearest_mipmap_filter");
 
 	RD::SamplerFilter mip_filter = samplers.use_nearest_mipmap_filter ? RD::SAMPLER_FILTER_NEAREST : RD::SAMPLER_FILTER_LINEAR;

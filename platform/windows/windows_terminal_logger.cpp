@@ -34,6 +34,7 @@
 
 #include "core/object/script_backtrace.h"
 #include "core/os/os.h"
+#include "main/crash_report.h"
 
 #include <windows.h>
 
@@ -67,6 +68,11 @@ void WindowsTerminalLogger::logv(const char *p_format, va_list p_list, bool p_er
 
 	DWORD written = 0;
 	HANDLE h = p_err ? GetStdHandle(STD_ERROR_HANDLE) : GetStdHandle(STD_OUTPUT_HANDLE);
+#ifdef CRASH_REPORT_ENABLED
+	if (CrashReport::is_report_file(h)) {
+		return;
+	}
+#endif
 	WriteFile(h, cstr_buf.ptr(), cstr_buf.length(), &written, nullptr);
 
 #ifdef DEBUG_ENABLED

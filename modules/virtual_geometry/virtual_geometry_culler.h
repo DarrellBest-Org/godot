@@ -175,8 +175,10 @@ constexpr uint32_t READ_LIMIT = 4 * UPLOAD_LIMIT;
 // The cut is passed as an integer to fit in a Callable's bound arguments.
 // p_previous is the cut this one replaces, or 0. Its mesh has to be there still.
 void cut_init(uint64_t p_cut, uint64_t p_previous, const PackedByteArray &p_groups, const PackedInt32Array &p_clusters, const PackedFloat32Array &p_spheres, const PackedFloat32Array &p_chunks, const PackedInt32Array &p_indices);
-// After cut_init(), for a cut with bones.
+// After cut_init(), for a cut with bones. With streaming, p_vertex_skin holds the root pages.
 void cut_init_skin(uint64_t p_cut, const PackedByteArray &p_vertex_skin, const PackedInt32Array &p_cluster_skin, uint32_t p_first_chunk);
+// After those: goes on with the pages that p_previous has loaded.
+void cut_take_over_pages(uint64_t p_cut, uint64_t p_previous);
 // The poses of all instances, in the layout of the shader. The buffer keeps two sets,
 // as motion vectors need the ones of the frame before; p_set is the one to replace.
 void cut_set_poses(uint64_t p_cut, const PackedFloat32Array &p_poses, uint32_t p_set);
