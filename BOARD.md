@@ -63,6 +63,7 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | T12 | A bot that explores (piece 7) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/explorer` | | 2026-12-23 09:20 | |
 | T15 | Scene diffs and merges people can read (piece 8) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/scene-diff` | | 2026-12-23 09:20 | |
 | G24 | Rumble patterns (piece 10) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/haptics` | | 2026-12-23 09:20 | |
+| G21 | Keep async save snapshots stable and queued writes in order through cancellation and shutdown | Codex | claimed | `codex/g21-save-queue` | | 2026-12-26 14:38 | Stacked on #291 (`aaa/save-async`) |
 
 ## Free to claim (highest impact first)
 
