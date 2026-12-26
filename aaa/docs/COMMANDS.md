@@ -672,7 +672,15 @@ points and canonical SHA-256 as evaluating it whole, borders included (Poisson d
 exact light-cone halos; self-pruning runs Parallel Priority MIS over a certified halo and sets `Result.inexact` /
 `inexact_nodes` with a single `push_warning` if an adversarial chain ever exhausts its round budget). `AaaPcgEdits`
 (`removed`, `moved`, `added` keyed by stable id) applies after evaluation so manual edits survive parameter changes
-and cross-cell moves appear once in their destination cell. Check headless:
+and cross-cell moves appear once in their destination cell.
+
+`AaaPcgSource.create(graph, cell_size, ground, edits)` (`pcg_source.gd`) dresses the world round a moving player: set it
+as the `source` of an `AaaWorldStreamer`, whose worker threads then evaluate each tile's cell and whose frame budget the
+nodes enter under. A tile's root has the evaluated `Result` as metadata `pcg_result` (the point ids for `AaaPcgEdits`);
+`set_edits` counts for tiles made afterwards. The graph and what the ground's callable reads must not change while it
+streams, and a physics ground is refused. Check headless with `res://addons/aaa_pcg/pcg_source_check.gd`.
+
+Check the graph headless:
 `godot --headless --path game --script res://addons/aaa_pcg/pcg_check.gd`; rendered 60 m street before/after:
 `godot --path game --script res://addons/aaa_pcg/pcg_street_check.gd -- <out dir>`. Test: `tests/test_pcg.py`
 (set `AAA_KEEP_PICTURES` to copy `before.png` and `after.png`).

@@ -276,3 +276,35 @@ def test_pcg_neglected_street_before_and_after_picture(settings: Settings, tmp_p
     assert diff_share > 0.05, f"expected dressed street to differ visually from empty street, diff={diff_share:.4f}"
     _save_keep_pictures(tmp_path, ("before.png", "after.png"))
     print(f"street picture: {before_path} -> {after_path} (diff={diff_share:.3f}, counts={counts})")
+
+
+@pytest.mark.godot
+def test_tiles_made_on_worker_threads_round_a_walk_equal_the_graph_in_one_go(settings: Settings) -> None:
+    result = Platform(settings).build("res://addons/aaa_pcg/pcg_source_check.gd")
+    line = next(line for line in result["lines"] if line.startswith("BUILD PCG_SOURCE "))
+    report = json.loads(line.removeprefix("BUILD PCG_SOURCE "))
+
+    walk = report["walk"]
+    assert walk["settled"] and walk["error"] == "" and not walk["on_main"] and walk["threads"] >= 1, walk
+    # What is loaded: at least every cell within 60 m of where the walk ended, and nothing beyond 75 m of it.
+    x, z = walk["focus"]
+    away = {
+        (cx, cz): math.hypot(max(cx * 24 - x, 0, x - (cx + 1) * 24), max(cz * 24 - z, 0, z - (cz + 1) * 24))
+        for cx in range(-20, 40)
+        for cz in range(-20, 20)
+    }
+    loaded = {(cx, cz) for cx, cz in walk["loaded"]}
+    assert {cell for cell, metres in away.items() if metres < 60 - 4} <= loaded  # it plans anew every 4 m
+    assert all(away[cell] <= 75 + 4 for cell in loaded)
+    assert walk["same"] and walk["count"] == walk["whole_count"] == walk["drawn"] > 500, walk
+    assert walk["worst_offset"] < 1e-3 and walk["jobs_when_freed"] > 0, walk
+
+    edits = report["edits"]
+    assert edits["settled"] and edits["same"] and edits["first_gone"] and edits["second_there"], edits
+    errors = report["errors"]
+    assert "pois" in errors["graph"] and not errors["graph_has"] and "more than 0 m" in errors["size"], errors
+    assert "physics ground" in errors["physics"], errors
+    print(
+        f"walk: {walk['count']} points in {walk['cells']} cells, {walk['threads']} threads, "
+        f"{walk['main_thread_ms_a_cell']:.1f} ms a cell on the main thread, {walk['stats']}"
+    )
