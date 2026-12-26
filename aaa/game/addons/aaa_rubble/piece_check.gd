@@ -4,7 +4,8 @@ extends SceneTree
 ##     godot --headless --path game --script res://addons/aaa_rubble/piece_check.gd
 
 const RubbleField := preload("res://addons/aaa_rubble/rubble_field.gd")
-const SETS: Array[String] = ["brick", "stucco", "concrete", "timber", "rooftile"]
+const HeapFill := preload("res://addons/aaa_rubble/heap_fill.gd")
+const SETS: Array[String] = ["brick", "stucco", "concrete", "timber", "rooftile", "shingle", "litter"]
 
 
 func _initialize() -> void:
@@ -15,6 +16,8 @@ func _initialize() -> void:
 	_check_shapes(report, sets)
 	_check_heap(report, sets)
 	_check_bank(report, sets)
+	_check_fill(report, sets)
+	_check_litter(report, sets)
 	print("BUILD PIECES %s" % JSON.stringify(report))
 	quit(0)
 
@@ -71,7 +74,7 @@ static func _heap(sets: Array[Resource]) -> Node3D:
 	heap.size_min = 0.02
 	heap.size_max = 1.5
 	heap.size_exponent = 1.4
-	heap.kind_shares = PackedFloat32Array([0.1, 0.4, 0.1, 0.4, 0.3, 0.3])
+	heap.kind_shares = PackedFloat32Array([0.1, 0.4, 0.1, 0.4, 0.3, 0.3, 0.0, 0.3])
 	heap.far_range = 0.0  # the threaded path has no distant version
 	return heap
 
@@ -137,3 +140,67 @@ func _check_bank(report: Dictionary, sets: Array[Resource]) -> void:
 			into_wall = maxf(into_wall, -0.7 - (buffer[i + 11] - reach.z))
 	report["bank_into_wall"] = into_wall
 	bank.free()
+
+
+## A heap with its litter and without: whether the rest of it is the same, how many handfuls and draws the litter takes, how
+## many of those cast a shadow, and how far the highest handful is over the highest piece.
+func _check_litter(report: Dictionary, sets: Array[Resource]) -> void:
+	var heap := _heap(sets)
+	heap.far_range = 30.0
+	var strewn: Dictionary = heap.generate()
+	var litter := {"handfuls": 0, "draws": 0, "draws_with_shadow": 0, "large": 0, "over": 0.0, "steepest": 0.0}
+	var top := 0.0
+	var litter_top := 0.0
+	for child in heap.get_children():
+		var cell := child as MultiMeshInstance3D
+		if cell == null or cell.name == &"Contacts" or cell.visibility_range_begin > 0.0:
+			continue
+		var ours: bool = cell.material_override == sets[-1].fill()
+		if ours:
+			litter["draws"] += 1
+			litter["draws_with_shadow"] += int(cell.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		if cell.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue  # the same pieces again
+		var buffer := cell.multimesh.buffer
+		for i in range(0, buffer.size(), 20):
+			if not ours:
+				top = maxf(top, buffer[i + 7])
+				continue
+			litter_top = maxf(litter_top, buffer[i + 7])
+			litter["handfuls"] += 1
+			litter["large"] += int(sets[-1].pieces()[int(buffer[i + 16])]["clump"])
+			litter["steepest"] = maxf(litter["steepest"], rad_to_deg(acos(clampf(
+					Vector3(buffer[i + 1], buffer[i + 5], buffer[i + 9]).normalized().y, -1.0, 1.0))))
+	litter["over"] = litter_top - top
+	litter["counted"] = strewn["litter"]
+	heap.litter_density = 0.0
+	var bare: Dictionary = heap.generate()
+	litter["rest_unchanged"] = bare["litter"] == 0 and bare["drawn"] == strewn["drawn"] and bare["kinds"] == strewn["kinds"] \
+			and bare["contacts"] == strewn["contacts"]
+	report["litter"] = litter
+	heap.free()
+
+
+## Pieces come down until they lie on something: three slabs of 0.4 x 0.1 x 0.4 m, one on the floor, one a meter over it and
+## one a meter over bare floor. And a heap's fines: the steepest slope between two points of its body, which stood up in
+## cones round every piece while each point took the height of one.
+func _check_fill(report: Dictionary, sets: Array[Resource]) -> void:
+	var slabs := PackedFloat32Array()
+	for at: Vector3 in [Vector3(-1, 0.05, 0), Vector3(-1, 1.05, 0), Vector3(1, 1.05, 0)]:
+		slabs.append_array([0.4, 0, 0, at.x, 0, 0.1, 0, at.y, 0, 0, 0.4, at.z, 1, 1, 1, 1, 0, 0, 0, at.y])
+	var buffers: Dictionary[Vector3i, PackedFloat32Array] = {Vector3i.ZERO: slabs}
+	HeapFill.new(Vector2(4.0, 3.0), func(_x: float, _z: float) -> float: return 0.0).settle(buffers, func(_key: Vector3i) -> Vector3: return Vector3.ONE)
+	report["slabs"] = [buffers[Vector3i.ZERO][7], buffers[Vector3i.ZERO][27], buffers[Vector3i.ZERO][47]]
+
+	var heap := _heap(sets)
+	heap.far_range = 30.0
+	heap.generate()
+	var body := (heap.get_node("Body") as MeshInstance3D).mesh.surface_get_arrays(0)
+	var points: PackedVector3Array = body[Mesh.ARRAY_VERTEX]
+	var steepest := 0.0
+	for i in points.size() - 1:
+		var step := points[i + 1] - points[i]
+		if i % 3 < 2 and Vector2(step.x, step.z).length() > 0.01:
+			steepest = maxf(steepest, absf(step.y) / Vector2(step.x, step.z).length())
+	report["fines_slope"] = steepest
+	heap.free()

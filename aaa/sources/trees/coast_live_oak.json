@@ -59,6 +59,7 @@
   "sky": 0.7,
   "droop": 0.12,
   "cup": 0.12,
+  "bends": 1,
   "scatter": 0.5,
   "round": 0.72,
   "most": 14500,
@@ -90,7 +91,7 @@
    0.028,
    0.05
   ],
-  "spacing": 0.027,
+  "spacing": 0.019,
   "stalk": 0.005,
   "twig_width": 0.0026,
   "twig_colour": [
@@ -98,7 +99,7 @@
    0.36,
    0.31
   ],
-  "side_twigs": 7,
+  "side_twigs": 8,
   "angle": [
    35,
    85

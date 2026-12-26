@@ -37,17 +37,26 @@ Times are UTC. One row per branch or PR; a stacked PR names what it sits on.
 | G18 | Camera rigs, step 5: handheld shake on a camera path (seeded, per shot: amplitude and speed), measured in the run's record; the pool trailer's fifth shot is handheld | Claude (walkingcorpses) | in review | `claude/camera-rigs` | #164 | 2026-12-22 14:05 | stacked on #160; cold review fixed, fresh-clone QA in the PR; the amount of shake is Darrell's call |
 | G18 | Camera rigs, step 5b: a camera that follows a target: a camera path's `aim_at` (a node, with an offset) keeps the camera aimed at it while it moves along the path, also when the target moves; the aim measured in the run's record | Claude (walkingcorpses) | in review | `claude/camera-follow` | #224 | 2026-12-22 21:56 | stacked on #164; cold review fixed, fresh-clone QA in the PR; no pool shot uses it yet |
 | T2 | Measured default thresholds for the FLIP and LPIPS verdicts of `aaa baseline check --metric`: the pool's run-to-run noise and a one-stop lighting change measured per view, defaults set between them, so `--metric flip` and `--metric lpips` work without `--threshold` | Claude (walkingcorpses) | in review | `claude/metric-thresholds` | #213 | 2026-12-22 20:02 | RTX 3080 numbers; Thor baselines (step 1) not touched; cold review fixed, fresh-clone QA in the PR |
-| R3 | Ray traced lighting, open items from the reviews of #227: the bright edge the screen space gather leaves behind large objects, SSAO and SSIL counted twice with a gather, the pool without ray tracing beside a reference | Claude (Angel's thread) | in progress | `feature/project-thread-da1fd0` | | 2026-12-22 22:32 | engine C++, base `aaa/4.7`; GPU times owed on Thor |
-| G3 | Virtual geometry (Nanite-class): step 6b: a pose for every copy of a skinned mesh (#238). Compute raster for micro-triangles once Thor's GPU can time it. Engine C++ on `aaa/4.7` | Claude (Angel's thread) | in review | `feature/project-thread-izm380` | #238 | 2026-12-22 23:25 | steps 1 to 6a, 7a and 7b merged (#72, #82, #107, #118, #130, #148, #171, #184, #200, #208, #231); GPU times owed on Thor |
-| T1 | Follow-up to #95: the pool is still stopped as hung when its first frame takes over 240 s (cold shader cache, software renderer) | Claude (Angel's thread) | in review | `claude/first-frame-silence` | #129 | 2026-12-22 10:08 | |
-| T8 | Take the lock off `Object::set` and `Object::get` by name; crash when textures are listed while others load (`RID_Owner`) | Claude (Angel's thread) | in progress | `claude/class-info-lookup` | | 2026-12-22 23:20 | on `aaa/4.7`; follows #229 |
-| R5 | Contact shadows and shadow softness: screen-space contact shadows from depth (game-agnostic compositor effect) so props, debris and tile edges ground themselves where shadow maps are too coarse, with a penumbra that widens with distance from the caster | Claude (Angel's thread, Opus subagent) | claimed | `claude/contact-shadows` | | 2026-12-22 13:10 | needs no engine build |
 | R9, R18 | Sky, step 6: the storm's light and dark as in its photo (PR first); step 7: fair-weather clouds of all sizes in groups instead of even rows | Claude (Angel's thread) | in progress | `feature/project-thread-igcsyh` | | 2026-12-22 18:05 | `addons/aaa_sky` and its tests only |
-| G6 | Large-world streaming layer, step 1: an add-on that streams scene tiles in and out around a moving point (cells on a grid, async load with a per-frame budget, hysteresis, a floating origin so coordinates stay precise 20 km out), measured by hitches and memory on a synthetic city and a test for no popping at the cell edge | Claude (Angel's thread, Opus subagent) | claimed | `claude/world-streaming` | | 2026-12-22 20:50 | add-on only; no engine build |
-| G6 | Large-world streaming, step 2: the floating origin shift hitches 17 to 27 ms; profile where it goes and cut it (batching, spreading over frames, or off the main thread), measured with `aaa world-stream` | Claude (Angel's thread, Opus subagent) | claimed | `claude/world-origin-hitch` | | 2026-12-22 22:30 | stacked on PR 226 |
-| P3, G8 | Near black in the pool's basin: soil, rubble concrete and heap timber at measured reflectances, the final contrast moved out of the clipping adjustment into the grade, one vignette instead of two | Claude (Angel's thread) | in progress | `feature/project-thread-y51345` | | 2026-12-22 22:50 | after #220 |
-| G11, R12 | Photoreal people, step 8: eyes, mouths, cheeks and short hair that hold up at arm's length in daylight | Claude (Angel's thread) | in progress | `feature/project-thread-nxvcqr` | | 2026-12-22 22:48 | `aaa_character` and `blender/character` only |
-| G8 | Rubble against real collapses: fine litter between the scanned pieces (splinters, cloth, paper, dust) in few draws, and the big flat orange sheet in the roof tile heap | Claude (Angel's thread) | in progress | `claude/rubble-litter` | | 2026-12-22 23:25 | |
+| G15 | Perception add-on: sight, hearing, memory, debug view | Antigravity swarm (Angel, on Thor) | claimed | `aaa/perception` | | 2026-12-23 04:43 | |
+| G17 | Sound through rooms and doorways, reverb from the room | Antigravity swarm (Angel, on Thor) | claimed | `aaa/acoustics` | | 2026-12-23 04:43 | |
+| R14 | Terrain add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/terrain` | | 2026-12-23 09:15 | |
+| T11 | Crash reports and telemetry | Antigravity swarm (Angel, on Thor) | claimed | `aaa/telemetry` | | 2026-12-23 09:15 | |
+| T13 | Memory and load budgets | Antigravity swarm (Angel, on Thor) | claimed | `aaa/budgets` | | 2026-12-23 09:15 | |
+| G25 | Lip sync from recorded speech | Antigravity swarm (Angel, on Thor) | claimed | `aaa/lipsync` | | 2026-12-23 09:15 | |
+| G19 | Networking add-on | Antigravity swarm (Angel, on Thor) | claimed | `aaa/netcode` | | 2026-12-23 09:15 | |
+| G11 | Hair and the resting face | Antigravity swarm (Angel, on Thor) | claimed | `aaa/hair` | | 2026-12-23 09:15 | |
+| G9 | Valley oak, toyon, elderberry and dead trees | Antigravity swarm (Angel, on Thor) | claimed | `aaa/trees` | | 2026-12-23 09:15 | |
+| G10 | Motion matching in C++: pose database, search, inertialization; foot slide measured | Claude (Angel's thread) | in review | `claude/motion-matching`, `claude/motion-matching-tests` | #278, #279 | 2026-12-23 09:20 | engine C++, base `aaa/4.7` |
+| G15 | The navmesh follows destruction (piece 1) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/nav-tiles` | | 2026-12-23 09:20 | |
+| G15 | Smart objects (piece 2) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/smart-objects` | | 2026-12-23 09:20 | |
+| G13 | Physics benchmark (piece 3) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/physics-bench` | | 2026-12-23 09:20 | |
+| G21 | Saving off the main thread (piece 4) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/save-async` | | 2026-12-23 09:20 | |
+| G22 | Subtitles and captions (piece 5) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/subtitles` | | 2026-12-23 09:20 | |
+| G23, G22 | Menus work with a pad and in every language (piece 6) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/ui-audit` | | 2026-12-23 09:20 | |
+| T12 | A bot that explores (piece 7) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/explorer` | | 2026-12-23 09:20 | |
+| T15 | Scene diffs and merges people can read (piece 8) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/scene-diff` | | 2026-12-23 09:20 | |
+| G24 | Rumble patterns (piece 10) | Antigravity swarm (Angel, on Thor) | in progress | `aaa/haptics` | | 2026-12-23 09:20 | |
 
 ## Free to claim (highest impact first)
 
@@ -58,6 +67,5 @@ From the catalog's build order. Claim one by adding a row above.
 - T8: first engine patches (script-bound lightmap bake, froxel fog resolution)
 - R7: hardware ray-traced reflections
 - G6: large-world streaming layer
-- R14, R13: terrain and water
-- G14: destruction
+- R13: water
 - G18, G16: cinematics sequencer, VFX graph

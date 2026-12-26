@@ -1,8 +1,8 @@
 # G15 Navigation and AI
 
-**Rating: 35 / 100.** Goal: 100. How characters move and decide.
+**Rating: 42 / 100.** Goal: 100. How characters move and decide.
 
-**Rating basis:** Stock credit: NavigationServer, agents and avoidance. No decision or perception layer. We have built nothing.
+**Rating basis:** Stock credit: NavigationServer, agents and avoidance. Step 1 (2026-12-23): `aaa_ai`, state trees that many characters share, with utility choice, checks that name a bad tree's fault, and a debug label. 100 agents cost the main thread 0.12 to 0.29 ms a frame headless on two machines (limit 1). No real character uses them yet, no visual editor.
 
 ## What 100 looks like
 
@@ -32,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** NavigationServer, agents, avoidance.
-- **Ours:** Nothing.
-- **Gap to 100:** Decision and perception layers.
+- **Ours:** `AaaStateTree` and its runner, manager and label (`addons/aaa_ai`).
+- **Gap to 100:** Perception, smart objects, navmesh rebuilds, a tree editor, a real character using it.
 
 ## How it gets built
 
