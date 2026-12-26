@@ -309,10 +309,13 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				var aim: Vector3 = -(shot.call(&"steady", seconds) as Transform3D).basis.z
 				frames[-1]["wander"] = [wander.x, wander.y, wander.z]
 				frames[-1]["steady_forward"] = [aim.x, aim.y, aim.z]
+			if shot.call(&"aim_target") != null:  # a shot that follows a target: the point it aimed at this frame
+				var point: Vector3 = shot.call(&"aim_point")
+				frames[-1]["aim_target"] = [point.x, point.y, point.z]
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
-			var reached: Transform3D = shot.call(&"steady", at)  # where the path is, whatever a handheld shot adds
+			var reached: Transform3D = shot.call(&"steady", at)  # where the path is and aims (at its target, if it follows one), whatever a handheld shot adds
 			index += 1
 			keys.append({"name": String(key.name), "shot": shot_name, "time": clock + at,
 					"pose_position": [reached.origin.x, reached.origin.y, reached.origin.z],
@@ -324,7 +327,8 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		played.append({"path": shot_name, "take": String(shot.name) if as_take else "",
 				"start": clock, "seconds": total, "length_m": shot.call(&"length"),
 				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds"),
-				"shake": shot.get(&"shake")})
+				"shake": shot.get(&"shake"),
+				"aim_at": String((shot.call(&"aim_target") as Node).get_path()) if shot.call(&"aim_target") != null else ""})
 		clock += total
 		length += shot.call(&"length")
 	await get_tree().process_frame  # the last pose is drawn before the camera goes back

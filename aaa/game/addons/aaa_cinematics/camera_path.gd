@@ -25,6 +25,11 @@ extends Node3D
 ## (half as much in roll), slowly and smoothly, `shake_speed` times a second, also while it holds on a key. The
 ## wander is two sine waves an axis with phases worked out from `shake_seed` in this script: the same every run. The
 ## camera's position does not shake, so the path's clearance holds. `steady(at)` is the pose without it.
+##
+## Following a target: with `aim_at` set to a Node3D (a path from this node), the camera rides the keys' positions
+## as before but looks at that node, `aim_offset` metres (world axes) from its origin, wherever it is that frame,
+## with a level horizon. The keys' headings are not used then. Handheld shake goes on top. Focus keys are not
+## tied to the target: a key's `focus` is still a distance in metres, whatever the camera looks at.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
 
@@ -34,6 +39,8 @@ const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed with
 @export_range(0.0, 10.0, 0.01, "degrees") var shake := 0.0  # handheld: how far the aim wanders (0: a steady camera)
 @export var shake_speed := 0.5  # wanders per second
 @export var shake_seed := 1
+@export var aim_at := NodePath()  # a Node3D the camera keeps looking at (empty: the keys' headings)
+@export var aim_offset := Vector3.ZERO  # metres from that node's origin to the point aimed at, world axes
 ## With `focus` keys: the share of the focus distance that stays sharp on each side of it (0.25 at 4 m: 3 to 5 m).
 @export_range(0.01, 0.9) var sharp_range := 0.25
 
@@ -165,7 +172,37 @@ func steady(at: float) -> Transform3D:
 	var u := parameter - segment
 	var rotation_now := _rotations[segment].spherical_cubic_interpolate(_rotations[segment + 1],
 			_rotations[maxi(segment - 1, 0)], _rotations[mini(segment + 2, _rotations.size() - 1)], u)
-	return Transform3D(Basis(rotation_now.normalized()), _position_at(parameter))
+	return _aimed(Transform3D(Basis(rotation_now.normalized()), _position_at(parameter)))
+
+
+## The Node3D `aim_at` names, or null (not set, not in the tree, nothing there, or not a Node3D).
+func aim_target() -> Node3D:
+	return get_node_or_null(aim_at) as Node3D if not aim_at.is_empty() and is_inside_tree() else null
+
+
+## The point the camera aims at now: the target's place plus `aim_offset`. Call it only when `aim_target()` gives a node.
+func aim_point() -> Vector3:
+	return aim_target().global_position + aim_offset
+
+
+## `pose` turned to look at the target, when there is one; the horizon level.
+func _aimed(pose: Transform3D) -> Transform3D:
+	var target := aim_target()
+	if target == null:
+		return pose
+	var towards := aim_point() - pose.origin
+	# On top of the target there is no direction to look in, and a target at no real place (NaN) gives none
+	# either: the keys' heading stays.
+	if not towards.is_finite() or towards.length() < 0.01:
+		return pose
+	towards = towards.normalized()
+	# The horizon is level right up to vertical (within 0.08 degrees of it, where single precision gives out).
+	# There no horizon is level: the keys' own "up" (which way the top of the frame points) decides.
+	var up := Vector3.UP if absf(towards.dot(Vector3.UP)) < 0.999999 else pose.basis.y
+	if absf(towards.dot(up)) > 0.999999:
+		up = pose.basis.z
+	pose.basis = Basis.looking_at(towards, up)
+	return pose
 
 
 func last_position() -> Vector3:
@@ -249,6 +286,12 @@ func problem() -> String:
 		return "shake must be 0 to 10 degrees (got %s)" % shake
 	if shake > 0.0 and not (shake_speed > 0.0 and is_finite(shake_speed)):
 		return "shake_speed must be above 0 (got %s)" % shake_speed
+	if not aim_at.is_empty() and is_inside_tree() and aim_target() == null:
+		return "aim_at: no Node3D at %s" % aim_at
+	if aim_target() != null and (aim_target() == self or is_ancestor_of(aim_target())):
+		return "aim_at: %s is this path or part of it: the camera cannot look at itself" % aim_at
+	if not aim_offset.is_finite():
+		return "aim_offset must be three numbers (got %s)" % aim_offset
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
 		return "ease_seconds must be 0 or above (got %s)" % ease_seconds
 	if keys().size() < 2:
