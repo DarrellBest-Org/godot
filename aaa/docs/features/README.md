@@ -130,7 +130,7 @@ is part of the first feature that needs it.
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 34 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 62 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
