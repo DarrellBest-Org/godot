@@ -59,6 +59,9 @@ func _ready() -> void:
 		camera.attributes = lens
 	camera.position = Vector3(0, 0, 3)
 	add_child(camera)
+	if mode == "probe_sweep":
+		run_probe_sweep()
+		return
 	grey = ball(-1.2, Color(0.5, 0.5, 0.5), 0.0, 1.0)
 	ball(1.2, Color.WHITE, 1.0, 0.0)
 	if mode == "probe":
@@ -108,4 +111,27 @@ func run() -> void:
 			"grey": at(image, camera.unproject_position(Vector3(-1.2, 0, 0.9))),
 			"mirror": at(image, camera.unproject_position(Vector3(1.2, 0, 0.9))),
 			"bake": snappedf(pano.get_pixel(8, 4).g, 0.0001) if pano else -1.0}))
+	get_tree().quit()
+
+# Leave the sky and the empty scene alone. Only change the multiplier. Five updates
+# for twelve probes makes the last batch wrap and the next sweep start partway round.
+func run_probe_sweep() -> void:
+	var volume: Node3D = ClassDB.instantiate("ProbeGIVolume")
+	volume.set("probe_counts", Vector3i(3, 2, 2))
+	volume.set("probes_per_frame", 5)
+	add_child(volume)
+	for e: float in [1.0, 2.0, 0.5]:
+		env.background_energy_multiplier = e
+		var first := 0.0
+		for frame in 3:
+			await RenderingServer.frame_post_draw
+			if frame == 0:
+				first = volume.call("get_probe_irradiance", 0, Vector3.UP).g
+		var low := INF
+		var high := 0.0
+		for i in 12:
+			var sample: Color = volume.call("get_probe_irradiance", i, Vector3.UP)
+			low = minf(low, sample.g)
+			high = maxf(high, sample.g)
+		print("CASE ", JSON.stringify({"energy": e, "first": first, "low": low, "high": high}))
 	get_tree().quit()
