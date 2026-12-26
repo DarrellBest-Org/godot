@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, process
+from aaa_platform import __version__, physics_bench, process
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
     DOF_CASES,
@@ -326,6 +326,35 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
     world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
 
+    phys = commands.add_parser(
+        "physics-bench",
+        help="60 Hz 3D physics benchmark (falling_boxes, stacked_wall, ragdolls, characters, ray_casts) (G13)",
+    )
+    phys.add_argument("--scene", action="append", choices=physics_bench.SCENES, help="repeatable (default all five)")
+    phys.add_argument(
+        "--count",
+        action="append",
+        type=int,
+        help="repeatable count override per scene (e.g. --count 500 --count 2000 --count 5000)",
+    )
+    phys.add_argument("--seed", type=int, default=physics_bench.DEFAULT_SEED)
+    phys.add_argument("--steps", type=int, default=physics_bench.DEFAULT_STEPS, help="measured 60 Hz steps")
+    phys.add_argument(
+        "--warmup-steps", type=int, default=physics_bench.DEFAULT_WARMUP_STEPS, help="warmup steps before timing"
+    )
+    phys.add_argument(
+        "--limit-ms", type=float, default=physics_bench.DEFAULT_LIMIT_MS, help="pass bar in ms/step at 5,000 bodies"
+    )
+    phys.add_argument(
+        "--limit-bodies", type=int, default=physics_bench.DEFAULT_LIMIT_BODIES, help="body count for the pass bar"
+    )
+    phys.add_argument("--rendered", action="store_true", help="draw the debug view (default: headless)")
+    phys.add_argument("--record", type=int, metavar="FPS", help="record the debug view: clip.mp4 and sheet.png")
+    phys.add_argument("--keep-frames", action="store_true", help="keep Movie Maker PNG frames")
+    phys.add_argument(
+        "--out", help="folder for physics_bench.json, SUMMARY.md and clip (default: artifacts/physics_bench)"
+    )
+
     sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
     sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
     sky_day.add_argument("--day-seconds", type=float, default=3600.0, help="how long the game's day lasts")
@@ -557,6 +586,19 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             cells=args.cells,
             cell_size=args.cell_size,
             rendered=args.rendered,
+            out=args.out,
+        ),
+        "physics-bench": lambda: platform.physics_bench(
+            scenes=args.scene,
+            counts=args.count,
+            seed=args.seed,
+            warmup_steps=args.warmup_steps,
+            steps=args.steps,
+            limit_ms=args.limit_ms,
+            limit_bodies=args.limit_bodies,
+            rendered=args.rendered,
+            record_fps=args.record,
+            keep_frames=args.keep_frames,
             out=args.out,
         ),
         "sky-day": lambda: platform.sky_day(

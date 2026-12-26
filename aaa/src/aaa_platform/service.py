@@ -24,6 +24,7 @@ from aaa_platform import (
     impostors,
     motion_blur,
     posefit,
+    recording,
     scan,
     splats,
     tilewear,
@@ -35,6 +36,7 @@ from aaa_platform import (
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
+from aaa_platform import physics_bench as phys_bench
 from aaa_platform import reference as lighting_reference
 from aaa_platform import survey as reality
 from aaa_platform.baselines import BaselineStore
@@ -706,6 +708,78 @@ class Platform:
         report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
         report |= {"folder": str(folder), "log": log}
         (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def physics_bench(
+        self,
+        *,
+        scenes: list[str] | None = None,
+        counts: list[int] | None = None,
+        seed: int = phys_bench.DEFAULT_SEED,
+        warmup_steps: int = phys_bench.DEFAULT_WARMUP_STEPS,
+        steps: int = phys_bench.DEFAULT_STEPS,
+        limit_ms: float = phys_bench.DEFAULT_LIMIT_MS,
+        limit_bodies: int = phys_bench.DEFAULT_LIMIT_BODIES,
+        rendered: bool = False,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """60 Hz 3D physics benchmark (G13, ``addons/aaa_harness/physics_bench.gd``): measures falling boxes, stacked
+        wall, ragdolls, moving characters and ray casts, reports engine, processor, thread count, active body counts,
+        step timings, memory and an honest pass/fail check against the 5,000-body 4 ms/step bar. Headless unless
+        ``rendered`` or ``record_fps`` is set; ``record_fps`` captures ``clip.mp4`` and ``sheet.png`` of the debug
+        view."""
+        config = phys_bench.BenchConfig(
+            scenes=tuple(scenes) if scenes else phys_bench.SCENES,
+            counts=tuple(counts) if counts is not None else None,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered or record_fps is not None,
+            record_fps=record_fps,
+        )
+        config.check()
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "physics_bench"
+        folder.mkdir(parents=True, exist_ok=True)
+        raw_file = folder / "raw.json"
+        raw_file.unlink(missing_ok=True)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(config.request(raw_file), indent=2), encoding="utf-8")
+        frames_dir = folder / "frames"
+        godot_args = recording.movie_args(frames_dir, record_fps) if record_fps is not None else None
+        timeout = 1800.0 if record_fps is not None else 600.0
+        try:
+            script_result = self.godot.run_script(
+                "res://addons/aaa_harness/physics_bench.gd",
+                [str(request_file)],
+                timeout=timeout,
+                rendered=config.rendered,
+                godot_args=godot_args,
+            )
+        except AaaError as error:
+            if record_fps is not None:
+                error.details["recording"] = recording.finish(
+                    frames_dir, record_fps, keep_frames=keep_frames, complete=False
+                )
+            raise
+        if not raw_file.is_file():
+            raise AaaError(
+                "physics_bench_failed",
+                "physics_bench.gd wrote no report.",
+                tail=script_result["lines"][-20:],
+                log=script_result["log"],
+            )
+        raw = json.loads(raw_file.read_text(encoding="utf-8"))
+        report = phys_bench.summarise(raw, limit_ms=limit_ms, limit_bodies=limit_bodies)
+        if record_fps is not None:
+            report["recording"] = recording.finish(frames_dir, record_fps, keep_frames=keep_frames, complete=True)
+        summary_path = folder / "SUMMARY.md"
+        summary_path.write_text(phys_bench.summary_markdown(report), encoding="utf-8")
+        report |= {"folder": str(folder), "summary": str(summary_path), "log": script_result["log"]}
+        (folder / "physics_bench.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def sky_day(
