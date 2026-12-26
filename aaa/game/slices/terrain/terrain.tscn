@@ -1,0 +1,58 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://slices/terrain/terrain_demo.gd" id="1_demo"]
+[ext_resource type="Script" path="res://addons/aaa_terrain/terrain.gd" id="2_terrain"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+
+[sub_resource type="Sky" id="Sky_env"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_world"]
+background_mode = 2
+sky = SubResource("Sky_env")
+ambient_light_source = 3
+ambient_light_energy = 0.75
+tonemap_mode = 4
+
+[node name="TerrainDemo" type="Node3D"]
+script = ExtResource("1_demo")
+
+[node name="Terrain" type="Node3D" parent="."]
+script = ExtResource("2_terrain")
+grid_size = Vector2i(32, 32)
+tile_cells = 128
+cell_size = 1.0
+load_radius = 450.0
+unload_radius = 580.0
+tile_budget_per_frame = 2
+collision_radius = 128.0
+
+[node name="ProbeBody" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2060, 40, 2060)
+
+[node name="World" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_world")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.76604444, 0.3686878, -0.5256903, 0, 0.81915206, 0.57357645, 0.64278764, -0.43938506, 0.6265072, 2048, 220, 2048)
+light_color = Color(1, 0.95, 0.86, 1)
+light_energy = 2.4
+shadow_enabled = true
+directional_shadow_max_distance = 400.0
+
+[node name="view_1_valley" type="Camera3D" parent="." groups=["aaa_view"]]
+transform = Transform3D(0.8660254, -0.12940952, 0.4829629, 0, 0.9659258, 0.25881904, -0.5, -0.22414386, 0.8365163, 2110, 130, 2130)
+current = true
+fov = 55.0
+far = 6000.0
+
+[node name="view_2_cliff" type="Camera3D" parent="." groups=["aaa_view"]]
+transform = Transform3D(0, 0.17364818, 0.9848077, 0, 0.9848077, -0.17364818, -1, 0, 0, 2035, 92, 2050)
+fov = 50.0
+far = 4000.0
+
+[node name="view_3_hole" type="Camera3D" parent="." groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.5, 0.8660254, 0, -0.8660254, 0.5, 2041, 105, 2065)
+fov = 50.0
+far = 4000.0
