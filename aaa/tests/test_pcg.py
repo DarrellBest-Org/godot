@@ -287,9 +287,9 @@ def test_tiles_made_on_worker_threads_round_a_walk_equal_the_graph_in_one_go(set
     walk = report["walk"]
     assert walk["settled"] and walk["error"] == "" and not walk["on_main"] and walk["threads"] >= 1, walk
     # What is loaded: at least every cell within 60 m of where the walk ended, and nothing beyond 75 m of it.
-    x, z = walk["focus"]
+    (x, z), side = walk["focus"], walk["cell"]
     away = {
-        (cx, cz): math.hypot(max(cx * 24 - x, 0, x - (cx + 1) * 24), max(cz * 24 - z, 0, z - (cz + 1) * 24))
+        (cx, cz): math.hypot(max(cx * side - x, 0, x - (cx + 1) * side), max(cz * side - z, 0, z - (cz + 1) * side))
         for cx in range(-20, 40)
         for cz in range(-20, 20)
     }
@@ -301,6 +301,8 @@ def test_tiles_made_on_worker_threads_round_a_walk_equal_the_graph_in_one_go(set
 
     edits = report["edits"]
     assert edits["settled"] and edits["same"] and edits["first_gone"] and edits["second_there"], edits
+    assert edits["moved_settled"] and edits["moved_same"] and edits["pooled"] > 0, edits
+    assert edits["swapped_settled"] and edits["swapped_same"] and edits["pooled_after"] == 0, edits
     errors = report["errors"]
     assert "pois" in errors["graph"] and not errors["graph_has"] and "more than 0 m" in errors["size"], errors
     assert "physics ground" in errors["physics"], errors

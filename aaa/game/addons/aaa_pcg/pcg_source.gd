@@ -10,7 +10,8 @@ extends AaaWorldSource
 ## AaaPcgGraph.Result, in world space, as the metadata `pcg_result`: the ids that AaaPcgEdits needs.
 ##
 ## Worker threads read the graph, its curves and what the ground's callables touch: do not change them while it streams,
-## make a new source instead. A physics ground is refused for that reason. The streamer's `anchor` must stay at (0, 0).
+## give the streamer a new source instead. A physics ground is refused for that reason. The ground is asked in world space,
+## whatever an AaaFloatingOrigin has shifted. The streamer's `anchor` must stay at (0, 0).
 
 const PcgGraph := preload("res://addons/aaa_pcg/pcg_graph.gd")
 const PcgGround := preload("res://addons/aaa_pcg/pcg_ground.gd")
@@ -22,8 +23,6 @@ var _maker := _Maker.new()
 ## Everything a tile needs. Apart from the source, so that `procedural` keeps it alive while a job runs.
 class _Maker:
 	extends RefCounted
-	# Without a renderer, two threads that create MultiMeshes at once mix up their RIDs (Godot 4.7.2).
-	static var _spawning := Mutex.new()
 	var graph: PcgGraph
 	var ground: PcgGround
 	var side := 0.0
@@ -36,11 +35,14 @@ class _Maker:
 		lock.unlock()
 		var corner := Vector2(cell) * side
 		var result := graph.evaluate(Rect2(corner, Vector2(cell + Vector2i.ONE) * side - corner), ground, using)
-		if not result.ok or result.point_count() == 0:
+		if not result.ok:
+			push_error("AaaPcgSource, cell %s: %s" % [cell, result.error])
+		if result.point_count() == 0:
 			return null
 		var root := Node3D.new()
 		root.set_meta(&"pcg_result", result)
-		_spawning.lock()
+		if AaaWorldStreamer.rid_lock != null:
+			AaaWorldStreamer.rid_lock.lock()
 		for key: StringName in result.outputs:
 			var batch: Dictionary = (result.outputs[key] as Dictionary).duplicate()
 			var local: PackedFloat32Array = (batch["transforms"] as PackedFloat32Array).duplicate()
@@ -49,11 +51,14 @@ class _Maker:
 				local[at + 11] -= corner.y
 			batch["transforms"] = local
 			batch["node"].call(&"spawn_batch", root, batch)
-		_spawning.unlock()
+		if AaaWorldStreamer.rid_lock != null:
+			AaaWorldStreamer.rid_lock.unlock()
+		for node in root.get_children():
+			node.set_meta(&"aaa_whole", true)  # one prop, one step
 		return root
 
 
-## `error` says why a graph cannot be used; such a source has no tiles.
+## `error` says why a graph cannot be used, as a warning does; such a source has no tiles.
 static func create(graph: PcgGraph, tile_size: float, ground: PcgGround = null, edits: PcgEdits = null) -> AaaPcgSource:
 	var source := AaaPcgSource.new()
 	source.cell_size = tile_size
@@ -64,6 +69,7 @@ static func create(graph: PcgGraph, tile_size: float, ground: PcgGround = null, 
 		errors.append("Worker threads cannot read a physics ground: use AaaPcgGround.from_callable.")
 	if not errors.is_empty():
 		source.error = errors[0]
+		push_warning("AaaPcgSource: " + source.error)
 		return source
 	for node in graph.nodes:
 		var curve := node.get(&"curve") as Curve3D
@@ -78,7 +84,8 @@ static func create(graph: PcgGraph, tile_size: float, ground: PcgGround = null, 
 	return source
 
 
-## Takes a copy of `edits` for the tiles made from now on. Tiles that are there already stay as they are.
+## Takes a copy of `edits` for the tiles made from now on. For those that are there already, call the streamer's `remake`
+## with the cells that changed: for a moved point, both the one it left and the one it went to.
 func set_edits(edits: PcgEdits) -> void:
 	var copy: PcgEdits = null if edits == null else edits.duplicate(true)
 	_maker.lock.lock()

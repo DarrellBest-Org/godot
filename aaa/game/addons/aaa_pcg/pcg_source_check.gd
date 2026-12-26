@@ -7,7 +7,7 @@ const PcgGraph := preload("res://addons/aaa_pcg/pcg_graph.gd")
 const PcgGround := preload("res://addons/aaa_pcg/pcg_ground.gd")
 const PcgEdits := preload("res://addons/aaa_pcg/pcg_edits.gd")
 const CurveSource := preload("res://addons/aaa_pcg/nodes/curve_source.gd")
-const CELL := 24.0
+const CELL := 33.3
 
 var _threads := {}
 var _lock := Mutex.new()
@@ -67,7 +67,7 @@ static func _cell_rect(cell: Vector2i) -> Rect2:
 	return Rect2(Vector2(cell) * CELL, Vector2(CELL, CELL))
 
 
-## Of the loaded tiles: their combined hash, and that of the same cells evaluated here on the main thread.
+## Of the loaded tiles: their combined hash, and that of the graph evaluated once over all of them on the main thread.
 func _compare(streamer: AaaWorldStreamer, graph: PcgGraph, ground: PcgGround, edits: PcgEdits = null) -> Dictionary:
 	var rects: Array[Rect2] = []
 	var all := PcgGraph.Result.new()
@@ -80,7 +80,9 @@ func _compare(streamer: AaaWorldStreamer, graph: PcgGraph, ground: PcgGround, ed
 			continue
 		var batch: Dictionary = (tile.get_meta(&"pcg_result") as PcgGraph.Result).outputs[&"main_out"]
 		if all.outputs.is_empty():
-			all.outputs[&"main_out"] = {"ids": PackedInt64Array(), "choices": PackedInt32Array(), "transforms": PackedFloat32Array()}
+			all.outputs[&"main_out"] = {
+				"ids": PackedInt64Array(), "choices": PackedInt32Array(), "transforms": PackedFloat32Array(),
+			}
 		for key: String in ["ids", "choices", "transforms"]:
 			all.outputs[&"main_out"][key].append_array(batch[key])
 		# Where the instances really are, against the result's world transforms, mesh by mesh.
@@ -94,8 +96,21 @@ func _compare(streamer: AaaWorldStreamer, graph: PcgGraph, ground: PcgGround, ed
 				var at := child.global_transform * PcgEdits.read_xform(child.multimesh.buffer, i * 12).origin
 				worst_offset = maxf(worst_offset, at.distance_to(expected[i]))
 	var began := Time.get_ticks_usec()
-	var whole := graph.evaluate_cells(rects, ground, edits)
+	graph.evaluate_cells(rects, ground, edits)
 	var here_ms := (Time.get_ticks_usec() - began) / 1000.0
+	var around := rects[0]
+	for rect in rects:
+		around = around.merge(rect)
+	var once: Dictionary = graph.evaluate(around, ground, edits).outputs[&"main_out"]
+	var whole := PcgGraph.Result.new()
+	var kept := {"ids": PackedInt64Array(), "choices": PackedInt32Array(), "transforms": PackedFloat32Array()}
+	for i in (once["ids"] as PackedInt64Array).size():
+		var at := PcgEdits.read_xform(once["transforms"], i * 12).origin
+		if rects.any(func(rect: Rect2) -> bool: return rect.has_point(Vector2(at.x, at.z))):
+			kept["ids"].append(once["ids"][i])
+			kept["choices"].append(once["choices"][i])
+			kept["transforms"].append_array((once["transforms"] as PackedFloat32Array).slice(i * 12, i * 12 + 12))
+	whole.outputs[&"main_out"] = kept
 	return {"cells": rects.size(), "count": all.point_count(), "drawn": drawn, "worst_offset": worst_offset,
 		"same": all.sha256() == whole.sha256(), "whole_count": whole.point_count(),
 		"main_thread_ms_a_cell": here_ms / maxi(rects.size(), 1)}
@@ -115,6 +130,7 @@ func _walk() -> Dictionary:
 	var report := _compare(streamer, graph, PcgGround.from_callable(_hill))
 	report.merge({
 		"settled": settled, "on_main": on_main, "threads": threads, "focus": [focus.position.x, focus.position.z],
+		"cell": CELL,
 		"loaded": streamer.loaded_cells().map(func(c: Vector2i) -> Array: return [c.x, c.y]),
 		"stats": streamer.stats(), "error": source.error,
 	})
@@ -143,8 +159,31 @@ func _edits() -> Dictionary:
 	var streamer := _streamer(source, focus)
 	var report := {"settled": await _settle(streamer)}
 	report.merge(_compare(streamer, graph, ground, handed))
-	var tile: PackedInt64Array = (streamer.tile_at(Vector2i.ZERO).get_meta(&"pcg_result") as PcgGraph.Result).outputs[&"main_out"]["ids"]
+	var made := streamer.tile_at(Vector2i.ZERO).get_meta(&"pcg_result") as PcgGraph.Result
+	var tile: PackedInt64Array = made.outputs[&"main_out"]["ids"]
 	report.merge({"first_gone": not tile.has(ids[0]), "second_there": tile.has(ids[1])})
+
+	# A point moved to the next cell, and all remade: once, in its new place, though the pool holds the old tiles.
+	streamer.pool_size = 200
+	focus.position.x = 400.0
+	await process_frame
+	await _settle(streamer)
+	focus.position.x = 0.0
+	await process_frame
+	await _settle(streamer)
+	edits.move_point(ids[2], Transform3D(Basis.IDENTITY, Vector3(CELL + 5.0, 0.0, 5.0)))
+	source.set_edits(edits)
+	streamer.remake([Vector2i(0, 0), Vector2i(1, 0)] as Array[Vector2i])
+	report["moved_settled"] = await _settle(streamer)
+	report["moved_same"] = _compare(streamer, graph, ground, edits)["same"]
+	report["pooled"] = streamer.stats()["pooled"]
+	# Another source: nothing of the first is left, in the tree or in the pool.
+	var other := _dressing()
+	other.graph_seed += 1
+	streamer.source = AaaPcgSource.create(other, CELL, ground)
+	report["swapped_settled"] = await _settle(streamer)
+	report["swapped_same"] = _compare(streamer, other, ground)["same"]
+	report["pooled_after"] = streamer.stats()["pooled"]
 	streamer.free()
 	focus.free()
 	return report

@@ -677,7 +677,8 @@ and cross-cell moves appear once in their destination cell.
 `AaaPcgSource.create(graph, cell_size, ground, edits)` (`pcg_source.gd`) dresses the world round a moving player: set it
 as the `source` of an `AaaWorldStreamer`, whose worker threads then evaluate each tile's cell and whose frame budget the
 nodes enter under. A tile's root has the evaluated `Result` as metadata `pcg_result` (the point ids for `AaaPcgEdits`);
-`set_edits` counts for tiles made afterwards. The graph and what the ground's callable reads must not change while it
+`set_edits` counts for tiles made afterwards, so follow it with the streamer's `remake(cells)` (for a moved point, the cell
+it left and the one it went to). The graph and what the ground's callable reads must not change while it
 streams, and a physics ground is refused. Check headless with `res://addons/aaa_pcg/pcg_source_check.gd`.
 
 Check the graph headless:
@@ -2026,7 +2027,8 @@ Worlds bigger than memory: scene tiles on a square grid, loaded round moving poi
   with a script goes in whole with all below it, so its `_ready` finds its children; a tile whose root has a script is
   therefore one step. Metadata `aaa_whole` on a node asks for the same.
 - `AaaWorldSource` (`world_source.gd`): `from_manifest("tiles.json")`, JSON `{"cell_size": 128, "tiles": {"3,-7":
-  "tile_3_-7.scn"}}`, and/or `procedural`, a `func(cell: Vector2i) -> Node` that runs on a worker thread.
+  "tile_3_-7.scn"}}`, and/or `procedural`, a `func(cell: Vector2i) -> Node` that runs on a worker thread. `remake(cells)` on the streamer has
+  procedural tiles made again, pooled ones too, and so has setting another `source`.
 - `AaaFloatingOrigin` (`floating_origin.gd`): a node beside the world's others. When `focus` is `threshold` metres out it
   moves every top-level node back in one physics tick, whole metres, and emits `shifted(shift, offset)`; `to_world` and
   `to_scene` convert (world positions are 64-bit). Characters and moving platforms are put in place at once in the
