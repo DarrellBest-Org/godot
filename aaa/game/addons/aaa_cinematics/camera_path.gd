@@ -28,7 +28,8 @@ extends Node3D
 ##
 ## Following a target: with `aim_at` set to a Node3D (a path from this node), the camera rides the keys' positions
 ## as before but looks at that node, `aim_offset` metres (world axes) from its origin, wherever it is that frame,
-## with a level horizon. The keys' headings are not used then. Handheld shake goes on top. Focus keys are not
+## with a level horizon. `aim_frame` says where in the picture it sits: (0.5, 0.5) the middle, (0.33, 0.5) on the left
+## third; it stays there through a zoom. The keys' headings are not used then. Handheld shake goes on top. Focus keys are not
 ## tied to the target: a key's `focus` is still a distance in metres, whatever the camera looks at.
 
 const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed within 1% on the pool's path (64: 3%)
@@ -41,6 +42,7 @@ const STEPS_PER_SEGMENT := 256  # arc-length table resolution: cruise speed with
 @export var shake_seed := 1
 @export var aim_at := NodePath()  # a Node3D the camera keeps looking at (empty: the keys' headings)
 @export var aim_offset := Vector3.ZERO  # metres from that node's origin to the point aimed at, world axes
+@export var aim_frame := Vector2(0.5, 0.5)  # where in the picture that point sits: (0, 0) top left, (1, 1) bottom right
 ## With `focus` keys: the share of the focus distance that stays sharp on each side of it (0.25 at 4 m: 3 to 5 m).
 @export_range(0.01, 0.9) var sharp_range := 0.25
 
@@ -175,7 +177,7 @@ func steady(at: float) -> Transform3D:
 	var u := parameter - segment
 	var rotation_now := _rotations[segment].spherical_cubic_interpolate(_rotations[segment + 1],
 			_rotations[maxi(segment - 1, 0)], _rotations[mini(segment + 2, _rotations.size() - 1)], u)
-	return _aimed(Transform3D(Basis(rotation_now.normalized()), _position_at(parameter)))
+	return _aimed(Transform3D(Basis(rotation_now.normalized()), _position_at(parameter)), at)
 
 
 ## The Node3D `aim_at` names, or null (not set, not in the tree, nothing there, or not a Node3D).
@@ -188,8 +190,8 @@ func aim_point() -> Vector3:
 	return aim_target().global_position + aim_offset
 
 
-## `pose` turned to look at the target, when there is one; the horizon level.
-func _aimed(pose: Transform3D) -> Transform3D:
+## `pose`, the one at `at` seconds, turned to have the target at `aim_frame`, when there is one; the horizon level.
+func _aimed(pose: Transform3D, at: float) -> Transform3D:
 	var target := aim_target()
 	if target == null:
 		return pose
@@ -199,6 +201,8 @@ func _aimed(pose: Transform3D) -> Transform3D:
 	if not towards.is_finite() or towards.length() < 0.01:
 		return pose
 	towards = towards.normalized()
+	if not aim_frame.is_equal_approx(Vector2(0.5, 0.5)):
+		return Transform3D(_framed(towards, at), pose.origin)
 	# The horizon is level right up to vertical (within 0.08 degrees of it, where single precision gives out).
 	# There no horizon is level: the keys' own "up" (which way the top of the frame points) decides.
 	var up := Vector3.UP if absf(towards.dot(Vector3.UP)) < 0.999999 else pose.basis.y
@@ -206,6 +210,25 @@ func _aimed(pose: Transform3D) -> Transform3D:
 		up = pose.basis.z
 	pose.basis = Basis.looking_at(towards, up)
 	return pose
+
+
+## The heading, horizon level, that shows the direction `towards` at `aim_frame`: a pitch, then a turn. When the target
+## is too near straight up or down for that (a level camera cannot show it so far to the side), the nearest pitch.
+func _framed(towards: Vector3, at: float) -> Basis:
+	var view := camera()
+	var fov := lens_at(&"fov", at)
+	var half := Vector2.ONE * tan(deg_to_rad(fov if fov > 0.0 else view.fov) / 2.0)
+	var picture := view.get_viewport().get_visible_rect().size
+	if view.keep_aspect == Camera3D.KEEP_WIDTH:
+		half.y *= picture.y / picture.x
+	else:
+		half.x *= picture.x / picture.y
+	# The target's direction as the camera sees it: right, up, and forward along -Z.
+	var seen := Vector3((aim_frame.x * 2.0 - 1.0) * half.x, (1.0 - aim_frame.y * 2.0) * half.y, -1.0).normalized()
+	var reach := Vector2(seen.y, seen.z).length()
+	var pitch := asin(clampf(towards.y / reach, -1.0, 1.0)) - atan2(seen.y, -seen.z)
+	var pitched := Basis(Vector3.RIGHT, pitch) * seen
+	return Basis(Vector3.UP, atan2(towards.x, towards.z) - atan2(pitched.x, pitched.z)) * Basis(Vector3.RIGHT, pitch)
 
 
 func last_position() -> Vector3:
@@ -329,6 +352,8 @@ func problem() -> String:
 		return "aim_at: %s is this path or part of it: the camera cannot look at itself" % aim_at
 	if not aim_offset.is_finite():
 		return "aim_offset must be three numbers (got %s)" % aim_offset
+	if not (aim_frame.x >= 0.0 and aim_frame.x <= 1.0 and aim_frame.y >= 0.0 and aim_frame.y <= 1.0):
+		return "aim_frame must be two numbers from 0 to 1 (got %s)" % aim_frame
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
 		return "ease_seconds must be 0 or above (got %s)" % ease_seconds
 	if keys().size() < 2:

@@ -588,6 +588,13 @@ def test_a_path_with_aim_at_keeps_a_moving_target_in_the_centre_with_a_level_hor
     assert np.linalg.norm(overhead["right"]) == pytest.approx(1.0, abs=1e-5)
     nearly = found["nearly"]  # half a degree off vertical the horizon is level again: no jump in roll on the way up
     assert abs(nearly["right"][1]) < 1e-5 and nearly["forward"][1] == pytest.approx(np.cos(np.radians(0.5)), abs=1e-5)
+    # `aim_frame`: the target sits at (0.3, 0.6) of the picture while it moves and the camera travels and zooms.
+    framed = found["framed"]
+    assert np.allclose([row["at"] for row in framed], [0.3, 0.6], atol=1e-3)
+    assert not any(row["behind"] for row in framed) and max(abs(row["right_y"]) for row in framed) < 1e-5
+    assert framed[0]["fov"] == pytest.approx(60) and framed[20]["fov"] == pytest.approx(25)
+    assert np.isfinite(found["framed_overhead"]["forward"]).all() and found["framed_overhead"]["forward"][1] > 0.8
+    assert "aim_frame" in found["problem_frame"]
     # Without a target the keys' headings are back; a target that is not there is a reason not to play.
     assert np.allclose(found["plain"]["forward"], [1, 0, 0], atol=1e-5)
     assert found["problem_with"] == "" and found["problem_none"] == ""

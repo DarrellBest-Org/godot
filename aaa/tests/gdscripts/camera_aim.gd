@@ -1,6 +1,6 @@
 ## Test helper: a camera path with `aim_at` set, sampled while its target moves. Prints "AIM <json>": for each
 ## sample the camera position, its forward and right vectors, and where the target was; then the same path with
-## a target straight overhead (the one direction a level horizon cannot hold) and half a degree off it, with no
+## a target straight overhead (the one direction a level horizon cannot hold) and half a degree off it, off-centre (`aim_frame`), with no
 ## target (the keys' own headings), and what `problem()` says for a target that is not there or is one of the
 ## path's own keys.
 ##     godot --headless --path <project> --script camera_aim.gd
@@ -43,6 +43,26 @@ func _run() -> void:
 	target.global_position += Vector3(4.0 * tan(deg_to_rad(0.5)), 0, 0)
 	var nearly := _row(path.call(&"sample", 0.0), target.global_position)
 	var problem_with: String = path.call(&"problem")
+	# Off-centre, with a zoom from 60 to 25 degrees: where Godot's own projection puts the target in the picture.
+	path.get_node(^"k0").set_meta(&"fov", 60.0)
+	path.get_node(^"k2").set_meta(&"fov", 25.0)
+	path.set(&"aim_frame", Vector2(0.3, 0.6))
+	var view: Camera3D = path.call(&"camera")
+	var framed: Array = []
+	for keep in [Camera3D.KEEP_HEIGHT, Camera3D.KEEP_WIDTH]:
+		view.keep_aspect = keep
+		for step in 21:
+			target.global_position = Vector3(-1.0 + 2.0 * step / 20.0, 3.0 * sin(step * 0.3), 0.5)
+			path.call(&"pose_camera", total * step / 20.0)
+			var seen := view.unproject_position(path.call(&"aim_point")) / root.get_visible_rect().size
+			framed.append({"at": [seen.x, seen.y], "fov": view.fov, "right_y": view.global_basis.x.y,
+					"behind": view.is_position_behind(path.call(&"aim_point"))})
+	# Straight overhead no level camera shows the target at the side: still a real pose.
+	target.global_position = (path.call(&"sample", 0.0) as Transform3D).origin + Vector3(0, 3.5, 0)
+	var framed_overhead := _row(path.call(&"sample", 0.0), target.global_position)
+	path.set(&"aim_frame", Vector2(0.3, 1.2))
+	var problem_frame: String = path.call(&"problem")
+	path.set(&"aim_frame", Vector2(0.5, 0.5))
 	path.set(&"aim_at", NodePath("k1"))
 	var problem_own_key: String = path.call(&"problem")
 	path.set(&"aim_at", NodePath("../nothing_here"))
@@ -50,6 +70,7 @@ func _run() -> void:
 	path.set(&"aim_at", NodePath(""))
 	var plain := _row(path.call(&"sample", 0.0), target.global_position)
 	print("AIM ", JSON.stringify({"rows": rows, "overhead": overhead, "plain": plain, "nearly": nearly,
+			"framed": framed, "framed_overhead": framed_overhead, "problem_frame": problem_frame,
 			"problem_own_key": problem_own_key, "problem_with": problem_with,
 			"problem_missing": problem_missing, "problem_none": path.call(&"problem")}))
 	quit(0)
