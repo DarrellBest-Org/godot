@@ -3,9 +3,9 @@
 // Share of the sun the clouds let through to each spot of sea level round the eye: finely for the ground, and over a
 // far wider square for the shafts in the air.
 
-// air.glslinc 24f96049c831
+// air.glslinc aba7892d0c89
 #include "air.glslinc"
-// cloud_shape.glslinc 580b5127d62f
+// cloud_shape.glslinc 0c02e7752726
 #include "cloud_shape.glslinc"
 // air_map.glslinc d70b4d3aa913
 #include "air_map.glslinc"
