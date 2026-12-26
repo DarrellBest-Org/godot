@@ -2089,6 +2089,33 @@ telling each moved node that wants to know, `render` the rendering server's cull
 | a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
 | boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
 
+## Perception (`addons/aaa_perception`)
+
+Game-agnostic creature sight, hearing, memory and lazy debug drawing (G15 step 1).
+
+- `AaaPerceptionManager` (`perception_manager.gd`, a `Node`): schedules all `AaaPerceiver` sight looks and budgeted
+  `AaaStimulus` (`perception_stimulus.gd`) noise events in deterministic node-path order within a hard per-frame ray
+  budget (`max_rays_per_frame`, default 64) with zero steady-state allocations. Reports `last_rays_used`,
+  `peak_rays_used`, `oldest_look_age_seconds`, `oldest_look_late_frames`, and `last_step_usec`; joins `aaa_state`.
+  Buffers `noticed`, `lost`, and `heard` signals and flushes them after each `step(delta)` so callbacks may add or
+  remove perceivers and targets safely.
+- `AaaPerceiver` (`perceiver.gd`, a `Node3D`): looks down `-Z` in a cone (`fov_degrees`, `sight_range_m`) with an
+  all-round close zone (`near_radius_m`). Notice rate scales with `(1 / base_notice_seconds) * visibility *
+  (1 - d / sight_range_m)^distance_falloff_power * angle_factor * illumination` across target sample points on
+  `sight_mask`. Hearing evaluates budgeted noise events (position, dB at 1 m, tag), taking the louder of the
+  connected `navigation_map` path length and the straight line through walls, minus `wall_loss_db` per wall crossed on
+  `hearing_mask`. Fixed-capacity packed-array memory stores last position, time and linearly fading certainty per
+  target (`memory_duration_seconds`). Signals: `noticed`, `lost`, `heard` (also logged to `Harness` when present).
+- `AaaPerceptionTarget` (`perception_target.gd`, a `Node3D`): sight sample points (`sample_offsets`), reported
+  brightness (`illumination` 0 to 1, default 1), own-collider check, and `emit_noise(loudness_db, tag)`.
+- `AaaPerceptionDebug` (`perception_debug.gd`): draws cone, near circle, latest sample rays, fading memory markers,
+  and a billboarded state label. Off by default (`debug_draw = false`) and creates no nodes or per-frame work while off.
+- Example scene: `res://examples/perception/perception_example.tscn` (lit corridor, central pillar, dark corner
+  alcove, L-shaped navmesh, two perceivers and an intruder).
+- Headless check: `godot --headless --path game --script res://addons/aaa_perception/perception_check.gd`
+  (`tests/test_perception.py`).
+
+
 So visiting nodes is cheap; each **visible mesh instance** that has to tell the rendering server is what costs. **Guideline:** for
 a cheap shift build tiles of few `VisualInstance3D` nodes: merge repeated meshes into a `MultiMeshInstance3D` a tile and static
 ones into one mesh (at the price of culling and LOD by the tile, not by the object). Folders, one common parent and bodies
