@@ -1886,10 +1886,13 @@ sRGB-encoded projector PNG plus a JSON sidecar beside it (`peak_candela`, `total
 `spot_angle` below 90 degrees); omni projectors are 2:1 equirectangular panoramas (`2*size x size`, nadir at the top
 row, zenith at the bottom) which Godot converts to dual-paraboloid when populating `decal_atlas_srgb`.
 
-Types B (floodlights) and A (headlamps) measure from the beam, up to 90 degrees each way. They are resampled with the
-beam as nadir, so a spot light shines along it. `+V` is taken as up and `+H` as right; sources disagree on that sign, so a
-file that is not the same upside down gets an `orientation_note`: if its pattern is upside down, turn the light 180 degrees
-about the beam.
+Types B (floodlights) and A (headlamps) measure from the beam, up to 90 degrees each way. The beam is
+taken as nadir, so a spot light shines along it. A table that
+starts at 0 is mirrored to the other side. `+V` is taken as up and `+H` as right; not every source does, so a file that is
+not the same on all sides gets an `orientation_note`: a pattern upside down needs the light turned 180 degrees about its
+beam; one mirrored left to right cannot be corrected that way. `beam_angle_deg` and `field_angle_deg` are full cones about
+the axis: for a fan-shaped flood or a beam off the axis they are not the widths a data sheet gives. A wide, flat flood gets
+a `spot_angle` near 85 degrees, where 256 pixels leave two rows for a 10 degree beam: use `--size 1024`.
 
 Orientation convention (the same for both light types): for a light aimed straight down — an unrotated `OmniLight3D`,
 or a `SpotLight3D` rotated `(-90, 0, 0)` degrees so its `-Z` points along `-Y` — IES vertical angle 0 degrees (nadir)

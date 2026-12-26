@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** Projector textures on spot and omni lights.
 - **Ours:** `aaa ies` (importer, lumens, beam and field angle, projector images) and `AaaIesLight` (applies a profile to a SpotLight3D or OmniLight3D).
-- **Gap to 100:** Fixture library of real files with licences, area lights, profiles in the bake (R2), pass cost for 100 lights on the reference GPU, a manufacturer's Type A and B file (the sign of V).
+- **Gap to 100:** Fixture library of real files with licences, area lights, profiles in the bake (R2), pass cost for 100 lights on the reference GPU, a manufacturer's Type A and B file (which way V and H point).
 
 ## How it gets built
 

@@ -279,7 +279,7 @@ def test_types_a_and_b_give_the_same_light_as_the_directions_they_measure(ptype:
         angles, angles, lambda v, h: _lopsided_flood(*_beam_direction(ptype, v, h)), photometric_type=ptype
     )
     profile = ies.parse(text)
-    assert profile.photometric_type == {2: "B", 3: "A"}[ptype] and profile.half_turn_matters
+    assert profile.photometric_type == {2: "B", 3: "A"}[ptype] and profile.senses_matter
     for theta in (0.0, 7.0, 33.0, 61.0, 85.0):
         for phi in (0.0, 45.0, 101.0, 180.0, 233.0, 270.0, 340.0):
             sine, cosine = np.sin(np.radians(theta)), np.cos(np.radians(theta))
@@ -288,6 +288,13 @@ def test_types_a_and_b_give_the_same_light_as_the_directions_they_measure(ptype:
     assert profile.candela(91.0, 0.0) == 0.0
     # Its flux: the integral of cos^2 over the half sphere is 2 pi / 3; the lopsided terms cancel.
     assert profile.total_lumens() == pytest.approx(2000 * np.pi / 3, rel=2e-3)
+
+
+def test_a_beam_to_one_side_is_flagged_and_an_even_one_is_not() -> None:
+    angles = [float(angle) for angle in range(-90, 91, 5)]
+    for spot, flagged in (((0.0, 20.0), True), ((20.0, 0.0), True), ((0.0, 0.0), False)):  # V, H
+        text = _make_ies(angles, angles, lambda v, h, at=spot: 100.0 if (v, h) == at else 0.0, photometric_type=2)
+        assert ies.parse(text).senses_matter == flagged, spot
 
 
 def test_types_a_and_b_differ_off_the_axes_and_a_quarter_table_is_mirrored() -> None:
@@ -306,10 +313,40 @@ def test_types_a_and_b_differ_off_the_axes_and_a_quarter_table_is_mirrored() -> 
         right, up, ahead = _beam_direction(ptype, 60.0, 60.0)
         theta, phi = np.degrees(np.arccos(ahead)), np.degrees(np.arctan2(up, right))
         for mirrored in (phi, 180.0 - phi, 180.0 + phi, 360.0 - phi):
-            assert profile.candela(theta, mirrored) > 780.0, "all four quarters have the bright spot"
-        assert not profile.half_turn_matters
+            assert profile.candela(theta, mirrored) == pytest.approx(900.0, abs=0.1), (
+                "all four quarters have the bright spot"
+            )
+        assert not profile.senses_matter
     b_phi = np.degrees(np.arctan2(*_beam_direction(2, 60.0, 60.0)[[1, 0]]))
     assert corner[3].candela(np.degrees(np.arccos(0.25)), b_phi) < 0.5 * 900.0, "the poles are not the same"
+
+
+@pytest.mark.parametrize("ptype", [2, 3])
+@pytest.mark.parametrize("step", [0.1, 0.5, 1.0])
+def test_a_narrow_beam_off_the_axis_keeps_its_peak_and_flux(ptype: int, step: float) -> None:
+    half_width = max(0.3, 2.0 * step)
+    angles = [round(float(angle), 3) for angle in np.arange(-24.0, 24.0 + step / 2, step)]
+    beam = np.maximum(0.0, 1.0 - np.hypot(*np.meshgrid(np.array(angles) - 10.0, np.array(angles) - 13.0)) / half_width)
+    rows = {(v, h): 1000.0 * beam[j, i] for j, h in enumerate(angles) for i, v in enumerate(angles)}
+    profile = ies.parse(_make_ies(angles, angles, lambda v, h: rows[v, h], photometric_type=ptype))
+    assert profile.peak_candela == pytest.approx(1000.0 * beam.max())
+    right, up, ahead = _beam_direction(ptype, 10.0, 13.0)
+    off, towards = np.degrees([np.arccos(ahead), np.arctan2(up, right)])
+    assert profile.candela(off, towards) == pytest.approx(1000.0 * beam.max(), rel=1e-3)
+    # A solid angle in these coordinates is the cosine of the angle measured from the pole's equator: V for A, H for B.
+    from_pole = np.cos(np.radians(angles))
+    weight = from_pole[None, :] if ptype == 3 else from_pole[:, None]
+    truth = 1000.0 * float((beam * weight).sum()) * np.radians(step) ** 2
+    assert profile.total_lumens() == pytest.approx(truth, rel=2e-3)
+
+
+def test_a_sharp_cutoff_does_not_leak_above_it() -> None:
+    angles = [round(float(angle), 3) for angle in np.arange(-30.0, 30.1, 0.5)]
+    profile = ies.parse(_make_ies(angles, angles, lambda v, _h: 5000.0 if v <= 0 else 0.0, photometric_type=3))
+    for h in (-25.0, -10.0, 5.0, 20.0):
+        right, up, ahead = _beam_direction(3, 1.0, h)  # a degree above the cutoff
+        light = profile.candela(np.degrees(np.arccos(ahead)), np.degrees(np.arctan2(up, right)))
+        assert light < 1e-6, h
 
 
 @pytest.mark.parametrize("ptype", [2, 3])
