@@ -2122,3 +2122,35 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Hit reactions and ragdoll blend (`addons/aaa_motion`)
+
+Physics-driven hit reactions and full-body ragdoll hand-back layered over animation as `SkeletonModifier3D` nodes (G10).
+Both nodes are game-agnostic, carry no autoload, never enable `_process` or `_physics_process`, and set `active = false`
+whenever idle so `Skeleton3D` skips them in C++ at 0 ms cost.
+
+- `AaaHitReaction` (`hit_reaction.gd`, extends `SkeletonModifier3D`): add as a child of `Skeleton3D`, optionally tune
+  per-bone springs and swing-twist limits via `configure_bone(...)` or `configure_humanoid_defaults()`, and call
+  `apply_hit(bone_name, world_impulse, world_hit_point, propagation_depth, propagation_falloff)` or
+  `apply_local_angular_impulse(bone_idx, local_omega)`. Impulses inject angular velocity into the struck bone and
+  attenuate up parent joints and to immediate children; multiple hits add linearly inside joint limits. Active bones
+  integrate an exact closed-form damped harmonic oscillator in bone-local exponential-map coordinates (one analytical
+  step per bone inside limits, fine per-bone substepping only on ticks crossing a swing/twist limit, so 30 and 144 fps
+  agree within 5 mm), clamp strictly to anatomical swing-twist limits, and blend back to the underlying animation within
+  `blend_out_time` (default 0.5 s, within 1 mm). Zero per-frame heap allocation; budget <= 0.05 ms per active hit
+  character, 0 ms when idle. Signals: `hit_applied`, `hit_finished`. Set `debug_draw = true` to draw per-bone strain
+  colors and the last impulse vector (zero cost when false or idle).
+- `AaaRagdollBlend` (`ragdoll_blend.gd`, extends `SkeletonModifier3D`): add as a child of `Skeleton3D` after
+  `PhysicalBoneSimulator3D` and bind `simulator`, `animation_player`, and `character_root` via `setup(...)` or NodePath
+  exports. `start_ragdoll(world_impulse, hit_bone_name, world_hit_point)` clears any sibling `AaaHitReaction`, zeroes
+  stale body velocities, activates `PhysicalBoneSimulator3D`, tracks pelvis speed until settled (`ragdoll_settled`), and
+  caches live world-space bone poses. `start_get_up(clip_override)` snapshots every bone in world space, detects supine
+  vs prone from `hips_forward_axis`, samples the opening `clip_match_window` of `get_up_back` / `get_up_front` to match
+  start time and spine yaw, probes the floor beneath the hips, moves `character_root` to match (preserving scale),
+  re-expresses the captured ragdoll pose in the new skeleton space (0 mm frame-0 pop), stops physics, and smoothsteps
+  into the get-up clip (capped by `max_blend_speed` and per-frame `max_frame_jump_m` so no bone jumps > 5 cm in a
+  frame at 30 or 60 fps). Signals: `ragdoll_started`, `ragdoll_settled`,
+  `get_up_started`, `get_up_finished`, `state_changed`. Set `debug_draw = true` to draw live ragdoll/blended skeletons,
+  captured ghost pose, and root alignment arrow.
+- Headless check: `godot --headless --path game --script res://addons/aaa_motion/hit_check.gd` (prints
+  `BUILD HITREACTION {json}`; tested by `tests/test_hit_reaction.py`).
