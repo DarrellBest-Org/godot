@@ -37,7 +37,8 @@ def small_game(folder: Path, autoload: str, main: str) -> Path:
         ("extends Node\n", "extends Node3D\n", "pass", ""),
         (
             "extends Node\n",
-            "extends Node3D\nfunc _exit_tree() -> void:\n\tOS.kill(OS.get_process_id())\n",
+            # not OS.kill: on Windows that ends the game with exit code 0
+            'extends Node3D\nfunc _exit_tree() -> void:\n\tOS.crash("gone")\n',
             "fail",
             "exit code",
         ),
