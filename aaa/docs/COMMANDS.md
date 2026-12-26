@@ -28,6 +28,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
+| `aaa anim-audit TARGET [--fps HZ] [--ground-y M] [--foot-sole-offset M] [--plant-height-cm CM] [--max-slide-cm CM] [--max-penetration-cm CM] [--max-loop-pos-cm CM] [--max-loop-deg DEG] [--pop-pos-cm CM] [--pop-deg DEG] [--foot-bone NAME ...] [--stride-velocity VX VY VZ] [--limits JSON] [--no-default-limits] [--no-root-motion] [--no-plot] [--out DIR]` | Audits every `Skeleton3D` animation clip in a `res://` scene/model or folder (headless): foot slide while planted, feet through the ground, loops that do not close, joints past their limits, pops and non-finite keyframes, plus foot height and speed PNG plots; exit 1 on any fault. See "Animation audit" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
@@ -121,6 +122,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
+| `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -2122,3 +2124,38 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Animation audit (`addons/aaa_motion`, `aaa anim-audit`)
+
+Offline animation quality checker for `Skeleton3D` clips (G10). Runs headless without mutating the skeleton or
+`AnimationPlayer`, without requiring nodes to enter the `SceneTree`, and costs zero CPU or memory when unused (no
+autoload, no `_process`, no background threads).
+
+- `AaaAnimAudit` (`addons/aaa_motion/anim_audit.gd`, `RefCounted`): evaluates `Animation` tracks directly against
+  `Skeleton3D` rest poses at `sample_fps` (default 60 Hz) and reports every fault with `clip`, `bone`, `time` (s),
+  measured value and limit:
+  - `foot_slide`: cumulative horizontal travel during a contiguous planted contact (`sole_y <= ground_y + plant_height_m`,
+    default 2 cm) above `max_foot_slide_m` (default 1.5 cm, so a 1 cm slide passes and a 2 cm slide fails). Contacts split
+    across a `LOOP_LINEAR` seam merge cleanly using the clip's horizontal root displacement. Set `stride_velocity` for
+    in-place clips.
+  - `ground_penetration`: foot sole below `ground_y - max_penetration_m` (default 0.5 cm).
+  - `loop_mismatch`: for `LOOP_LINEAR` clips, bone position (> 1 cm in character-space metres, ignoring root XZ when
+    `allow_root_motion_xz` is true), rotation (> 2 deg) or scale (> 0.01) gap between `t = 0` and `t = length`.
+  - `joint_limit`: angular deviation from rest pose beyond explicit per-bone `joint_limits` (gimbal-free rotation-vector
+    `min`/`max` degrees and/or `max_angle_deg`) or conservative axis-agnostic humanoid defaults (`use_default_limits`).
+  - `pop`: central third-difference discontinuity on local scaled bone positions and local bone rotations
+    (`dp[i] - 0.5 * (dp[i-1] + dp[i+1])` above 4 cm or 15 deg, FPS-invariant across 30/60/144 Hz, without propagating
+    ancestor pops to untouched child bones) or instantaneous speed above 12 m/s / 900 deg/s.
+  - `non_finite`: NaN, infinity or zero-length quaternion keyframes (detected before engine interpolation so no
+    `ERROR:` is emitted).
+- `AaaAnimAudit.build_debug_mesh(clip_report)`: builds an on-demand `ArrayMesh` (`PRIMITIVE_LINES`, unshaded
+  vertex colours: green planted, cyan swing, red sliding, magenta reported ground penetration, yellow pop markers)
+  with zero per-frame work.
+- `aaa anim-audit <scene or folder>` (MCP `audit_animation`, via packaged `aaa_platform/gdscripts/anim_audit_run.gd`
+  so it runs on any `AAA_PROJECT`): scans a `res://` scene/model (`.tscn`, `.scn`, `.glb`, `.gltf`, `.fbx`) or
+  recursively scans a `res://` folder (skipping symlinked subdirectories, collecting unloadable files in
+  `load_errors`), writes `report.json` and per-clip foot height/speed PNG plots (`anim_audit.py`), and exits 1 when
+  any fault or load error is found.
+- Budget: a 10 s clip (65 animated bones, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
+- Headless check: `godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd`
+  (`tests/test_anim_audit.py`).
