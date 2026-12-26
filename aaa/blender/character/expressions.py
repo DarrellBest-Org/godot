@@ -26,7 +26,7 @@ LID_SHAPES = ("eyeBlink", "eyeSquint", "eyeLookDown")
 # Landmarks of each eye by the kit's side names: outer and inner column as (upper lid, lower lid).
 LID_COLUMNS = {"L": ((44, 46), (43, 47)), "R": ((37, 41), (38, 40))}
 CORNEA_CLEARANCE = 0.012
-CALM = 0.41  # height of the opening between calm lids, in eye radii
+CALM = 0.31  # how far (cm) over the middle of the eye a calm upper lid stands: it covers 2 mm of the iris
 
 
 def load(kit: Path, head: ict_face.Head) -> dict[str, np.ndarray]:
@@ -53,7 +53,8 @@ def rest_lids(kit: Path, head: ict_face.Head) -> None:
     for (side, columns), eye in zip(LID_COLUMNS.items(), ict_face.eyeballs(head), strict=True):
         blink = ict_face._vertices(kit / f"eyeBlink_{side}.obj") - neutral
         opening = np.mean([head.landmarks[up, 1] - head.landmarks[low, 1] for up, low in columns])
-        share = np.clip(1.0 - CALM * eye[1] / opening, 0.0, 0.25)
+        over = np.mean([head.landmarks[up, 1] for up, _ in columns]) - eye[0][1]
+        share = np.clip((over - CALM) / opening, 0.0, 0.25)
         blink *= share * _lid_travel(head.vertices, neutral, blink, columns)[:, None]
         moved += _clear_of_eye(head.vertices, blink, *eye)
     head.vertices = head.vertices + moved
