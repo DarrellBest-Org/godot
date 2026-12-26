@@ -81,7 +81,12 @@ need the owner's yes before they merge.
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
 - **Many lights on a real GPU** (R16): GPU-MS of `aaa/engine/many_lights` (street, 500 lights) at 1440p on Thor or the RTX 3080
-  (goal 16.6 ms), and a look at the same pictures there. Only lavapipe so far.
+  (goal 16.6 ms), and a look at the same pictures there. Only lavapipe so far. Also a run on a
+  driver with no ray query.
+- **Leaves that sparkle** (G9, antialiasing): trees 8 m and more behind the pool's broken panes still glitter in motion at 1080p.
+  Temporal antialiasing cut one-frame blinks there by 28% only (video of the walk, 2026-12-23). Next: fade far leaves
+  into their distance version by pixel size, not by distance alone, and measure with the tour (`walk/tour.gd`).
+- **Roof boards at grazing angles**: one row of dots is left above the pool's windows, at 0:43 of the tour.
 - **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
   at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
