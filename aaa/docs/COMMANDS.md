@@ -2122,3 +2122,33 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Abilities, attributes and effects (`addons/aaa_abilities`)
+
+Game-agnostic attribute, effect and ability framework with zero idle cost (no autoload; `_process` turns off whenever
+no timed/repeating effect, cooldown or active timed ability is running).
+
+- `attribute_set.gd` (`AaaAttributeSet`): named attributes (`base`, `current`, optional `min`/`max` and linked
+  `max_attribute`) with `ADD`, `PERCENT_ADD`, `MULTIPLY` and priority-resolved `OVERRIDE` modifiers. Active modifier
+  values are sorted before accumulation so evaluation is bit-for-bit order-independent and removing all modifiers
+  restores the exact `base` value.
+- `effect.gd` (`AaaEffect`): `Resource` for `INSTANT`, `TIMED` and `INFINITE` effects with optional phase-drift-free
+  repeating ticks (`period`, `periodic_modifiers`), reference-counted `granted_tags`, `required_tags`, `blocked_tags`,
+  `cancel_effects_with_tags` and stacking policies (`NONE`, `AGGREGATE_BY_SOURCE`, `AGGREGATE_BY_TARGET`; duration
+  `REFRESH_ON_STACK`, `NEVER_REFRESH`, `EXTEND_ON_STACK`; expiration `CLEAR_ALL`, `REMOVE_SINGLE`; overflow `KEEP_MAX`,
+  `REJECT`).
+- `ability.gd` (`AaaAbility`): `Resource` with attribute `costs`, `cooldown` (and optional `cooldown_tag`),
+  `active_duration`, `ability_tags`, `activation_required_tags`, `activation_blocked_tags`, `cancel_abilities_with_tags`,
+  `block_abilities_with_tags` and `effects_on_activate`.
+- `ability_owner.gd` (`AaaAbilityOwner`): `Node` per actor with an O(1) `_next_wake_time` fast path and chronological
+  zero-allocation discrete-event `step(delta)`, re-entrancy-safe signal dispatch with snapshotted ability/cooldown
+  tags, `WeakRef` source tracking safe across freed owners, atomic JSON-safe `save_state()`/`load_state()` (plus
+  `aaa_save_state`/`aaa_load_state` for `AaaWorldState`), `get_recent_events(limit)` and opt-in co-op command
+  recording (`record_events`, `set_event_sink`, `replay_events`).
+- `debug_panel.gd` (`AaaAbilityDebugPanel`): signal-driven `PanelContainer` overlay showing attributes, tags, active
+  effects, abilities/cooldowns and recent events (reading only the tail `max_event_lines`); `_process` stays off while
+  hidden, unbound or idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_abilities/abilities_check.gd` (or
+  `-- --capture <png_path>` with a renderer to capture the debug panel proof image; `tests/test_abilities.py`),
+  printing one `BUILD ABILITIES {json}` line with `cpu_ms`, `cpu_ms_p95`, `cpu_ms_max`, `memory_bytes` and the co-op
+  `event_list`. Budget: 1,000 owners with 5 effects each within 1 ms on a 2020 desktop core (test allows 2 ms).
