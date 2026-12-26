@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MotionDatabase" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A searchable collection of recorded motion, for [MotionMatcher].
+	</brief_description>
+	<description>
+		Holds every frame of an [AnimationLibrary] as a short list of numbers, the [i]features[/i]: where the character will be and which way it will face in the next second, where its feet are, and how fast its feet and hips move. A [MotionMatcher] compares them several times a second with what the player wants, and plays on from the frame that fits best.
+		Fill in the bone names, call [method build] once with a skeleton of the character, and save the resource. The features are saved with it in a compact form (as [code].res[/code], about 70 bytes for each frame), so a game only loads them. Build again when an animation or a setting changes. The animations themselves are not copied: the database needs its [member animation_library] to play.
+		[codeblock]
+		var database = MotionDatabase.new()
+		database.animation_library = preload("res://motion/library.res")
+		database.animation_tags = { "crouch_idle": ["crouch"], "walk": ["walk"], "run": ["run"] }
+		database.build($Character/Skeleton3D)
+		ResourceSaver.save(database, "res://motion/database.res", ResourceSaver.FLAG_COMPRESS)
+		[/codeblock]
+		[b]What the clips need:[/b] motion as it was recorded, with the way the character goes in the hips or in a root bone, not walking on the spot. Walking and running cycles should have a [member Animation.loop_mode] and be one whole cycle long. Turns, starts and stops do more for the result than many versions of the same walk.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="build">
+			<return type="int" enum="Error" />
+			<param index="0" name="skeleton" type="Skeleton3D" />
+			<description>
+				Builds the database now, with the bone names, rest pose and [member Skeleton3D.motion_scale] of [param skeleton]. Takes about 50 milliseconds for each 10 minutes of motion on a desktop computer. Returns [constant OK], or an error that is also printed; the database then keeps what it had.
+			</description>
+		</method>
+		<method name="build_threaded">
+			<return type="int" enum="Error" />
+			<param index="0" name="skeleton" type="Skeleton3D" />
+			<description>
+				Like [method build], but on another thread. [signal build_finished] tells when it is done. Do not change the animations until then.
+			</description>
+		</method>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Throws the features away. The settings stay.
+			</description>
+		</method>
+		<method name="find_pose" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="features" type="PackedFloat32Array" />
+			<param index="1" name="required_tags" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="2" name="excluded_tags" type="PackedStringArray" default="PackedStringArray()" />
+			<param index="3" name="brute_force" type="bool" default="false" />
+			<description>
+				Returns the frame nearest to [param features], which are normalized as [method get_frame_features] returns them. The [Dictionary] holds [code]frame[/code], [code]animation[/code], [code]time[/code] and [code]cost[/code] (the squared distance), and is empty when no frame has all of [param required_tags] and none of [param excluded_tags].
+				With [param brute_force], every frame is compared instead of only those that can be the nearest. The answer is always the same; this is for tests.
+			</description>
+		</method>
+		<method name="get_duration" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the seconds of motion in the database.
+			</description>
+		</method>
+		<method name="get_feature_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many numbers describe a frame.
+			</description>
+		</method>
+		<method name="get_frame_animation" qualifiers="const">
+			<return type="StringName" />
+			<param index="0" name="frame" type="int" />
+			<description>
+				Returns the name of the animation that [param frame] comes from.
+			</description>
+		</method>
+		<method name="get_frame_contacts" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="frame" type="int" />
+			<description>
+				Returns which feet are planted in [param frame], as bits: 1 for the first of [member foot_bones], 2 for the second, and so on.
+			</description>
+		</method>
+		<method name="get_frame_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of frames.
+			</description>
+		</method>
+		<method name="get_frame_features" qualifiers="const">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="frame" type="int" />
+			<description>
+				Returns the features of [param frame], normalized and weighted: X and Z of the way ahead for each of [member trajectory_times], X and Z of the direction for each of them, the position of each foot, the velocity of each foot, and the velocity of the hips.
+			</description>
+		</method>
+		<method name="get_frame_time" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="frame" type="int" />
+			<description>
+				Returns the time of [param frame] in its animation, in seconds.
+			</description>
+		</method>
+		<method name="get_memory_usage" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the bytes of memory the features and the search take. The animations are not included.
+			</description>
+		</method>
+		<method name="is_building" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while [method build_threaded] is at work.
+			</description>
+		</method>
+		<method name="is_built" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when there are features to search.
+			</description>
+		</method>
+		<method name="wait_for_build">
+			<return type="int" enum="Error" />
+			<description>
+				Waits until [method build_threaded] is done, and returns its result. Returns [constant OK] at once when nothing is being built.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="animation_library" type="AnimationLibrary" setter="set_animation_library" getter="get_animation_library">
+			The animations to build from and to play. Tracks for bones are read ([constant Animation.TYPE_ROTATION_3D] and [constant Animation.TYPE_POSITION_3D]); all others are ignored.
+		</member>
+		<member name="animation_tags" type="Dictionary" setter="set_animation_tags" getter="get_animation_tags" default="{}">
+			What the animations are, for [member MotionMatcher.required_tags] and [member MotionMatcher.excluded_tags]: animation names as keys, and a [PackedStringArray] or [Array] of tags as values. There can be 32 different tags. Used by the next [method build].
+		</member>
+		<member name="contact_height" type="float" setter="set_contact_height" getter="get_contact_height" default="0.06">
+			A foot counts as planted only when its toe is at most this much higher than when the skeleton is at rest, in meters.
+		</member>
+		<member name="contact_speed" type="float" setter="set_contact_speed" getter="get_contact_speed" default="0.35">
+			A foot counts as planted only when its toe is at most this fast, in meters per second. Raise it for noisy recordings.
+		</member>
+		<member name="end_margin" type="float" setter="set_end_margin" getter="get_end_margin" default="0.2">
+			The last seconds of an animation that does not loop, which the search never jumps to: too little is left of them to be worth it.
+		</member>
+		<member name="facing_direction" type="Vector3" setter="set_facing_direction" getter="get_facing_direction" default="Vector3(0, 0, 1)">
+			The way the character looks when the skeleton is at rest, in the space of the skeleton.
+		</member>
+		<member name="foot_bones" type="PackedStringArray" setter="set_foot_bones" getter="get_foot_bones" default="PackedStringArray(&quot;LeftFoot&quot;, &quot;RightFoot&quot;)">
+			The bones at the ankles, 1 to 4 of them. For [member MotionMatcher.foot_lock], the two bones above each are the lower and the upper leg.
+		</member>
+		<member name="foot_position_weight" type="float" setter="set_foot_position_weight" getter="get_foot_position_weight" default="0.75">
+			How much the places of the feet count in the search.
+		</member>
+		<member name="foot_velocity_weight" type="float" setter="set_foot_velocity_weight" getter="get_foot_velocity_weight" default="1.0">
+			How much the speeds of the feet count in the search. This is what keeps a step in step when the clip changes.
+		</member>
+		<member name="hip_bone" type="StringName" setter="set_hip_bone" getter="get_hip_bone" default="&amp;&quot;Hips&quot;">
+			The bone at the hips. Its speed is a feature, and without a [member root_bone] its way over the ground is the way of the character.
+		</member>
+		<member name="hip_velocity_weight" type="float" setter="set_hip_velocity_weight" getter="get_hip_velocity_weight" default="1.0">
+			How much the speed of the hips counts in the search.
+		</member>
+		<member name="root_bone" type="StringName" setter="set_root_bone" getter="get_root_bone" default="&amp;&quot;&quot;">
+			The bone that carries the way of the character over the ground, if the animations have one. Leave it empty for plain recordings: the way is then taken from the [member hip_bone].
+		</member>
+		<member name="root_smoothing" type="float" setter="set_root_smoothing" getter="get_root_smoothing" default="0.4">
+			Without a [member root_bone], the way of the hips is averaged over this many seconds, because hips sway with every step. Loops of up to 2 seconds are averaged over exactly one turn instead.
+		</member>
+		<member name="sample_rate" type="float" setter="set_sample_rate" getter="get_sample_rate" default="30.0">
+			Frames for each second of animation. More make the database larger and the search slower, and hardly better.
+		</member>
+		<member name="toe_bones" type="PackedStringArray" setter="set_toe_bones" getter="get_toe_bones" default="PackedStringArray(&quot;LeftToes&quot;, &quot;RightToes&quot;)">
+			The bones at the balls of the feet, one for each of [member foot_bones], or none. With them, a planted foot can roll from heel to toe and still not slide.
+		</member>
+		<member name="trajectory_direction_weight" type="float" setter="set_trajectory_direction_weight" getter="get_trajectory_direction_weight" default="1.5">
+			How much the direction the character will face counts in the search.
+		</member>
+		<member name="trajectory_position_weight" type="float" setter="set_trajectory_position_weight" getter="get_trajectory_position_weight" default="2.5">
+			How much the way ahead counts in the search. Raise it when the character reacts too late, and lower it when its movements do not flow.
+		</member>
+		<member name="trajectory_times" type="PackedFloat32Array" setter="set_trajectory_times" getter="get_trajectory_times" default="PackedFloat32Array(0.333, 0.667, 1)">
+			How far ahead the way and the direction are compared, in seconds, 1 to 8 times.
+		</member>
+	</members>
+	<signals>
+		<signal name="build_finished">
+			<param index="0" name="error" type="int" />
+			<description>
+				Emitted when [method build_threaded] is done. [param error] is an [enum Error].
+			</description>
+		</signal>
+	</signals>
+</class>
