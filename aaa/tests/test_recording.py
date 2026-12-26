@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -386,3 +387,74 @@ def test_a_crash_before_the_sound_was_finished_gives_a_silent_clip_and_keeps_the
     recorded = godot.playtest(**SAMPLED)["recording"]
     assert recorded["partial"] and Path(recorded["clip"]).stat().st_size > 500, recorded
     assert len(recording.frames_in(Path(recorded["samples_folder"]))) == 20
+
+
+def test_averaging_during_the_run_gives_the_same_clip_and_frees_the_disk(tmp_path: Path) -> None:
+    whole, movie, out = tmp_path / "whole", tmp_path / "movie", tmp_path / "averaged"
+    whole.mkdir()
+    movie.mkdir()
+    # Drawn: 3 frames of warm-up, shot a (9 frames), 2 of pre-roll, shot "b two" (6), 1 after the path.
+    played = [{"shot": "a", "drawn": n} for n in range(3, 12)] + [{"shot": "b two", "drawn": n} for n in range(14, 20)]
+    pictures = np.random.default_rng(1).integers(0, 256, (21, 6, 8, 3), dtype=np.uint8)
+    sound = np.repeat(np.arange(21, dtype=np.int16), 100)
+    notes = tmp_path / "camera_frames.txt"
+    averager = recording.Averager(movie, notes, 4, 180.0, out, keep=False)
+    averager.step()  # nothing noted yet
+    most = 0
+    for number, picture in enumerate(pictures):  # as the game does: the note first, then the file
+        with notes.open("a", encoding="utf-8", newline="\n") as file:
+            file.writelines(f"{frame['drawn']} {frame['shot']}\n" for frame in played if frame["drawn"] == number)
+        for folder in (whole, movie):
+            Image.fromarray(picture).save(folder / f"frame{number:08d}.png")
+        averager.step()
+        most = max(most, len(recording.frames_in(movie)))
+    assert averager.done == 3 and averager.played() == played
+    assert most <= 8, "never the whole run on disk"
+    assert [int(frame.stem[5:]) for frame in recording.frames_in(movie)] == [18, 19, 20]
+    for folder in (whole, movie):
+        wavfile.write(folder / "frame.wav", 48000, sound)
+    groups = recording.sample_groups(played, 4)
+    recording.accumulate(whole, groups, 180.0, 4, tmp_path / "after")
+    recording.accumulate(movie, groups, 180.0, 4, out, averager.done)
+    names = [file.name for file in sorted((tmp_path / "after").iterdir())]
+    assert len(names) == 4 and names == [file.name for file in sorted(out.iterdir())]
+    assert all((out / name).read_bytes() == (tmp_path / "after" / name).read_bytes() for name in names)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("ends", ["well", "crash", "broken sample"])
+def test_a_run_keeps_the_clip_frames_it_averaged_however_it_ends(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    godot = Godot(settings)
+    _fake_run(monkeypatch, godot, [])
+    record = process.run
+
+    def run(command: list[str], **options: Any) -> process.Completed:
+        result = record(command, **options)  # two shots of 9 frames: clip frames of 2-5, 6-9, 11-14 and 15-18
+        artifacts = options["log"].parent
+        if ends == "broken sample":
+            (artifacts / "movie" / "frame00000015.png").write_bytes(b"cut short")
+        lines = [f"{n} {'a' if n < 11 else 'b'}\n" for n in range(2, 20)]
+        (artifacts / "camera_frames.txt").write_text("".join(lines), encoding="utf-8", newline="\n")
+        wanted = 4 if ends == "well" else 3
+        deadline = time.monotonic() + 20
+        while (artifacts / "movie" / f"frame{[9, 14, 18][wanted - 2]:08d}.png").exists():
+            assert time.monotonic() < deadline, "the samples were never used"
+            time.sleep(0.05)
+        if ends == "crash":
+            (artifacts / "movie" / "frame00000019.png").unlink()
+            raise AaaError("crashed", "The game crashed.")
+        return result
+
+    monkeypatch.setattr(process, "run", run)
+    if ends == "crash":
+        with pytest.raises(AaaError) as error:
+            godot.playtest(**SAMPLED)
+        recorded = error.value.details["recording"]
+    else:
+        recorded = godot.playtest(**SAMPLED)["recording"]
+    assert recorded["fps"] == 30 and Path(recorded["clip"]).stat().st_size > 500, recorded
+    assert recorded["partial"] == (ends != "well")
+    assert recorded["frames"] == 4 if ends == "well" else recorded["frames"] >= 3
+    assert ("cut_warning" in recorded) == (ends == "broken sample")
