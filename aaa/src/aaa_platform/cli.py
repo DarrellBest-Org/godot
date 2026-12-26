@@ -1,5 +1,6 @@
 """``aaa``: the platform's command line. Every command prints one JSON object on stdout and exits 0 on
-success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool.
+success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool, 3 when
+a performance gate cannot tell (too few or too noisy runs, no baseline).
 
 Examples::
 
@@ -18,6 +19,8 @@ Examples::
     aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
     aaa baseline check            # new shots-only run vs the approved frames
     aaa baseline approve RUN_ID --note "looked at all six"
+    aaa perf-gate --scene res://slices/pool/pool.tscn --perf 10    # new runs vs the budget and the baseline
+    aaa perf-gate RUN RUN RUN RUN RUN --against OLD OLD OLD OLD OLD
     aaa session requests.json
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
@@ -35,7 +38,16 @@ from typing import Any
 
 from aaa_platform import __version__, process
 from aaa_platform.errors import AaaError
-from aaa_platform.service import MOTION_BLUR_CASES, MOTION_BLUR_MODES, SKY_DAY, Platform, check_stability_args
+from aaa_platform.service import (
+    DOF_CASES,
+    DOF_MODES,
+    MOTION_BLUR_CASES,
+    MOTION_BLUR_MODES,
+    SKY_DAY,
+    Platform,
+    check_stability_args,
+)
+from aaa_platform.world import Flight
 
 USAGE_CODES = {
     "godot_not_found",
@@ -58,6 +70,12 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "bad_budget",
+    "unknown_pass",
+    "perf_mismatch",
+    "no_perf",
+    "no_budget",
+    "too_few_runs",
 }
 
 
@@ -69,6 +87,13 @@ def _resolution(text: str) -> tuple[int, int]:
     if width < 16 or height < 16:
         raise argparse.ArgumentTypeError("resolution too small")
     return width, height
+
+
+def _region(text: str) -> tuple[float, ...]:
+    try:
+        return tuple(float(part) for part in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected LEFT,TOP,RIGHT,BOTTOM (0 to 1), got {text!r}") from None
 
 
 def _json_file(text: str) -> Any:
@@ -147,6 +172,12 @@ def build_parser() -> argparse.ArgumentParser:
     impostor.add_argument("--out", help="res:// prefix (default res://impostors/<model name>)")
     impostor.add_argument("--frames", type=int, default=12, help="views per side of the hemisphere grid")
     impostor.add_argument("--frame-size", type=int, default=256, help="pixels per view")
+    impostor.add_argument(
+        "--shade-density",
+        type=float,
+        default=0.0,
+        help="trees: how fast light dies behind the crown's first leaves (4-7)",
+    )
 
     reduce = commands.add_parser("foliage-reduce", help="light .glb from a heavy scanned plant (leaf cards, less wood)")
     reduce.add_argument("source", help=".gltf or .glb of the scanned plant")
@@ -181,6 +212,11 @@ def build_parser() -> argparse.ArgumentParser:
     atlas = commands.add_parser("leaf-atlas", help="cut an atlas of leaves out of scanned plant textures by a recipe")
     atlas.add_argument("recipe", help="JSON recipe (see foliage.py), e.g. sources/foliage/vine_leaves.json")
     atlas.add_argument("--out", required=True, help="path prefix; writes <out>_albedo.png and <out>_normal.png")
+
+    grown = commands.add_parser("grow-tree", help="grow a tree of a species nobody has scanned from a JSON recipe")
+    grown.add_argument("recipe", help="JSON recipe (see treegrow.py), e.g. sources/trees/white_alder.json")
+    grown.add_argument("--out", required=True, help="the .glb to write")
+    grown.add_argument("--seed", type=int, default=0, help="another seed is another tree of the species")
 
     ghost = commands.add_parser("ghost-trail", help="GHOST in pixels: a moving bar's trail per AA mode (P1)")
     ghost.add_argument("--speed", type=float, default=8.0, help="pixels a frame (0-16, default 8)")
@@ -223,6 +259,12 @@ def build_parser() -> argparse.ArgumentParser:
     blur.add_argument("--shutter", type=float, default=180.0, help="shutter angle in degrees (0-360, default 180)")
     blur.add_argument("--samples", type=int, help="the effect's samples (default: the effect's own)")
     blur.add_argument("--out", help="folder for the frames (default: artifacts/motion_blur)")
+    dof = commands.add_parser("dof", help="AaaDepthOfField against the mean of many points on the lens (P5)")
+    dof.add_argument("--case", action="append", choices=DOF_CASES, help="repeatable (default all)")
+    dof.add_argument("--mode", action="append", choices=DOF_MODES, help="repeatable (default all but msaa2)")
+    dof.add_argument("--f-stop", type=float, default=1.4, help="aperture (1-32, default 1.4)")
+    dof.add_argument("--points", type=int, default=256, help="points on the lens in the truth (16-1024, default 256)")
+    dof.add_argument("--out", help="folder for the pictures (default: artifacts/dof)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -260,6 +302,29 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+
+    world = commands.add_parser(
+        "world-stream", help="hitches, pop-in, thrash and memory of a camera flown through a streamed world (G6)"
+    )
+    world.add_argument("--manifest", help="tile manifest to fly through (default: a synthetic city, made once)")
+    world.add_argument("--cells", type=int, default=40, help="the synthetic city's cells a side")
+    world.add_argument("--cell-size", type=float, default=128.0, help="the synthetic city's cell, metres")
+    world.add_argument("--speed", type=float, default=60.0, help="metres a second")
+    world.add_argument("--distance", type=float, default=3000.0, help="metres a lap (a triangle round the middle)")
+    world.add_argument("--laps", type=int, default=2)
+    world.add_argument("--view", type=float, default=512.0, help="view distance: no tile may appear nearer than this")
+    world.add_argument("--load-radius", type=float, help="metres (default: the view distance and one cell)")
+    world.add_argument("--unload-radius", type=float, help="metres (default: the load radius and one cell)")
+    world.add_argument("--budget-ms", type=float, default=2.0, help="the streamer's main-thread time a frame")
+    world.add_argument("--thrash-seconds", type=float, default=2.0, help="loaded and gone within this is thrash")
+    world.add_argument("--origin-threshold", type=float, default=2048.0, help="floating origin, metres (0: none)")
+    world.add_argument(
+        "--shift-every", type=float, default=2.5, help="an origin shift on purpose every so many seconds (0: none)"
+    )
+    world.add_argument("--shift-near", type=float, help="tiles this near move at once (inf: all; default 192)")
+    world.add_argument("--naive", action="store_true", help="the control: whole tiles on the main thread, no budget")
+    world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
+    world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
 
     sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
     sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
@@ -346,6 +411,9 @@ def build_parser() -> argparse.ArgumentParser:
     stability.add_argument("--view", default="", help="harness view (default: the game camera)")
     stability.add_argument("--frames", type=int, default=30)
     stability.add_argument("--dolly", type=float, default=0.0, help="metres a frame along the view (0: still)")
+    stability.add_argument(
+        "--region", type=_region, help="also measure this part of the frame: LEFT,TOP,RIGHT,BOTTOM, 0 to 1"
+    )
     stability.add_argument("--scene", help="res:// scene to run instead of the main scene")
     stability.add_argument("--resolution", type=_resolution, default=(1280, 720))
     stability.add_argument("--quality", default="medium")
@@ -399,6 +467,25 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--note", default="", help="what was checked")
     baseline_commands.add_parser("list", help="the approved baselines")
 
+    gate = commands.add_parser(
+        "perf-gate",
+        help="hold --perf runs to the scene's budget and approved baseline: exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    gate.add_argument("runs", nargs="*", metavar="RUN", help="finished --perf runs of one setup (default: make them)")
+    gate.add_argument("--budget", help="budget file, TOML or JSON (default: <project>/perf/budgets/<scene>.toml)")
+    gate.add_argument("--against", nargs="+", metavar="RUN", help="compare with these runs, not the approved baseline")
+    gate.add_argument("--no-baseline", action="store_true", help="judge the budget alone")
+    gate.add_argument("--approve", action="store_true", help="make the runs the baseline, judging nothing")
+    gate.add_argument("--note", default="", help="with --approve: what was checked")
+    gate.add_argument("--repeats", type=int, help="runs to make (default 7, with --approve 10)")
+    gate.add_argument("--perf", type=float, default=10.0, metavar="SECONDS", help="how long each records (default 10)")
+    gate.add_argument("--route", nargs="?", const="", default=None, help="record along a route (default: the first)")
+    gate.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    gate.add_argument("--quality", default="medium")
+    gate.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    gate.add_argument("--headless", action="store_true", help="no rendering: the main thread's work and load time only")
+    gate.add_argument("--out", help="folder for the report and chart (default: artifacts/perf_gate/<last run>)")
+
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
     diff.add_argument("candidate")
@@ -421,7 +508,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "decal": lambda: platform.graffiti(args.text, args.seed, args.out, tuple(args.size), args.age),
         "leaf": lambda: platform.leaf(args.seed, args.out, args.size),
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
-        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size),
+        "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
+        "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size, args.shade_density),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),
@@ -444,11 +532,33 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "motion-blur": lambda: platform.motion_blur(
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
+        "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "world-stream": lambda: platform.world_stream(
+            Flight(
+                speed=args.speed,
+                distance=args.distance,
+                laps=args.laps,
+                view=args.view,
+                load_radius=args.load_radius,
+                unload_radius=args.unload_radius,
+                budget_ms=args.budget_ms,
+                thrash_seconds=args.thrash_seconds,
+                origin_threshold=args.origin_threshold,
+                shift_every=args.shift_every,
+                shift_near=args.shift_near,
+                naive=args.naive,
+            ),
+            args.manifest,
+            cells=args.cells,
+            cell_size=args.cell_size,
+            rendered=args.rendered,
+            out=args.out,
+        ),
         "sky-day": lambda: platform.sky_day(
             args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)
         ),
@@ -526,6 +636,28 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.baseline_command == "approve":
             return platform.baseline_approve(args.run, args.view, args.note)
         return platform.baseline_list()
+    if args.command == "perf-gate":
+        setup = {
+            "seconds": args.perf,
+            "route": args.route,
+            "quality": args.quality,
+            "resolution": args.resolution,
+            "scene": args.scene,
+            "headless": args.headless,
+            **({} if args.repeats is None else {"repeats": args.repeats}),
+        }
+        if args.approve:
+            return platform.perf_approve(args.runs, args.note, **setup)
+        report = platform.perf_gate(
+            args.runs,
+            budget=args.budget,
+            against=args.against,
+            use_baseline=not args.no_baseline,
+            out=args.out,
+            **setup,
+        )
+        print("\n".join(report["report"]), file=sys.stderr)  # for a person; stdout stays one JSON object
+        return report
     if args.command == "fit-camera":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.fit_camera(
@@ -537,10 +669,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             out=args.out,
         )
     if args.command == "stability":
-        check_stability_args(args.frames, args.dolly)
+        check_stability_args(args.frames, args.dolly, args.region)
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         try:
-            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly)
+            return platform.stability(run_id, args.view, frames=args.frames, dolly=args.dolly, region=args.region)
         finally:
             platform.runs.stop(run_id)
     if args.command == "seams":
@@ -563,6 +695,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if args.command == "perf-gate" and args.approve and (args.budget or args.against or args.no_baseline or args.out):
+        parser.error("--approve judges nothing: it goes without --budget, --against, --no-baseline and --out")
     if threading.current_thread() is threading.main_thread():
         # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
         signal.signal(signal.SIGTERM, _terminated)
@@ -578,6 +712,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         process.stop_running()
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
+    if result.get("status") == "cannot_tell":
+        return 3
     passed = (
         result.get("ok", True)
         and result.get("status", "pass") == "pass"

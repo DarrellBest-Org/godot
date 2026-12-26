@@ -80,6 +80,13 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Many lights on a real GPU** (R16): GPU-MS of `aaa/engine/many_lights` (street, 500 lights) at 1440p on Thor or the RTX 3080
+  (goal 16.6 ms), and a look at the same pictures there. Only lavapipe so far. Also a run on a
+  driver with no ray query.
+- **Leaves that sparkle** (G9, antialiasing): trees 8 m and more behind the pool's broken panes still glitter in motion at 1080p.
+  Temporal antialiasing cut one-frame blinks there by 28% only (video of the walk, 2026-12-23). Next: fade far leaves
+  into their distance version by pixel size, not by distance alone, and measure with the tour (`walk/tour.gd`).
+- **Roof boards at grazing angles**: one row of dots is left above the pool's windows, at 0:43 of the tour.
 - **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
   at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
@@ -146,7 +153,7 @@ Next (in order)
      `tests/test_bake_sky.py`: the baked bright side was -174 degrees from the real-time one, now 2 to 3 degrees at
      five yaws and 1.5 with a tilted sky. A LightmapGI's custom sky (`environment_mode` Custom Sky) is not
      corrected; the bake prints a warning. Baking by hand in a 4.7 editor still has the bug.
-     Owed: the pool's rebaked lightmap (Git LFS), then new RTX 3080 baselines and Cycles numbers.
+     The pool is rebaked (2026-12-22). Owed: new RTX 3080 baselines, Cycles numbers for every view.
    - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
      `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
 3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
@@ -171,8 +178,7 @@ Next (in order)
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
 4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
-   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware; the pool's lightmap was
-   baked with one stained window, so the bounce light on the walls lacks the other nine windows' colour until the rebake.
+   in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware.
 5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
@@ -262,7 +268,44 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The nearest pool columns come out darker with traced probes than in the bake. Their albedo is about 3 %; the cause is not proven. Try a wider or taller volume first.
 - Measure what the any-hit test of non-opaque instances (alpha cutouts, glass, GI mode Disabled) costs the other ray traced passes.
 
-## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125 and 142)
+## Owed or small, from the R7 step 4 review (PR 201)
+
+- Owed on Thor: GPU time of the four gather passes, and the pool with its plants (3 to 5 minutes a frame on a software renderer).
+- Moving objects build no history; it needs motion vectors.
+- The history does not compare normals, so light can smear across a sharp edge for a few frames.
+- For about ten frames after the sun goes off, the old bounce colour still shows.
+- Every ray hit traces a shadow ray per light of its volume; sample a few lights instead when there are many.
+- Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
+- The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
+
+## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222, 227 and 251)
+
+- Owed on Thor: GPU time of the character refits, the material recaptures and the screen space gather.
+- Without ray tracing the pool's view 5 stays 0.79 stops off a path traced reference with probes alone, against 0.35 with ray tracing
+  (view 2: 0.52 against 0.55). The cause is not known. Measured with PRs 251 and 262, plants hidden, exposure, glow and grade off.
+
+### Bounce light: next steps, ready to pick up
+
+Engine C++ and GLSL on `aaa/4.7`. The gather is `servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl`, driven by
+`environment/ray_tracing_scene.cpp`; the probes are `scene/3d/probe_gi_volume.cpp`. For each: measure before and after with
+[`aaa/engine/gi_compare`](../engine/gi_compare/README.md), run the engine tests (`--headless --test`, from the engine's folder) and look at
+the pool. Pictures with ray tracing off must stay identical when only ray tracing changes, and the other way round.
+
+1. **Time everything on a real GPU.** None of the ray traced passes, the screen space gather or `rebuild_geometry()` has a GPU time. Done
+   when each pass has a time at 1440p in its feature's spec. Needs a real graphics card.
+2. **Contacts without ray tracing are too bright.** A lost screen space ray falls back to the coarse probes (`MODE_TRACE`). Try a short
+   ray in the probes' triangle BVH there instead. Done when `sun_gather` gets closer to the reference, at the worst 5% too.
+3. **Light history for moving objects.** `MODE_TEMPORAL` finds the last frame's light by position only, so moving things start over every
+   frame. Reproject them with motion vectors. Done when a moving box has no more grain than a still one and leaves no trail.
+4. **Compare normals in the light history.** `fetch_history` checks depth only, so light smears across sharp edges for a few frames.
+   Done when a moving camera leaves no smear at the table edge and a still picture is no worse.
+5. **Many lights: taken**, see R16 on the [board](../../BOARD.md) (`feature/project-thread-vgrkr6`). Every ray hit traces a shadow ray to
+   each light of its volume (the `light_count` loop); the aim is a fixed number of shadow rays at the same average.
+6. **Cheaper `rebuild_geometry()`.** It renders every shader material again (PR 262): about 6 ms in a small room and 2 s in the pool on
+   a software driver. Keep the colours of meshes and materials that have not changed. Done when rebuilding after moving one wall
+   renders nothing, and changing a material still shows. Extend `tests/scene/test_probe_gi_volume.cpp`.
+
+## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125, 142 and 196)
 
 - Owed on Thor: time to settle after a camera jump (target 0.5 s), frame cost, swap cost and
   the cost of the feedback pass and of fades (one more uniform check per lookup) of texture streaming.
@@ -271,11 +314,26 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - The D3D12 copy of compressed mips smaller than one block (PR 115) was never compiled or run. Check it on a Windows build.
 - One run with `--render-thread separate` aborted with `munmap_chunk(): invalid pointer` before PR 125 was finished. It didn't come
   back in about 65 runs. PR 125 locks two stock lists that could explain it, unproven. A thread sanitizer build would tell.
+- Each load of a texture embedded in a model opens the scene file and reads all of that texture's bytes, also for a small mipmap
+  (PR 196). 635 loads in CONA took 32 ms on average and 311 ms at most on worker threads. Time it on a real disk.
+- Lead: each feedback pixel reports one texture, chosen by a slot number that favours a material's first texture. The others
+  get few samples on small objects. No blur was seen from it; choosing among the material's own textures would be fair.
+
+## Owed, from the T8 loading and import fixes (PRs 194 and 211)
+
+- Owed on a real GPU: loading ray traced meshes on threads (PR 194). Before the fix, 24 meshes gave 74 errors and a crash on
+  the software renderer. The reviewer's software run never finished a frame, so nobody else has seen it fail or work. Also
+  time the upload, which now happens in the frame after the load.
+- Owed on Thor: importing VRAM compressed textures from an empty cache (PR 211). Before the fix about half the runs hung on the
+  author's 4 cores, and none of 8 on the reviewer's. Run it several times on 32 threads.
 
 ## Owed, from the G8 debris review (PR 73)
 
 - Pool load time (found): `load_ms` counts 30 warm-up frames and the first compile of about 230 pipelines. Loading and generating take about 13 s; drawing takes the rest. The debris took 2.3 s of a 4.0 s frame on llvmpipe, now 1.0 of 2.3 s. Measure on Thor.
-- The pool's lightmap was baked with the old, greener stained glass: rebake it, so the bounce light matches the new panes.
+- **done** (2026-12-22) Pool rebaked with the new hall, stained glass, floors and debris: MEDIUM, texel scale 0.5, 16 probe
+  cells along the hall, 188 meshes in 8 layers of 512 x 512.
+- **open** `aaa bake` opens the whole scene in the editor, which needs over 13 GB for the pool. The rebake used a copy with only the
+  baked meshes, their glass and the lights (peak 4 GB, 44 min in software); make that an option of `aaa bake`.
 - Owed on Thor: GPU cost of the soil (`aaa_drift`, about 207k triangles drawn twice, plus its clods and chips) and of the rubble's multimeshes (one per kind, shape, size class and cell).
 - Owed on Thor: look at the wet debris (`wetness`) in sun and shade, and time the pool's three banks (0.46 M triangles near by, on top of 1.3 M for the rest of the debris and soil).
 
@@ -299,3 +357,16 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - **open, P1** Look at it moving: TAA and FSR 2 on skin and strands, and lamps that sweep across the face.
 - **open, P2** Light through the ear rim and nose is still weaker than in Cycles (nose 0.4 stops of red in the side view).
 - **open, P2** Strands ignore the add-on's quality level: `hair_density` is set by hand, with no distance steps.
+
+## Owed or small, from the tree distance versions (G9, G2)
+
+- Owed on Thor: GPU time of the pool on each preset, plants shown and hidden; what the dissolve's overdraw costs.
+- Owed on Thor (the cloud cannot push Git LFS): move `foliage/trees/tree_small_02.glb` back to LFS, with its line in `aaa/.gitattributes`.
+- Owed on Thor: GPU time of `slices/grove` (the oak is 152,000 triangles before its distance version): the leaf shader's hashed cut and the stand-ins' flecked shade add to it. The oak's swap with TAA on is checked in software only.
+- Small: a stand-in's shaded side keeps its few sun flecks inside another object's shadow (`impostor.gdshaderinc`, `light()`).
+- Next species for `aaa grow-tree`: valley oak, an old wide coast live oak, laurel sumac, lemonade berry, dead trees.
+- `aaa grow-tree` makes no flowers or fruit: toyon has no red berries, redbud no spring blossom, elderberry no flower heads.
+- A lighter middle version and a shadow-only version of each grown tree (about a third and a sixth of the triangles) for games with their own swap distances.
+- Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
+- Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
+- Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.

@@ -405,6 +405,12 @@ func _hang_lamps(parent: Node3D) -> void:
 		_add(parent, cord)
 
 
+## Scanned clean, but years without a cleaner have dulled them. Smooth plastic seen at a slant mirrors the bright windows
+## and reads as a lamp.
+const GRIMY: PackedStringArray = ["plastic_monobloc_chair_01", "WetFloorSign_01"]
+const GRIME := Color(0.5, 0.47, 0.4)
+
+
 func _dress() -> void:
 	var dressing := _group("Dressing")
 	_hang_lamps(dressing)
@@ -425,6 +431,18 @@ func _dress() -> void:
 		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
 		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		if model in GRIMY:
+			for mesh: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):
+				_make_grimy(mesh.mesh.surface_get_material(0) as BaseMaterial3D)
+
+
+func _make_grimy(material: BaseMaterial3D) -> void:
+	material.albedo_color = GRIME
+	material.metallic = 0.0
+	material.metallic_texture = null
+	material.metallic_specular = 0.2
+	material.roughness = 0.9
+	material.roughness_texture = null
 
 
 ## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them
@@ -502,7 +520,7 @@ func _rubble(parent: Node3D, node_name: String, at: Vector3, footprint: Vector2,
 	field.set(&"wetness", DEBRIS_WETNESS)
 	field.set(&"rectangular", litter)
 	field.set(&"size_exponent", 2.9 if litter else 2.5)
-	field.set(&"concrete_color", Color(0.4, 0.38, 0.35))
+	field.set(&"concrete_color", Color(0.551, 0.524, 0.484))
 	field.set(&"cell_size", 8.0)
 	field.set(&"contact_min_size", 0.02 if litter else 0.05)
 	field.set(&"spill", 0.08 if litter else 0.05)
@@ -691,7 +709,8 @@ func _build_lighting() -> void:
 	environment.tonemap_exposure = 4.0
 	environment.tonemap_white = 8.0
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.2
+	# Contrast is the grade's alone (below). This one works on display values about 0.5: at 1.2 it cut everything under
+	# 8 % to black, a tenth of the frame.
 	environment.adjustment_saturation = 1.0
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.6
@@ -730,13 +749,12 @@ func _build_lighting() -> void:
 	# shadows were 2.5 times redder than blue), and the windows brought down so the panes and trees read.
 	var grade := AaaGrade.new()
 	grade.middle_grey = 0.18 / environment.tonemap_exposure
-	grade.contrast = 1.15
+	grade.contrast = 1.45
 	grade.shadow_stops = 0.5
 	grade.shadow_tint = Color(0.7, 0.9, 1.0)
 	grade.shadow_saturation = 0.55
-	grade.midtone_stops = -0.45
+	grade.midtone_stops = -0.8
 	grade.midtone_saturation = 0.9
-	grade.highlight_stops = 0.4
 	grade.highlight_tint = Color(1.0, 0.91, 0.67)
 	grade.highlight_saturation = 1.15
 	grade.local_highlights = 0.35
@@ -749,7 +767,8 @@ func _build_lighting() -> void:
 	lens.streak_threshold = 6.0
 	lens.aberration = 0.0015
 	lens.grain = 0.04
-	# Film look: a red-orange halation round the windows, a gentle vignette.
+	# Film look: a red-orange halation round the windows, a gentle vignette (the only one: a second, drawn over
+	# the picture, blackened the corners).
 	lens.halation_intensity = 0.35
 	lens.halation_threshold = 2.0
 	lens.vignette = 0.8
@@ -767,18 +786,6 @@ func _build_lighting() -> void:
 	compositor.compositor_effects = [shafts, exposure, motion, grade, lens]
 	world.compositor = compositor
 	_add(lighting, world)
-
-	var post := CanvasLayer.new()
-	post.name = "Post"
-	var vignette := ColorRect.new()
-	vignette.name = "Vignette"
-	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var vignette_material := ShaderMaterial.new()
-	vignette_material.shader = load("res://materials/shaders/vignette.gdshader")
-	vignette.material = vignette_material
-	_add(lighting, post)
-	_add(post, vignette)
 
 	# Late afternoon: the sun 21 degrees up (as in the sky photo), shining in through the +Z windows and along the hall.
 	var sun := DirectionalLight3D.new()
@@ -819,12 +826,12 @@ func _build_lighting() -> void:
 	lightmap.name = "LightmapGI"
 	lightmap.quality = LightmapGI.BAKE_QUALITY_MEDIUM
 	lightmap.bounces = 4
-	lightmap.texel_scale = 1.0
+	lightmap.texel_scale = 0.5  # 10 cm a texel on the hall kit; coarser bakes smear light down the window walls
 	lightmap.max_texture_size = 4096
 	lightmap.use_denoiser = true
 	lightmap.interior = false
 	lightmap.environment_mode = LightmapGI.ENVIRONMENT_MODE_SCENE
-	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_8
+	lightmap.generate_probes_subdiv = LightmapGI.GENERATE_PROBES_SUBDIV_16
 	if ResourceLoader.exists(OUT.get_basename() + ".lmbake"):
 		lightmap.light_data = load(OUT.get_basename() + ".lmbake")
 	# The editor bakes everything under the LightmapGI's parent, so it must sit directly under the root.
@@ -834,10 +841,9 @@ func _build_lighting() -> void:
 	_probe(lighting, "BasinProbe", Vector3(0, -0.85, 0), Vector3(16, 1.9, 6))
 	_probe(lighting, "CorridorProbe", Vector3(-14.3, 2, -1), Vector3(4, 4, 2))
 
-	# STAND-IN, delete when the baked bounce lands ("Match pool lighting to path-traced reference"): the corridor's own
-	# light, so the door is not the only thing lit there: the hall's bounce spilling in through the door (warm, from the
-	# doorway). Dynamic and shadowed, so the walls stop it. If the lightmap lights the corridor by itself this would
-	# light it twice, so it is in the group "stand_in_light" for whoever bakes to find and remove.
+	# The corridor's own light: the hall's bounce spilling in through the door (warm, from the doorway), dynamic and
+	# shadowed, so the walls stop it. It is a stand-in (group "stand_in_light"), kept after the 2026-12-22 rebake: with
+	# the baked light alone the auto exposure lifts the corridor until the doorway burns out (docs/COMMANDS.md).
 	var spill := OmniLight3D.new()
 	spill.name = "CorridorSpill"
 	spill.position = Vector3(-12.6, 1.5, -1.0)

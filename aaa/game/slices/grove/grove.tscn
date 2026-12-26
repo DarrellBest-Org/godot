@@ -1,0 +1,241 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/aaa_sky/sky.gd" id="1_h6muc"]
+[ext_resource type="Shader" path="res://slices/grove/dry_ground.gdshader" id="2_72k8i"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_dry/brown_mud_dry_diff_2k.jpg" id="3_3cfmw"]
+[ext_resource type="Texture2D" path="res://assets/polyhaven/brown_mud_dry/brown_mud_dry_nor_gl_2k.jpg" id="4_5gej6"]
+[ext_resource type="Script" path="res://slices/grove/grove_grass.gd" id="5_frl1a"]
+[ext_resource type="Script" path="res://addons/aaa_foliage/tree_stand.gd" id="6_2w4ah"]
+[ext_resource type="PackedScene" path="res://foliage/trees/white_alder.glb" id="7_dp701"]
+[ext_resource type="PackedScene" path="res://foliage/trees/white_alder_far.tscn" id="8_2mlvx"]
+[ext_resource type="PackedScene" path="res://foliage/trees/coast_live_oak.glb" id="9_oh80t"]
+[ext_resource type="PackedScene" path="res://foliage/trees/coast_live_oak_far.tscn" id="10_b4ttg"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_sycamore.glb" id="11_orsfg"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_sycamore_far.tscn" id="12_s3326"]
+[ext_resource type="PackedScene" path="res://foliage/trees/fremont_cottonwood.glb" id="13_5def5"]
+[ext_resource type="PackedScene" path="res://foliage/trees/fremont_cottonwood_far.tscn" id="14_fn0a2"]
+[ext_resource type="PackedScene" path="res://foliage/trees/toyon.glb" id="15_yln6o"]
+[ext_resource type="PackedScene" path="res://foliage/trees/toyon_far.tscn" id="16_cs006"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_redbud.glb" id="17_7x15o"]
+[ext_resource type="PackedScene" path="res://foliage/trees/western_redbud_far.tscn" id="18_lsg1r"]
+[ext_resource type="PackedScene" path="res://foliage/trees/blue_elderberry.glb" id="19_mdri1"]
+[ext_resource type="PackedScene" path="res://foliage/trees/blue_elderberry_far.tscn" id="20_lq2qe"]
+[ext_resource type="PackedScene" path="res://foliage/trees/hollyleaf_cherry.glb" id="21_bjf34"]
+[ext_resource type="PackedScene" path="res://foliage/trees/hollyleaf_cherry_far.tscn" id="22_n5rj2"]
+[ext_resource type="PackedScene" path="res://foliage/trees/california_black_walnut.glb" id="23_qc6wi"]
+[ext_resource type="PackedScene" path="res://foliage/trees/california_black_walnut_far.tscn" id="24_6hbrg"]
+
+[sub_resource type="Environment" id="Environment_g4uf2"]
+tonemap_mode = 4
+tonemap_exposure = 2.6
+ssao_enabled = true
+ssao_radius = 1.2
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_w3apm"]
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_qsvfu"]
+noise = SubResource("FastNoiseLite_w3apm")
+seamless = true
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_y6rr5"]
+render_priority = 0
+shader = ExtResource("2_72k8i")
+shader_parameter/soil_albedo = ExtResource("3_3cfmw")
+shader_parameter/soil_normal = ExtResource("4_5gej6")
+shader_parameter/patches = SubResource("NoiseTexture2D_qsvfu")
+shader_parameter/soil_tint = null
+shader_parameter/straw = null
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_m4hfe"]
+material = SubResource("ShaderMaterial_y6rr5")
+size = Vector2(800, 800)
+
+[node name="Grove" type="Node3D" unique_id=372246772]
+
+[node name="World" type="WorldEnvironment" parent="." unique_id=1494109570]
+environment = SubResource("Environment_g4uf2")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=587652825]
+light_angular_distance = 0.53
+shadow_enabled = true
+directional_shadow_max_distance = 220.0
+
+[node name="Sky" type="Node" parent="." unique_id=663126278 node_paths=PackedStringArray("sun_light", "world")]
+script = ExtResource("1_h6muc")
+sun_elevation = 42.0
+sun_bearing = 128.0
+sun_light = NodePath("../Sun")
+visibility_km = 40.0
+cloud_cover = 0.2
+cloud_resolution = 1024
+clouds_move = false
+world = NodePath("../World")
+
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=791669962]
+mesh = SubResource("PlaneMesh_m4hfe")
+
+[node name="Grass" type="Node3D" parent="." unique_id=1775694065]
+script = ExtResource("5_frl1a")
+
+[node name="WhiteAlder" type="Node3D" parent="." unique_id=716087407]
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("7_dp701")])
+far_models = Array[PackedScene]([ExtResource("8_2mlvx")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="CoastLiveOak" type="Node3D" parent="." unique_id=1803965328]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 0, 1)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("9_oh80t")])
+far_models = Array[PackedScene]([ExtResource("10_b4ttg")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="WesternSycamore" type="Node3D" parent="." unique_id=1316174103]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0, -2)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("11_orsfg")])
+far_models = Array[PackedScene]([ExtResource("12_s3326")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="FremontCottonwood" type="Node3D" parent="." unique_id=1884366094]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 38, 0, -2)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("13_5def5")])
+far_models = Array[PackedScene]([ExtResource("14_fn0a2")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="Toyon" type="Node3D" parent="." unique_id=1560002512]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -52, 0, 6)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("15_yln6o")])
+far_models = Array[PackedScene]([ExtResource("16_cs006")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="WesternRedbud" type="Node3D" parent="." unique_id=885432425]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -43, 0, 6)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("17_7x15o")])
+far_models = Array[PackedScene]([ExtResource("18_lsg1r")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="BlueElderberry" type="Node3D" parent="." unique_id=344066852]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -33.5, 0, 6)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("19_mdri1")])
+far_models = Array[PackedScene]([ExtResource("20_lq2qe")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="HollyleafCherry" type="Node3D" parent="." unique_id=832550108]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 50, 0, 6)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("21_bjf34")])
+far_models = Array[PackedScene]([ExtResource("22_n5rj2")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="CaliforniaBlackWalnut" type="Node3D" parent="." unique_id=334572154]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 60, 0, 5)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("23_qc6wi")])
+far_models = Array[PackedScene]([ExtResource("24_6hbrg")])
+region = Vector2(0, 0)
+count = 1
+scale_range = Vector2(1, 1)
+max_lean = 0.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="Behind" type="Node3D" parent="." unique_id=1543213526]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -78)
+script = ExtResource("6_2w4ah")
+models = Array[PackedScene]([ExtResource("7_dp701"), ExtResource("9_oh80t"), ExtResource("11_orsfg"), ExtResource("13_5def5"), ExtResource("15_yln6o"), ExtResource("17_7x15o"), ExtResource("19_mdri1"), ExtResource("21_bjf34"), ExtResource("23_qc6wi")])
+far_models = Array[PackedScene]([ExtResource("8_2mlvx"), ExtResource("10_b4ttg"), ExtResource("12_s3326"), ExtResource("14_fn0a2"), ExtResource("16_cs006"), ExtResource("18_lsg1r"), ExtResource("20_lq2qe"), ExtResource("22_n5rj2"), ExtResource("24_6hbrg")])
+region = Vector2(210, 90)
+count = 34
+spacing = 12.0
+tint_b = Color(1, 0.95, 0.82, 1)
+
+[node name="view_1_grove" type="Camera3D" parent="." unique_id=1372219168 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.99135476, -0.1312087, 0, 0.1312087, 0.99135476, -1, 1.7, 34)
+current = true
+fov = 48.0
+near = 0.1
+far = 1000.0
+
+[node name="view_2_oak" type="Camera3D" parent="." unique_id=93081953 groups=["aaa_view"]]
+transform = Transform3D(0.9954955, 0.013784539, 0.093801655, 0, 0.98937404, -0.14539258, -0.09480909, 0.14473766, 0.9849174, -14, 1.7, 22)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_3_sycamore" type="Camera3D" parent="." unique_id=463191749 groups=["aaa_view"]]
+transform = Transform3D(0.98521173, -0.037933785, -0.16708928, 0, 0.9751846, -0.22139329, 0.17134118, 0.21811926, 0.96076334, 10, 1.7, 21)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_4_alder" type="Camera3D" parent="." unique_id=2092425449 groups=["aaa_view"]]
+transform = Transform3D(0.98893636, 0.034930658, 0.14416915, 0, 0.9718801, -0.23547624, -0.14834048, 0.23287101, 0.9611276, 3, 1.7, 20)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_5_under_the_oak" type="Camera3D" parent="." unique_id=2063591104 groups=["aaa_view"]]
+transform = Transform3D(0.73994005, 0.08527917, 0.6672452, 0, 0.9919313, -0.12677659, -0.6726728, 0.09380708, 0.7339697, -11.5, 1.65, 6)
+fov = 65.0
+near = 0.1
+far = 1000.0
+
+[node name="view_6_bark" type="Camera3D" parent="." unique_id=10302013 groups=["aaa_view"]]
+transform = Transform3D(0.8944272, -0.058581736, -0.44336006, 0, 0.9913833, -0.13099276, 0.44721356, 0.11716348, 0.8867202, 11.6, 1.65, 2.4)
+fov = 45.0
+near = 0.1
+far = 1000.0
+
+[node name="view_7_cottonwood" type="Camera3D" parent="." unique_id=480691348 groups=["aaa_view"]]
+transform = Transform3D(0.9863939, -0.034990292, -0.1606322, 0, 0.97708756, -0.21283767, 0.16439897, 0.20994177, 0.9637932, 34, 1.7, 22)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_8_small_trees" type="Camera3D" parent="." unique_id=704948156 groups=["aaa_view"]]
+transform = Transform3D(1, 0, 0, 0, 0.9968982, -0.07870249, 0, 0.07870249, 0.9968982, -43, 1.7, 25)
+fov = 50.0
+near = 0.1
+far = 1000.0
+
+[node name="view_9_cherry_and_walnut" type="Camera3D" parent="." unique_id=1671511147 groups=["aaa_view"]]
+transform = Transform3D(0.9982744, -0.00718694, -0.05828056, 0, 0.9924822, -0.122389175, 0.058722023, 0.12217798, 0.99076957, 54.5, 1.7, 23)
+fov = 50.0
+near = 0.1
+far = 1000.0

@@ -15,10 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import ageing  # noqa: E402
+import bones  # noqa: E402
 import folds  # noqa: E402
+import groom  # noqa: E402
 import person_skin  # noqa: E402
 from person import Person, load  # noqa: E402
-from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, near  # noqa: E402
+from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, bounced, near  # noqa: E402
 
 SIZE = 256
 WHO = Person(seed=3, age=22, melanin=0.1, redness=0.4, freckles=0.0)
@@ -113,7 +115,7 @@ def test_freckles_speckle_the_nose(atlas: Atlas, regions: Regions) -> None:
 def test_eyes_and_scatter_follow_the_skin() -> None:
     pale, dark, old = (person_skin.eye_white(replace(WHO, **s)) for s in ({}, {"melanin": 0.95}, {"age": 80}))
     for white in (pale, dark, old):
-        assert 0.95 > white[0] >= white[1] >= white[2] > 0.6
+        assert 0.95 > white[0] >= white[1] >= white[2] > 0.55
     assert dark[2] < pale[2] and old[2] < pale[2]
     assert [person_skin.scatter_profile(replace(WHO, melanin=m)) for m in (0.1, 0.9)] == [0, 1]
 
@@ -157,11 +159,113 @@ def test_ageing_sags_the_face_but_keeps_the_lids_on_the_eyes() -> None:
     assert np.diff(moved[..., 0], axis=1).min() > 0.0 and np.diff(moved[..., 1], axis=0).max() < 0.0
 
 
+def test_a_heavy_brow_stands_out_over_eyes_that_stay(monkeypatch: pytest.MonkeyPatch) -> None:
+    marks = _marks()
+    monkeypatch.setattr(bones.ict_face, "FACE", (0, 68))
+
+    def brow(ridge: float) -> np.ndarray:
+        head = SimpleNamespace(vertices=marks.copy(), landmarks=marks, faces=[(i,) for i in range(68)])
+        bones.set_brow(head, replace(WHO, brow_ridge=ridge))
+        return head.vertices - marks
+
+    heavy = brow(1.0)
+    assert np.abs(brow(0.0)).max() == 0.0
+    assert heavy[17:27, 2].max() > 0.2 and heavy[17:27, 1].min() < -0.2, "out and down over the eyes"
+    assert np.abs(heavy[36:48]).max() < 1e-6, "the lids stay on the eyes"
+    assert np.abs(heavy[:17]).max() == 0.0 and np.abs(heavy[48:]).max() == 0.0, "so does the rest of the face"
+
+
+def test_lips_thin_and_fill_about_their_seam() -> None:
+    marks = _marks()
+    heights = [np.ptp((marks + bones.lips(marks, marks, full))[48:60, 1]) for full in (0.1, 0.5, 0.9)]
+    assert heights[1] == pytest.approx(np.ptp(marks[48:60, 1])), "0.5 is the kit's own mouth"
+    assert heights[0] < 0.8 * heights[1] and heights[2] > 1.2 * heights[1]
+    assert np.abs(bones.lips(marks, marks, 0.1)[:48]).max() < 1e-6, "nothing but the mouth moves"
+
+
+def test_lean_cheeks_are_hollow_on_both_sides() -> None:
+    marks = _marks()
+    hollows = 0.55 * marks[[48, 54]] + 0.45 * marks[[1, 15]] + [0.0, 0.3, 0.0]
+    assert np.abs(bones.lean(hollows, marks, 0.0)).max() == 0.0
+    move = bones.lean(hollows, marks, 1.0)
+    assert move[0, 0] > 0.2 and move[1, 0] < -0.2 and move[:, 2].max() < -0.1, "in and back"
+
+
+def test_eyes_sink_whole() -> None:
+    marks = _marks()
+    ball = np.random.default_rng(1).normal(size=(200, 3))
+    ball /= np.linalg.norm(ball, axis=1, keepdims=True)
+    centre = marks[36:42].mean(0) - [0.0, 0.0, 1.0]
+    vertices = np.concatenate([centre + 1.25 * ball, [marks[8], marks[30]]])
+    head = SimpleNamespace(vertices=vertices)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bones.ict_face, "eyeballs", lambda _: [(centre, 1.3)])
+        bones.sink_eyes(head, 0.25)
+    move = head.vertices - vertices
+    assert np.allclose(move[:200], [0.0, 0.0, -0.25]), "a ball that bends is not an eye"
+    assert np.abs(move[200:]).max() < 1e-9, "chin and nose stay"
+
+
+def test_a_mouth_has_corners_and_no_straight_line() -> None:
+    marks = _marks()
+    move = bones.set_mouth(marks, marks)
+    beside = marks[[48, 54]] + [[-0.2, -0.05, -0.1], [0.2, -0.05, -0.1]]
+    assert bones.set_mouth(beside, marks)[:, 2].max() < -0.08, "the corners lie in"
+    assert np.ptp(move[60:68, 1]) > 0.04, "the line between the lips rises and falls"
+    assert np.abs(move[:48]).max() < 0.02, "nothing else moves"
+
+
+def test_a_mouth_that_starts_lopsided_rests_level() -> None:
+    marks = _marks()
+    marks[54, 1] += 0.3
+    corners = (marks + bones.set_mouth(marks, marks))[[48, 54], 1]
+    assert abs(corners[0] - corners[1]) < 0.1, "one corner turned up reads as a smirk"
+
+
+def test_brows_are_lower_and_straighter_than_the_marks(regions: Regions) -> None:
+    drawn = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=0.0))]
+    heavy = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=1.0))]
+    for before, after in zip(drawn, heavy, strict=True):
+        assert after[:, 1].mean() < before[:, 1].mean() - 0.05, "a heavy brow sits lower"
+        bend = [np.abs(np.diff(line[:, 1], 2)).sum() for line in (before, after)]
+        assert bend[1] < 0.8 * bend[0], "and arches less"
+
+
+def test_no_face_is_its_own_mirror_image() -> None:
+    marks = _marks()
+    points = np.array([[x, y, 6.0] for x in (2.0, 3.5, 5.0) for y in (-4.0, 0.0, 5.0)])
+    left, right = (bones.uneven(points * [side, 1.0, 1.0], marks, 3) for side in (-1.0, 1.0))
+    apart = np.abs(right - left * [-1.0, 1.0, 1.0])
+    assert apart.max() > 0.03 and np.abs(right).max() < 0.4, "enough to see, too little to disfigure"
+    assert np.array_equal(right, bones.uneven(points, marks, 3)), "the same person every time"
+    assert np.abs(bones.uneven(np.array([[0.0, marks[8, 1] - 3.0, 4.0]]), marks, 3)).max() == 0.0, "not on the neck"
+
+
+def test_the_upper_lid_folds_above_its_rim() -> None:
+    marks = _marks()
+    for rim in (marks[36:40], marks[42:46]):
+        middle = rim[1:3].mean(0)
+        column = middle + np.linspace(-0.3, 1.5, 181)[:, None] * [0.0, 1.0, 0.0]
+        above, depth = bones.lid_crease(column, marks)
+        crease = column[np.abs(above).argmin(), 1] - middle[1]
+        assert depth.min() > 0.9 and 0.2 < crease < 0.6, "a few millimetres over the lashes"
+        assert column[bones.fold_lids(column, marks)[:, 2].argmin(), 1] == pytest.approx(middle[1] + crease, abs=0.1)
+    assert np.abs(bones.fold_lids(marks[[8, 30, 51]], marks)).max() < 1e-6, "chin, nose and mouth stay"
+
+
 def test_raised_brows_draw_no_crows_feet(regions: Regions) -> None:
     beside_eye, forehead = regions.marks[45] + np.array([1.2, 0.0, 0.0]), np.array([0.0, 8.0, 9.0])
     gathers = np.full((2, 2), 0.8)
     folds.spare_temples(gathers, ["browOuterUp_L", "eyeSquint_L"], np.stack([beside_eye, forehead]), regions, 1)
     assert gathers.tolist() == [[0.0, 0.8], [0.8, 0.8]]
+
+
+def test_skin_throws_light_back_into_its_hollows() -> None:
+    seen = np.array([0.0, 0.25, 0.5, 1.0])
+    lit = bounced(seen)
+    assert lit[[0, 3]] == pytest.approx([0.0, 1.0], abs=0.01), "no light from nowhere, and none added in the open"
+    assert np.all(lit[1:3] > 1.1 * seen[1:3])
+    assert bounced(seen, 0.8)[2] > lit[2] > bounced(seen, 0.05)[2], "pale skin throws back more"
 
 
 def test_young_heads_are_left_alone() -> None:

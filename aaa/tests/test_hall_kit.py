@@ -52,15 +52,38 @@ def test_the_pool_uses_the_hall_scene_and_the_scene_uses_the_kit() -> None:
     assert {"hall_window_a", "hall_clerestory_a", "hall_gallery_4_a", "hall_column_a", "hall_roof_arch"} <= used
 
 
-@pytest.mark.godot
-def test_carved_and_metal_detail_stays_out_of_the_light_bake(settings: Settings) -> None:
+def _split(settings: Settings, piece: str) -> dict:
     Platform(settings).godot.ensure_imported()
     probe = Path(__file__).parent / "gdscripts" / "baked_triangles.gd"
     command = [str(settings.require_godot()), "--headless", "--path", str(settings.project), "--script", str(probe)]
-    run = process.run([*command, "--", "res://kit/hall/hall_window_a.glb"], timeout=120)
+    run = process.run([*command, "--", f"res://kit/hall/{piece}.glb"], timeout=120)
     lines = run.lines_with("SPLIT ")
     assert lines, run.output[-2000:]
-    split = json.loads(lines[0].partition("SPLIT ")[2])
+    return json.loads(lines[0].partition("SPLIT ")[2])
+
+
+@pytest.mark.godot
+def test_carved_and_metal_detail_stays_out_of_the_light_bake(settings: Settings) -> None:
+    split = _split(settings, "hall_window_a")
     assert set(split["dynamic"]["materials"]) == {"hall_stone", "hall_iron"}
     assert "hall_plaster" in split["static"]["materials"] and split["disabled"]["materials"] == ["glass"]
     assert split["static"]["triangles"] < split["dynamic"]["triangles"]
+
+
+@pytest.mark.godot
+def test_the_edges_between_roof_boards_are_marked_as_cracks(settings: Settings) -> None:
+    boards = _split(settings, "hall_vault_4_a")["static"]
+    assert boards["materials"] == ["hall_boards"]
+    assert 200 < boards["in_cracks"] < boards["triangles"] / 2  # the edges, not the faces you see
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("piece", ["hall_vault_4_b", "hall_dive_tower", "hall_springboard"])
+def test_the_black_of_a_crack_never_runs_into_an_open_face(settings: Settings, piece: str) -> None:
+    assert [part["part_marked"] for part in _split(settings, piece).values()] == [0, 0, 0]
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("piece", ["hall_doorway_4", "hall_clock", "hall_double_door"])
+def test_a_piece_without_boards_has_no_marks(settings: Settings, piece: str) -> None:
+    assert [part["in_cracks"] for part in _split(settings, piece).values()] == [0, 0, 0]

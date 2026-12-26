@@ -5,6 +5,8 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import math
 import shutil
@@ -16,6 +18,7 @@ import numpy as np
 from aaa_platform import (
     assets,
     decals,
+    depth_of_field,
     foliage,
     glass,
     impostors,
@@ -24,8 +27,10 @@ from aaa_platform import (
     scan,
     splats,
     tilewear,
+    treegrow,
     wear,
     wetness,
+    world,
 )
 from aaa_platform import compare as image_compare
 from aaa_platform import ies as ies_profiles
@@ -47,6 +52,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -61,6 +67,8 @@ GHOST_LEVEL = 0.02
 SKY_DAY = "2026-10-28"  # two days after full moon: it is up at dawn and rises in the evening, so the lamps switch twice
 MOTION_BLUR_CASES = ("object", "cross", "pan", "foreground", "still", "cut", "camera_off", "object_off")
 MOTION_BLUR_MODES = ("off", "msaa", "taa", "fsr2")
+DOF_CASES = ("ramp", "lamps", "bar", "near", "ground")
+DOF_MODES = ("off", "msaa2", "msaa", "taa")
 
 
 def pair_ssim(paths: list[Path]) -> tuple[list[float], Any]:
@@ -88,13 +96,17 @@ def pair_pop(pairs: list[float]) -> dict[str, Any]:
     }
 
 
-def check_stability_args(frames: int, dolly: float) -> None:
+def check_stability_args(frames: int, dolly: float, region: tuple[float, ...] | None = None) -> None:
     """Refuses stability arguments before a run is started for them. Three frames at least: POP compares a pair
     with the median of the others."""
     if not 3 <= frames <= 600:
         raise AaaError("bad_frames", "frames must be 3 to 600.")
     if not 0.0 <= dolly <= 1.0:
         raise AaaError("bad_dolly", "dolly is metres a frame: 0 (still) to 1.")
+    if region is not None and not (
+        len(region) == 4 and 0.0 <= region[0] < region[2] <= 1.0 and 0.0 <= region[1] < region[3] <= 1.0
+    ):
+        raise AaaError("bad_region", "region is left, top, right, bottom as shares of the frame, 0 to 1.")
 
 
 class Platform:
@@ -104,6 +116,7 @@ class Platform:
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
+        self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
 
@@ -274,17 +287,25 @@ class Platform:
         ``out`` is a path prefix."""
         return foliage.build(self._path(recipe), self._path(out, write=True))
 
+    def grow_tree(self, recipe: str, out: str, seed: int = 0) -> dict[str, Any]:
+        """Grows a tree of a species nobody has scanned from a JSON recipe (treegrow.py) and writes it as a .glb."""
+        target = self._path(out, write=True)
+        if target.suffix != ".glb":
+            raise AaaError("bad_request", "out must be a .glb path.")
+        return treegrow.build(self._path(recipe), target, seed)
+
     def impostor(
         self,
         model: str,
         out: str | None = None,
         frames: int = impostors.DEFAULT_FRAMES,
         frame_size: int = impostors.DEFAULT_FRAME_SIZE,
+        shade_density: float = 0.0,
     ) -> dict[str, Any]:
         """Bakes an octahedral impostor of a model (impostors.py): atlases and a scene at ``out`` (a res:// prefix,
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
-        return impostors.bake(self.godot, model, prefix, frames, frame_size)
+        return impostors.bake(self.godot, model, prefix, frames, frame_size, shade_density)
 
     def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
@@ -479,6 +500,41 @@ class Platform:
         measured = motion_blur.measure(json.loads(found[len(marker) :]), folder)
         return {"ok": True, "speed": speed, "shutter": shutter, "cases": measured, "folder": str(folder)}
 
+    def dof(
+        self,
+        cases: list[str] | None = None,
+        modes: list[str] | None = None,
+        f_stop: float = 1.4,
+        points: int = 256,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """AaaDepthOfField against the truth (P5): the scene in slices/dof drawn sharp, with the effect, with Godot's
+        own depth of field and as the mean of ``points`` sharp pictures from all over the lens (dof_check.gd), then
+        measured (depth_of_field.py): error, disc diameter and light, halo beside a sharp edge, what stays sharp."""
+        cases = cases or list(DOF_CASES)
+        # 2x is asked for by name: software Vulkan (llvmpipe) hands shaders an empty 2x depth buffer.
+        modes = modes or [mode for mode in DOF_MODES if mode != "msaa2"]
+        for asked, known, what in ((cases, DOF_CASES, "cases"), (modes, DOF_MODES, "modes")):
+            if any(name not in known for name in asked) or len(set(asked)) < len(asked):
+                raise AaaError("bad_request", f"{what} are {', '.join(known)}, each once.")
+        if not math.isfinite(f_stop) or not 1.0 <= f_stop <= 32.0:
+            raise AaaError("bad_request", "f_stop is 1 to 32.")
+        if not 16 <= points <= 1024:
+            raise AaaError("bad_request", "points is 16 to 1024.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "dof"
+        args = [str(folder), ",".join(cases), ",".join(modes), str(f_stop), str(points)]
+        lines = self.build("res://slices/dof/dof_check.gd", args, rendered=True)["lines"]
+        marker = "BUILD DOF "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("dof_failed", "dof_check.gd printed no result.", tail=lines[-20:])
+        run = json.loads(found[len(marker) :])
+        measured = depth_of_field.measure(run, folder)
+        extras = depth_of_field.extras(run, folder)
+        report = {"ok": True, "f_stop": f_stop, "points": points, "cases": measured, "extras": extras}
+        (folder / "report.json").write_text(json.dumps(report, indent=1))
+        return {**report, "folder": str(folder)}
+
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
         the camera dollying through it (impostor_check.gd swap); POP is the worst frame pair's SSIM drop below the
@@ -590,6 +646,66 @@ class Platform:
             "folder": str(folder),
         }
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def world_stream(
+        self,
+        flight: world.Flight | None = None,
+        manifest: str | None = None,
+        *,
+        cells: int = 40,
+        cell_size: float = 128.0,
+        rendered: bool = False,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """A camera flown through a streamed world (G6): AaaWorldStreamer on ``manifest``, or on a synthetic city of
+        ``cells`` x ``cells`` tiles that slices/world/build_city.gd writes once into the artifacts. Reports frame times,
+        the streamer's share, tiles, memory, the distance at which tiles appear and thrash (world.py), with every
+        frame in ``run.json`` and a picture. Headless unless ``rendered``: a renderer adds what drawing costs."""
+        flight = flight or world.Flight()
+        flight.check()
+        if not 2 <= cells <= 200 or not 8 <= cell_size <= 4096:
+            raise AaaError("bad_request", "cells is 2 to 200 a side and cell_size 8 to 4096 metres.")
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "world_stream"
+        folder.mkdir(parents=True, exist_ok=True)
+        if manifest is not None:
+            tiles = self._path(manifest)
+            if not tiles.is_file():
+                raise AaaError("not_found", f"No manifest at {manifest}.")
+        else:
+            script = self.settings.inside_project("res://slices/world/build_city.gd")
+            recipe = hashlib.sha256(script.read_bytes()).hexdigest()[:8]
+            city = self.settings.artifacts / "world_city" / f"{cells}x{cell_size:g}_{recipe}"
+            tiles = city / "manifest.json"
+            if not tiles.is_file():  # written last
+                self.godot.run_script(
+                    "res://slices/world/build_city.gd", [str(city), str(cells), str(cell_size), "1"], timeout=1800
+                )
+        try:
+            contents = json.loads(tiles.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise AaaError("bad_manifest", f"{tiles} is not JSON: {error}") from None
+        run_file = folder / "run.json"
+        run_file.unlink(missing_ok=True)
+        request = flight.request(contents, tiles, run_file)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request), encoding="utf-8")
+        limit = 600 + 4 * flight.laps * flight.distance / flight.speed
+        log = self.godot.run_script(
+            "res://addons/aaa_world/world_fly.gd", [str(request_file)], timeout=limit, rendered=rendered
+        )["log"]
+        run = json.loads(run_file.read_text(encoding="utf-8"))
+        report = {
+            "ok": True,
+            "manifest": str(tiles),
+            "flight": dataclasses.asdict(flight),
+            **world.analyse(run, flight, request["streamer"]["load_radius"]),
+        }
+        kind = "whole tiles, no budget" if flight.naive else f"budget {flight.budget_ms:g} ms"
+        title = f"{len(contents['tiles'])} tiles, {flight.speed:g} m/s, {kind}"
+        report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
+        report |= {"folder": str(folder), "log": log}
+        (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def sky_day(
@@ -814,6 +930,86 @@ class Platform:
     def baseline_list(self) -> dict[str, Any]:
         return self.baselines.entries()
 
+    # --- performance gate -----------------------------------------------------------------------------------
+
+    def perf_gate(
+        self,
+        runs: list[str] | None = None,
+        *,
+        budget: str | None = None,
+        against: list[str] | None = None,
+        use_baseline: bool = True,
+        out: str | None = None,
+        repeats: int = DEFAULT_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Holds finished ``--perf`` runs of one setup (or, without ``runs``, new ones: ``repeats`` of ``seconds``
+        each) to the scene's budget and approved baseline (perf_gate.py). ``status``: pass, fail or cannot_tell."""
+        # The files first: a budget misspelt must not cost ten minutes of runs.
+        budget_path = self._path(budget) if budget else None
+        folder = self._path(out, write=True) if out else None
+        if budget_path is not None or (scene and (budget_path := self.gate.find_budget(scene))):
+            load_budget(budget_path)
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.check(
+            runs, budget=budget_path, against=against, use_baseline=use_baseline and not against, out=folder
+        )
+
+    def perf_approve(
+        self,
+        runs: list[str] | None = None,
+        note: str = "",
+        *,
+        repeats: int = DEFAULT_BASELINE_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Makes finished ``--perf`` runs (or new ones) the performance baseline of their scene and profile."""
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.approve(runs, note)
+
+    def _perf_runs(
+        self,
+        repeats: int,
+        seconds: float,
+        route: str | None,
+        quality: str,
+        resolution: tuple[int, int],
+        scene: str | None,
+        headless: bool,
+    ) -> list[str]:
+        """Runs the game ``repeats`` times, one after another, and once before that uncounted: the first run after a
+        change compiles shaders and reads files that later ones find cached."""
+        if not 1 <= repeats <= 50:
+            raise AaaError("bad_request", "repeats is 1 to 50.")
+        if not math.isfinite(seconds) or not 0 < seconds <= 3600:
+            raise AaaError("bad_request", "seconds is above 0, to 3600.")
+        found = []
+        for index in range(repeats + 1):
+            report = self.playtest(
+                shots=False,
+                route=route if index else None,
+                perf_seconds=seconds if index else 0.5,
+                quality=quality,
+                resolution=resolution,
+                scene=scene,
+                headless=headless,
+            )
+            if index:
+                found.append(str(report["run"]["run_id"]))
+        return found
+
     # --- reality survey -------------------------------------------------------------------------------------
 
     def survey(self, run_id: str, manifest: str, out: str | None = None) -> dict[str, Any]:
@@ -944,17 +1140,32 @@ class Platform:
         }
 
     def stability(
-        self, run_id: str, view: str = "", *, frames: int = STABILITY_FRAMES, dolly: float = 0.0
+        self,
+        run_id: str,
+        view: str = "",
+        *,
+        frames: int = STABILITY_FRAMES,
+        dolly: float = 0.0,
+        region: tuple[float, ...] | None = None,
     ) -> dict[str, Any]:
         """Temporal stability of a view in a rendered live run: ``frames`` consecutive frames, the camera still
         (``dolly`` 0) or moving ``dolly`` metres a frame along its view direction. TSTAB is the mean SSIM of each
         frame against the next (1 = nothing flickers; shimmer, TAA jitter, grain and noisy GI lower it). POP is the
         largest drop of one pair below the median pair (a slow dolly changes every pair a little; a pop, such as a
         LOD swap, a light or probe switch or a streaming hitch, changes one pair a lot). Frames, the per-pair
-        SSIM and the worst pair's side by side are kept in the run's artifacts."""
+        SSIM and the worst pair's side by side are kept in the run's artifacts.
+
+        SSIM divides by the local contrast, so shimmer in a busy picture costs it little, and a blur raises it.
+        Two plain numbers go with it: ``mean_change`` (mean absolute luminance change from frame to frame, in 8-bit
+        levels) and ``sharpness`` (mean luminance gradient of the first frame, 0 to 1 a pixel). Aliasing is sharp
+        too: judge a loss of sharpness against a supersampled frame, not against the aliased one.
+
+        ``region`` (left, top, right, bottom as shares of the frame) adds the same three numbers for that part of
+        it. On a dolly the floor at the viewer's feet moves by a pixel a frame and sets the whole frame's TSTAB; a
+        band over the far floor, which hardly moves, shows its moire."""
         from skimage.metrics import structural_similarity
 
-        check_stability_args(frames, dolly)
+        check_stability_args(frames, dolly, region)
         name = Path(view).name if view else "camera"
         folder = f"stability/{name}_{'dolly' if dolly else 'still'}"
         settle = GHOST_SETTLE_FRAMES if dolly else 0
@@ -964,10 +1175,24 @@ class Platform:
         paths = [Path(p) for p in taken["frames"]]
         # Luminance in float32: a third of the work of RGB SSIM, and flicker shows in brightness.
         previous = image_compare.luminance(image_compare.load(paths[0])).astype(np.float32)
+        sharpness = float(np.hypot(*np.gradient(previous)).mean())
         pairs: list[float] = []
+        changes: list[float] = []
+        height, width = previous.shape
+        left, top, right, bottom = region or (0.0, 0.0, 1.0, 1.0)
+        part = np.s_[
+            int(top * height) : max(int(top * height) + 1, round(bottom * height)),
+            int(left * width) : max(int(left * width) + 1, round(right * width)),
+        ]
+        in_region: list[tuple[float, float]] = []
+        region_sharpness = float(np.hypot(*np.gradient(previous))[part].mean())
         for path in paths[1:]:
             current = image_compare.luminance(image_compare.load(path)).astype(np.float32)
-            pairs.append(float(structural_similarity(previous, current, data_range=1.0)))  # type: ignore[no-untyped-call]
+            similarity, ssim_map = structural_similarity(previous, current, data_range=1.0, full=True)  # type: ignore[no-untyped-call]
+            pairs.append(float(similarity))
+            change = np.abs(current - previous)
+            changes.append(float(change.mean()))
+            in_region.append((float(ssim_map[part].mean()), float(change[part].mean())))
             previous = current
         median = float(np.median(pairs))
         worst = int(np.argmin(pairs))
@@ -1008,6 +1233,15 @@ class Platform:
             # pair does not.
             "pair_ssim_p05": round(float(np.percentile(pairs, 5)), 5),
             "pair_ssim": [round(value, 5) for value in pairs],
+            "mean_change": round(255.0 * float(np.mean(changes)), 3),
+            "sharpness": round(sharpness, 5),
+            "region": region
+            and {
+                "box": list(region),
+                "tstab": round(float(np.mean([pair[0] for pair in in_region])), 5),
+                "mean_change": round(255.0 * float(np.mean([pair[1] for pair in in_region])), 3),
+                "sharpness": round(region_sharpness, 5),
+            },
             **ghost,
             "worst_side_by_side": worst_compare["side_by_side"],
             "worst_heatmap": worst_compare["heatmap"],

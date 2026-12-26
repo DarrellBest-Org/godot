@@ -5,7 +5,7 @@ extends SceneTree
 ##
 ##     godot --path <project> --script impostor_bake.gd -- <res:// model> <out prefix> <frames> <frame px>
 ##
-## Writes <out prefix>_albedo.png, _normal.png and _depth.png (unprocessed: `aaa impostor` bleeds the colours,
+## Writes <out prefix>_albedo.raw (linear RGBA half floats), _normal.png, _depth.png and, for a plant, _leaf.png (unprocessed: `aaa impostor` bleeds the colours,
 ## packs depth into the normal atlas's alpha and writes the impostor scene) and prints "BUILD IMPOSTOR {json}" with the bounding sphere the frames were shot with.
 ##
 ## Albedo comes from the renderer's unshaded debug draw (the material's colour, no light); normals from an override
@@ -18,10 +18,11 @@ extends SceneTree
 const NORMAL_SHADER := """
 shader_type spatial;
 render_mode unshaded, cull_disabled;
-uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
+// No mipmaps anywhere here: SUPERSAMPLE filters the textures instead (see _read_without_mipmaps).
+uniform sampler2D albedo_texture : source_color, filter_linear;
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform bool use_texture = false;
-uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap;
+uniform sampler2D normal_texture : hint_normal, filter_linear;
 uniform bool use_normal_map = false;
 uniform float normal_depth = 1.0;
 uniform vec3 uv_scale = vec3(1.0);
@@ -29,12 +30,13 @@ uniform vec3 uv_offset = vec3(0.0);
 uniform float alpha_scissor = 0.5;
 // 0: the normal in the model's space. 1: depth, how far toward the camera from the bounding sphere's centre.
 // 2: the colour itself (the albedo pass, used for ShaderMaterial surfaces the renderer's plain draw cannot read).
-// 3: roughness.
+// 3: roughness. 4: red for a leaf (a surface that cuts out), green for how much of the sky the plant hides (UV2.x).
 uniform int mode = 0;
+uniform bool leaf = false;
 uniform vec3 center = vec3(0.0);
 uniform float radius = 1.0;
 uniform float roughness = 0.9;  // the impostor shader's own, for a ShaderMaterial, whose roughness is not read
-uniform sampler2D roughness_texture : filter_linear_mipmap;
+uniform sampler2D roughness_texture : filter_linear;
 uniform vec4 roughness_channel = vec4(0.0);  // all 0: no texture
 void fragment() {
 	vec2 uv = UV * uv_scale.xy + uv_offset.xy;
@@ -64,6 +66,8 @@ void fragment() {
 	} else if (mode == 3) {
 		float mapped = roughness_channel == vec4(0.0) ? 1.0 : dot(texture(roughness_texture, uv), roughness_channel);
 		encoded = vec3(clamp(roughness * mapped, 0.0, 1.0));
+	} else if (mode == 4) {
+		encoded = vec3(leaf ? 1.0 : 0.0, clamp(UV2.x, 0.0, 1.0), 0.0);
 	}
 	if (mode == 2) {
 		ALBEDO = colour.rgb;
@@ -75,6 +79,9 @@ void fragment() {
 """
 
 
+## Each picture is drawn this many times larger (a power of two) and averaged down, so a leaf smaller than a texel is
+## its share of the texel, not a hit or a miss.
+const SUPERSAMPLE := 4
 const SHADER_ALBEDO_TEXTURES := ["albedo_texture", "texture_albedo", "albedo_tex", "albedo", "base_color_texture", "main_texture"]
 const SHADER_NORMAL_TEXTURES := ["normal_texture", "texture_normal", "normal_tex", "normal_map", "normalmap"]
 const SHADER_COLOURS := ["albedo_color", "albedo", "base_color", "color", "tint"]
@@ -102,8 +109,9 @@ func _run() -> void:
 		push_error("%s is neither a scene nor a mesh" % args[0])
 		quit(1)
 		return
+	RenderingServer.set_default_clear_color(Color(0.0, 0.0, 0.0, 0.0))  # clear pixels add nothing to an average
 	var viewport := SubViewport.new()
-	viewport.size = Vector2i(frame_size, frame_size)
+	viewport.size = Vector2i.ONE * frame_size * SUPERSAMPLE
 	viewport.own_world_3d = true
 	viewport.transparent_bg = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -142,25 +150,45 @@ func _run() -> void:
 			shader_surfaces += 1
 	if shader_surfaces > 0:
 		print("impostor_bake: %d surfaces use a ShaderMaterial; their colour is read from the shader's parameters" % shader_surfaces)
+	_read_without_mipmaps(surfaces)
 	viewport.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+	viewport.use_hdr_2d = true  # linear pixels: averaging sRGB ones makes a mix of light and dark too dark
 	_apply(surfaces, overrides, 2, true)
 	var albedo := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	viewport.use_hdr_2d = false
 	viewport.debug_draw = Viewport.DEBUG_DRAW_DISABLED
 	_apply(surfaces, overrides, 0, false)
 	var normal := await _atlas(viewport, camera, center, radius, frames, frame_size)
 	for material in overrides:
 		material.set_shader_parameter("mode", 1)
 	var depth := await _atlas(viewport, camera, center, radius, frames, frame_size)
+	var leaves := surfaces.any(func(entry: Array) -> bool: return _is_leaf(entry[2]))
+	var leaf: Image = null
+	if leaves:
+		for material in overrides:
+			material.set_shader_parameter("mode", 4)
+		leaf = await _atlas(viewport, camera, center, radius, frames, frame_size)
 	# One roughness for the whole impostor: the mean over what four level views (a 2 x 2 atlas) show.
 	for material in overrides:
 		material.set_shader_parameter("mode", 3)
 	var roughness := _covered_mean(await _atlas(viewport, camera, center, radius, 2, frame_size))
 
 	var prefix := args[1]
-	var pairs := [[albedo, prefix + "_albedo.png"], [normal, prefix + "_normal.png"], [depth, prefix + "_depth.png"]]
+	var pairs := [[normal, prefix + "_normal.png"], [depth, prefix + "_depth.png"]]
+	if leaves:
+		pairs.append([leaf, prefix + "_leaf.png"])
+	# Linear half floats, which PNG cannot hold: `aaa impostor` turns them into the sRGB albedo atlas.
+	var raw_path := ProjectSettings.globalize_path(prefix + "_albedo.raw")
+	DirAccess.make_dir_recursive_absolute(raw_path.get_base_dir())
+	var raw := FileAccess.open(raw_path, FileAccess.WRITE)
+	if raw == null:
+		push_error("could not write %s (%s)" % [raw_path, error_string(FileAccess.get_open_error())])
+		quit(1)
+		return
+	raw.store_buffer(albedo.get_data())
+	raw.close()
 	for pair: Array in pairs:
 		var path := ProjectSettings.globalize_path(pair[1])
-		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var error: Error = (pair[0] as Image).save_png(path)
 		if error != OK:
 			push_error("could not write %s (%s)" % [path, error_string(error)])
@@ -176,6 +204,7 @@ func _run() -> void:
 		"aabb": [bounds.position.x, bounds.position.y, bounds.position.z, bounds.size.x, bounds.size.y, bounds.size.z],
 		"meshes": meshes.size(),
 		"shader_surfaces": shader_surfaces,
+		"leaves": leaves,
 	}
 	print("BUILD IMPOSTOR " + JSON.stringify(report))
 	viewport.queue_free()
@@ -201,8 +230,11 @@ static func _direction(uv: Vector2) -> Vector3:
 
 
 ## One picture per frame into a frames x frames atlas; frame (column, row) looks from _direction(column, row).
+## Averaged down with premultiplied alpha: `aaa impostor` divides it out again. Half floats from an HDR viewport (its
+## pixels are linear), else bytes.
 func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: float, frames: int, frame_size: int) -> Image:
-	var atlas := Image.create_empty(frames * frame_size, frames * frame_size, false, Image.FORMAT_RGBA8)
+	var format := Image.FORMAT_RGBAH if viewport.use_hdr_2d else Image.FORMAT_RGBA8
+	var atlas := Image.create_empty(frames * frame_size, frames * frame_size, false, format)
 	for row in frames:
 		for column in frames:
 			var direction := _direction(Vector2(column, row) / float(frames - 1))
@@ -214,7 +246,11 @@ func _atlas(viewport: SubViewport, camera: Camera3D, center: Vector3, radius: fl
 			await RenderingServer.frame_post_draw
 			await RenderingServer.frame_post_draw
 			var picture := viewport.get_texture().get_image()
-			picture.convert(Image.FORMAT_RGBA8)
+			picture.convert(format)
+			if format == Image.FORMAT_RGBA8:  # the only format it takes; the HDR picture's clear pixels are black already
+				picture.premultiply_alpha()
+			while picture.get_width() > frame_size:
+				picture.shrink_x2()
 			atlas.blit_rect(picture, Rect2i(Vector2i.ZERO, picture.get_size()), Vector2i(column, row) * frame_size)
 	return atlas
 
@@ -227,7 +263,7 @@ func _covered_mean(picture: Image) -> float:
 		for x in picture.get_width():
 			var pixel := picture.get_pixel(x, y)
 			if pixel.a > 0.5:
-				total += pixel.r
+				total += pixel.r / pixel.a
 				covered += 1
 	return total / covered if covered > 0 else 0.9
 
@@ -243,6 +279,19 @@ func _surfaces(meshes: Array[Node]) -> Array:
 	return found
 
 
+## Makes the plain draw read its textures without mipmaps, as the overrides do. The importer averages a mipmap's bytes as
+## they are, sRGB and with what lies between the leaves (often black): seen this small, the jacaranda's leaves read a mip
+## 2 to 2.7 stops darker than the leaf itself. The samples of a supersampled texel average to the surface's own colour.
+func _read_without_mipmaps(surfaces: Array) -> void:
+	for entry: Array in surfaces:
+		if entry[2] is BaseMaterial3D:
+			var material := (entry[2] as BaseMaterial3D).duplicate() as BaseMaterial3D
+			var nearest := material.texture_filter in [BaseMaterial3D.TEXTURE_FILTER_NEAREST,
+					BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC]
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST if nearest else BaseMaterial3D.TEXTURE_FILTER_LINEAR
+			entry[2] = material
+
+
 ## One override material per surface, drawn with `mode` (0 normal, 1 depth, 2 colour, 3 roughness), keeping the surface's alpha
 ## cut-out. A BaseMaterial3D is read field by field; a ShaderMaterial by the parameter names listed at the top.
 func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[ShaderMaterial]:
@@ -255,6 +304,7 @@ func _build_overrides(surfaces: Array, center: Vector3, radius: float) -> Array[
 		material.shader = shader
 		material.set_shader_parameter("center", center)
 		material.set_shader_parameter("radius", radius)
+		material.set_shader_parameter("leaf", _is_leaf(source))
 		made.append(material)
 		if source is BaseMaterial3D:
 			var base := source as BaseMaterial3D
@@ -368,14 +418,28 @@ func _hide_paths(code: String) -> String:
 	return RegEx.create_from_string("(#include\\s+\"\\w+:)//").sub(code, "$1\u0001", true)
 
 
-## Draws each surface with its override at `mode`; with `only_shader` only the ShaderMaterial surfaces (the plain
-## draw already reads the others), else all of them.
+## A surface with a cut-out: a plant's leaves, as against its wood.
+func _is_leaf(material: Material) -> bool:
+	if material is BaseMaterial3D:
+		return (material as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
+	return material is ShaderMaterial and _cuts_out((material as ShaderMaterial).shader)
+
+
+## Leaves exported as blended (glTF's BLEND, the usual for scanned plants): drawn plainly they mix with whatever is
+## behind them, bark with leaves, while the impostor cuts them out. The override cuts, so colour and normal agree.
+func _blends(material: Material) -> bool:
+	return material is BaseMaterial3D and (material as BaseMaterial3D).transparency in [
+			BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]
+
+
+## Draws each surface with its override at `mode`; with `only_shader` only the surfaces the plain draw does not read
+## right (a ShaderMaterial, a blended one), else all of them.
 func _apply(surfaces: Array, overrides: Array[ShaderMaterial], mode: int, only_shader: bool) -> void:
 	for i in surfaces.size():
 		var entry: Array = surfaces[i]
 		var instance: MeshInstance3D = entry[0]
 		overrides[i].set_shader_parameter("mode", mode)
-		if only_shader and not (entry[2] is ShaderMaterial):
+		if only_shader and not (entry[2] is ShaderMaterial or _blends(entry[2])):
 			instance.set_surface_override_material(entry[1], entry[2] if entry[2] is Material else null)
 		else:
 			instance.set_surface_override_material(entry[1], overrides[i])

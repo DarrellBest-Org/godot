@@ -10,6 +10,9 @@ JSON file, in metres and in any axes (the head bone's, for a head that hangs fro
     below      as many points a little further down: the slope there is continued upwards
     skin       optional, for each point whether the body shows skin there. Where it does not (a collar), the neck stays
                inside instead of ending on the ring
+    roughness  optional, of the body's skin (0 mirror to 1 matte; 0.86 unless given)
+    shine      optional, how strongly the body's skin reflects lights against this head's (1 the same, 0 not at all):
+               the other body is often drawn by another shader
     colours    linear albedo of the body's skin, one for each point or a single one
 
 The neck above the ring is bent onto it within a few centimetres and goes on for a little below it, inside the body.
@@ -28,10 +31,13 @@ from skin_maps import smooth
 
 REACH = (6.5, 7.5)  # cm above the ring over which the neck takes the body's shape, in front and behind
 COLOUR_REACH = 5.0  # and its colour
+SHEEN_REACH = 4.0  # and its sheen: clothed bodies are painted without pores or oil
+MOTTLE = (3.0, 1.0)  # this far (cm) over the ring the skin's own mottling fades, by this share
+ROUGH = 0.86  # how rough bodies are, for one that does not say
 TONE = 0.35  # share of the way to that colour the whole head goes: a face and its neck are one skin
 STILL_REACH = 3.0  # and over which expressions fade: the body below does not move with them
 UNDER = 0.8  # how far the neck goes on inside the body
-INSET = 0.25  # how far inside it is there
+INSET = 0.7  # how far inside it is there: bodies are uneven, and it must not come out through them
 GAP = 0.5  # between the neck and clothes
 COLUMN = (1.0, 4.5)  # this far (cm) outside the neck's own outline is chin or shoulder, and stays where it is
 TURNS = 128
@@ -78,6 +84,10 @@ class Neck:
         ring, below = to_kit(values["ring"]), to_kit(values["below"])
         if len(ring) < 8 or ring.shape != below.shape:
             raise ValueError(f"{file}: ring and below must be the same number of points, 8 or more")
+        self.rough = float(values.get("roughness", ROUGH))
+        self.shine = float(values.get("shine", 1.0))
+        if not 0.0 <= self.shine <= 1.0:
+            raise ValueError(f"{file}: shine must be 0 to 1")
         skin = np.array(values.get("skin", [True] * len(ring)), bool)
         up = axes @ np.array(values["neck_up"], float)
         self.up = up / np.linalg.norm(up)
@@ -134,12 +144,13 @@ class Neck:
         self._goal, self._runs = goal, slope
         moved = np.where(height > 0.0, moved, radius)
         out = (vertices - self.middle - self.up * height[:, None]) / np.maximum(radius, 1e-6)[:, None]
-        head.vertices[skin] = self.settle(vertices + out * (moved - radius)[:, None])
+        head.vertices[skin] = self.settle(vertices + out * (moved - radius)[:, None], 0.0)
 
-    def settle(self, points: np.ndarray) -> np.ndarray:
-        """Puts the points at the ring's height on it, and those under it inside the body. ``fit`` comes first."""
+    def settle(self, points: np.ndarray, inset: float = INSET) -> np.ndarray:
+        """Puts the points at the ring's height on it, and those under it ``inset`` inside the body. ``fit`` comes
+        first."""
         height, angle, radius = self.place(points)
-        goal = self._goal(angle) + self._runs(angle) * height - INSET * np.clip(-height / UNDER, 0.0, 1.0)
+        goal = self._goal(angle) + self._runs(angle) * height - inset * np.clip(-height / UNDER, 0.0, 1.0)
         out = (points - self.middle - self.up * height[:, None]) / np.maximum(radius, 1e-6)[:, None]
         mine = (height < 1e-3) & (height > -4.0)  # the rest is cut away
         return np.where(mine[:, None], points + out * (goal - radius)[:, None], points)
@@ -178,8 +189,22 @@ class Neck:
             whole = np.log(goal.radius.mean() / mine.radius.mean())
             local = np.log(goal(angle) / mine(angle))
             gain = np.exp((whole + (local - whole) * smooth(COLOUR_REACH, 0.3, height)) * share)
-            out[..., i] = np.clip(np.round(albedo[..., i] * gain ** (1.0 / 2.2)), 0, 255)
+            value = albedo[..., i] * gain ** (1.0 / 2.2)
+            plain = 255.0 * goal(angle) ** (1.0 / 2.2)
+            value += MOTTLE[1] * smooth(MOTTLE[0], 0.0, height) * (plain - value)
+            out[..., i] = np.clip(np.round(value), 0, 255)
         return out
+
+    def sheen(self, surface: np.ndarray, normal: np.ndarray, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's."""
+        share = smooth(SHEEN_REACH, 0.2, self.place(position)[0])[..., None]
+        plain = ((surface, np.array([self.rough, 0.0, 1.0]) * 255.0), (normal, np.array([127.5, 127.5, 255.0])))
+        surface, normal = (np.round(own + share * (goal - own)).astype(np.uint8) for own, goal in plain)
+        return surface, normal
+
+    def dull(self, points: np.ndarray) -> np.ndarray:
+        """Share of its shine that the skin at these points loses, to reflect lights like the body."""
+        return (1.0 - self.shine) * smooth(SHEEN_REACH, 0.2, self.place(points)[0])
 
     def colour_at_ring(self, atlases: list[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> list[_Outline]:
         """The head's own linear colour just over the ring, by angle, from each atlas's albedo, positions and mask."""

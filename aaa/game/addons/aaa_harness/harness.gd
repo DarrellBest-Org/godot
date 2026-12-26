@@ -2,7 +2,7 @@ extends Node
 ## The runtime test harness: an autoload that lets a command line or an agent drive a running game, look at
 ## what it rendered and measure it. It is game-agnostic. A scene opts in through groups:
 ##
-## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name).
+## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name: no two alike).
 ## - `aaa_route`: a node whose Node3D children are checkpoints (see route_runner.gd).
 ## - `aaa_player`: the player body, with `look(yaw, pitch)` and `place(position, yaw_degrees)`.
 ## - `aaa_seam`: Node3D thresholds for the seam test; the node's -Z is the crossing direction.
@@ -63,6 +63,7 @@ var _steps: Array[Dictionary] = []
 var _held_controls: Dictionary[String, Dictionary] = {}  # device requests mid-hold, by their spec
 var _started_usec := 0
 var _load_ms := 0.0
+var _first_frame_ms := 0.0
 var _control: ControlServer
 var _events: Array[Dictionary] = []
 var _events_dropped := 0
@@ -126,6 +127,8 @@ func _process(_delta: float) -> void:
 func _run() -> void:
 	await _wait_for_scene()
 	_print_starting("scene loaded")
+	var first_frame := get_tree().process_frame if DisplayServer.get_name() == "headless" else RenderingServer.frame_post_draw
+	first_frame.connect(func() -> void: _first_frame_ms = Time.get_ticks_usec() / 1000.0, CONNECT_ONE_SHOT)
 	fit_resolution()
 	set_quality(_args.get("quality", Quality.DEFAULT))
 	for override in _overrides:
@@ -187,10 +190,15 @@ func _step_shots() -> Dictionary:
 	var shots: Array[Dictionary] = []
 	for view in views():
 		shots.append(await capture("shots/%s.png" % view.name, view.name))
-	var ok := not shots.is_empty()
-	print("SHOTS %s %d views" % ["OK" if ok else "FAIL", shots.size()])
-	return {"step": "shots", "ok": ok, "shots": shots,
-			"reason": "" if ok else "no Camera3D in group aaa_view"}
+	var reasons: Array[String] = []
+	for shot in shots:
+		if shot.has("error") and shot["error"] not in reasons:
+			reasons.append(shot["error"])
+	if shots.is_empty():
+		reasons.append("no Camera3D in group aaa_view")
+	var ok := reasons.is_empty()
+	print("SHOTS %s %d views %s" % ["OK" if ok else "FAIL", shots.size(), "; ".join(reasons)])
+	return {"step": "shots", "ok": ok, "shots": shots, "reason": "; ".join(reasons)}
 
 
 func _step_route_and_perf() -> Array[Dictionary]:
@@ -218,6 +226,15 @@ func _step_route_and_perf() -> Array[Dictionary]:
 		summary["reason"] = "" if summary["ok"] else "no frame was recorded"
 		summary["during"] = "route" if _args.has("route") else "idle"
 		summary["load_ms"] = _load_ms
+		# From process start (the engine's clock) to the first frame drawn with the scene loaded; load_ms counts from
+		# the harness's start and holds its warm-up frames.
+		summary["first_frame_ms"] = _first_frame_ms
+		summary["conditions"] = {
+			"during": summary["during"], "route": _args.get("route", ""), "seconds": float(_args["perf"]),
+			"spot": _args.get("spot", ""), "overrides": _overrides,
+			"vsync": can_capture() and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
+			"max_fps": Engine.max_fps,
+		}
 		write_json("perf.json", {"run": describe_run(), "perf": summary})
 		summary.erase("samples")
 		var frame: Dictionary = summary["frame_ms"]
@@ -360,12 +377,10 @@ func capture_frames(relative_dir: String, view_name: String, count: int, step: f
 	var previous := viewport.get_camera_3d()
 	var camera := previous
 	if not view_name.is_empty():
-		camera = null
-		for view in views():
-			if view.name == view_name:
-				camera = view
-		if camera == null:
-			return {"error": "no view named %s" % view_name}
+		var named := views().filter(func(view: Camera3D) -> bool: return view.name == view_name)
+		if named.size() != 1:
+			return {"error": "%s named %s" % ["no view" if named.is_empty() else "%d views are" % named.size(), view_name]}
+		camera = named[0]
 		camera.make_current()
 	if camera == null:
 		return {"error": "no active camera"}
@@ -450,12 +465,10 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 	var previous := viewport.get_camera_3d()
 	var camera := previous
 	if not view_name.is_empty():
-		camera = null
-		for view in views():
-			if view.name == view_name:
-				camera = view
-		if camera == null:
-			return {"error": "no view named %s" % view_name}
+		var named := views().filter(func(view: Camera3D) -> bool: return view.name == view_name)
+		if named.size() != 1:
+			return {"error": "%s named %s" % ["no view" if named.is_empty() else "%d views are" % named.size(), view_name]}
+		camera = named[0]
 		camera.make_current()
 	if camera == null:
 		return {"error": "no active camera"}
@@ -896,6 +909,7 @@ func describe_run() -> Dictionary:
 		"project": ProjectSettings.get_setting("application/config/name"),
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene != null else "",
 		"engine": Engine.get_version_info()["string"],
+		"engine_hash": Engine.get_version_info()["hash"],
 		"debug_build": OS.is_debug_build(),
 		"renderer": _renderer_name(),
 		"resolution": [int(size.x), int(size.y)], "quality": quality, "load_ms": _load_ms,

@@ -19,7 +19,7 @@ uniform sampler2D sclera_texture : source_color, filter_linear_mipmap_anisotropi
 uniform vec4 sclera_tint : source_color = vec4(1.0);
 uniform float wetness_roughness : hint_range(0.0, 0.5) = 0.045;
 /** Shade the lids throw on the ball, which shadow maps are too coarse for. x: strength, y: height of the open eye's middle, z: half its height, in eye radii. */
-uniform vec3 lid_shade = vec3(0.75, 0.0, 0.33);
+uniform vec3 lid_shade = vec3(0.88, 0.0, 0.33);
 
 const float IRIS_DEPTH = 0.576;  // from the cornea's tip back to the iris, in iris radii
 const float IOR = 1.376;
@@ -32,6 +32,7 @@ const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 varying vec3 ball;  // position in iris radii
 varying vec3 iris_normal;
 varying float iris_amount;
+varying float glint;  // share of a lamp the lids let through to the wet surface
 
 void vertex() {
 	ball = VERTEX / iris_radius;
@@ -66,14 +67,15 @@ void fragment() {
 	vec2 opening = ball.xy * iris_radius / tip;
 	float up = (opening.y - lid_shade.y) / lid_shade.z;
 	float corner = smoothstep(0.55, 0.95, abs(opening.x));
-	float shade = 1.0 - lid_shade.x * clamp(smoothstep(0.25, 1.25, up) + 0.55 * smoothstep(0.5, 1.3, -up) + 0.5 * corner, 0.0, 1.0);
+	float shade = 1.0 - lid_shade.x * clamp(smoothstep(-0.1, 1.15, up) + 0.55 * smoothstep(0.5, 1.3, -up) + 0.5 * corner, 0.0, 1.0);
 
 	ALBEDO = mix(white, iris, cover) * shade;
 	// A shallow bowl: catches light on the far side, like the caustic a real cornea throws.
 	iris_normal = to_view * normalize(vec3(-0.45 * hit, 1.0));
 	ROUGHNESS = wetness_roughness;
 	SPECULAR = 0.42;  // water on the eye, F0 of 0.028
-	AO = mix(1.0, shade, 0.6);
+	glint = 1.0 - 0.95 * max(smoothstep(0.45, 0.85, up), smoothstep(0.7, 1.0, -up));
+	AO = 0.85 * mix(1.0, shade, 0.8);
 	AO_LIGHT_AFFECT = 0.0;
 	float code = 4.0 + WHITE_PROFILE + clamp(dot(ALBEDO, LUMINANCE), 0.02, 0.98);
 	SSS_STRENGTH = cover < 0.5 ? -code : 0.0;
@@ -89,9 +91,9 @@ void light() {
 	float spread = a * a / (PI * k * k);
 	float visible = 0.5 / max(mix(2.0 * facing * nv, facing + nv, a), 1e-4);
 	float fresnel = 0.028 + 0.972 * pow(1.0 - max(dot(LIGHT, h), 0.0), 5.0);
-	SPECULAR_LIGHT += min(spread * visible, 4000.0) * fresnel * facing * ATTENUATION * LIGHT_COLOR;
+	SPECULAR_LIGHT += min(spread * visible, 4000.0) * fresnel * facing * glint * ATTENUATION * LIGHT_COLOR;
 
 	float through = max(dot(normalize(iris_normal), LIGHT), 0.0);
 	float entering = smoothstep(-0.1, 0.3, dot(NORMAL, LIGHT));
-	DIFFUSE_LIGHT += mix(facing, through * entering * 1.25, iris_amount) / PI * ATTENUATION * LIGHT_COLOR;
+	DIFFUSE_LIGHT += mix(facing, through * entering, iris_amount) / PI * ATTENUATION * LIGHT_COLOR;
 }

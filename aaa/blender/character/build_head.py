@@ -28,6 +28,7 @@ import bmesh  # isort: skip  (part of bpy: it only exists once bpy is loaded)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ageing
+import bones
 import expressions
 import fit_scan
 import folds
@@ -130,9 +131,10 @@ def cut_neck(thing: bpy.types.Object, cage: np.ndarray, join: neck.Neck) -> np.n
     return cage
 
 
-def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig) -> None:
+def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig, join: neck.Neck | None = None) -> None:
     """Writes where each vertex lies on the rig into the second and third UV layers: triangle and first weight, second
-    weight. A vertex is tied to the polygon it comes from (``cage``), so never across the lips."""
+    weight and the shine that ``join`` takes away. A vertex is tied to the polygon it comes from (``cage``), so never
+    across the lips."""
     mesh = thing.data
     points = np.empty(len(mesh.vertices) * 3, np.float32)
     mesh.vertices.foreach_get("co", points)
@@ -143,7 +145,8 @@ def tie(thing: bpy.types.Object, cage: np.ndarray, rig: expressions.Rig) -> None
     mesh.loops.foreach_get("vertex_index", vertices)
     owner[vertices] = np.repeat(cage, counts)
     at = rig.place(points, owner)[vertices]
-    for name, values in (("Rig", at[:, :2]), ("RigMore", np.stack([at[:, 2], np.zeros(len(at))], 1))):
+    dull = np.zeros(len(points)) if join is None else join.dull(points)
+    for name, values in (("Rig", at[:, :2]), ("RigMore", np.stack([at[:, 2], dull[vertices]], 1))):
         # glTF turns v over.
         mesh.uv_layers.new(name=name, do_init=False).data.foreach_set(
             "uv", np.stack([values[:, 0], 1.0 - values[:, 1]], 1).astype(np.float32).ravel()
@@ -436,8 +439,10 @@ def main(argv: list[str]) -> None:
         tuck(head, garment[0])
     else:
         head = ict_face.load(options.kit, who.seed, who.spread)
+        bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
+        expressions.rest_lids(options.kit, head)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))
@@ -463,7 +468,7 @@ def main(argv: list[str]) -> None:
         cage = cage_of(thing, head, ranges)
         if part == "Skin" and join is not None:
             cage = cut_neck(thing, cage, join)
-        tie(thing, cage, rig)
+        tie(thing, cage, rig, join if part == "Skin" else None)
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
@@ -480,6 +485,7 @@ def main(argv: list[str]) -> None:
     if source is None:
         bare = head.vertices[: ict_face.SKIN_VERTICES]
         seen, facing = openness.of_vertices(bare, skin_triangles(head))
+        wide, _ = openness.of_vertices(bare, skin_triangles(head), openness.WIDE_REACH)
     for slot, (name, pixels) in enumerate((("face", options.size), ("body", options.size // 2))):
         atlas = skin_maps.enlarge(skin_maps.rasterize(*corners(skin, slot), pixels // 2), 2)
         photo = None
@@ -491,8 +497,11 @@ def main(argv: list[str]) -> None:
         else:
             maps = person_skin.paint(atlas, regions, who)
             open_ = openness.shade(atlas, bare, seen, facing)
-            maps["albedo"] = np.round(maps["albedo"] * open_[..., None] ** (1.0 / 2.2)).astype(np.uint8)
-            maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_)
+            sky = openness.sky(atlas, bare, wide, facing)
+            # Lamps and the sun do not know of it, so a little of the shade goes into the colour as well.
+            painted_in = (open_ * sky**openness.PAINTED)[..., None] ** (1.0 / 2.2)
+            maps["albedo"] = np.round(maps["albedo"] * painted_in).astype(np.uint8)
+            maps["surface"][..., 2] = np.round(maps["surface"][..., 2] * open_ * sky)
         if name == "face":
             maps["folds"] = folds.paint(atlas, regions, who.seed)
         painted.append((name, atlas, maps, photo.hair if photo else None))
@@ -501,6 +510,7 @@ def main(argv: list[str]) -> None:
     for name, atlas, maps, photo_hair in painted:
         if join is not None:
             maps["albedo"] = join.colour(maps["albedo"], atlas.position, own)
+            maps["surface"], maps["normal"] = join.sheen(maps["surface"], maps["normal"], atlas.position)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo_hair))
         if source is None:
             maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)
@@ -553,6 +563,7 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
     if join is not None:
