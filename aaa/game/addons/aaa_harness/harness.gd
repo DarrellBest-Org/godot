@@ -23,6 +23,7 @@ extends Node
 const ErrorLog := preload("res://addons/aaa_harness/error_log.gd")
 const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
 const RouteRunner := preload("res://addons/aaa_harness/route_runner.gd")
+const Explorer := preload("res://addons/aaa_harness/explorer.gd")
 const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
 # Preloaded, not global class names: those exist only after an import has built the class cache, and an
 # autoload that fails to compile on a fresh clone leaves the game running with no harness.
@@ -150,6 +151,8 @@ func _run() -> void:
 		_steps.append(await _step_shots())
 	if _args.has("route") or _args.has("perf"):
 		_steps.append_array(await _step_route_and_perf())
+	if _args.has("explore"):
+		_steps.append(await _step_explore())
 	if _args.has("smoke"):
 		_steps.append(await _step_smoke(float(_args["smoke"])))
 	if _args.has("control-port"):
@@ -243,6 +246,35 @@ func _step_route_and_perf() -> Array[Dictionary]:
 			(summary["render_gpu_ms"] as Dictionary).get("median", 0.0), int(_load_ms)])
 		steps.append(summary)
 	return steps
+
+
+func _step_explore() -> Dictionary:
+	var minutes := maxf(float(_args.get("explore", "1")), 0.01)
+	var explore_seed := int(_args.get("explore-seed", "0"))
+	var cell := maxf(float(_args.get("explore-cell", "1.5")), 0.5)
+	var fall := maxf(float(_args.get("explore-fall-depth", "6.0")), 1.0)
+	var stop_covered := _args.has("explore-stop-covered")
+	var result := await run_explore(minutes, explore_seed, cell, fall, stop_covered)
+	write_json("explore.json", result)
+	var cov: Dictionary = result.get("coverage", {})
+	print("EXPLORE %s faults=%d visited=%d area_m2=%.1f game_s=%.1f cpu_ms=%.3f" % [
+		"OK" if result["ok"] else "FAIL",
+		int(result.get("fault_count", 0)),
+		int(cov.get("visited_count", 0)),
+		float(cov.get("covered_area_m2", 0.0)),
+		float(result.get("game_seconds", 0.0)),
+		float(result.get("cpu_ms", 0.0)),
+	])
+	var summary := result.duplicate(false)
+	summary["step"] = "explore"
+	summary["explore_json"] = safe_path("explore.json")
+	if cov.has("trail"):
+		var compact_cov := cov.duplicate(false)
+		compact_cov.erase("trail")
+		compact_cov.erase("visited_cells")
+		compact_cov.erase("hazard_cells")
+		summary["coverage"] = compact_cov
+	return summary
 
 
 func _step_smoke(seconds: float) -> Dictionary:
@@ -521,6 +553,26 @@ func run_route(route_name: String) -> Dictionary:
 	add_child(runner)
 	runner.begin.call_deferred(self, route, player())
 	var result: Dictionary = await runner.finished
+	release_all()
+	return result
+
+
+func run_explore(minutes: float, explore_seed: int = 0, cell_size: float = 1.5, fall_depth: float = 6.0,
+		stop_when_explored: bool = false) -> Dictionary:
+	if player() == null:
+		return {"ok": false, "reason": "no node in group aaa_player", "fault_count": 0, "faults": []}
+	var safe_minutes := clampf(minutes if is_finite(minutes) else 1.0, 0.01, 240.0)
+	var bot := Explorer.new()
+	bot.max_seconds = safe_minutes * 60.0
+	bot.explore_seed = explore_seed
+	bot.cell_size = clampf(cell_size if is_finite(cell_size) else 1.5, 0.5, 10.0)
+	bot.fall_depth = clampf(fall_depth if is_finite(fall_depth) else 6.0, 1.0, 200.0)
+	bot.stop_when_explored = stop_when_explored
+	bot.scene_flag = _scene_flag()
+	bot.coverage_map_path = safe_path("coverage_map_raw.png")
+	add_child(bot)
+	bot.begin.call_deferred(self, player(), _log)
+	var result: Dictionary = await bot.finished
 	release_all()
 	return result
 

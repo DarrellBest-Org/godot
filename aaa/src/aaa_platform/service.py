@@ -33,6 +33,7 @@ from aaa_platform import (
     world,
 )
 from aaa_platform import compare as image_compare
+from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
@@ -237,6 +238,63 @@ class Platform:
             spot=spot,
             record_fps=record_fps,
             keep_frames=keep_frames,
+        )
+
+    def explore(
+        self,
+        scene: str | None = None,
+        *,
+        minutes: float = 10.0,
+        seed: int = 0,
+        cell_size: float = 1.5,
+        fall_depth: float = 6.0,
+        stop_when_explored: bool = False,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        out: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) on `scene` for up to `minutes` of game
+        time, renders the annotated coverage map PNG with marked faults, and returns the report."""
+        qa_explore.check_args(minutes, cell_size, fall_depth)
+        if scene is not None:
+            self.settings.inside_project(scene)
+        out_dir = self._path(out, write=True) if out else None
+        run_report = self.godot.explore(
+            scene=scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            quality=quality,
+            resolution=resolution,
+            headless=headless,
+            timeout=timeout,
+        )
+        artifacts = Path(run_report["artifacts"])
+        explore_json = artifacts / "explore.json"
+        if not explore_json.is_file():
+            raise AaaError("explore_failed", "The explore run wrote no explore.json.", artifacts=str(artifacts))
+        explore_data: dict[str, Any] = json.loads(explore_json.read_text(encoding="utf-8"))
+        destination = out_dir if out_dir is not None else artifacts
+        destination.mkdir(parents=True, exist_ok=True)
+        coverage_map = qa_explore.render_coverage_map(
+            explore_data,
+            destination / "coverage_map.png",
+            title=f"Explore: {scene or 'main'} (seed {seed})",
+        )
+        if out_dir is not None and out_dir != artifacts:
+            shutil.copy2(explore_json, out_dir / "explore.json")
+            explore_json = out_dir / "explore.json"
+        return qa_explore.summarize(
+            run_report,
+            explore_data,
+            scene=scene,
+            minutes=minutes,
+            coverage_map=coverage_map,
+            explore_json=explore_json,
         )
 
     def session(

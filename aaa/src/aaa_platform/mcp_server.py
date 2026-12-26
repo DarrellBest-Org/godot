@@ -550,6 +550,35 @@ async def playtest(
 
 
 @server.tool()
+async def explore(
+    scene: str | None = None,
+    minutes: float = 10.0,
+    seed: int = 0,
+    cell_size: float = 1.5,
+    fall_depth: float = 6.0,
+    stop_when_explored: bool = False,
+    headless: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Runs the exploratory QA bot (addons/aaa_harness/explorer.gd) on a scene for up to `minutes` of game time
+    using real inputs, going where it has not been and reporting falls out of the world, stuck spots, floor holes
+    and errors, each with a reproducible `--spot`, plus a coverage map PNG with the faults marked."""
+    return await _call(
+        lambda: platform().explore(
+            scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            headless=headless,
+            out=out,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
 async def baseline_check(
     run_id: str | None = None,
     threshold: float | None = None,
