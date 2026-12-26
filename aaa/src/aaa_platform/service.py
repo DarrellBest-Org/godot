@@ -224,10 +224,14 @@ class Platform:
         keep_frames: bool = False,
         camera_path: str | None = None,
         camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
     ) -> dict[str, Any]:
         return self.godot.playtest(
             camera_path=camera_path,
             camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,

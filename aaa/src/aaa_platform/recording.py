@@ -8,16 +8,21 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image, ImageDraw
+from scipy.io import wavfile
 
 from aaa_platform import loudness
 from aaa_platform.errors import AaaError
 
 FRAME_PATTERN = "frame%08d.png"
 MAX_FPS = 120
+MAX_SAMPLES = 64  # frames drawn per frame of an accumulated clip
+MIX_RATE = 48000  # Movie Maker's audio rate (Godot's default for editor/movie_writer/mix_rate)
 SHEET_FRAMES = 8
 SHEET_COLUMNS = 4
 SHEET_WIDTH = 480  # each frame's width on the sheet
@@ -29,11 +34,27 @@ def check_fps(fps: int) -> int:
     return fps
 
 
-def movie_args(folder: Path, fps: int) -> list[str]:
-    """Godot arguments (before ``--``) that record every frame into ``folder`` at ``fps``. Movie Maker steps
-    the game by exactly 1/fps per frame, so the result is the same on a slow software renderer and a GPU."""
+def check_samples(fps: int, samples: int, shutter: float) -> None:
+    """Refuses an accumulation that cannot work. Movie Maker writes a whole number of audio samples per drawn frame,
+    so the sound would run short of the picture when the drawn rate does not divide the mix rate."""
+    if not 1 <= samples <= MAX_SAMPLES:
+        raise AaaError("bad_args", f"camera_samples is 1 to {MAX_SAMPLES} frames drawn per frame of the clip.")
+    if not 0 < shutter <= 360:
+        raise AaaError("bad_args", "camera_shutter is above 0 and at most 360 degrees.")
+    if samples > 1 and MIX_RATE % (fps * samples):
+        fits = [n for n in range(2, MAX_SAMPLES + 1) if MIX_RATE % (fps * n) == 0]
+        near = f"the nearest that works is {min(fits, key=lambda n: abs(n - samples))}" if fits else "no count works"
+        raise AaaError(
+            "bad_args", f"{samples} samples at {fps} fps do not divide the {MIX_RATE} Hz sound evenly: {near}."
+        )
+
+
+def movie_args(folder: Path, fps: int, samples: int = 1) -> list[str]:
+    """Godot arguments (before ``--``) that record every frame into ``folder`` at ``fps`` (times ``samples``, for
+    ``accumulate``). Movie Maker steps the game by exactly that time per frame, so the result is the same on a slow
+    software renderer and a GPU."""
     folder.mkdir(parents=True, exist_ok=True)
-    return ["--write-movie", str(folder / "frame.png"), "--fixed-fps", str(check_fps(fps))]
+    return ["--write-movie", str(folder / "frame.png"), "--fixed-fps", str(check_fps(fps) * samples)]
 
 
 def frames_in(folder: Path) -> list[Path]:
@@ -53,6 +74,70 @@ def runs_of(numbers: list[int]) -> list[tuple[int, int]]:
         else:
             runs.append((number, number))
     return runs
+
+
+def sample_groups(played: list[dict[str, Any]], samples: int) -> list[list[int]]:
+    """The drawn frames of each clip frame: ``samples`` at a time, never across a cut (a shot's last group is short).
+    ``played``: camera_path.json's ``frames``."""
+    groups: list[list[int]] = []
+    shot = None
+    for frame in played:
+        if frame["shot"] != shot or len(groups[-1]) == samples:
+            groups.append([])
+            shot = frame["shot"]
+        groups[-1].append(int(frame["drawn"]))
+    return groups
+
+
+def _to_light() -> np.ndarray:
+    """Light (0 to 1) of each 8-bit sRGB value."""
+    value = np.arange(256) / 255.0
+    return np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def _to_srgb() -> np.ndarray:
+    """The 8-bit sRGB value of each of 65536 steps of light: under 0.06 of a value per step, also in the darks."""
+    light = np.arange(65536) / 65535.0
+    value = np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055)
+    return np.rint(value * 255.0).astype(np.uint8)
+
+
+def accumulate(folder: Path, groups: list[list[int]], shutter: float, samples: int, out: Path) -> int:
+    """A Movie Maker folder drawn at ``samples`` times the clip's rate made into one at the clip's rate, in ``out``.
+    Each clip frame is the mean light of the drawn frames that fall while the shutter is open (``shutter`` degrees of
+    360, from the frame's start; at least one), as film exposes it, so everything that moves is blurred along its true
+    path. The sound is that of the clip frames' full times. Returns how many drawn frames each clip frame averages.
+
+    The mean is of the finished picture, after tonemapping: a lamp brighter than white streaks dimmer than on film."""
+    is_open = max(1, round(samples * shutter / 360))
+    drawn = frames_in(folder)
+    light, srgb = _to_light(), _to_srgb()
+    out.mkdir(parents=True, exist_ok=True)
+
+    def expose(index: int) -> None:
+        numbers = groups[index][:is_open]
+        total: np.ndarray | None = None
+        for number in numbers:
+            with Image.open(drawn[number]) as image:
+                exposure = light[np.asarray(image.convert("RGB"))]
+            total = exposure if total is None else total + exposure
+        assert total is not None
+        picture = srgb[np.rint(total / len(numbers) * 65535.0).astype(np.uint16)]
+        Image.fromarray(picture).save(out / (FRAME_PATTERN % index), compress_level=1)
+
+    # Decoding and numpy let go of the interpreter. Four at a time: a 4K frame takes about 0.4 GB while it is summed.
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        list(pool.map(expose, range(len(groups))))
+    audio = folder / "frame.wav"
+    if audio.is_file() and groups:
+        rate, sound = wavfile.read(audio)
+        step = len(sound) // len(drawn)  # audio samples per drawn frame
+        parts = [sound[group[0] * step : (group[0] + samples) * step] for group in groups]
+        joined = np.concatenate(parts)
+        missing = len(groups) * samples * step - len(joined)  # the run ended inside the last clip frame: silence
+        padding = [(0, missing)] + [(0, 0)] * (joined.ndim - 1)
+        wavfile.write(out / "frame.wav", rate, np.pad(joined, padding))
+    return is_open
 
 
 def finish(

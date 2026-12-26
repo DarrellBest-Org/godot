@@ -8,8 +8,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from PIL import Image
+from scipy.io import wavfile
 
 from aaa_platform import process, recording
 from aaa_platform.config import Settings
@@ -255,3 +257,53 @@ def test_pre_roll_needs_a_camera_path_and_a_sane_count(settings: Settings) -> No
         with pytest.raises(AaaError) as error:
             Platform(settings).playtest(shots=False, route=None, **kwargs)
         assert error.value.code == "bad_args"
+
+
+def test_samples_are_grouped_per_clip_frame_and_never_across_a_cut() -> None:
+    played = [{"shot": "a", "drawn": n} for n in range(30, 35)] + [{"shot": "b", "drawn": n} for n in range(50, 54)]
+    assert recording.sample_groups(played, 4) == [[30, 31, 32, 33], [34], [50, 51, 52, 53]]
+
+
+def test_a_clip_frame_is_the_mean_light_of_its_open_samples_with_its_own_sound(tmp_path: Path) -> None:
+    movie = tmp_path / "movie"
+    movie.mkdir()
+    for index, grey in enumerate([9, 255, 0, 70, 70, 200, 200, 33]):
+        Image.new("RGB", (8, 6), (grey, grey, grey)).save(movie / f"frame{index:08d}.png")
+    step = 100  # audio samples per drawn frame; each frame's sound is its number
+    wavfile.write(movie / "frame.wav", 48000, np.repeat(np.arange(8, dtype=np.int32), step))
+    out = tmp_path / "averaged"
+    # Half the shutter of four samples: two are averaged. The last group is short, and the run ends inside it.
+    assert recording.accumulate(movie, [[1, 2, 3, 4], [3, 4, 5, 6], [7]], 180.0, 4, out) == 2
+    greys = [int(np.asarray(Image.open(frame))[0, 0, 0]) for frame in recording.frames_in(out)]
+    assert greys == [188, 70, 33], "half white, half black is 188 in light (128 would be a mean of sRGB values)"
+    sound = wavfile.read(out / "frame.wav")[1]
+    assert sound[::step].tolist() == [1, 2, 3, 4, 3, 4, 5, 6, 7, 0, 0, 0]
+
+
+def test_averaging_equal_frames_changes_no_value(tmp_path: Path) -> None:
+    movie = tmp_path / "movie"
+    movie.mkdir()
+    ramp = np.repeat(np.arange(256, dtype=np.uint8)[np.newaxis, :, np.newaxis], 3, axis=2)
+    for index in range(3):
+        Image.fromarray(ramp).save(movie / f"frame{index:08d}.png")
+    recording.accumulate(movie, [[0, 1, 2]], 360.0, 3, tmp_path / "averaged")
+    with Image.open(recording.frames_in(tmp_path / "averaged")[0]) as image:
+        assert np.array_equal(np.asarray(image), ramp)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "says"),
+    [
+        ({"record_fps": 30}, "needs camera_path"),
+        ({"camera_path": ""}, "record_fps"),
+        ({"camera_path": "", "record_fps": 30, "camera_samples": 65}, "1 to 64"),
+        ({"camera_path": "", "record_fps": 30, "camera_samples": 0}, "1 to 64"),
+        ({"camera_path": "", "record_fps": 30, "camera_shutter": 0.0}, "360"),
+        ({"camera_path": "", "record_fps": 24, "camera_samples": 32}, "nearest that works is 25"),
+        ({"camera_path": "", "record_fps": 23, "camera_samples": 8}, "no count works"),
+    ],
+)
+def test_samples_that_cannot_work_are_refused(settings: Settings, kwargs: dict[str, Any], says: str) -> None:
+    with pytest.raises(AaaError, match=says) as error:
+        Godot(settings).playtest(**{"camera_samples": 16, **kwargs})
+    assert error.value.code == "bad_args"

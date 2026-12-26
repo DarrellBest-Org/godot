@@ -17,6 +17,7 @@ extends Node
 ## --aaa-shots --aaa-camera-path[=NAME] --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
 ## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
 ## for recordings that must show the exposure, such as P4's walk video)
+## --aaa-camera-samples=N (with --aaa-camera-path: the frames are samples of a clip's frames, N each)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
 ## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
@@ -260,6 +261,15 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var length := 0.0
 	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
 	var preroll := maxi(int(_args.get("camera-preroll", "0")), 0)
+	# Accumulation (--aaa-camera-samples, see recording.py): the run draws several frames per frame of the clip and
+	# those are averaged. AaaMotionBlur then smears each over its whole step, so the samples meet without gaps
+	# (at its 180 degrees a fast move shows as a row of copies). One that is off (0) stays off.
+	var shutters := {}
+	if _args.has("camera-samples"):
+		for effect in _effects_where(func(e: CompositorEffect) -> bool: return e.get(&"shutter_angle") != null):
+			if effect.get(&"shutter_angle") > 0.0:
+				shutters[effect] = effect.get(&"shutter_angle")
+				effect.set(&"shutter_angle", 360.0)
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
@@ -336,12 +346,15 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		shot.call(&"release_camera")  # depth of field from focus keys does not outlive the step
 	if camera_before != null and is_instance_valid(camera_before):
 		camera_before.make_current()
+	for effect: CompositorEffect in shutters:
+		effect.set(&"shutter_angle", shutters[effect])
 	# speed and ease_seconds are the first shot's: one path has no other. A frame's time is path time: each shot's
 	# last frame is a partial step, so after a cut the clip runs up to one frame behind per shot (the list index
 	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
 			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
-			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll})
+			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll,
+			"full_shutters": shutters.size()})
 	var ok := blocked.is_empty()
 	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
 			shots.size(), clock, length, frames.size(), blocked.size()])
@@ -995,6 +1008,11 @@ func _update_exposure_hud() -> void:
 
 ## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).
 func exposure_effects() -> Array[CompositorEffect]:
+	return _effects_where(func(effect: CompositorEffect) -> bool: return effect.has_method(&"request_readout"))
+
+
+## The compositor effects of the world and of every camera that `wanted` accepts, each once.
+func _effects_where(wanted: Callable) -> Array[CompositorEffect]:
 	var effects: Array[CompositorEffect] = []
 	for node in get_tree().root.find_children("*", "", true, false):
 		var compositor: Compositor = null
@@ -1005,7 +1023,7 @@ func exposure_effects() -> Array[CompositorEffect]:
 		if compositor == null:
 			continue
 		for effect in compositor.compositor_effects:
-			if effect != null and effect.has_method(&"request_readout") and effect not in effects:
+			if effect != null and effect not in effects and wanted.call(effect):
 				effects.append(effect)
 	return effects
 

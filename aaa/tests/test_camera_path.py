@@ -644,3 +644,37 @@ def test_a_shot_aimed_at_nothing_fails_with_its_reason(settings: Settings) -> No
     assert report["status"] == "fail" and "aim_at" in step["reason"] and "no_such_duck" in step["reason"], step[
         "reason"
     ]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_an_accumulated_clip_exposes_each_frame_over_its_open_samples(settings: Settings) -> None:
+    """The fly-through squeezed into one second: 8 frames drawn per clip frame, the 4 inside a 180 degree shutter
+    averaged in light, and the pool's own motion blur opened fully so those 4 meet without gaps."""
+    report = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        camera_path="flythrough",
+        overrides=["--aaa-set=Views/flythrough:seconds=1"],
+        record_fps=15,
+        camera_samples=8,
+        resolution=(320, 180),
+        keep_frames=True,
+    )
+    assert report["status"] == "pass", report["steps"]
+    path, recorded = _played(report), report["recording"]
+    assert np.allclose(np.diff([frame["time"] for frame in path["frames"]]), 1 / 120, atol=1e-6)
+    assert path["full_shutters"] == 1
+    assert (recorded["fps"], recorded["frames"], recorded["samples_open"]) == (15, 16, 4), recorded  # 0 s and 1 s too
+
+    def light(file: Path) -> np.ndarray:
+        with Image.open(file) as image:
+            value = np.asarray(image.convert("RGB")) / 255.0
+        return np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
+
+    drawn = [Path(recorded["samples_folder"]) / f"frame{frame['drawn']:08d}.png" for frame in path["frames"]]
+    middle = 8  # of the clip: the camera at full speed
+    samples = [light(file) for file in drawn[middle * 8 : middle * 8 + 4]]
+    exposed = light(Path(recorded["frames_folder"]) / f"frame{middle:08d}.png")
+    assert np.abs(exposed - np.mean(samples, axis=0)).max() < 0.005  # half an 8-bit step at the bright end
+    assert np.abs(samples[0] - samples[3]).mean() > 0.01, "the camera moved while the shutter was open"
