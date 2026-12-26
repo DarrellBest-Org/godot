@@ -297,6 +297,9 @@ def test_a_take_plays_in_place_of_its_shot(settings: Settings) -> None:
         ("Views/trailer/s3_descend:metadata/take_of=../flythrough", "take s3_descend: there is no shot ../flythrough"),
         ("Views/trailer/s2_focus_pull:seconds=-1", "shot s2_focus_pull: seconds must be 0 (use speed) or above"),
         ("Views/trailer/s2_focus_pull:ease_seconds=-1", "shot s2_focus_pull: ease_seconds must be 0 or above"),
+        ("Views/trailer/s5_shadows:shake=-1", "shot s5_shadows: shake must be 0 to 10 degrees"),
+        ("Views/trailer/s5_shadows:shake=90", "shot s5_shadows: shake must be 0 to 10 degrees"),
+        ("Views/trailer/s5_shadows:shake_speed=0", "shot s5_shadows: shake_speed must be above 0"),
     ],
 )
 def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override: str, reason: str) -> None:
@@ -305,6 +308,52 @@ def test_a_bad_take_or_timing_fails_with_its_reason(settings: Settings, override
     )
     step = next(step for step in report["steps"] if step["step"] == "camera_path")
     assert report["status"] == "fail" and reason in step["reason"], step["reason"]
+
+
+@pytest.mark.godot
+def test_a_handheld_shot_wanders_within_its_shake_and_the_same_way_every_run(settings: Settings) -> None:
+    def play(*overrides: str) -> tuple[dict, np.ndarray, np.ndarray]:
+        report = Platform(settings).playtest(
+            shots=False,
+            route=None,
+            headless=True,
+            camera_path="s5_shadows",
+            overrides=[f"--aaa-set=Views/trailer/s5_shadows:{override}" for override in overrides],
+        )
+        assert report["status"] == "pass", report["steps"]
+        played = _played(report)
+        return (
+            played,
+            np.array([f["time"] for f in played["frames"]]),
+            np.array([f["wander"] for f in played["frames"]]),
+        )
+
+    played, times, wander = play()
+    frames = played["frames"]
+    assert played["shots"][0]["shake"] == pytest.approx(0.4) and len(frames) > 100
+    # Each frame says what the hand added (degrees of pitch, yaw, roll) and where the path alone aims.
+    assert np.abs(wander[:, :2]).max() <= 0.4 + 1e-6 and np.abs(wander[:, 2]).max() <= 0.2 + 1e-6
+    assert np.abs(wander[:, :2]).max() > 0.25 and np.abs(wander).mean() > 0.05  # it does wander
+    # The camera really is turned by it: the angle between its aim and the path's is what pitch and yaw make.
+    aim, path = np.array([f["forward"] for f in frames]), np.array([f["steady_forward"] for f in frames])
+    # By the cross product: the arc cosine of two nearly equal single-precision aims is 0.02 degrees out near zero.
+    off = np.degrees(np.arcsin(np.clip(np.linalg.norm(np.cross(aim, path), axis=1), 0.0, 1.0)))
+    made = np.degrees(np.arccos(np.cos(np.radians(wander[:, 0])) * np.cos(np.radians(wander[:, 1]))))
+    assert np.allclose(off, made, atol=0.02) and off.max() < 0.4 * np.sqrt(2) + 0.02
+    # Smooth: each of pitch and yaw can turn at 0.4 x 2 pi x 0.5 x (0.65 + 0.35 x 2.3) = 1.83 degrees a second at most.
+    gaps = np.diff(times)
+    rate = np.abs(np.diff(wander, axis=0))[gaps > 0.002] / gaps[gaps > 0.002, None]
+    assert rate.max() < 1.9, rate.max()
+    # The same wander every run (frame times differ between runs: compared at this run's times), another with
+    # another seed.
+    _, again_times, again = play()
+    _, other_times, other = play("shake_seed=7")
+    for axis in range(3):
+        assert np.allclose(np.interp(times, again_times, again[:, axis]), wander[:, axis], atol=0.02)
+    assert np.abs(np.interp(times, other_times, other[:, 0]) - wander[:, 0]).max() > 0.2
+    # Keys are reported where the path is, not where the hand put the camera.
+    for key in played["keys"]:
+        assert np.allclose(key["pose_forward"], key["forward"], atol=1e-3)
 
 
 def _detail(image: Path, box: tuple[float, float, float, float]) -> float:
