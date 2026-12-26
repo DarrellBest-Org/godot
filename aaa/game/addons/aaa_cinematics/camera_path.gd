@@ -212,13 +212,14 @@ func _aimed(pose: Transform3D, at: float) -> Transform3D:
 	return pose
 
 
-## The heading, horizon level, that shows the direction `towards` at `aim_frame`: a pitch, then a turn. When the target
-## is too near straight up or down for that (a level camera cannot show it so far to the side), the nearest pitch.
+## The heading, horizon level, that shows the direction `towards` at `aim_frame`: a pitch, then a turn. A level
+## camera cannot show a high or low target far to the side (on a third, 60 degrees of view, 16:9: up to 70 degrees
+## above or below), nor tip past straight up or down: beyond that the target slides from `aim_frame`, without a jump.
 func _framed(towards: Vector3, at: float) -> Basis:
 	var view := camera()
 	var fov := lens_at(&"fov", at)
 	var half := Vector2.ONE * tan(deg_to_rad(fov if fov > 0.0 else view.fov) / 2.0)
-	var picture := view.get_viewport().get_visible_rect().size
+	var picture := view.get_viewport().get_texture().get_size()  # the pixels rendered, not the 2D size
 	if view.keep_aspect == Camera3D.KEEP_WIDTH:
 		half.y *= picture.y / picture.x
 	else:
@@ -226,7 +227,7 @@ func _framed(towards: Vector3, at: float) -> Basis:
 	# The target's direction as the camera sees it: right, up, and forward along -Z.
 	var seen := Vector3((aim_frame.x * 2.0 - 1.0) * half.x, (1.0 - aim_frame.y * 2.0) * half.y, -1.0).normalized()
 	var reach := Vector2(seen.y, seen.z).length()
-	var pitch := asin(clampf(towards.y / reach, -1.0, 1.0)) - atan2(seen.y, -seen.z)
+	var pitch := clampf(asin(clampf(towards.y / reach, -1.0, 1.0)) - atan2(seen.y, -seen.z), -PI / 2.0, PI / 2.0)
 	var pitched := Basis(Vector3.RIGHT, pitch) * seen
 	return Basis(Vector3.UP, atan2(towards.x, towards.z) - atan2(pitched.x, pitched.z)) * Basis(Vector3.RIGHT, pitch)
 
@@ -354,6 +355,9 @@ func problem() -> String:
 		return "aim_offset must be three numbers (got %s)" % aim_offset
 	if not (aim_frame.x >= 0.0 and aim_frame.x <= 1.0 and aim_frame.y >= 0.0 and aim_frame.y <= 1.0):
 		return "aim_frame must be two numbers from 0 to 1 (got %s)" % aim_frame
+	if aim_target() != null and not aim_frame.is_equal_approx(Vector2(0.5, 0.5)) \
+			and camera().projection != Camera3D.PROJECTION_PERSPECTIVE:
+		return "aim_frame needs a perspective camera"
 	if not (ease_seconds >= 0.0 and is_finite(ease_seconds)):
 		return "ease_seconds must be 0 or above (got %s)" % ease_seconds
 	if keys().size() < 2:

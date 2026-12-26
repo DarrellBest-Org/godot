@@ -378,6 +378,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				"start": clock, "seconds": total, "length_m": shot.call(&"length"),
 				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds"),
 				"shake": shot.get(&"shake"),
+				"aim_frame": [shot.get(&"aim_frame").x, shot.get(&"aim_frame").y],
 				"aim_at": String((shot.call(&"aim_target") as Node).get_path()) if shot.call(&"aim_target") != null else ""})
 		clock += total
 		length += shot.call(&"length")

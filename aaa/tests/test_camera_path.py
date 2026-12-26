@@ -594,7 +594,11 @@ def test_a_path_with_aim_at_keeps_a_moving_target_in_the_centre_with_a_level_hor
     assert not any(row["behind"] for row in framed) and max(abs(row["right_y"]) for row in framed) < 1e-5
     assert framed[0]["fov"] == pytest.approx(60) and framed[20]["fov"] == pytest.approx(25)
     assert np.isfinite(found["framed_overhead"]["forward"]).all() and found["framed_overhead"]["forward"][1] > 0.8
-    assert "aim_frame" in found["problem_frame"]
+    assert min(row["up_y"] for row in [*framed, found["framed_overhead"], found["framed_high"]]) > -1e-5, (
+        "not upside down"
+    )
+    assert found["framed_high"]["forward"][1] > 0.99
+    assert "aim_frame" in found["problem_frame"] and "perspective" in found["problem_flat"]
     # Without a target the keys' headings are back; a target that is not there is a reason not to play.
     assert np.allclose(found["plain"]["forward"], [1, 0, 0], atol=1e-5)
     assert found["problem_with"] == "" and found["problem_none"] == ""
@@ -634,6 +638,28 @@ def test_a_shot_aimed_at_the_duck_holds_it_in_the_centre_and_says_so_in_the_reco
         ).max()
         > 5
     )
+    # On the left third instead, through the harness: the point as that camera sees it, right of the forward direction.
+    third = Platform(settings).playtest(
+        shots=False,
+        route=None,
+        headless=True,
+        camera_path="s3_rise",
+        overrides=[
+            f"--aaa-set=Views/trailer/s3_rise:aim_at={DUCK}",
+            "--aaa-set=Views/trailer/s3_rise:aim_frame=[0.333,0.5]",
+        ],
+    )
+    assert third["status"] == "pass", third["steps"]
+    third_played = _played(third)
+    assert third_played["shots"][0]["aim_frame"] == pytest.approx([0.333, 0.5], abs=1e-4)
+    width, height = third["run"]["render_size"]
+    for frame in third_played["frames"]:
+        ahead = np.array(frame["forward"])
+        right = np.cross(ahead, [0, 1, 0])
+        right /= np.linalg.norm(right)
+        towards = np.array(frame["aim_target"]) - frame["position"]
+        half = np.tan(np.radians(frame["fov"] / 2)) * width / height
+        assert (towards @ right) / (towards @ ahead) / half == pytest.approx(0.333 * 2 - 1, abs=2e-3)
     # A shot without a target says so too.
     plain = Platform(settings).playtest(shots=False, route=None, headless=True, camera_path="s3_rise")
     assert _played(plain)["shots"][0]["aim_at"] == "" and "aim_target" not in _played(plain)["frames"][0]
