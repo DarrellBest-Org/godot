@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 37, post 42, geometry 39, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 40 of 100** (rendering and lighting 37, post 42, geometry 40, tools 42).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -165,7 +165,7 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 39)
+### Geometry, worlds, content and gameplay systems (average 40)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -178,7 +178,7 @@ is part of the first feature that needs it.
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 74 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 59 | Add-on |
-| G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
+| G10 | [Animation](G10-animation.md) | 50 | Engine C++ for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 55 | Add-on |
@@ -198,7 +198,7 @@ is part of the first feature that needs it.
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-### Tools, pipeline and the agent platform (average 41)
+### Tools, pipeline and the agent platform (average 42)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
