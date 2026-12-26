@@ -198,8 +198,24 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
   Logs `footstep` events: kind, surface, speed, take, position.
 - `audio_zone.gd`: a box (`size`) with room tone (`ambience`, `ambience_db`), reverb (room size, damping, wet)
   and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
+  Setting `auto_reverb = true` computes Sabine/Eyring RT60 per octave band and early-reflection predelay from
+  room volume and `wall_material`/`floor_material`/`ceiling_material` (or explicit `surface_areas`).
 - `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
-  bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+  bus, moves the `SFX` bus reverb to the zone's settings (and restores initial `predelay_msec`/`predelay_feedback`
+  when leaving an `auto_reverb` zone), logs `audio_zone` events, reports `audio.zone` state.
+- `acoustics.gd` (`AaaAcoustics`): pure architectural acoustics — 6-band absorption and surface-mass tables with
+  textbook sources (`tile`, `carpet`, `plaster`, `ceiling_tile`, `water`, `concrete`, `drywall`, `wood`, `brick`,
+  `glass`), Sabine/Eyring RT60, early-reflection delay, Godot `AudioEffectReverb` mapping, field-incidence mass
+  law, composite door transmission, and opening-bend diffraction.
+- `audio_portal.gd` (`AaaAudioPortal`): a rectangular opening (`size`, `open_fraction`, `door_material`) between
+  two `audio_zone` rooms (or open air), resolved explicitly or by probing along +/- local Z.
+- `sound_propagation.gd` (`AaaSoundPropagation`): light-path room/portal occlusion and propagation driver for
+  existing `AudioStreamPlayer3D` nodes. Lazily discovers rooms, portals and players regardless of scene-tree order,
+  runs zero-allocation Pareto multi-label Dijkstra through portals plus direct mass-law wall tracing, cross-fades
+  two near-equal openings, drives virtual position/volume and a per-source `AudioEffectLowPassFilter` bus with
+  exponential smoothing, budgets at most `max_updates_per_frame` solves per frame, draws paths when `debug_draw`
+  is set, and exposes `external_solver` for a future backend (such as Steam Audio). Check headless:
+  `godot --headless --path game --script res://addons/aaa_audio/propagation_check.gd` (`tests/test_acoustics.py`).
 - Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
   `audio/CREDITS.md` (all CC0, from the owner's packs).
 

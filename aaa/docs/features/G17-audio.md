@@ -32,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Buses, reverb, 3D players, interactive music.
-- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`); one-shot scatter (`one_shot_scatter.gd`; the pool's drips and creaks, `test_oneshot.py`).
-- **Gap to 100:** Occlusion, HRTF, simulation.
+- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`); one-shot scatter (`one_shot_scatter.gd`; the pool's drips and creaks, `test_oneshot.py`); light-path room acoustics and portal propagation (`acoustics.gd`, `audio_portal.gd`, `sound_propagation.gd`, `audio_zone.gd` `auto_reverb` + `audio_director.gd` predelay/RT60 mapping, with `external_solver` seam for Steam Audio; verified by `propagation_check.gd` and `tests/test_acoustics.py`, including Movie Maker one-wall A/B).
+- **Gap to 100:** HRTF, full wave/ray acoustic simulation (Steam Audio), procedural sound graphs, listen on Thor.
 
 ## How it gets built
 
