@@ -79,10 +79,26 @@ func is_automated() -> bool:
 ## Runs before the engine loads the main scene, so a scene that takes long to load is not taken for a harness that
 ## failed to load.
 func _init() -> void:
+	_size_the_movie()
 	for raw in OS.get_cmdline_user_args():
 		if raw.begins_with("--aaa-") and (OS.is_debug_build() or OS.has_feature("aaa_harness")):
 			_print_starting("harness loaded")
 			return
+
+
+## A recording as large as the run asks. Godot's Movie Maker takes a movie's size from the project settings (the
+## base viewport size, or these window size overrides) when it starts, just after the autoloads are made, never from
+## `--resolution`, and scales every frame to it: a 4K run of a 1280x720 project recorded 1280x720. Set in memory only.
+## Godot ignores the override for a project whose stretch mode is "viewport": its movie stays the base size.
+func _size_the_movie() -> void:
+	if not OS.has_feature("movie"):  # Movie Maker is on (the engine keeps `--write-movie` out of the arguments)
+		return
+	for raw in OS.get_cmdline_user_args():
+		if raw.begins_with("--aaa-resolution="):
+			var wanted := raw.trim_prefix("--aaa-resolution=").split("x")
+			if wanted.size() == 2 and wanted[0].to_int() > 0 and wanted[1].to_int() > 0:
+				ProjectSettings.set_setting("display/window/size/window_width_override", wanted[0].to_int())
+				ProjectSettings.set_setting("display/window/size/window_height_override", wanted[1].to_int())
 
 
 func _enter_tree() -> void:
@@ -242,8 +258,8 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	var played: Array = []
 	var clock := 0.0  # sequence time at the start of the shot being played
 	var length := 0.0
-	var rendered := false  # the very first pose needs no wait: it is set before its frame renders
 	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
+	var preroll := maxi(int(_args.get("camera-preroll", "0")), 0)
 	for shot: Node3D in shots:
 		var total: float = shot.call(&"duration")
 		var camera: Camera3D = shot.call(&"camera")
@@ -253,17 +269,23 @@ func _step_camera_path(path_name: String) -> Dictionary:
 		var seconds := 0.0
 		var at_start := true
 		while at_start or seconds < total:
-			if rendered:
-				await get_tree().process_frame  # before this frame's nodes process and render: the pose shows this frame
+			# Before this frame's nodes process and render: the pose shows this frame. Also before the very first
+			# pose: a step before this one may have handed over after its frame was drawn.
+			await get_tree().process_frame
 			if at_start:
 				camera.make_current()  # the cut, when this is not the first shot
 			else:
 				seconds = minf(seconds + get_process_delta_time(), total)
 				if total - seconds < 1e-9:
 					seconds = total  # summed steps end a rounding error short: no extra frame for it
-			at_start = false
-			rendered = true
 			shot.call(&"pose_camera", seconds)
+			if at_start:
+				# Pre-roll: the first pose drawn some frames before the shot begins, so exposure, fog and other
+				# history settle on the new view. A recording's clip leaves these frames out (see "clip").
+				for frame in preroll:
+					await get_tree().process_frame
+					shot.call(&"pose_camera", seconds)
+			at_start = false
 			var pose := camera.global_transform
 			probe.transform = Transform3D(Basis(), pose.origin)
 			var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
@@ -277,7 +299,11 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				sharp = [lens.dof_blur_near_distance, lens.dof_blur_far_distance]
 			frames.append({"time": clock + seconds, "shot": shot_name, "position": [pose.origin.x,
 					pose.origin.y, pose.origin.z], "forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
-					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp})
+					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp,
+					# The number of the frame that shows this pose, which is its file in a recording: Godot's count of
+					# process frames (not of frames drawn, which stops while a window is minimized). Measured: the
+					# file with this number is the first to show a shot's first pose, with and without steps before.
+					"drawn": Engine.get_process_frames()})
 		var index := 0
 		for key: Node3D in shot.call(&"keys"):
 			var at: float = shot.call(&"key_time", index)
@@ -295,6 +321,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds")})
 		clock += total
 		length += shot.call(&"length")
+	await get_tree().process_frame  # the last pose is drawn before the camera goes back
 	for shot: Node3D in shots:
 		shot.call(&"release_camera")  # depth of field from focus keys does not outlive the step
 	if camera_before != null and is_instance_valid(camera_before):
@@ -304,7 +331,7 @@ func _step_camera_path(path_name: String) -> Dictionary:
 	# is the clip frame).
 	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
 			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
-			"keys": keys, "frames": frames, "blocked": blocked})
+			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll})
 	var ok := blocked.is_empty()
 	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
 			shots.size(), clock, length, frames.size(), blocked.size()])
