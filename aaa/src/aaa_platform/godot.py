@@ -667,17 +667,27 @@ class Godot:
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS * camera_samples
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
+        (artifacts / "camera_frames.txt").unlink(missing_ok=True)  # an earlier run's, when run_id is used again
+        averager = recording.Averager(
+            movie_folder,
+            artifacts / "camera_frames.txt",
+            camera_samples,
+            camera_shutter,
+            artifacts / "averaged",
+            keep=keep_frames,
+        )
         try:
-            result = process.run(
-                command,
-                timeout=steps_limit if timeout is None else timeout,
-                log=artifacts / "godot.log",
-                ready_marker="HARNESS READY",
-                ready_timeout=ready_timeout,
-                frame_timeout=ReadyClock.frame_timeout(ready_timeout),
-                start_limit=START_SECONDS if timeout is None else None,
-                offscreen=self.settings.offscreen and not headless,
-            )
+            with averager if camera_samples > 1 else contextlib.nullcontext():
+                result = process.run(
+                    command,
+                    timeout=steps_limit if timeout is None else timeout,
+                    log=artifacts / "godot.log",
+                    ready_marker="HARNESS READY",
+                    ready_timeout=ready_timeout,
+                    frame_timeout=ReadyClock.frame_timeout(ready_timeout),
+                    start_limit=START_SECONDS if timeout is None else None,
+                    offscreen=self.settings.offscreen and not headless,
+                )
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
@@ -694,7 +704,11 @@ class Godot:
                     "the window did not fit this screen"
                 )
         except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
-            if record_fps is not None:
+            if record_fps is not None and averager.done:  # the clip frames made before it stopped
+                error.details["recording"] = recording.finish(
+                    averager.out, record_fps, keep_frames=True, complete=False
+                ) | {"samples_folder": str(movie_folder)}
+            elif record_fps is not None:
                 error.details["recording"] = recording.finish(
                     movie_folder, record_fps * camera_samples, keep_frames=True, complete=False
                 )
@@ -714,6 +728,10 @@ class Godot:
                     cut_problem = (
                         "camera_path.json names no frame numbers (an older harness?): the clip is the whole run"
                     )
+            if not only and averager.done:  # the run failed on the path: what the harness noted as it drew
+                frames = averager.played()
+                only = [int(frame["drawn"]) for frame in frames]
+                cut_problem = ""
             drawn_fps = record_fps * camera_samples
             averaged: int | None = None
             source = movie_folder
@@ -721,7 +739,9 @@ class Godot:
                 try:
                     groups = recording.sample_groups(frames, camera_samples)
                     source = artifacts / "averaged"
-                    averaged = recording.accumulate(movie_folder, groups, camera_shutter, camera_samples, source)
+                    averaged = recording.accumulate(
+                        movie_folder, groups, camera_shutter, camera_samples, source, averager.done
+                    )
                     drawn_fps, only = record_fps, None
                 except (
                     OSError,
@@ -729,9 +749,22 @@ class Godot:
                     IndexError,
                     MemoryError,
                 ) as error:  # a broken or missing frame, a full disk
-                    shutil.rmtree(source, ignore_errors=True)
-                    source = movie_folder
-                    cut_problem = f"the samples could not be averaged ({error}): the clip is the frames as drawn"
+                    if averager.done:  # their samples are gone: the clip is what was averaged during the run
+                        for late in recording.frames_in(source)[averager.done :]:
+                            late.unlink()
+                        (source / "frame.wav").unlink(missing_ok=True)
+                        averaged = recording.open_samples(camera_samples, camera_shutter)
+                        with contextlib.suppress(OSError, ValueError, MemoryError):  # their sound; silent without
+                            made = groups[: averager.done]
+                            recording.accumulate(
+                                movie_folder, made, camera_shutter, camera_samples, source, averager.done
+                            )
+                        drawn_fps, only, complete = record_fps, None, False
+                        cut_problem = f"the last samples could not be averaged ({error}): the clip ends before them"
+                    else:
+                        shutil.rmtree(source, ignore_errors=True)
+                        source = movie_folder
+                        cut_problem = f"the samples could not be averaged ({error}): the clip is the frames as drawn"
             # Samples that were not averaged are kept: they took N times a recording's time, and can be tried again.
             keep = keep_frames or (camera_samples > 1 and (averaged is None or not complete))
             finished = recording.finish(source, drawn_fps, keep_frames=keep, complete=complete, only=only)
@@ -740,7 +773,7 @@ class Godot:
                 if camera_fstop is not None:
                     finished["f_stop"] = camera_fstop
                 finished["shutter"] = round(360 * averaged / camera_samples, 1)  # what it came to in whole samples
-                finished["frames_recorded"] = len(recording.frames_in(movie_folder))
+                finished["frames_recorded"] = recording.frames_drawn(movie_folder)
                 if keep:
                     finished["samples_folder"] = str(movie_folder)
                 else:
