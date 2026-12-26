@@ -24,6 +24,7 @@ from aaa_platform import (
     impostors,
     motion_blur,
     posefit,
+    reports,
     scan,
     splats,
     tilewear,
@@ -1249,6 +1250,44 @@ class Platform:
         }
         (out / "stability.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
+
+    # --- crash reporting and telemetry (T11) ---------------------------------------------------------------
+
+    def reports_serve(
+        self,
+        store: str | None = None,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        max_bytes: int = reports.DEFAULT_MAX_BODY_BYTES,
+        rate_limit: int = reports.DEFAULT_RATE_LIMIT_PER_MIN,
+    ) -> dict[str, Any]:
+        """Runs the stdlib HTTP crash/error report collector until interrupted."""
+        store_dir = self._path(store, write=True) if store else self.settings.artifacts / "reports_store"
+        return reports.serve(store_dir, host=host, port=port, max_body_bytes=max_bytes, rate_limit_per_min=rate_limit)
+
+    def reports_list(
+        self,
+        store: str | None = None,
+        *,
+        version: str | None = None,
+        kind: str | None = None,
+    ) -> dict[str, Any]:
+        """Lists grouped crash and error reports with counts per version."""
+        store_dir = self._path(store) if store else self.settings.artifacts / "reports_store"
+        return reports.ReportStore(store_dir).list_groups(version=version, kind=kind)
+
+    def reports_show(
+        self,
+        identifier: str,
+        *,
+        store: str | None = None,
+        symbols: str | None = None,
+    ) -> dict[str, Any]:
+        """Shows a stored report (by report_id or fingerprint), optionally symbolising its backtrace."""
+        store_dir = self._path(store) if store else self.settings.artifacts / "reports_store"
+        sym_path = self._path(symbols) if symbols else None
+        return reports.ReportStore(store_dir).show(identifier, symbols=sym_path)
 
     # --- helpers --------------------------------------------------------------------------------------------
 

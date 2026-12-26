@@ -59,6 +59,9 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
+| `aaa reports serve [--store DIR] [--host 127.0.0.1] [--port 8765] [--max-bytes N] [--rate-limit N]` | Stdlib HTTP crash/error report collector (`POST /v1/reports`, `GET /health`): size limits, rate limits, path-trick checks, never stores client IP |
+| `aaa reports list [--store DIR] [--version V] [--kind crash\|error]` | Lists collected crash/error groups by fingerprint with counts per version |
+| `aaa reports show ID [--store DIR] [--symbols PATH]` | Shows a stored report or group (by `report_id` or `fingerprint`), optionally symbolising its engine backtrace via `addr2line` |
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
