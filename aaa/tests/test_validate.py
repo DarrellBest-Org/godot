@@ -362,6 +362,20 @@ def test_unused_assets_are_matched_by_exact_path_or_uid(tmp_path: Path) -> None:
     assert {issue.path for issue in issues} == {"res://a.png"}, issues
 
 
+def test_has_lods_reads_the_switch_the_default_and_per_mesh_overrides() -> None:
+    from aaa_platform.validate import AssetValidator
+
+    scene = '[remap]\n\nimporter="scene"\n'
+    assert AssetValidator.has_lods(scene)  # no switch: Godot's default is on
+    assert AssetValidator.has_lods(scene + "meshes/generate_lods=true\n")
+    assert not AssetValidator.has_lods(scene + "meshes/generate_lods=false\n")
+    assert AssetValidator.has_lods(
+        scene + 'meshes/generate_lods=false\n_subresources={"meshes": {"Body": {"generate/lods": 1}}}\n'
+    )
+    assert AssetValidator.has_lods('importer="wavefront_obj"\ngenerate_lods=true\n')
+    assert not AssetValidator.has_lods('importer="texture"\n')
+
+
 def test_a_folder_set_on_a_node_uses_the_files_in_it(tmp_path: Path) -> None:
     from aaa_platform.validate import AssetValidator
 

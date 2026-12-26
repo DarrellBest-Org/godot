@@ -44,6 +44,7 @@ EXPECTED = {
     "measure_motion_blur",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "lod_gate",
     "measure_sky_day",
     "measure_world_stream",
     "make_poster_texture",
