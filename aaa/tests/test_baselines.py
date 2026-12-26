@@ -187,17 +187,42 @@ def test_the_verdict_can_be_made_on_dinov2_instead_of_ssim(settings: Settings, s
     assert store.check(box_run, metric="dinov2")["status"] == "fail", "a missing object still fails"
 
 
-def test_difference_metrics_pass_below_the_threshold_and_need_one(settings: Settings, store: BaselineStore) -> None:
+def test_difference_metrics_pass_below_the_threshold(settings: Settings, store: BaselineStore) -> None:
     store.approve(make_run(settings, "flip-a", {"hall": picture()}))
     changed = make_run(settings, "flip-b", {"hall": picture(lamp=True)})
     flip = next(v for v in store.check(changed)["views"])["flip"]
     assert store.check(changed, threshold=flip + 0.01, metric="flip")["status"] == "pass", "lower is better"
     assert store.check(changed, threshold=flip - 0.01, metric="flip")["status"] == "fail"
-    with pytest.raises(AaaError, match="no default threshold"):
-        store.check(changed, metric="flip")
-    assert cli.main(["baseline", "check", "--run", changed, "--metric", "flip"]) == 2, "a usage error"
     with pytest.raises(AaaError, match="metric must be one of"):
         store.check(changed, metric="psnr")
+
+
+def test_flip_and_lpips_have_measured_default_thresholds(settings: Settings, store: BaselineStore) -> None:
+    # The defaults sit between the pool's run-to-run noise and a one-stop lighting change (see VERDICT_METRICS).
+    # Here: a real pool view with a 1/255 dither (no visible change) passes on both without a threshold, and the
+    # same view one stop darker fails on both.
+    if not POOL_VIEW.is_file():
+        pytest.skip(f"no approved pool baseline at {POOL_VIEW}")
+    before = np.asarray(Image.open(POOL_VIEW).convert("RGB"))
+    dither = np.random.default_rng(7).integers(-1, 2, before.shape)
+    dithered = np.clip(before.astype(np.int16) + dither, 0, 255).astype(np.uint8)
+    darker = (before.astype(np.float64) * 0.5).round().astype(np.uint8)
+    store.approve(make_run(settings, "pool-a", {"hall": before}))
+    same_run = make_run(settings, "pool-dither", {"hall": dithered})
+    dark_run = make_run(settings, "pool-dark", {"hall": darker})
+
+    on_flip = store.check(same_run, metric="flip")
+    assert on_flip["status"] == "pass" and on_flip["threshold"] == 0.05, on_flip["views"][0]["flip"]
+    assert "verdict on FLIP, threshold 0.05" in Path(on_flip["review"]).read_text(encoding="utf-8")
+    assert store.check(dark_run, metric="flip")["status"] == "fail"
+    assert cli.main(["baseline", "check", "--run", dark_run, "--metric", "flip"]) == 1, "a verdict, not a usage error"
+    if on_flip["views"][0]["lpips"] is None:  # the `perceptual` extra is not installed, or its weights are offline
+        with pytest.raises(AaaError, match="lpips is not available"):
+            store.check(same_run, metric="lpips")
+        pytest.skip("FLIP default checked; LPIPS default not checked: the perceptual extra is not available")
+    on_lpips = store.check(same_run, metric="lpips")
+    assert on_lpips["status"] == "pass" and on_lpips["threshold"] == 0.013, on_lpips["views"][0]["lpips"]
+    assert store.check(dark_run, metric="lpips")["status"] == "fail"
 
 
 def test_a_run_that_lost_an_approved_view_does_not_pass(settings: Settings, store: BaselineStore) -> None:
