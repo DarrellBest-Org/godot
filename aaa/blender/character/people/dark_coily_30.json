@@ -1,5 +1,6 @@
 {
   "seed": 30,
+  "sex": "female",
   "age": 30,
   "melanin": 0.95,
   "redness": 0.3,

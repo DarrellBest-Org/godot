@@ -438,7 +438,7 @@ def main(argv: list[str]) -> None:
         garment = scan_maps.garment(scan, source, fit, COLLAR)
         tuck(head, garment[0])
     else:
-        head = ict_face.load(options.kit, who.seed, who.spread)
+        head = ict_face.load(options.kit, who.seed, who.spread, who.sex)
         bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]

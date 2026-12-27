@@ -1575,6 +1575,11 @@ python candidates.py <ICT-FaceKit>/FaceXModel people/short_beard_38.json faces.j
 
 Seven examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
+`sex` makes a face a woman's or a man's ("female" or "male"): the kit's average is moved until women and men differ in eleven
+sizes as 3,997 measured people do (NIOSH survey of 2004; `sexes.py` lists the sizes and what is our estimate: brow, eyebrows,
+eyes and chin), and what the seed drew towards the other sex is mostly taken out. It also changes the defaults of `brow_ridge`, `lips`, `lean`
+and `brows`, and women get no beard shadow. Without it the face lies between the two, as before. It moves the face of a seed, so
+draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
 `lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
 is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before

@@ -15,12 +15,19 @@ BEARD_SHAPES = ("full", "stubble", "moustache", "goatee")
 # Share of these: 0 none, 1 most.
 SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "brow_ridge", "lips", "lean", "oil", "receding")
 
+# What a file that gives a sex gets for these unless it gives them too.
+BY_SEX = {
+    "female": {"brow_ridge": 0.08, "lips": 0.58, "lean": 0.3, "brows": 0.45},
+    "male": {"brow_ridge": 0.6, "lips": 0.36, "lean": 0.42, "brows": 0.72},
+}
+
 
 @dataclass(frozen=True)
 class Person:
     """``seed`` draws the bones of the face and every random detail."""
 
     seed: int = 5
+    sex: str = ""  # "female", "male", or nothing for a face between the two; load() then has other defaults
     spread: float = 0.8  # how far from the average face, in standard deviations
     age: float = 35.0  # years, 18 to 85
     melanin: float = 0.15  # 0 the palest skin, 1 the darkest
@@ -48,6 +55,8 @@ class Person:
         for name in SHARES:
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name} must be 0 to 1, not {getattr(self, name)}")
+        if self.sex not in ("", *BY_SEX):
+            raise ValueError(f"sex must be one of {', '.join(BY_SEX)} or nothing, not {self.sex}")
         if self.hair_style not in HAIR_STYLES:
             raise ValueError(f"hair_style must be one of {', '.join(HAIR_STYLES)}, not {self.hair_style}")
         if self.beard_shape not in BEARD_SHAPES:
@@ -66,4 +75,5 @@ def load(path: Path) -> Person:
     unknown = set(values) - {field.name for field in fields(Person)}
     if unknown:
         raise ValueError(f"{path}: unknown settings {', '.join(sorted(unknown))}")
+    values = BY_SEX.get(values.get("sex", ""), {}) | values
     return Person(**{name: tuple(value) if isinstance(value, list) else value for name, value in values.items()})
