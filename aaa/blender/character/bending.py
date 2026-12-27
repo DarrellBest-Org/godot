@@ -29,7 +29,7 @@ class Bend:
     broad: float = 5.0  # cm to each side
     # How far out a flat front lies, in limb thicknesses; less than 1, as the kneecap sinks in. 0 for none.
     face: float = 0.0
-    tuck: float = 0.0  # how much of that thickness the lower part's end of the front loses, to run into the shin
+    shin: bool = False  # the front of the lower part runs on straight to the end of the bend, where it makes a corner
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
@@ -116,16 +116,26 @@ def front(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
     far = np.sum(np.clip(planes, 0.01, None) ** 12, 0) ** (-1.0 / 12.0)
     level = np.sum(np.clip([1.0, np.cos(2.0 * half), np.cos(half) / bend.face], 0.01, None) ** 12) ** (-1.0 / 12.0)
     more = np.where(np.abs(angle) < half, far / level - 1.0, 0.0)
-    along = flat @ -(np.cos(half) * across + np.sin(half) * out)  # down the lower part, from the joint
-    more -= (
-        bend.tuck
-        * np.sin(2.0 * half)
-        * _step(0.0, half, -angle)
-        * (1.0 - _step(0.0, 0.14, along))
-        * (np.cos(angle + half) > 0.0)
-    )
     beside = np.exp(-(((off @ axis) / (0.01 * bend.broad)) ** 4))
     return points + (more * beside)[:, None] * flat
+
+
+def shin(points: np.ndarray, at: Joint) -> np.ndarray:
+    """Carries the front of the lower part on in a straight line, as a hinge does, where the skin would swing out."""
+    axis, out, across = _directions(at)
+    half = 0.5 * np.linalg.norm(at.turn)
+    down = -(np.cos(half) * across + np.sin(half) * out)
+    ahead = np.cos(half) * out - np.sin(half) * across
+    off = points - at.centre
+    along, high, beside = off @ down, off @ ahead, np.abs(off @ axis)
+    steps = np.arange(-0.10, 0.23, 0.01)
+    middle = (beside < 0.025) & (high > 0.0) & (np.linalg.norm(off, axis=1) < 0.3)
+    front = np.array([high[middle & (np.abs(along - d) < 0.008)].max(initial=0.0) for d in steps])
+    lower = (steps > 0.095) & (front > 0.0)
+    line = np.polyval(np.polyfit(steps[lower], front[lower], 1), steps)
+    less = np.where(front > line, 1.0 - line / np.maximum(front, 1e-6), 0.0) * (1.0 - _step(0.09, 0.13, steps))
+    less = np.interp(along, steps, less) * _step(np.radians(20.0), np.radians(90.0), 2.0 * half)
+    return points - (less * np.clip(high, 0.0, None) * (np.linalg.norm(off, axis=1) < 0.3))[:, None] * ahead
 
 
 def crease(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
@@ -166,6 +176,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     out = arc(points, at, at.even)
     if bend.face:
         out += spread(front(out, at, bend) - out, near, points, 0.004)
+    if bend.shin:
+        out += spread(shin(out, at) - out, near, points, 0.004)
     if bend.crease:
         out = crease(points, out, at)
     if bend.reach:
@@ -174,7 +186,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
 
 
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
-KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "tuck": 0.16, "broad": 8.0, "crease": True}
+KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
 HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
 BENDS = [
     # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.
