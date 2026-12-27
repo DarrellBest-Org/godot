@@ -1616,7 +1616,11 @@ measurements have on average, from a survey of 6,068 people (ANSUR II; `tape.py`
 shapes start from [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
 `~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine and adds what that mesh
 lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones, shoulder blades, spine, tendons and muscles, clearer on lean
-and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh. Same inputs give the same files:
+and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh.
+`body_skin.py` paints the skin for the same person as the head: pale, creased palms and soles, redder joints, veins, freckles and
+moles, nails, and a small tile of pores. It ends at the neck in one even colour that the head's neck runs into. `--size` is the
+width of its maps (4096 texels unless given). Put `AaaSkinScatter` on the Compositor, or the skin looks flat. Same inputs give
+the same files:
 
 ```bash
 cd aaa/blender/character

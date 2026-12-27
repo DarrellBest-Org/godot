@@ -164,6 +164,10 @@ def test_it_runs_into_the_bodys_plain_skin(tmp_path: Path) -> None:
     shiny.fit(head, triangles)
     assert int(shiny.sheen(surface, normal, position)[0][0, 0, 0]) in (127, 128), "as the body says"
     assert 90 < matte[0, 1, 0] < matte[0, 0, 0], "bit by bit"
+    detailed = neck.Neck(_file(tmp_path, detail=1.0), head)
+    detailed.fit(head, triangles)
+    near = detailed.sheen(surface, normal, position)[0]
+    assert np.array_equal(near[0, 0], matte[0, 0]) and np.array_equal(near[0, 1], surface[0, 1]), "sooner on real skin"
     assert np.array_equal(matte[0, 2], surface[0, 2]) and np.array_equal(flat[0, 2], normal[0, 2]), "not the face"
 
 

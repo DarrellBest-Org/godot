@@ -2,6 +2,8 @@ class_name AaaBody
 extends Node3D
 ## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
 
+const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
+
 var skeleton: Skeleton3D
 ## Two surfaces: the skin up to the ring around the neck, and above it the plain head that it was made with.
 var skin: MeshInstance3D
@@ -40,14 +42,21 @@ static func from(folder: String) -> AaaBody:
 	out.sliders.sliders = about.sliders
 	out.sliders.bone_moves = about.bone_moves
 	out.sliders.wardrobe = out.wardrobe
-	var tone: Array = about.tone
+	var maps := {
+		"albedo_texture": _map(folder.path_join("body_albedo.jpg")),
+		"normal_texture": _map(folder.path_join("body_normal.png")),
+		"surface_texture": _map(folder.path_join("body_surface.jpg")),
+		"pore_normal": _map(folder.path_join("pore_normal.png")),
+	}
 	for surface in out.skin.mesh.get_surface_count():
 		var material := ShaderMaterial.new()
 		material.shader = preload("shaders/skin.gdshader")
-		material.set_shader_parameter("albedo_tint", Color(tone[0], tone[1], tone[2]).linear_to_srgb())
-		material.set_shader_parameter("roughness", about.roughness)
-		material.set_shader_parameter("oil", 0.0)
-		material.set_shader_parameter("normal_texture", _map(folder.path_join("body_normal.png")))
+		for map: String in maps:
+			material.set_shader_parameter(map, maps[map])
+		material.set_shader_parameter("use_surface_texture", true)
+		material.set_shader_parameter("pore_strength", 1.0)
+		material.set_shader_parameter("transmission", 1.2)  # as on faces
+		material.set_shader_parameter("pore_tiling", PORE_TILES)
 		out.skin.set_surface_override_material(surface, material)
 	out.add_child(out.wardrobe)
 	out.add_child(out.sliders)

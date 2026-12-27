@@ -216,6 +216,8 @@ func _stage() -> void:
 	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	world.environment.ambient_light_color = Color(0.5, 0.55, 0.65)
 	world.environment.ambient_light_energy = 0.6
+	world.compositor = Compositor.new()
+	world.compositor.compositor_effects = [AaaSkinScatter.new()]
 	root.add_child(world)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-35.0, 40.0, 0.0)

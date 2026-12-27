@@ -11,12 +11,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy import ndimage
 
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
 
 CHARACTER = Path(__file__).resolve().parents[1] / "blender" / "character"
 MARK = "BUILD BODY "
+SKIN = ("body_albedo.jpg", "body_normal.png", "body_surface.jpg", "pore_normal.png")
 
 
 @pytest.fixture
@@ -29,7 +31,7 @@ def body(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A woman of 1.70 m and 62 kg, built twice."""
     out = tmp_path_factory.mktemp("bodies")
     command = [sys.executable, str(CHARACTER / "build_body.py")]
-    options = ["--sex", "female", "--measure", "stature=1.70", "weight=62"]
+    options = ["--sex", "female", "--measure", "stature=1.70", "weight=62", "--size", "1024"]
     runs = [
         subprocess.Popen(
             [*command, str(out / name), *options], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
@@ -81,7 +83,7 @@ def test_a_built_body_measures_what_was_asked(body: Path, tools: None) -> None:
     assert info["measured"]["weight"] == pytest.approx(62.0, abs=1.0)
     for name in ("chest", "waist", "hips", "thigh", "neck", "crotch_height", "span", "hand", "foot"):
         assert info["measured"][name] == pytest.approx(usual[name], abs=0.012), name
-    for name in ("body.glb", "body_normal.png", "suit.glb", "body.json", "neck.json"):
+    for name in (*SKIN, "body.glb", "suit.glb", "body.json", "neck.json"):
         assert (body / name).read_bytes() == (body.parent / "again" / name).read_bytes(), "same inputs, same files"
 
 
@@ -124,16 +126,71 @@ def test_its_normal_map_goes_with_its_tangents(body: Path, tools: None) -> None:
         tangent = body_maps.tangents(points, facing, u, triangles)
         assert np.allclose(tangent, [way, 0.0, 0.0, way])
 
-        def slope(at: np.ndarray, _: np.ndarray) -> np.ndarray:
-            return 0.5 * at[:, 0]
-
-        found = body_maps.forms((points, facing), facing, tangent, u, triangles, slope, 32)[8:24, 8:24]
+        at = body_maps.Texels(
+            {"position": points, "normal": facing, "drawn": facing, "tangent": tangent}, u, triangles, 32
+        )
+        found = body_maps.forms(at, 0.5 * at["position"][:, 0])[8:24, 8:24]
         steep = np.array([-0.5 * way, 0.0, 1.0]) / np.sqrt(1.25)
         assert np.abs(found / 127.5 - 1.0 - steep).max() < 0.02, "leans away from where it rises"
 
     drawn = np.asarray(Image.open(body / "body_normal.png")).astype(float) / 127.5 - 1.0
     assert drawn[..., 2].mean() > 0.97 and np.abs(drawn[..., :2].mean((0, 1))).max() < 0.02, "small forms only"
     assert np.percentile(drawn[..., 2], 1) < 0.99, "but forms"
+
+
+def test_its_skin_is_painted_by_place(tools: None) -> None:
+    import body_skin
+    import build_body
+    import make_human
+    import person
+
+    maker, base = build_body.Maker("female"), make_human.base()
+    vertices = maker.body(np.array([0.5, 0.5, 0.5] + [0.0] * len(build_body.PAIRS)))
+    joints = dict(zip(maker.rig.names, maker.rig.heads @ vertices, strict=True))
+    for side in ("Left", "Right"):
+        for i, finger in enumerate(body_skin.FINGERS, 1):
+            joints[f"{side}{finger}Tip"] = vertices[base.group(f"joint-{side[0].lower()}-finger-{i}-4")].mean(0)
+            joints[f"{side}Toe{i}"] = vertices[base.group(f"joint-{side[0].lower()}-toe-{i}-2")].mean(0)
+    points, facing = 100.0 * vertices[maker.skin], build_body.normals(vertices, maker.triangles)[maker.skin]
+    none = np.zeros(len(points), np.float32)
+
+    def painted(melanin: float) -> body_skin.Skin:
+        return body_skin.Painter(joints, person.Person(melanin=melanin), True, 0.5)(points, facing, none, none)
+
+    light, dark = painted(0.1), painted(0.9)
+    parts = np.array(maker.rig.names)[maker.rig.weights[maker.skin].argmax(1)]
+    foot, thigh = np.isin(parts, ("LeftFoot", "RightFoot")), np.isin(parts, ("LeftUpperLeg", "RightUpperLeg"))
+    sole, instep = foot & (facing[:, 1] < -0.9), foot & (facing[:, 1] > 0.7)
+    assert dark.colour[thigh].mean() < light.colour[thigh].mean() - 1.0
+    assert dark.colour[sole].mean() > dark.colour[instep].mean() + 0.5, "soles are pale on dark skin too"
+
+    def red(skin: body_skin.Skin, where: np.ndarray) -> float:
+        return float((skin.colour[where, 0] - skin.colour[where, 1]).mean())
+
+    assert red(light, sole) > red(light, thigh) + 0.05, "and redder than a thigh"
+    assert light.cavity[np.isin(parts, ("LeftHand", "RightHand"))].min() < 0.7 < light.cavity[thigh].min(), "folds"
+
+    nails = make_human.nails(2048) > 0.5
+    assert 0.0002 < nails.mean() < 0.003 and ndimage.label(nails)[1] == 20
+    tile = body_skin.tile(3).astype(float)
+    inside, over = np.abs(np.diff(tile, axis=0)).mean(), np.abs(tile[0] - tile[-1]).mean()
+    assert over < 1.3 * inside and tile[..., :2].std() > 5.0, "pores that repeat without a seam"
+
+
+def test_its_skin_is_plain_where_a_head_goes_on(tools: None) -> None:
+    import body_skin
+
+    rng = np.random.default_rng(1)
+    height, angle = rng.uniform(-6.0, 1.0, 20000), rng.uniform(-np.pi, np.pi, 20000)
+    aside = np.where(np.arange(20000) % 4 == 0, 15.0, 6.0)  # some of it on the shoulders
+    spotted = rng.normal(-1.0, 0.2, (20000, 3))
+    skin = body_skin.Skin(spotted.copy(), *(rng.uniform(0.2, 0.9, 20000) for _ in range(4)))
+    colour = body_skin.at_ring(skin, height, aside, angle, 0.6)
+    top = height > -0.05
+    assert np.allclose(np.exp(skin.colour[top & (aside < 9.0)]), colour(angle[top & (aside < 9.0)]), atol=1e-3)
+    assert np.allclose(skin.rough[height > 0.0], 0.6) and np.allclose(skin.oil[height > 0.0], 0.0)
+    away = (height < -3.0) | (aside > 12.0) & (height < 0.0)
+    assert np.array_equal(skin.colour[away], spotted[away]), "and stays as it was farther down"
 
 
 def test_its_neck_ends_where_a_head_begins(body: Path) -> None:

@@ -5,7 +5,8 @@ needs and the skin that the suit covers) and ``neck.json`` (the ring where a hea
     python build_body.py <out dir> --sex female [--measure stature=1.70 weight=62 ...] [--person people/long.json]
     python build_head.py <ICT-FaceKit/FaceXModel> <head dir> --person people/long.json --neck <out dir>/neck.json
 
-The person decides the colour of the skin.
+The skin is painted for the person (``body_skin.py``): ``body_albedo.jpg``, ``body_normal.png``, ``body_surface.jpg``
+and ``pore_normal.png``, the tile for what is too fine for them. Their tone, redness, freckles, oil and age count.
 
 Measurements that are not given are what people with the given ones have on average (``tape.py`` lists them; metres and
 kilograms). The sliders ``height`` and ``weight`` go from the 5th to the 95th percentile of that sex, weight at the same
@@ -29,6 +30,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import anatomy
 import body_maps
+import body_skin
 import godot_import
 import make_human
 import numpy as np
@@ -86,7 +88,7 @@ CLOTH = 0.003  # metres that the suit stands off the skin
 # The size of a head against the face kit's, which is the mean of women and men (head length and breadth of the survey).
 HEAD = {"female": 0.975, "male": 1.025}
 ROUGH = 0.6
-MAP = 2048  # texels
+MAP = 4096  # texels
 
 
 @dataclass(frozen=True)
@@ -447,7 +449,65 @@ def save(
     })  # fmt: skip
 
 
-def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float, float], kind: str = "shirt") -> dict:
+def paint(
+    maker: Maker,
+    vertices: np.ndarray,
+    at: body_maps.Texels,
+    ground: float,
+    joints: dict[str, np.ndarray],
+    who: person.Person,
+    fat: float,
+    ring: tuple[np.ndarray, np.ndarray],
+) -> tuple[body_skin.Skin, Callable[[np.ndarray], np.ndarray]]:
+    """The skin on every covered texel, and the colour it has at points around the ``ring`` (its middle and the neck's
+    direction)."""
+    base, joints = make_human.base(), dict(joints)
+    tips, before = [], []
+    for side in ("Left", "Right"):
+        letter = side[0].lower()
+
+        def cube(name: str, letter: str = letter) -> np.ndarray:
+            return vertices[base.group(f"joint-{letter}-{name}")].mean(0)
+
+        for i, finger in enumerate(body_skin.FINGERS, 1):
+            joints[f"{side}{finger}Tip"] = cube(f"finger-{i}-4")
+            joints[f"{side}Toe{i}"] = cube(f"toe-{i}-2")
+            last = 3 if i == 1 else 4  # a big toe has a joint less
+            tips += [cube(f"finger-{i}-4"), cube(f"toe-{i}-{last}")]
+            before += [cube(f"finger-{i}-3"), cube(f"toe-{i}-{last - 1}")]
+    points = 100.0 * (at["position"] - [0.0, ground, 0.0])
+    drawn = make_human.nails(at.size)[at.covered]
+    along = body_skin.nails(points, drawn, np.array(tips), np.array(before))
+    lean = float(np.clip(0.5 - 0.3 * fat, 0.0, 1.0)) * (0.75 if maker.sex == "female" else 1.0)
+    below = at["height"] < 0.001  # above the ring there is one plain colour
+    given = (value[below] for value in (points, at.facing("normal"), drawn, along))
+    skin = body_skin.Painter(joints, who, maker.sex == "female", lean)(*given).among(below)
+    middle, up = ring
+
+    def angle(off: np.ndarray) -> np.ndarray:
+        front = np.array([0.0, 0.0, 1.0]) - up * up[2]
+        return np.arctan2(off @ np.cross(up, front), off @ front)
+
+    off = 0.01 * points - middle
+    aside = 100.0 * np.linalg.norm(off - (off @ up)[:, None] * up, axis=1)
+    colour = body_skin.at_ring(skin, 100.0 * at["height"], aside, angle(off), ROUGH)
+    return skin, lambda points: colour(angle(points))
+
+
+def save_skin(out: Path, at: body_maps.Texels, skin: body_skin.Skin, who: person.Person) -> None:
+    surface = np.clip(np.stack([skin.rough, skin.oil, skin.cavity], 1), 0.0, 1.0)
+    for name, values, quality in (
+        ("albedo", np.exp(np.minimum(skin.colour, 0.0)) ** (1.0 / 2.2), 93),
+        ("surface", surface, 88),
+    ):
+        image = at.image(np.round(values * 255.0).astype(np.uint8))
+        Image.fromarray(image).save(out / f"body_{name}.jpg", quality=quality, subsampling=0)
+    Image.fromarray(body_skin.tile(who.seed)).save(out / "pore_normal.png")
+
+
+def build(
+    out: Path, sex: str, given: dict[str, float], who: person.Person, kind: str = "shirt", size: int = MAP
+) -> dict:
     maker, base = Maker(sex), make_human.base()
     rig, survey = maker.rig, maker.survey
     settings, measured = maker.fit(survey.given(**given))
@@ -497,8 +557,17 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
     fat, muscle = maker.fatness(measured), settings[0]
     before, facing, relief = maker.smooth(maker.body(settings), fat, muscle)
     drawn = body_maps.tangents(vertices[p], plain[p], skin.uvs, skin.triangles)
-    forms = body_maps.forms((before[p], facing[p]), plain[p], drawn, skin.uvs, skin.triangles, relief, MAP)
+    at = body_maps.Texels(
+        {"position": before[p], "normal": facing[p], "drawn": plain[p], "tangent": drawn, "height": height},
+        skin.uvs,
+        skin.triangles,
+        size,
+    )
+    painted, colours = paint(maker, vertices, at, ground, joint, who, fat, (middle, up))
+    forms = body_maps.forms(at, relief(at["position"], at.facing("normal")) + 0.001 * painted.height)
     Image.fromarray(forms).save(out / "body_normal.png")
+    save_skin(out, at, painted, who)
+    tone = tuple(np.exp(person_skin.tone(np.array([who.melanin])))[0].round(4).tolist())
     save(out / "body.glb", "Body", rests, vertex, moves, [("skin", tone, below), ("skin_head", tone, above)])
 
     worn, covered = suit(
@@ -524,7 +593,8 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
         "below": ((under - bone[:3, 3]) @ turn.T).round(6).tolist(),
         "normals": (facing @ turn.T).round(5).tolist(),
         "roughness": ROUGH,
-        "colours": [list(tone)],
+        "detail": 1.0,
+        "colours": colours(ring - middle).round(4).tolist(),
     }
     (out / "neck.json").write_text(json.dumps(neck) + "\n", encoding="utf-8")
     info = {
@@ -651,12 +721,12 @@ if __name__ == "__main__":
     parser.add_argument("--measure", nargs="*", default=[], metavar="NAME=VALUE")
     parser.add_argument("--suit", choices=tuple(SUITS), default="shirt")
     parser.add_argument("--person", type=Path, help="who it is, as for build_head.py")
+    parser.add_argument("--size", type=int, default=MAP, help="width of its maps in texels (%(default)s)")
     options = parser.parse_args()
     wanted = {name: float(value) for name, value in (item.split("=") for item in options.measure)}
     if unknown := set(wanted) - set(FITTED):
         parser.error(f"unknown measurements {', '.join(sorted(unknown))}: choose from {', '.join(FITTED)}")
     who = person.load(options.person) if options.person else person.Person(seed=0)
-    tone = np.exp(person_skin.tone(np.array([who.melanin])))[0]
-    report = build(options.out, options.sex, wanted, tuple(tone.round(4).tolist()), options.suit)
+    report = build(options.out, options.sex, wanted, who, options.suit, options.size)
     for name, value in report["measured"].items():
         print(f"{name:14s} {value:7.3f}  percentile {report['percentiles'][name]:.0f}")

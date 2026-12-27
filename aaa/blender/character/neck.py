@@ -15,6 +15,8 @@ JSON file, in metres and in any axes (the head bone's, for a head that hangs fro
     roughness  optional, of the body's skin (0 mirror to 1 matte; 0.86 unless given)
     shine      optional, how strongly the body's skin reflects lights against this head's (1 the same, 0 not at all):
                the other body is often drawn by another shader
+    detail     optional, 0 to 1: how much of its own detail (pores, spots, oil) the body's skin has. The neck keeps
+               its own the nearer to the ring for it
     colours    linear albedo of the body's skin, one for each point or a single one
 
 The neck above the ring is bent onto it within a few centimetres and goes on for a little below it, inside the body.
@@ -90,6 +92,7 @@ class Neck:
         self.shine = float(values.get("shine", 1.0))
         if not 0.0 <= self.shine <= 1.0:
             raise ValueError(f"{file}: shine must be 0 to 1")
+        self._plain = 1.0 - 0.7 * float(np.clip(values.get("detail", 0.0), 0.0, 1.0))
         self._facing = None
         if "normals" in values:
             facing = np.array(values["normals"], float) @ axes.T
@@ -209,13 +212,13 @@ class Neck:
             gain = np.exp((whole + (local - whole) * smooth(COLOUR_REACH, 0.3, height)) * share)
             value = albedo[..., i] * gain ** (1.0 / 2.2)
             plain = 255.0 * goal(angle) ** (1.0 / 2.2)
-            value += MOTTLE[1] * smooth(MOTTLE[0], 0.0, height) * (plain - value)
+            value += MOTTLE[1] * smooth(MOTTLE[0] * self._plain, 0.0, height) * (plain - value)
             out[..., i] = np.clip(np.round(value), 0, 255)
         return out
 
     def sheen(self, surface: np.ndarray, normal: np.ndarray, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's."""
-        share = smooth(SHEEN_REACH, 0.2, self.place(position)[0])[..., None]
+        share = smooth(SHEEN_REACH * self._plain, 0.2, self.place(position)[0])[..., None]
         plain = ((surface, np.array([self.rough, 0.0, 1.0]) * 255.0), (normal, np.array([127.5, 127.5, 255.0])))
         surface, normal = (np.round(own + share * (goal - own)).astype(np.uint8) for own, goal in plain)
         return surface, normal

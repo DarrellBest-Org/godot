@@ -16,6 +16,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageFilter
 
 COMMIT = "30c159e4632ce72a6c0c6ec9650987cf432608cc"
 SOURCE = f"https://raw.githubusercontent.com/makehumancommunity/mpfb2/{COMMIT}/src/mpfb/data/"
@@ -102,6 +103,19 @@ def shape(name: str) -> np.ndarray:
             if len(words) == 4 and not line.startswith("#"):
                 out[int(words[0])] = [float(x) for x in words[1:]]
     return out * SCALE
+
+
+def nails(size: int) -> np.ndarray:
+    """Where fingers and toes have nails, 0 to 1 on a map of the body ``size`` texels wide."""
+    out = np.zeros((size, size), np.float32)
+    for name in ("finger", "toe"):
+        with Image.open(fetch(f"textures/mpfb_{name}nails.jpg")) as image:
+            drawn = (
+                image.convert("L").filter(ImageFilter.GaussianBlur(1.0)).resize((size, size), Image.Resampling.BICUBIC)
+            )
+        share = np.clip((np.asarray(drawn, np.float32) / 255.0 - 0.3) / 0.4, 0.0, 1.0)
+        out = np.maximum(out, share * share * (3.0 - 2.0 * share))
+    return out
 
 
 def _between(value: float, name: str) -> list[tuple[str, float]]:

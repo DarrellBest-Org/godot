@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import numpy as np
 from scipy import ndimage
 
@@ -25,9 +23,11 @@ def tangents(points: np.ndarray, normals: np.ndarray, uvs: np.ndarray, triangles
     return np.concatenate([along, side[:, None]], 1)
 
 
-def _spread(values: np.ndarray, at: np.ndarray, triangles: np.ndarray, size: int) -> tuple[np.ndarray, np.ndarray]:
-    """Which texels the mesh covers, and the vertices' ``values`` on every texel; gaps get their nearest texel's. ``at``
-    is where each vertex lies on the map, in texels."""
+def _spread(
+    values: np.ndarray, at: np.ndarray, triangles: np.ndarray, size: int
+) -> tuple[np.ndarray, np.ndarray, tuple]:
+    """Which texels the mesh covers, the vertices' ``values`` on them, and for every texel the nearest covered one.
+    ``at`` is where each vertex lies on the map, in texels."""
     a, b, c = (at[triangles[:, i]] for i in range(3))
     low = np.maximum(np.floor(np.minimum(np.minimum(a, b), c) - 0.5).astype(int), 0)
     wide, high = (np.minimum(np.ceil(np.maximum(np.maximum(a, b), c) + 0.5).astype(int), size) - low).clip(0).T
@@ -46,26 +46,42 @@ def _spread(values: np.ndarray, at: np.ndarray, triangles: np.ndarray, size: int
     out[y, x] = (1.0 - wb - wc) * values[corner[:, 0]] + wb * values[corner[:, 1]] + wc * values[corner[:, 2]]
     covered[y, x] = True
     nearest = ndimage.distance_transform_edt(~covered, return_distances=False, return_indices=True)
-    return covered, out[tuple(nearest)]
+    return covered, out, tuple(nearest)
 
 
-def forms(
-    smooth: tuple[np.ndarray, np.ndarray],
-    drawn: np.ndarray,
-    tangent: np.ndarray,
-    uvs: np.ndarray,
-    triangles: np.ndarray,
-    relief: Callable[[np.ndarray, np.ndarray], np.ndarray],
-    size: int,
-) -> np.ndarray:
-    """A tangent space normal map (8 bits) that makes the drawn mesh look like the ``smooth`` one (points, normals) with
-    all of ``relief`` on it. ``drawn`` and ``tangent`` are the mesh's own, one for each vertex."""
-    covered, texels = _spread(np.concatenate([smooth[0], smooth[1], drawn, tangent], 1), uvs * size, triangles, size)
-    position, normal, mesh, way, side = np.split(texels, [3, 6, 9, 12], -1)
-    normal = normal / np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-9)
-    mesh = mesh / np.maximum(np.linalg.norm(mesh, axis=-1, keepdims=True), 1e-9)
-    flat = position.reshape(-1, 3), normal.reshape(-1, 3)
-    height = relief(*flat).reshape(size, size)
+class Texels:
+    """A mesh laid out on its texture, ``size`` texels wide. ``values`` has something for each vertex."""
+
+    def __init__(self, values: dict[str, np.ndarray], uvs: np.ndarray, triangles: np.ndarray, size: int) -> None:
+        columns = [value.reshape(len(uvs), -1) for value in values.values()]
+        ends = np.cumsum([c.shape[1] for c in columns])[:-1]
+        self.size = size
+        self.covered, texels, self._nearest = _spread(np.concatenate(columns, 1), uvs * size, triangles, size)
+        self._values = dict(zip(values, np.split(texels[self.covered], ends, -1), strict=True))
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        """A value on every covered texel."""
+        value = self._values[name]
+        return value[:, 0] if value.shape[1] == 1 else value
+
+    def facing(self, name: str) -> np.ndarray:
+        value = self[name]
+        return value / np.maximum(np.linalg.norm(value, axis=-1, keepdims=True), 1e-9)
+
+    def image(self, values: np.ndarray) -> np.ndarray:
+        """Values of the covered texels as a picture; gaps get their nearest texel's."""
+        out = np.zeros((self.size, self.size, *values.shape[1:]), values.dtype)
+        out[self.covered] = values
+        return out[self._nearest]
+
+
+def forms(at: Texels, height: np.ndarray) -> np.ndarray:
+    """A tangent space normal map (8 bits) that makes the drawn mesh look like the smooth one with ``height`` on it, in
+    metres for each covered texel. ``at`` has the smooth one's "position" and "normal", and the drawn mesh's own normal
+    ("drawn") and "tangent"."""
+    position, normal, mesh = at.image(at["position"]), at.image(at.facing("normal")), at.image(at.facing("drawn"))
+    way, side = np.split(at.image(at["tangent"]), [3], -1)
+    height, covered = at.image(height.astype(np.float32)), at.covered
 
     def across(values: np.ndarray, axis: int) -> np.ndarray:
         return np.gradient(values, axis=axis)
