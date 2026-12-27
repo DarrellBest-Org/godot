@@ -234,6 +234,14 @@ private:
 		RID lut2_texture;
 	} ltc;
 
+	// Where the normals come from that ambient occlusion and indirect lighting in screen space read, if nothing else reads them.
+	enum PrepassNormals {
+		PREPASS_NORMALS_MATERIAL,
+		PREPASS_NORMALS_MESH,
+		PREPASS_NORMALS_DEPTH,
+		PREPASS_NORMALS_MAX,
+	};
+
 	enum PassMode {
 		PASS_MODE_COLOR,
 		PASS_MODE_SHADOW,
@@ -923,7 +931,7 @@ private:
 	void _ensure_ltc_textures();
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
-	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
+	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer, bool p_normals_from_depth);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_other_surfaces_have_specular);
 
 	/* Debug */

@@ -2149,7 +2149,7 @@ void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuff
 	ss_effects->copy_internal_texture_to_last_frame(p_render_buffers, *copy_effects);
 }
 
-void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer) {
+void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer, bool p_normals_from_depth) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -2269,6 +2269,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
+			}
+
+			if (p_normals_from_depth) {
+				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+					ss_effects->generate_normals_from_depth(rb->get_depth_texture(v), p_normal_roughness_slices[v], p_render_data->scene_data->view_projection[v], rb->get_internal_size());
+				}
 			}
 
 			if (p_use_ssao) {
@@ -2540,6 +2546,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RendererRD::MaterialStorage::Samplers samplers;
 
 	PassMode depth_pass_mode = PASS_MODE_DEPTH;
+	PrepassNormals prepass_normals = PREPASS_NORMALS_MATERIAL;
+	bool prepass_roughness = true;
 	uint32_t color_pass_flags = 0;
 	Vector<Color> depth_pass_clear;
 	bool using_separate_specular = false;
@@ -2645,27 +2653,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RD::get_singleton()->draw_command_end_label();
 
 	if (!is_reflection_probe) {
+		const bool drawing_normals = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture;
+		RID sun;
 		if (using_voxelgi) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
-		} else if (p_render_data->environment.is_valid()) {
-			if (using_ssr ||
-					using_sdfgi ||
-					environment_get_ssao_enabled(p_render_data->environment) ||
-					using_ssil ||
-					ce_needs_normal_roughness ||
-					get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER ||
-					scene_state.used_normal_texture) {
-				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+		} else if (drawing_normals || using_probe_gi || (p_render_data->environment.is_valid() && (using_ssr || using_sdfgi || ce_needs_normal_roughness)) || _find_ray_traced_sun(p_render_data, sun) >= 0 || _can_sample_lights(rb)) {
+			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+		} else if (using_ssil || (p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment))) {
+			// Only effects that read normals, and nothing else, of the surfaces.
+			prepass_normals = PrepassNormals(CLAMP(GLOBAL_GET_CACHED(int, "rendering/driver/depth_prepass/occlusion_normals"), 0, PREPASS_NORMALS_MAX - 1));
+			if (prepass_normals == PREPASS_NORMALS_DEPTH && !rb->get_can_be_storage()) {
+				prepass_normals = PREPASS_NORMALS_MESH;
 			}
-		} else if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
-		}
-		if (using_probe_gi && depth_pass_mode == PASS_MODE_DEPTH) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
-		}
-		RID sun;
-		if (depth_pass_mode == PASS_MODE_DEPTH && (_find_ray_traced_sun(p_render_data, sun) >= 0 || _can_sample_lights(rb))) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+			if (prepass_normals == PREPASS_NORMALS_DEPTH) {
+				rb_data->ensure_normal_roughness_texture();
+			} else {
+				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+				prepass_roughness = !GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/skip_unread_roughness");
+			}
 		}
 
 		switch (depth_pass_mode) {
@@ -2883,7 +2888,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers, depth_prepass_uniform_buffer_index);
 
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || using_probe_gi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
-		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+		SceneShaderForwardClustered::ShaderSpecialization prepass_specialization = base_specialization;
+		prepass_specialization.normal_buffer_without_roughness = !prepass_roughness;
+		prepass_specialization.normal_buffer_from_mesh = prepass_normals == PREPASS_NORMALS_MESH;
+		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, prepass_specialization);
 		render_list_params.indirect_view = indirect_view;
 		render_list_params.indirect_view.pass = RendererRD::MeshStorage::INDIRECT_PASS_EARLY;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
@@ -2936,7 +2944,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			normal_roughness_views[v] = rb_data->get_normal_roughness(v);
 		}
 	}
-	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sdfgi || using_voxelgi || using_probe_gi, normal_roughness_views, rb_data.is_valid() && rb_data->has_voxelgi() ? rb_data->get_voxelgi() : RID());
+	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sdfgi || using_voxelgi || using_probe_gi, normal_roughness_views, rb_data.is_valid() && rb_data->has_voxelgi() ? rb_data->get_voxelgi() : RID(), prepass_normals == PREPASS_NORMALS_DEPTH);
 
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;

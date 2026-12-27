@@ -161,3 +161,9 @@ Lists recorded on several threads give the picture that one thread gives:
     godot --path tests/checks/rendering res://recorded_lists.tscn
 
 It draws 12 pictures of all kinds of instances and prints one number for all of them. The number must be the same with the project setting `rendering/rendering_device/record_draw_lists_on_threads` off, in an `override.cfg`, and with `--render-thread separate`. Forward+ only.
+
+Normals for ambient occlusion and indirect light in screen space come from the material, the mesh or the depth buffer, as the project settings say, and nothing else gets less than before:
+
+    godot --path tests/checks/rendering res://prepass_normals.tscn
+
+It prints OK when the picture is the same without the unread roughness, and with screen-space reflections, which need everything, whatever the settings say. The occlusion on plain meshes looks the same with normals rebuilt from depth. `SHOTS=<folder>` keeps the pictures. Forward+ only.
