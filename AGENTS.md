@@ -27,7 +27,7 @@ are set against the spec's own measurable acceptance criteria, with the evidence
 criteria need but we lack ("to build") is part of the feature. `BACKLOG.md` is for small items and hardware-owed
 checks, not features.
 
-### Work we want to add (ranked; features and ratings are in the catalog below, work in flight in `BOARD.md`, smaller items in `aaa/docs/BACKLOG.md`)
+### Work we want to add (ranked; features and ratings are in the catalog below, work in GitHub Issues, smaller items in `aaa/docs/BACKLOG.md`)
 
 1. **Look** (first): bounce light so interiors match the path-traced reference (`aaa reference`), MEDIUM/HIGH
    lightmap bakes, oblique near plane for planar reflections, materials, decals, foliage, volumetrics, post.
@@ -49,54 +49,47 @@ something else, say so and this section changes.)
 
 | Stage | Job | Gate (what must exist before moving on) |
 |---|---|---|
-| 1. Plan | Pick one catalog feature, say what "done" means, in numbers where possible | `BOARD.md` row claimed on master |
+| 1. Plan | Pick one catalog feature, say what "done" means, in numbers where possible | Scope claimed on the GitHub issue |
 | 2. Build | Smallest change that meets it, on a branch | Code plus tests written with it |
 | 3. Review | A different agent (or fresh session) reads the diff cold | Findings fixed or answered in writing |
-| 4. QA | Run it for real, from a fresh clone | Evidence attached (see Evidence) |
-| 5. Ship | PR, merge to master | Green checks, evidence in the PR body |
-| 6. Reflect | Record what was learned | In the PR description (not the log files); backlog for small items; the feature's score updated in the three places |
+| 4. QA | Run it for real, from a fresh clone | Revision-specific evidence on the issue |
+| 5. Ship | PR to the appropriate branch | Green checks, evidence linked from the PR |
+| 6. Reflect | Record what was learned | Issue timeline, PR summary and feature scores updated |
 
 The author never signs off their own work: the reviewer in stage 3 and the coordinator or owner at merge are
 different from whoever built it. A review that sends work back is normal; fix it on the same branch and ask again.
 
-## Tracking: BOARD.md, then the feature catalog
+## GitHub Issues workflow
 
-Three files, each with one job:
+[GitHub Issues](https://github.com/DarrellBest-Org/godot/issues) is the only live tracker for
+the engine and platform, including `master` and `aaa/4.7`. Use it for ownership, history, review and evidence.
+Do not recreate `BOARD.md`, add backlog claims or push tracking commits to `master`.
+This fork is public. Never post private game details, support logs, credentials or internal links.
 
-- **`BOARD.md`** (repo root): who is working on what **right now**. Every piece of work in flight has a row,
-  including open PRs. Read it before you start anything.
-- **The feature catalog** (below, "AAA feature catalog"): every AAA feature we care about, with its ID, its 0-100
-  rating, what 100 means and what is next. Board rows name catalog IDs.
-- **`aaa/docs/BACKLOG.md`**: the ranked list of smaller items and what is owed on hardware.
+1. **Check.** Fetch `origin/master` and the actual target. Read matching issues and their comments, open PRs
+   (including drafts), active branches and worktrees. Search by catalog ID, topic and files. Reuse the issue
+   for the work or [open one](https://github.com/DarrellBest-Org/godot/issues/new?template=work.yml)
+   with scope and measurable acceptance criteria. Identify the catalog feature.
+2. **Claim before editing.** Append a UTC-dated comment naming the person or agent, scope, files, branch,
+   base SHA and any dependencies. Recheck for overlapping claims. Coordinate on the issue before touching
+   shared files. After three days without commits, verify inactivity on the branch and PR, then record the
+   stale claim and handoff before taking it over. Never erase another contributor’s history.
+3. **Keep a timeline.** Append a new comment for each meaningful change of scope, owner or status
+   (claimed, in progress, blocked, handoff, in review, merged, verified or reopened). Keep earlier entries,
+   including failed attempts. Name the blocker or decision, the relevant commit and the next step.
+   Link the draft PR and issue both ways. Identify the parent of a stacked PR and retarget after it lands.
+4. **Submit evidence before requesting review.** Post the [evidence record](.github/EVIDENCE.md) as a
+   comment on the issue. Link that specific comment and summarize the results in the PR. Include the tested
+   base and head, commands, environment, measured outcomes, artifacts, skips, failures and outstanding checks.
+   Append a new record for changed results or revisions. Explain what remains valid after a rebase.
+5. **Review and verify.** A different reviewer checks the diff, evidence and current merge result. Link findings
+   and their resolution on the issue. Merge only with passing applicable checks and supporting evidence.
+   Record the destination branch, merge SHA, verification result and remaining work, then release the claim.
+   Keep the issue open for incomplete scope. Close only after verification and keep feature tracking active below 100.
+   Reopen with a reproduction and the affected revision if the problem returns.
 
-**The fork has GitHub issues disabled**, and our tooling cannot change repo settings, so these files are the
-tracker. Work spanning agents, or needing a person, is a PR description or a PR comment. Cross-repo work that
-belongs to CONA goes in CONA's issues, linked from here. When issues get enabled, file one per catalog feature.
-
-### The workflow (owner, 2026-12-21)
-
-1. **Check.** Fetch `origin/master`, read `BOARD.md` and the open PRs
-   (`gh api repos/DarrellBest-Org/godot/pulls?state=open`). If another row or PR touches your feature or files,
-   pick other work or build on theirs and say so.
-2. **Claim.** Add your row to `BOARD.md` (status `claimed`) and **push that one commit straight to `master`**,
-   before writing any code. The commit touches `BOARD.md` only and its message is `board: claim <ID> <title>`.
-   If the push is rejected, fetch, rebase the one commit and push again; if someone claimed the same thing first,
-   theirs wins.
-3. **Build** on a branch `claude/<topic>` (people use their own prefix). Set the row to `in progress` with the
-   branch.
-4. **PR.** Open a draft PR as soon as the branch is pushed. Put the PR number in the row (`in review` when ready).
-5. **Visual evidence.** The PR body carries before and after pictures (and video for anything that moves), the
-   numbers behind them, and the renderer they came from. See "Evidence that a feature works".
-6. **Review and merge.** Someone other than the author reviews. The PR that merges the work also deletes its
-   board row, updates the feature's score in the three places (its spec's rating and Rating basis, the
-   `features/README.md` index, the AGENTS.md summary table; one line each, justified by the PR's evidence) and
-   updates `BACKLOG.md` for small items and hardware-owed checks only. If those lines conflict with master, take
-   master's version and reapply your own lines.
-
-`BOARD.md` is the only record of who holds work. The old `[claimed: <agent>, <date>]` markers in `BACKLOG.md` are
-retired: do not add new ones.
-
-A claim with no commit on its branch for 3 days goes `stale`; anyone may take it after leaving a note on the row.
+The catalog records ratings. A change in capability must update the feature spec and rating basis,
+`aaa/docs/features/README.md` and the summary here. Keep hardware checks visible on the issue.
 
 Other people work on this fork too: `walkingcorpses` (collaborator since 2026-12-20; owner: "watch walking corpses
 prs so we don't duplicate work"). Before each piece of work, also list recent branches and PRs from every author
@@ -105,14 +98,13 @@ duplicate it.
 
 ## Branches, commits, PRs
 
-- One branch per change: `claude/<topic>`. The only direct pushes to `master` are `BOARD.md` claim commits (see
-  the workflow); everything else goes through a PR. Never force-push a shared branch.
+- One branch per change. Use a PR for every change, including documentation. Never force-push a shared branch.
 - Small PRs, one concern each. Open a draft PR as soon as the branch is pushed; mark it ready when evidence is in.
 - Commit messages say what and why in the first line; no secrets, no large generated files (lightmaps and baselines
   that the repo already tracks are the exception; check size first).
 - PR body: what changed, why, how it was verified, the evidence, what is owed (e.g. needs a real GPU), and anything
   you did not do. Match the numbers you report to the artifacts you attach.
-- Merge only when checks pass and evidence is present. Owed-on-hardware items go in the backlog as owed, not hidden.
+- Merge only when checks pass and evidence is present. Track outstanding hardware checks on the issue.
 - A merge that raises a feature's score updates all three score places (feature rule above). A feature below 100
   never goes to the backlog.
 
@@ -174,7 +166,7 @@ Keep the repo resumable by another agent with no chat history. **No log files ar
 never add them back, and never create a new log, journal or handoff file under a different name. Every stacked PR
 used to append at the same spot in them, so each merge made the next PRs conflict. Put what you would have logged
 (what was done, measured results, failed attempts and why, lessons, what is left) in the **PR description**, with the
-evidence. The merged PR is the record. What stays in files:
+evidence. Link the PR from the issue timeline. What stays in files:
 
 - `aaa/docs/DECISIONS.md`: decisions with alternatives and rationale (only when a decision is made).
 - `aaa/docs/BACKLOG.md`: small items and what is owed on hardware (never a feature below 100, see the feature rule).
@@ -216,7 +208,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 36, post 42, geometry 39, tools 41).
+Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 37, post 42, geometry 39, tools 41).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -236,14 +228,14 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 36)
+### Rendering and lighting (average 37)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](aaa/docs/features/R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](aaa/docs/features/R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](aaa/docs/features/R3-dynamic-global-illumination.md) | 39 | Engine C++ on `aaa/4.7` |
-| R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
+| R4 | [Probe GI volumes](aaa/docs/features/R4-probe-gi-volumes.md) | 46 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](aaa/docs/features/R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](aaa/docs/features/R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](aaa/docs/features/R7-hardware-ray-tracing.md) | 34 | Engine C++ |
@@ -254,8 +246,8 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
-| R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
-| R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 25 | Engine C++ |
+| R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
+| R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](aaa/docs/features/R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
 | R18 | [Weather and wet surfaces](aaa/docs/features/R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
 | R19 | [Real-time path tracing](aaa/docs/features/R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
@@ -273,7 +265,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 62 | Add-on first |
+| P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 65 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](aaa/docs/features/P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](aaa/docs/features/P8-hdr-display-output.md) | 30 | Add-on |
@@ -287,7 +279,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
+| G1 | [Mesh LOD and visibility ranges](aaa/docs/features/G1-mesh-lod-and-visibility-ranges.md) | 57 | Add-on and import settings |
 | G2 | [Impostors and far detail](aaa/docs/features/G2-impostors-and-far-detail.md) | 53 | Add-on |
 | G3 | [Virtual geometry](aaa/docs/features/G3-virtual-geometry.md) | 63 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
@@ -300,19 +292,19 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G11 | [Characters and digital humans](aaa/docs/features/G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
-| G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 26 | Add-on first, engine if needed |
-| G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 35 | Add-on |
+| G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 32 | Add-on first, engine if needed |
+| G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 42 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](aaa/docs/features/G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
-| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 30 | Add-on |
+| G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 59 | Add-on |
 | G19 | [Networking](aaa/docs/features/G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](aaa/docs/features/G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
-| G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) (new) | 45 | Add-on |
-| G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) (new) | 55 | Add-on |
+| G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) | 47 | Add-on and tools |
+| G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) | 57 | Add-on and tools |
 | G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 45 | GDExtension |
 | G25 | [Facial animation and performance capture](aaa/docs/features/G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
-| G26 | [Procedural content generation in the engine](aaa/docs/features/G26-procedural-content-generation-in-the-engine.md) (new) | 25 | Add-on |
+| G26 | [Procedural content generation in the engine](aaa/docs/features/G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
@@ -321,10 +313,10 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](aaa/docs/features/T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 71 | Tools |
+| T2 | [Visual testing and baselines](aaa/docs/features/T2-visual-testing-and-baselines.md) | 73 | Tools |
 | T3 | [Lighting reference](aaa/docs/features/T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](aaa/docs/features/T4-lighting-a-b.md) | 47 | Tools |
-| T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 50 | Tools |
+| T5 | [Profiling and performance gates](aaa/docs/features/T5-profiling-and-performance-gates.md) | 56 | Tools |
 | T6 | [Editor and asset validation](aaa/docs/features/T6-editor-and-asset-validation.md) | 62 | Tools |
 | T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 25 | Engine C++ |

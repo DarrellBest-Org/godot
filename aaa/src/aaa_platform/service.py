@@ -53,6 +53,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -116,6 +117,7 @@ class Platform:
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
         self.baselines = BaselineStore(self.settings)
+        self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
 
@@ -237,8 +239,18 @@ class Platform:
         spot: str | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
+        camera_path: str | None = None,
+        camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
+        camera_fstop: float | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,
@@ -663,6 +675,67 @@ class Platform:
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def lod_gate(self, paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+        """The LOD gate (G1): ``lod_pop`` for every model under ``paths`` (res:// folders or models) imported with
+        automatic LODs (``meshes/generate_lods=true`` in its .import), worst switch first. ``ok`` is false when any
+        model's ``worst_switch_drop`` is over ``max_drop`` (G1's POP budget, 0.02) or its run failed."""
+        if not paths:
+            raise AaaError("bad_request", "Give at least one res:// folder or model.")
+        if not math.isfinite(max_drop) or not 0 < max_drop <= 1:
+            raise AaaError("bad_request", "max_drop is an SSIM drop above 0 and at most 1.")
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        project = self.settings.project.resolve()
+        models: list[str] = []
+        for path in paths:
+            target = self.settings.inside_project(path)
+            if not target.exists():
+                raise AaaError("not_found", f"Nothing at {path}.")
+            imports = (
+                [target.with_name(target.name + ".import")] if target.is_file() else sorted(target.rglob("*.import"))
+            )
+            for found in imports:
+                if not found.is_file() or not found.resolve().is_relative_to(project):
+                    continue  # missing, or a link out of the project: not read
+                if AssetValidator.has_lods(found.read_text(encoding="utf-8", errors="replace")):
+                    model = "res://" + found.resolve().relative_to(project).as_posix().removesuffix(".import")
+                    if model not in models:
+                        models.append(model)
+        if not models:
+            raise AaaError("not_found", "No model imported with automatic LODs under the paths given.", paths=paths)
+        results: list[dict[str, Any]] = []
+        for model in models:
+            # Flattening separators aliases kit/door.glb with kit__door.glb. Keep a fixed-length key per resource.
+            out = self.settings.artifacts / "lod_gate" / hashlib.sha256(model.encode("utf-8")).hexdigest()
+            try:
+                run = self.lod_pop(model, threshold, str(out))
+            except AaaError as error:  # one broken model fails the gate, the others are still measured
+                results.append({"model": model, "ok": False, "code": error.code, "error": error.message})
+                continue
+            except Exception as error:  # a crash in one model's run (a missing frame, a process error) as well
+                results.append({"model": model, "ok": False, "code": type(error).__name__, "error": str(error)})
+                continue
+            results.append(
+                {
+                    "model": model,
+                    "ok": run["worst_switch_drop"] <= max_drop,
+                    "switches": len(run["switches"]),
+                    "worst_switch_drop": run["worst_switch_drop"],
+                    "triangles": [run["triangles"]["first"], run["triangles"]["last"]],
+                    "folder": run["folder"],
+                }
+            )
+        results.sort(key=lambda result: (result["ok"], -result.get("worst_switch_drop", 0.0)))
+        return {
+            "ok": all(result["ok"] for result in results),
+            "max_drop": max_drop,
+            "threshold": threshold,
+            "count": len(results),
+            "failed": [result["model"] for result in results if not result["ok"]],
+            "worst_switch_drop": max((result.get("worst_switch_drop", 0.0) for result in results), default=0.0),
+            "models": results,
+        }
+
     def world_stream(
         self,
         flight: world.Flight | None = None,
@@ -819,7 +892,7 @@ class Platform:
         spot_angle: float | None = None,
         size: int = ies_profiles.DEFAULT_SIZE,
     ) -> dict[str, Any]:
-        """Converts an IESNA LM-63 Type C profile into a Godot SpotLight3D or OmniLight3D projector PNG and JSON
+        """Converts an IESNA LM-63 profile (Type A, B or C) to a Godot SpotLight3D or OmniLight3D projector PNG and JSON
         sidecar (see ies.export)."""
         source_path = self._path(source)
         if kind not in ("spot", "omni"):
@@ -944,6 +1017,86 @@ class Platform:
 
     def baseline_list(self) -> dict[str, Any]:
         return self.baselines.entries()
+
+    # --- performance gate -----------------------------------------------------------------------------------
+
+    def perf_gate(
+        self,
+        runs: list[str] | None = None,
+        *,
+        budget: str | None = None,
+        against: list[str] | None = None,
+        use_baseline: bool = True,
+        out: str | None = None,
+        repeats: int = DEFAULT_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Holds finished ``--perf`` runs of one setup (or, without ``runs``, new ones: ``repeats`` of ``seconds``
+        each) to the scene's budget and approved baseline (perf_gate.py). ``status``: pass, fail or cannot_tell."""
+        # The files first: a budget misspelt must not cost ten minutes of runs.
+        budget_path = self._path(budget) if budget else None
+        folder = self._path(out, write=True) if out else None
+        if budget_path is not None or (scene and (budget_path := self.gate.find_budget(scene))):
+            load_budget(budget_path)
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.check(
+            runs, budget=budget_path, against=against, use_baseline=use_baseline and not against, out=folder
+        )
+
+    def perf_approve(
+        self,
+        runs: list[str] | None = None,
+        note: str = "",
+        *,
+        repeats: int = DEFAULT_BASELINE_REPEATS,
+        seconds: float = 10.0,
+        route: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        scene: str | None = None,
+        headless: bool = False,
+    ) -> dict[str, Any]:
+        """Makes finished ``--perf`` runs (or new ones) the performance baseline of their scene and profile."""
+        if not runs:
+            runs = self._perf_runs(repeats, seconds, route, quality, resolution, scene, headless)
+        return self.gate.approve(runs, note)
+
+    def _perf_runs(
+        self,
+        repeats: int,
+        seconds: float,
+        route: str | None,
+        quality: str,
+        resolution: tuple[int, int],
+        scene: str | None,
+        headless: bool,
+    ) -> list[str]:
+        """Runs the game ``repeats`` times, one after another, and once before that uncounted: the first run after a
+        change compiles shaders and reads files that later ones find cached."""
+        if not 1 <= repeats <= 50:
+            raise AaaError("bad_request", "repeats is 1 to 50.")
+        if not math.isfinite(seconds) or not 0 < seconds <= 3600:
+            raise AaaError("bad_request", "seconds is above 0, to 3600.")
+        found = []
+        for index in range(repeats + 1):
+            report = self.playtest(
+                shots=False,
+                route=route if index else None,
+                perf_seconds=seconds if index else 0.5,
+                quality=quality,
+                resolution=resolution,
+                scene=scene,
+                headless=headless,
+            )
+            if index:
+                found.append(str(report["run"]["run_id"]))
+        return found
 
     # --- reality survey -------------------------------------------------------------------------------------
 
