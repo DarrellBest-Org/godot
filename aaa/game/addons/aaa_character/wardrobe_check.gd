@@ -115,12 +115,20 @@ func _run() -> void:
 
 
 func _refuse(wardrobe: AaaWardrobe) -> void:
-	var parts := [Node3D.new(), Node3D.new(), _coat(), _stray()]
+	var bad_name := _coat()
+	var bad_index := _coat()
+	var named: MeshInstance3D = bad_name.get_node("Armature/Skeleton3D").get_child(0)
+	var indexed: MeshInstance3D = bad_index.get_node("Armature/Skeleton3D").get_child(0)
+	named.skin.set_bind_name(0, "wing")
+	indexed.skin.set_bind_name(0, &"")
+	indexed.skin.set_bind_bone(0, 99)
+	var parts := [Node3D.new(), Node3D.new(), _coat(), _stray(), bad_name, bad_index]
 	var short: Array[PackedByteArray] = [PackedByteArray([1])]
 	var bones := wardrobe.skeleton.get_bone_count()
 	report["refused"] = [
 		wardrobe.wear(&"x", parts[0], short), wardrobe.wear(&"x", parts[1], [], &"wing"),
-		wardrobe.wear(&"x", parts[2], [], &"head"), wardrobe.wear(&"x", parts[3])]
+		wardrobe.wear(&"x", parts[2], [], &"head"), wardrobe.wear(&"x", parts[3]),
+		wardrobe.wear(&"bad_name", bad_name), wardrobe.wear(&"bad_index", bad_index)]
 	report["unchanged"] = wardrobe.slots().is_empty() and wardrobe.take_off(&"x") == null and wardrobe.skeleton.get_bone_count() == bones
 	for part: Node in parts:
 		report["unchanged"] = report["unchanged"] and part.get_parent() == null
