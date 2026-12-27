@@ -201,19 +201,22 @@ func _difference(a: Array, b: Array) -> Array:
 ## A head has materials of its own, which its face rig goes on driving: they must stay the same ones.
 func _head(one: Dictionary) -> Array:
 	var head := AaaHead.new()
+	one.rig.add_child(head)
+	# AaaHead rebuilds on ready. Add its generated model afterwards, as rebuild does.
+	var model := Node3D.new()
+	model.set_meta(&"aaa_head", true)
+	head.add_child(model, false, Node.INTERNAL_MODE_FRONT)
 	var face := MeshInstance3D.new()
 	face.mesh = SphereMesh.new()
 	var material := ShaderMaterial.new()
 	material.shader = load("res://addons/aaa_character/shaders/skin.gdshader")
 	face.set_surface_override_material(0, material)
-	face.set_meta(&"aaa_head", true)
-	head.add_child(face)
+	model.add_child(face)
 	var ordinary := MeshInstance3D.new()
 	var shared := _skin(LIGHT)
 	ordinary.mesh = SphereMesh.new()
 	ordinary.mesh.material = shared
 	head.add_child(ordinary)
-	one.rig.add_child(head)
 	one.look.apply()
 	report["head_isolated"] = ordinary.get_active_material(0) != shared and shared.albedo_color == Color.WHITE
 	var toned: Color = material.get_shader_parameter("albedo_tint")
