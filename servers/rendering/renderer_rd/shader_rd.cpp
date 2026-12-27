@@ -1014,12 +1014,9 @@ void ShaderRD::initialize(const Vector<String> &p_variant_defines, const String 
 }
 
 void ShaderRD::_initialize_cache() {
-	shader_cache_user_dir_valid = !shader_cache_user_dir.is_empty();
 	shader_cache_res_dir_valid = !shader_cache_res_dir.is_empty();
-	if (!shader_cache_user_dir_valid) {
-		return;
-	}
 
+	// The hashes name the folders of the shaders that were baked into the project too, so they are needed without a user folder as well.
 	for (const KeyValue<int, LocalVector<int>> &E : group_to_variant_map) {
 		StringBuilder hash_build;
 
@@ -1040,36 +1037,24 @@ void ShaderRD::_initialize_cache() {
 		}
 
 		group_sha256[E.key] = hash_build.as_string().sha256_text();
-
-		if (!shader_cache_user_dir.is_empty()) {
-			// Validate if it's possible to write to all the directories required by in the user directory.
-			Ref<DirAccess> d = DirAccess::open(shader_cache_user_dir);
-			if (d.is_null()) {
-				shader_cache_user_dir_valid = false;
-				ERR_FAIL_MSG(vformat("Unable to open shader cache directory at %s.", shader_cache_user_dir));
-			}
-
-			if (d->change_dir(name) != OK) {
-				Error err = d->make_dir(name);
-				if (err != OK) {
-					shader_cache_user_dir_valid = false;
-					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s at %s.", name, shader_cache_user_dir));
-				}
-
-				d->change_dir(name);
-			}
-
-			if (d->change_dir(group_sha256[E.key]) != OK) {
-				Error err = d->make_dir(group_sha256[E.key]);
-				if (err != OK) {
-					shader_cache_user_dir_valid = false;
-					ERR_FAIL_MSG(vformat("Unable to create shader cache directory %s/%s at %s.", name, group_sha256[E.key], shader_cache_user_dir));
-				}
-			}
-		}
-
 		print_verbose("Shader '" + name + "' (group " + itos(E.key) + ") SHA256: " + group_sha256[E.key]);
 	}
+
+	shader_cache_user_dir_valid = !shader_cache_user_dir.is_empty() && _make_user_cache_dirs();
+}
+
+// Validate if it's possible to write to all the directories required in the user directory.
+bool ShaderRD::_make_user_cache_dirs() const {
+	Ref<DirAccess> d = DirAccess::open(shader_cache_user_dir);
+	ERR_FAIL_COND_V_MSG(d.is_null(), false, vformat("Unable to open shader cache directory at %s.", shader_cache_user_dir));
+
+	for (const KeyValue<int, LocalVector<int>> &E : group_to_variant_map) {
+		const String dir = name.path_join(group_sha256[E.key]);
+		if (!d->dir_exists(dir)) {
+			ERR_FAIL_COND_V_MSG(d->make_dir_recursive(dir) != OK, false, vformat("Unable to create shader cache directory %s at %s.", dir, shader_cache_user_dir));
+		}
+	}
+	return true;
 }
 
 // Same as above, but allows specifying shader compilation groups.
