@@ -96,6 +96,37 @@ def test_a_shape_moves_only_its_joint(arms: dict) -> None:
     assert not moves[far].any()
 
 
+@pytest.mark.parametrize("angle", [10.0, 30.0, 45.0, 90.0, 140.0])
+def test_the_front_of_a_knee_leaves_the_rest_of_the_leg_alone(angle: float) -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = replace(next(bend for bend in bending.BENDS if bend.name == "knee_90"), angle=angle)
+    at = bending.joint(knee, points, share, rest, bending.links(points, faces))
+    arc = bending.arc(points, at, at.even)
+    assert np.linalg.norm(bending.front(arc, at, knee) - arc, axis=1)[np.abs(points[:, 0]) > 0.16].max() < 1e-4
+
+
+def test_a_bent_knee_has_a_flat_front_and_not_a_ball() -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = next(bend for bend in bending.BENDS if bend.name == "knee_90")
+    near = bending.links(points, faces)
+    at = bending.joint(knee, points, share, rest, near)
+    axis, out, across = bending._directions(at)
+    middle = np.abs(points @ axis) < 0.3 * RADIUS
+
+    def ratio(posed: np.ndarray) -> float:
+        """How far out the middle of the front lies, against its upper corner: 1 for a ball."""
+        angle, far = np.arctan2(posed @ across, posed @ out), np.hypot(posed @ across, posed @ out)
+        corner = np.abs(np.degrees(angle) - 30.0) < 8.0  # the lower one runs into the shin
+        return float(far[middle & (np.abs(np.degrees(angle)) < 8.0)].mean() / far[middle & corner].mean())
+
+    assert ratio(bending.arc(points, at, at.even)) == pytest.approx(1.0, abs=0.02)
+    assert ratio(bending.bent(knee, at, points, near)) < 0.93
+
+
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)

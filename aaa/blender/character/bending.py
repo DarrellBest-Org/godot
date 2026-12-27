@@ -29,6 +29,10 @@ class Bend:
     bone_end: float = 0.0  # how far the bones' ends fill the outside of the bend, as a share of the limb's thickness
     sharp: float = 1.0  # how pointed that is
     broad: float = 5.0  # cm to each side
+    face: float = (
+        0.0  # how far out a flat front lies, in limb thicknesses, less than 1 as the kneecap sinks in; 0: none
+    )
+    tuck: float = 0.0  # how much of that thickness the lower part's end of the front loses, to run into the shin
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
 
@@ -115,6 +119,30 @@ def corner(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
     return points + (more * size)[:, None] * out
 
 
+def front(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
+    """A flat face across the outside of the bend with a soft corner to each part, where an arc is round like a ball."""
+    axis, out, across = _directions(at)
+    off = points - at.centre
+    flat = off - (off @ axis)[:, None] * axis
+    angle = np.arctan2(flat @ across, flat @ out)
+    half = 0.5 * np.linalg.norm(at.turn)
+    # Along each direction, the nearest of three planes: the two parts' own fronts, drawn on, and the face.
+    planes = np.stack([np.cos(angle - half), np.cos(angle + half), np.cos(angle) / bend.face])
+    far = np.sum(np.clip(planes, 0.01, None) ** 12, 0) ** (-1.0 / 12.0)
+    level = np.sum(np.clip([1.0, np.cos(2.0 * half), np.cos(half) / bend.face], 0.01, None) ** 12) ** (-1.0 / 12.0)
+    more = np.where(np.abs(angle) < half, far / level - 1.0, 0.0)
+    along = flat @ -(np.cos(half) * across + np.sin(half) * out)  # down the lower part, from the joint
+    more -= (
+        bend.tuck
+        * np.sin(2.0 * half)
+        * _step(0.0, half, -angle)
+        * (1.0 - _step(0.0, 0.14, along))
+        * (np.cos(angle + half) > 0.0)
+    )
+    beside = np.exp(-(((off @ axis) / (0.01 * bend.broad)) ** 4))
+    return points + (more * beside)[:, None] * flat
+
+
 def meet(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
     """Presses the two sides of a fold flat where they meet, on the plane halfway between them."""
     _, out, across = _directions(at)
@@ -135,13 +163,15 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     out = arc(points, at, at.even)
     if bend.bone_end:
         out = corner(out, at, bend)
+    if bend.face:
+        out += spread(front(out, at, bend) - out, near, points, 0.004)
     if bend.reach:
         out += spread(meet(out, at, bend) - out, near, points, 0.003)
     return out
 
 
 ELBOW = {"hinge": True, "wide": 1.0, "bone_end": 0.30, "sharp": 3.0, "broad": 3.0, "reach": 18.0, "gives": 0.2}
-KNEE = {"hinge": True, "wide": 1.2, "bone_end": 0.24, "sharp": 1.2, "broad": 6.0, "reach": 24.0, "gives": 1.2}
+KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "tuck": 0.16, "broad": 8.0, "reach": 24.0, "gives": 1.2}
 HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
 BENDS = [
     # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.
