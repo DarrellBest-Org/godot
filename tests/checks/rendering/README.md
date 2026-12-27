@@ -143,6 +143,12 @@ A view that goes frees its drawing buffers, also while a script still holds a re
 
 It prints OK when the view's memory is given back at once, and must print no errors and no leaked objects.
 
+The sky stays as bright as it was in the first frame after a viewport with volumetric fog changes its size:
+
+    godot --path tests/checks/rendering res://sky_fog_resize.tscn
+
+It changes the 3D scale a few times, turns the fog off and on, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
 A reflection probe uses the pipelines of the color pass:
 
     godot --path tests/checks/rendering res://probe_pipelines.tscn

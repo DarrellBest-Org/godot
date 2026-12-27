@@ -1512,6 +1512,35 @@ void RenderForwardClustered::_debug_draw_cluster(Ref<RenderSceneBuffersRD> p_ren
 ////////////////////////////////////////////////////////////////////////////////
 // FOG SHADER
 
+void RenderForwardClustered::_prepare_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment) {
+	if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment)) {
+		if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+			p_render_buffers->set_custom_data(RB_SCOPE_FOG, Ref<RenderBufferCustomDataRD>());
+		}
+		return;
+	}
+
+	Size2i size = p_render_buffers->get_internal_size();
+	float ratio = float(size.x) / float((size.x + size.y) / 2);
+	uint32_t target_width = uint32_t(float(get_volumetric_fog_size()) * ratio);
+	uint32_t target_height = uint32_t(float(get_volumetric_fog_size()) / ratio);
+
+	Ref<RendererRD::Fog::VolumetricFog> fog;
+	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+		fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
+	}
+
+	if (fog.is_null() || fog->width != target_width || fog->height != target_height || fog->depth != get_volumetric_fog_depth()) {
+		fog.instantiate();
+		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd);
+		// The sky and the scene read these before the fog of this frame is computed.
+		fog->length = environment_get_volumetric_fog_length(p_environment);
+		fog->spread = environment_get_volumetric_fog_detail_spread(p_environment);
+
+		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+	}
+}
+
 void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const Projection &p_cam_projection, const Transform3D &p_cam_transform, const Transform3D &p_prev_cam_inv_transform, RID p_shadow_atlas, int p_directional_light_count, bool p_use_directional_shadows, int p_positional_light_count, int p_voxel_gi_count, const PagedArray<RID> &p_fog_volumes) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -1526,39 +1555,13 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
 	}
 
-	Size2i size = p_render_buffers->get_internal_size();
-	float ratio = float(size.x) / float((size.x + size.y) / 2);
-	uint32_t target_width = uint32_t(float(get_volumetric_fog_size()) * ratio);
-	uint32_t target_height = uint32_t(float(get_volumetric_fog_size()) / ratio);
-
-	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
-		Ref<RendererRD::Fog::VolumetricFog> fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
-		//validate
-		if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment) || fog->width != target_width || fog->height != target_height || fog->depth != get_volumetric_fog_depth()) {
-			p_render_buffers->set_custom_data(RB_SCOPE_FOG, Ref<RenderBufferCustomDataRD>());
-		}
-	}
-
-	if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment)) {
-		//no reason to enable or update, bye
-		return;
-	}
-
-	if (p_environment.is_valid() && environment_get_volumetric_fog_enabled(p_environment) && !p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
-		//required volumetric fog but not existing, create
-		Ref<RendererRD::Fog::VolumetricFog> fog;
-
-		fog.instantiate();
-		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd);
-
-		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
-	}
+	_prepare_volumetric_fog(p_render_buffers, p_environment);
 
 	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
 		Ref<RendererRD::Fog::VolumetricFog> fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
 
 		RendererRD::Fog::VolumetricFogSettings settings;
-		settings.rb_size = size;
+		settings.rb_size = p_render_buffers->get_internal_size();
 		settings.time = time;
 		settings.is_using_radiance_octmap_array = is_using_radiance_octmap_array();
 		settings.max_cluster_elements = RendererRD::LightStorage::get_singleton()->get_max_cluster_elements();
@@ -2695,6 +2698,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (draw_sky || draw_sky_fog_only || (reflection_source == RSE::ENV_REFLECTION_SOURCE_BG && bg_mode == RSE::ENV_BG_SKY) || reflection_source == RSE::ENV_REFLECTION_SOURCE_SKY || environment_get_ambient_source(p_render_data->environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
 			RENDER_TIMESTAMP("Setup Sky");
 			RD::get_singleton()->draw_command_begin_label("Setup Sky");
+
+			if (rb_data.is_valid()) {
+				// The sky takes on the fog's volume now, and draws with it after the fog is computed: it has to be the same one.
+				_prepare_volumetric_fog(rb, p_render_data->environment);
+			}
 
 			// Setup our sky render information for this frame/viewport
 			sky.setup_sky(p_render_data, screen_size);
