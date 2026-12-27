@@ -75,6 +75,8 @@ func _run_self_checks(out_dir: String) -> Dictionary:
 	var cases := {
 		"clean": await _run_case(_build_clean_menu()),
 		"option_and_quit": await _run_option_and_quit_case(),
+		"unsafe_popup": await _run_unsafe_popup_case(false),
+		"mouse_popup": await _run_unsafe_popup_case(true),
 		"unreachable_button": await _run_case(_build_unreachable_menu()),
 		"focus_trap": await _run_case(_build_trap_menu()),
 		"popup_focus_lost": await _run_case(_build_popup_lost_menu()),
@@ -122,6 +124,32 @@ func _run_case(menu: Control) -> Dictionary:
 		result["slider_value_after"] = slider.value
 	menu.free()
 	await process_frame
+	return result
+
+
+func _run_unsafe_popup_case(mouse_only: bool) -> Dictionary:
+	var panel := _base_menu()
+	var opener := panel.get_node("VBox/OptionsButton") as Button
+	var popup := VBoxContainer.new()
+	popup.name = "Confirm"
+	popup.visible = false
+	panel.add_child(popup)
+	var hit := [false]
+	var leave := _add_btn(popup, "QuitButton", "Exit Game")
+	var ignored := _add_btn(popup, "CloseButton", "Close")
+	ignored.set_meta(&"aaa_audit_skip", true)
+	var apply := _add_btn(popup, "Apply", "Apply")
+	for button: Button in [leave, ignored, apply]:
+		button.pressed.connect(func() -> void: hit[0] = true)
+		if mouse_only:
+			button.focus_mode = Control.FOCUS_NONE if button == leave else Control.FOCUS_CLICK
+	opener.pressed.connect(func() -> void:
+		popup.visible = true
+		if not mouse_only:
+			leave.grab_focus()
+	)
+	var result := await _run_case(panel)
+	result["unsafe_triggered"] = hit[0]
 	return result
 
 

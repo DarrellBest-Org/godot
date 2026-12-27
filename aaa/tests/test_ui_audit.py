@@ -287,6 +287,23 @@ def test_option_button_internal_popup_and_quit_skip(ui_audit_self_report: tuple[
 
 
 @pytest.mark.godot
+def test_popup_never_confirms_an_unsafe_action(ui_audit_self_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = ui_audit_self_report
+    popup = report["cases"]["unsafe_popup"]
+    assert popup["unsafe_triggered"] is False
+    assert any(f["kind"] == "popup_not_closed" for f in popup["faults"])
+
+
+@pytest.mark.godot
+def test_mouse_only_popup_reports_each_unreachable_button(ui_audit_self_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = ui_audit_self_report
+    popup = report["cases"]["mouse_popup"]
+    unreachable = {f["node"] for f in popup["faults"] if f["kind"] == "unreachable_control"}
+    assert unreachable == {"Confirm/QuitButton", "Confirm/CloseButton", "Confirm/Apply"}
+    assert popup["unsafe_triggered"] is False
+
+
+@pytest.mark.godot
 def test_seeded_faults_are_each_found(ui_audit_self_report: tuple[Path, dict[str, Any]]) -> None:
     work_dir, report = ui_audit_self_report
     cases = report["cases"]

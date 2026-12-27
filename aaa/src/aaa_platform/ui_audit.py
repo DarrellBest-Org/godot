@@ -23,6 +23,7 @@ FAULT_KINDS = (
     "unreachable_control",
     "focus_trap",
     "popup_focus_lost",
+    "popup_not_closed",
     "clipped_label",
     "missing_screen_reader_name",
     "missing_initial_focus",
@@ -66,7 +67,9 @@ _DIR_COLORS: dict[str, tuple[int, int, int, int]] = {
     "left": (245, 194, 56, 230),
     "right": (214, 118, 255, 230),
 }
-_FOCUS_ERR_KINDS = frozenset({"unreachable_control", "focus_trap", "popup_focus_lost", "missing_initial_focus"})
+_FOCUS_ERR_KINDS = frozenset(
+    {"unreachable_control", "focus_trap", "popup_focus_lost", "popup_not_closed", "missing_initial_focus"}
+)
 
 
 def pseudo_localize(text: str, expansion: float = DEFAULT_EXPANSION, *, preserve_bbcode: bool = False) -> str:

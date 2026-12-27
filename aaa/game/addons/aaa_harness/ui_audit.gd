@@ -17,6 +17,7 @@ extends RefCounted
 const FAULT_UNREACHABLE := "unreachable_control"
 const FAULT_TRAP := "focus_trap"
 const FAULT_POPUP_FOCUS_LOST := "popup_focus_lost"
+const FAULT_POPUP_NOT_CLOSED := "popup_not_closed"
 const FAULT_CLIPPED := "clipped_label"
 const FAULT_NO_SR_NAME := "missing_screen_reader_name"
 const FAULT_NO_INITIAL_FOCUS := "missing_initial_focus"
@@ -99,7 +100,6 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 	var keep_pseudo := bool(options.get("keep_pseudo_loc", false))
 	var skip_names: Array[String] = ["quit", "exit"]
 	if options.has("skip_button_names"):
-		skip_names.clear()
 		var raw_skip: Array = options["skip_button_names"]
 		for item: Variant in raw_skip:
 			skip_names.append(str(item).to_lower())
@@ -210,7 +210,7 @@ static func audit(root: Node, options: Dictionary = {}) -> Dictionary:
 		})
 
 	var counts := {
-		FAULT_UNREACHABLE: 0, FAULT_TRAP: 0, FAULT_POPUP_FOCUS_LOST: 0,
+		FAULT_UNREACHABLE: 0, FAULT_TRAP: 0, FAULT_POPUP_FOCUS_LOST: 0, FAULT_POPUP_NOT_CLOSED: 0,
 		FAULT_CLIPPED: 0, FAULT_NO_SR_NAME: 0, FAULT_NO_INITIAL_FOCUS: 0,
 	}
 	for f in faults:
@@ -445,6 +445,8 @@ static func _audit_popups(
 		var prev_pressed := btn.button_pressed
 
 		btn.grab_focus()
+		if not btn.has_focus():
+			continue
 		_send_ui_action(&"ui_accept")
 		await tree.process_frame
 
@@ -466,12 +468,13 @@ static func _audit_popups(
 		_send_ui_action(&"ui_cancel")
 		await tree.process_frame
 		if _is_popup_open(opened_win, new_ctrls):
-			var close_btn := _find_close_button(opened_win, new_ctrls)
-			if close_btn != null and is_instance_valid(close_btn) and close_btn.is_visible_in_tree():
+			var close_btn := _find_close_button(opened_win, new_ctrls, skip_names)
+			if close_btn != null:
 				close_btn.grab_focus()
-				_send_ui_action(&"ui_accept")
-				closed_by = "button:" + _rel_path(root, close_btn)
-				await tree.process_frame
+				if close_btn.has_focus():
+					closed_by = "button:" + _rel_path(root, close_btn)
+					_send_ui_action(&"ui_accept")
+					await tree.process_frame
 		if _is_popup_open(opened_win, new_ctrls) and opened_win != null and is_instance_valid(opened_win):
 			opened_win.hide()
 			closed_by = "forced_hide"
@@ -479,6 +482,15 @@ static func _audit_popups(
 		await tree.process_frame
 
 		var after := viewport.gui_get_focus_owner()
+		if _is_popup_open(opened_win, new_ctrls):
+			var stuck := _make_fault(FAULT_POPUP_NOT_CLOSED, root, btn, "no safe dismissal for popup '%s'" % popup_path)
+			stuck["popup"] = popup_path
+			faults.append(stuck)
+			popups_tested.append({
+				"opener": opener_path, "popup": popup_path, "closed_by": "none",
+				"focus_restored": false, "focus_after": "",
+			})
+			return # Further accept events could reach a button in the still-open popup.
 		var ok := after != null and is_instance_valid(after) and after.is_visible_in_tree() and _is_descendant_or_self(root, after)
 		popups_tested.append({
 			"opener": opener_path, "popup": popup_path, "closed_by": closed_by,
@@ -521,9 +533,9 @@ static func _audit_popup_contents(
 		if _can_pad_focus(ctrl):
 			p_focusable.append(ctrl)
 
+	var p_reach: Dictionary[Control, bool] = {}
 	if not p_focusable.is_empty():
-		var p_start := focus_before if (focus_before != null and focus_before in popup_ctrls) else p_focusable[0]
-		var p_reach: Dictionary[Control, bool] = {}
+		var p_start := focus_before if focus_before in p_focusable else p_focusable[0]
 		var p_edges: Array[Dictionary] = []
 		var saved_state := _snapshot_interactive_state(popup_ctrls)
 		_walk_focus_bfs(root, popup_node, popup_vp, p_start, p_reach, p_edges)
@@ -532,11 +544,11 @@ static func _audit_popup_contents(
 		_detect_focus_traps(root, p_reach, p_edges, faults)
 		for ti in range(traps_before, faults.size()):
 			faults[ti]["popup"] = popup_path
-		for ctrl in p_interactive:
-			if not p_reach.has(ctrl):
-				var uf := _make_fault(FAULT_UNREACHABLE, root, ctrl, "unreachable control inside popup '%s'" % popup_path)
-				uf["popup"] = popup_path
-				faults.append(uf)
+	for ctrl in p_interactive:
+		if not p_reach.has(ctrl):
+			var uf := _make_fault(FAULT_UNREACHABLE, root, ctrl, "unreachable control inside popup '%s'" % popup_path)
+			uf["popup"] = popup_path
+			faults.append(uf)
 
 	var p_records: Dictionary[Control, Dictionary] = {}
 	var p_originals := _apply_pseudo_localization(popup_ctrls, expansion, p_records)
@@ -635,28 +647,25 @@ static func _is_popup_open(win: Window, new_ctrls: Array[Control]) -> bool:
 	return false
 
 
-static func _find_close_button(win: Window, new_ctrls: Array[Control]) -> BaseButton:
-	if win is AcceptDialog:
-		var ok_btn := (win as AcceptDialog).get_ok_button()
-		if ok_btn != null and ok_btn.is_visible_in_tree():
-			return ok_btn
+static func _find_close_button(win: Window, new_ctrls: Array[Control], skip_names: Array[String]) -> BaseButton:
 	var candidates: Array[Control] = []
 	if win != null:
 		_collect_visible_controls(win, candidates, true)
 	else:
 		candidates = new_ctrls
-	var fallback: BaseButton = null
 	for c in candidates:
-		if c is BaseButton and not (c as BaseButton).disabled:
-			var b := c as BaseButton
-			if fallback == null:
-				fallback = b
-			var nm := String(b.name).to_lower()
-			var txt := (b as Button).text.strip_edges().to_lower() if b is Button else ""
-			if nm.contains("close") or nm.contains("cancel") or nm.contains("back") or nm.contains("ok") \
-					or txt in ["close", "cancel", "back", "ok", "done"]:
-				return b
-	return fallback
+		if not is_instance_valid(c) or not c is BaseButton or not c.is_visible_in_tree():
+			continue
+		if not _can_pad_focus(c) or _should_skip_popup(c, skip_names):
+			continue
+		# A dialog's confirmation button can delete data even if its label just says OK.
+		if win is AcceptDialog and c == (win as AcceptDialog).get_ok_button():
+			continue
+		var txt := (c as Button).text.strip_edges().to_lower() if c is Button else ""
+		var nm := String(c.name).to_snake_case().trim_suffix("_button")
+		if txt in ["close", "cancel", "back"] or (txt.is_empty() and nm in ["close", "cancel", "back"]):
+			return c as BaseButton
+	return null
 
 
 # --- pseudo-localization and clipping detection --------------------------------------------------------------
