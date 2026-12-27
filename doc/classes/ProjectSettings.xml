@@ -2919,6 +2919,10 @@
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
 			[b]Note:[/b] Depth prepass is only supported when using the Forward+ or Compatibility rendering method. When using the Mobile rendering method, there is no depth prepass performed.
 		</member>
+		<member name="rendering/driver/depth_prepass/near_to_far" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the depth prepass draws what is near the camera first. Things behind it are then rejected by their depth, and their shaders don't run for pixels that would be painted over. This takes work off the GPU in scenes where much is hidden, above all at high resolutions, and costs some CPU time for sorting and for changing materials more often. The picture is the same. If [code]false[/code], everything is drawn in the order that changes shaders, materials and meshes the least. This setting can be changed at run-time.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
 		<member name="rendering/driver/depth_prepass/occlusion_normals" type="int" setter="" getter="" default="0">
 			Where screen-space ambient occlusion and screen-space indirect lighting take the normals of surfaces from, as long as nothing else on screen needs them. The depth prepass draws them, which takes much more time on the GPU than depth alone, above all at high resolutions. This setting can be changed at run-time.
 			- [b]Material[/b] runs the shader of every material twice, once for the normals and once for the picture. Normal maps show in the occlusion.
@@ -2928,7 +2932,7 @@
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
 		</member>
 		<member name="rendering/driver/depth_prepass/skip_unread_roughness" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the depth prepass does not work out the roughness of surfaces where only screen-space ambient occlusion or screen-space indirect lighting read what it draws. They look at normals alone, so the picture is the same. Turn it off if a compositor effect reads the roughness without setting [member CompositorEffect.needs_normal_roughness].
+			If [code]true[/code], the depth prepass does not work out the roughness of surfaces where only screen-space ambient occlusion or screen-space indirect lighting read what it draws. They look at normals alone, so the picture is the same. Turn it off if a compositor effect reads the roughness without setting [member CompositorEffect.needs_normal_roughness]. With [member rendering/driver/depth_prepass/occlusion_normals] at [b]Depth[/b] the roughness is left out either way.
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
 		</member>
 		<member name="rendering/driver/threads/thread_model" type="int" setter="" getter="" default="1" experimental="This setting has several known bugs which can lead to crashing, especially when using particles or resizing the window. Not recommended for use in production at this stage.">
