@@ -187,7 +187,7 @@ private:
 	static const int MAX_BUILD_THREADS = 4;
 
 	RTCDevice ebr_device = nullptr;
-	RID_PtrOwner<Occluder> occluder_owner;
+	RID_PtrOwner<Occluder, true> occluder_owner;
 	HashMap<RID, Scenario> scenarios;
 	HashMap<RID, RaycastHZBuffer> buffers;
 	RSE::ViewportOcclusionCullingBuildQuality build_quality;
