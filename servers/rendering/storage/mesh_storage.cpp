@@ -33,6 +33,74 @@
 #include "core/config/engine.h"
 #include "core/math/transform_interpolator.h"
 
+template <typename T>
+static Vector<uint8_t> _trim_triangles_typed(const Vector<uint8_t> &p_indices, uint32_t p_vertex_count, const Vector<uint8_t> &p_hidden_vertices) {
+	const uint32_t vertex_count = p_indices.is_empty() ? p_vertex_count : p_indices.size() / sizeof(T);
+	const T *from = reinterpret_cast<const T *>(p_indices.ptr());
+	const uint8_t *hidden = p_hidden_vertices.ptr();
+	const uint32_t hidden_count = p_hidden_vertices.size();
+
+	Vector<uint8_t> trimmed;
+	trimmed.resize(MAX(3u, vertex_count) * sizeof(T));
+	T *to = reinterpret_cast<T *>(trimmed.ptrw());
+	uint32_t count = 0;
+	for (uint32_t i = 0; i + 2 < vertex_count; i += 3) {
+		T corners[3];
+		bool all_hidden = true;
+		for (uint32_t j = 0; j < 3; j++) {
+			corners[j] = from ? from[i + j] : T(i + j);
+			all_hidden = all_hidden && corners[j] < hidden_count && hidden[corners[j]];
+		}
+		if (!all_hidden) {
+			for (uint32_t j = 0; j < 3; j++) {
+				to[count++] = corners[j];
+			}
+		}
+	}
+	while (count < 3) {
+		to[count++] = 0;
+	}
+	trimmed.resize(count * sizeof(T));
+	return trimmed;
+}
+
+Vector<uint8_t> RendererMeshStorage::_trim_triangles(const Vector<uint8_t> &p_indices, uint32_t p_vertex_count, const Vector<uint8_t> &p_hidden_vertices) {
+	if (p_vertex_count <= 65536) {
+		return _trim_triangles_typed<uint16_t>(p_indices, p_vertex_count, p_hidden_vertices);
+	}
+	return _trim_triangles_typed<uint32_t>(p_indices, p_vertex_count, p_hidden_vertices);
+}
+
+bool RendererMeshStorage::_mesh_prepare_for_trimmed_surface(RID p_mesh, RID p_source, int p_surface) {
+	ERR_FAIL_COND_V_MSG(p_mesh == p_source, false, "A mesh can't be trimmed into itself.");
+	ERR_FAIL_INDEX_V(p_surface, mesh_get_surface_count(p_source), false);
+	if (mesh_get_surface_count(p_mesh) == 0) {
+		mesh_set_blend_shape_count(p_mesh, mesh_get_blend_shape_count(p_source));
+		mesh_set_blend_shape_mode(p_mesh, mesh_get_blend_shape_mode(p_source));
+		mesh_set_custom_aabb(p_mesh, mesh_get_custom_aabb(p_source));
+	}
+	ERR_FAIL_COND_V_MSG(mesh_get_blend_shape_count(p_mesh) != mesh_get_blend_shape_count(p_source), false, "All surfaces of a mesh need the same number of blend shapes.");
+	return true;
+}
+
+void RendererMeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surface, const Vector<uint8_t> &p_hidden_vertices) {
+	if (!_mesh_prepare_for_trimmed_surface(p_mesh, p_source, p_surface)) {
+		return;
+	}
+	RenderingServerTypes::SurfaceData surface = mesh_get_surface(p_source, p_surface);
+	surface.material = mesh_surface_get_material(p_source, p_surface);
+	if (surface.primitive == RSE::PRIMITIVE_TRIANGLES && !p_hidden_vertices.is_empty()) {
+		ERR_FAIL_COND_MSG((uint32_t)p_hidden_vertices.size() != surface.vertex_count, "There must be a byte for each vertex of the surface.");
+		surface.index_data = _trim_triangles(surface.index_data, surface.vertex_count, p_hidden_vertices);
+		surface.index_count = surface.index_data.size() / (surface.vertex_count <= 65536 ? 2 : 4);
+		surface.format |= RSE::ARRAY_FORMAT_INDEX;
+		for (RenderingServerTypes::SurfaceData::LOD &lod : surface.lods) {
+			lod.index_data = _trim_triangles(lod.index_data, surface.vertex_count, p_hidden_vertices);
+		}
+	}
+	mesh_add_surface(p_mesh, surface);
+}
+
 RID RendererMeshStorage::multimesh_allocate() {
 	return _multimesh_allocate();
 }

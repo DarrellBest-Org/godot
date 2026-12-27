@@ -220,6 +220,7 @@ public:
 
 	virtual void mesh_add_surface_from_arrays(RID p_mesh, RSE::PrimitiveType p_primitive, const Array &p_arrays, const Array &p_blend_shapes = Array(), const Dictionary &p_lods = Dictionary(), BitField<RSE::ArrayFormat> p_compress_format = 0);
 	virtual void mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) = 0;
+	virtual void mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surface, const Vector<uint8_t> &p_hidden_vertices) = 0;
 
 	virtual int mesh_get_blend_shape_count(RID p_mesh) const = 0;
 

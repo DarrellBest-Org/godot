@@ -518,10 +518,6 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	s->vertex_count = new_surface.vertex_count;
 
-	if (new_surface.format & RSE::ARRAY_FORMAT_BONES) {
-		mesh->has_bone_weights = true;
-	}
-
 	if (new_surface.index_count) {
 		bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
 
@@ -568,36 +564,175 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		_mesh_surface_create_uniform_set(s);
 	}
 
-	if (mesh->surface_count == 0) {
-		mesh->aabb = new_surface.aabb;
-	} else {
-		mesh->aabb.merge_with(new_surface.aabb);
-	}
-	mesh->skeleton_aabb_version = 0;
-
 	s->material = new_surface.material;
 
 	if (ray_tracing_listener && new_surface.primitive == RSE::PRIMITIVE_TRIANGLES && !(new_surface.format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
 		s->ray_tracing_geometry = ray_tracing_listener->ray_tracing_geometry_add(new_surface);
 	}
 
-	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
-	mesh->surfaces[mesh->surface_count] = s;
-	mesh->surface_count++;
+	_mesh_attach_surface(mesh, s);
+}
 
-	for (MeshInstance *mi : mesh->instances) {
-		_mesh_instance_add_surface(mi, mesh, mesh->surface_count - 1);
+void MeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surface, const Vector<uint8_t> &p_hidden_vertices) {
+	if (!_mesh_prepare_for_trimmed_surface(p_mesh, p_source, p_surface)) {
+		return;
+	}
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_COND(mesh->surface_count == RSE::MAX_MESH_SURFACES);
+	Mesh::Surface *source = mesh_owner.get_or_null(p_source)->surfaces[p_surface];
+	const bool trims = source->primitive == RSE::PRIMITIVE_TRIANGLES && !p_hidden_vertices.is_empty();
+	ERR_FAIL_COND_MSG(trims && (uint32_t)p_hidden_vertices.size() != source->vertex_count, "There must be a byte for each vertex of the surface.");
+
+	RenderingDevice *rd = RD::get_singleton();
+	Mesh::Surface *s = memnew(Mesh::Surface);
+	s->primitive = source->primitive;
+	s->format = source->format;
+	s->vertex_count = source->vertex_count;
+	s->vertex_buffer = source->vertex_buffer;
+	s->vertex_buffer_size = source->vertex_buffer_size;
+	s->attribute_buffer = source->attribute_buffer;
+	s->attribute_buffer_size = source->attribute_buffer_size;
+	s->skin_buffer = source->skin_buffer;
+	s->skin_buffer_size = source->skin_buffer_size;
+	s->blend_shape_buffer = source->blend_shape_buffer;
+	s->blend_shape_buffer_size = source->blend_shape_buffer_size;
+	s->blend_shape_storage = source->blend_shape_storage;
+	s->aabb = source->aabb;
+	s->bone_aabbs = source->bone_aabbs;
+	s->mesh_to_skeleton_xform = source->mesh_to_skeleton_xform;
+	s->uv_scale = source->uv_scale;
+	s->uv_size = source->uv_size;
+	s->uv2_size = source->uv2_size;
+	s->material = source->material;
+
+	const bool is_index_16 = s->vertex_count > 0 && s->vertex_count <= 65536;
+	const RD::IndexBufferFormat index_format = is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32;
+	const uint32_t index_size = is_index_16 ? sizeof(uint16_t) : sizeof(uint32_t);
+	Vector<uint8_t> indices = _mesh_surface_get_indices(source);
+	if (source->index_draw_count) {
+		indices.resize(source->index_draw_count * index_size);
+	}
+	if (trims) {
+		indices = _trim_triangles(indices, s->vertex_count, p_hidden_vertices);
+		s->format |= RSE::ARRAY_FORMAT_INDEX;
+	}
+	if (!indices.is_empty()) {
+		s->index_count = indices.size() / index_size;
+		s->index_buffer = rd->index_buffer_create(s->index_count, index_format, indices);
+		s->index_buffer_size = indices.size();
+		s->index_array = rd->index_array_create(s->index_buffer, 0, s->index_count);
+	}
+	if (source->lod_count) {
+		s->lods = memnew_arr(Mesh::Surface::LOD, source->lod_count);
+		s->lod_count = source->lod_count;
+		for (uint32_t i = 0; i < s->lod_count; i++) {
+			Mesh::Surface::LOD &lod = s->lods[i];
+			Vector<uint8_t> lod_indices = rd->buffer_get_data(source->lods[i].index_buffer);
+			if (trims) {
+				lod_indices = _trim_triangles(lod_indices, s->vertex_count, p_hidden_vertices);
+			}
+			lod.edge_length = source->lods[i].edge_length;
+			lod.index_count = lod_indices.size() / index_size;
+			lod.index_buffer = rd->index_buffer_create(lod.index_count, index_format, lod_indices);
+			lod.index_buffer_size = lod_indices.size();
+			lod.index_array = rd->index_array_create(lod.index_buffer, 0, lod.index_count);
+		}
 	}
 
-	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	if (!source->sharers) {
+		source->sharers = memnew(LocalVector<Mesh::Surface *>);
+		source->sharers->push_back(source);
+	}
+	s->sharers = source->sharers;
+	s->sharers->push_back(s);
+	if (source->uniform_set.is_valid()) {
+		_mesh_surface_create_uniform_set(s);
+	}
 
-	for (Mesh *E : mesh->shadow_owners) {
+	if (ray_tracing_listener && s->primitive == RSE::PRIMITIVE_TRIANGLES && !(s->format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+		// It keeps geometry of its own, and has no use for bones and blend shapes.
+		RenderingServerTypes::SurfaceData data;
+		data.primitive = s->primitive;
+		data.format = s->format & ~(RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS);
+		data.vertex_count = s->vertex_count;
+		data.vertex_data = _mesh_surface_get_vertices(s);
+		if (s->attribute_buffer.is_valid()) {
+			data.attribute_data = rd->buffer_get_data(s->attribute_buffer);
+		}
+		data.index_count = s->index_count;
+		data.index_data = indices;
+		data.aabb = s->aabb;
+		data.uv_scale = s->uv_scale;
+		s->ray_tracing_geometry = ray_tracing_listener->ray_tracing_geometry_add(data);
+	}
+
+	_mesh_attach_surface(mesh, s);
+}
+
+void MeshStorage::_mesh_attach_surface(Mesh *p_mesh, Mesh::Surface *p_surface) {
+	if (p_surface->format & RSE::ARRAY_FORMAT_BONES) {
+		p_mesh->has_bone_weights = true;
+	}
+
+	if (p_mesh->surface_count == 0) {
+		p_mesh->aabb = p_surface->aabb;
+	} else {
+		p_mesh->aabb.merge_with(p_surface->aabb);
+	}
+	p_mesh->skeleton_aabb_version = 0;
+
+	p_mesh->surfaces = (Mesh::Surface **)memrealloc(p_mesh->surfaces, sizeof(Mesh::Surface *) * (p_mesh->surface_count + 1));
+	p_mesh->surfaces[p_mesh->surface_count] = p_surface;
+	p_mesh->surface_count++;
+
+	for (MeshInstance *mi : p_mesh->instances) {
+		_mesh_instance_add_surface(mi, p_mesh, p_mesh->surface_count - 1);
+	}
+
+	p_mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+
+	for (Mesh *E : p_mesh->shadow_owners) {
 		Mesh *shadow_owner = E;
 		shadow_owner->shadow_mesh = RID();
 		shadow_owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
 	}
 
-	mesh->material_cache.clear();
+	p_mesh->material_cache.clear();
+}
+
+Span<MeshStorage::Mesh::Surface *> MeshStorage::_mesh_surface_get_sharers(Mesh::Surface *const &p_surface) {
+	return p_surface->sharers ? p_surface->sharers->span() : Span<Mesh::Surface *>(&p_surface, 1);
+}
+
+// The vertices as they were added.
+Vector<uint8_t> MeshStorage::_mesh_surface_get_vertices(const Mesh::Surface *p_surface) const {
+	Vector<uint8_t> vertices = RD::get_singleton()->buffer_get_data(p_surface->vertex_buffer);
+	// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
+	if (!(p_surface->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (p_surface->format & RSE::ARRAY_FORMAT_NORMAL) && !(p_surface->format & RSE::ARRAY_FORMAT_TANGENT)) {
+		vertices.resize(vertices.size() - sizeof(uint16_t) * 2);
+	}
+	return vertices;
+}
+
+// The indices in the size that the number of vertices calls for.
+Vector<uint8_t> MeshStorage::_mesh_surface_get_indices(const Mesh::Surface *p_surface) const {
+	if (p_surface->index_count == 0) {
+		return Vector<uint8_t>();
+	}
+	Vector<uint8_t> indices = RD::get_singleton()->buffer_get_data(p_surface->index_buffer);
+	if (p_surface->vertex_count > 0 && p_surface->vertex_count <= 65536 && p_surface->index_buffer_size == p_surface->index_count * sizeof(uint32_t)) {
+		// The number of vertices tells the size of indices in the data, but not in a replaced buffer.
+		Vector<uint8_t> narrow;
+		narrow.resize(p_surface->index_count * sizeof(uint16_t));
+		const uint32_t *from = reinterpret_cast<const uint32_t *>(indices.ptr());
+		uint16_t *to = reinterpret_cast<uint16_t *>(narrow.ptrw());
+		for (uint32_t i = 0; i < p_surface->index_count; i++) {
+			to[i] = uint16_t(from[i]);
+		}
+		return narrow;
+	}
+	return indices;
 }
 
 void MeshStorage::_mesh_surface_create_uniform_set(Mesh::Surface *p_surface) {
@@ -666,24 +801,46 @@ Vector<uint8_t> MeshStorage::_mesh_surface_get_blend_shapes(const Mesh *p_mesh, 
 void MeshStorage::_mesh_surface_unpack_blend_shapes(const Mesh *p_mesh, Mesh::Surface *p_surface) {
 	const Vector<uint8_t> data = _mesh_surface_get_blend_shapes(p_mesh, p_surface);
 	ERR_FAIL_COND(data.is_empty());
-	RD::get_singleton()->free_rid(p_surface->blend_shape_buffer); // Frees the uniform set too.
-	p_surface->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(data.size(), data);
-	p_surface->blend_shape_buffer_size = data.size();
-	p_surface->blend_shape_storage = BlendShapePacker::STORAGE_FULL;
-	_mesh_surface_create_uniform_set(p_surface);
+	RD::get_singleton()->free_rid(p_surface->blend_shape_buffer); // Frees the uniform sets too.
+	const RID buffer = RD::get_singleton()->storage_buffer_create(data.size(), data);
+	for (Mesh::Surface *surface : _mesh_surface_get_sharers(p_surface)) {
+		surface->blend_shape_buffer = buffer;
+		surface->blend_shape_buffer_size = data.size();
+		surface->blend_shape_storage = BlendShapePacker::STORAGE_FULL;
+		_mesh_surface_create_uniform_set(surface);
+	}
 }
 
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
-	if (s.vertex_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
-	}
-	if (s.attribute_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.attribute_buffer);
-	}
-	if (s.skin_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.skin_buffer);
+	if (s.sharers) {
+		// Others still use the buffers: free only what this surface made from them.
+		s.sharers->erase(&s);
+		if (s.sharers->size() == 1) {
+			LocalVector<Mesh::Surface *> *sharers = s.sharers;
+			(*sharers)[0]->sharers = nullptr;
+			memdelete(sharers);
+		}
+		for (uint32_t i = 0; i < s.version_count; i++) {
+			RD::get_singleton()->free_rid(s.versions[i].vertex_array);
+		}
+		if (s.uniform_set.is_valid()) {
+			RD::get_singleton()->free_rid(s.uniform_set);
+		}
+	} else {
+		if (s.vertex_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
+		}
+		if (s.attribute_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(s.attribute_buffer);
+		}
+		if (s.skin_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(s.skin_buffer);
+		}
+		if (s.blend_shape_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(s.blend_shape_buffer);
+		}
 	}
 	if (s.versions) {
 		memfree(s.versions); // reallocs, so free with memfree.
@@ -698,10 +855,6 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 			RD::get_singleton()->free_rid(s.lods[j].index_buffer);
 		}
 		memdelete_arr(s.lods);
-	}
-
-	if (s.blend_shape_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.blend_shape_buffer);
 	}
 
 	if (s.ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && ray_tracing_listener) {
@@ -739,8 +892,10 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->vertex_buffer.is_null());
 
 	// Measuring again on every edit is too slow.
-	mesh->surfaces[p_surface]->uv_size = UV_SIZE_DYNAMIC;
-	mesh->surfaces[p_surface]->uv2_size = UV_SIZE_DYNAMIC;
+	for (Mesh::Surface *surface : _mesh_surface_get_sharers(mesh->surfaces[p_surface])) {
+		surface->uv_size = UV_SIZE_DYNAMIC;
+		surface->uv2_size = UV_SIZE_DYNAMIC;
+	}
 
 	// What was left out of the blend shapes is taken from the vertices, and must not change with them.
 	if (mesh->surfaces[p_surface]->blend_shape_storage == BlendShapePacker::STORAGE_REST_LEFT_OUT) {
@@ -754,9 +909,10 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 
 	// Uncompressed surfaces store their positions first, laid out as ray tracing stores them. Compressed ones would have
 	// to be decoded, and stay as they were added.
-	const Mesh::Surface *s = mesh->surfaces[p_surface];
-	if (ray_tracing_listener && s->ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && !(s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
-		ray_tracing_listener->ray_tracing_geometry_update_positions(s->ray_tracing_geometry, p_offset, p_data);
+	for (const Mesh::Surface *s : _mesh_surface_get_sharers(mesh->surfaces[p_surface])) {
+		if (ray_tracing_listener && s->ray_tracing_geometry != RayTracingGeometryListener::INVALID_GEOMETRY && !(s->format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+			ray_tracing_listener->ray_tracing_geometry_update_positions(s->ray_tracing_geometry, p_offset, p_data);
+		}
 	}
 }
 
@@ -857,6 +1013,7 @@ bool MeshStorage::mesh_surface_resize_vertices(RID p_mesh, int p_surface, uint32
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	ERR_FAIL_COND_V(p_vertex_count == 0 || s->vertex_buffer.is_null(), false);
 	ERR_FAIL_COND_V_MSG(mesh->blend_shape_count > 0 || s->skin_buffer.is_valid(), false, "Surfaces with blend shapes or bones can't be resized.");
+	ERR_FAIL_COND_V_MSG(s->sharers, false, "Surfaces that share their vertices with another mesh can't be resized.");
 	const bool is_index_16 = s->index_count > 0 && s->index_buffer_size == s->index_count * sizeof(uint16_t);
 	ERR_FAIL_COND_V_MSG(is_index_16 && p_vertex_count > 65536, false, "The surface would need 32-bit indices.");
 
@@ -919,8 +1076,10 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->attribute_buffer.is_null());
 
 	// Measuring again on every edit is too slow.
-	mesh->surfaces[p_surface]->uv_size = UV_SIZE_DYNAMIC;
-	mesh->surfaces[p_surface]->uv2_size = UV_SIZE_DYNAMIC;
+	for (Mesh::Surface *surface : _mesh_surface_get_sharers(mesh->surfaces[p_surface])) {
+		surface->uv_size = UV_SIZE_DYNAMIC;
+		surface->uv2_size = UV_SIZE_DYNAMIC;
+	}
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
@@ -982,11 +1141,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
 	if (s.vertex_buffer.is_valid()) {
-		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer);
-		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
-		if (!(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
-			sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
-		}
+		sd.vertex_data = _mesh_surface_get_vertices(&s);
 	}
 	if (s.attribute_buffer.is_valid()) {
 		sd.attribute_data = RD::get_singleton()->buffer_get_data(s.attribute_buffer);
@@ -998,20 +1153,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	sd.index_count = s.index_count;
 	sd.primitive = s.primitive;
 
-	if (sd.index_count) {
-		sd.index_data = RD::get_singleton()->buffer_get_data(s.index_buffer);
-		if (s.vertex_count > 0 && s.vertex_count <= 65536 && s.index_buffer_size == s.index_count * sizeof(uint32_t)) {
-			// The number of vertices tells the size of indices in the data, but not in a replaced buffer.
-			Vector<uint8_t> narrow;
-			narrow.resize(s.index_count * sizeof(uint16_t));
-			const uint32_t *from = reinterpret_cast<const uint32_t *>(sd.index_data.ptr());
-			uint16_t *to = reinterpret_cast<uint16_t *>(narrow.ptrw());
-			for (uint32_t i = 0; i < s.index_count; i++) {
-				to[i] = uint16_t(from[i]);
-			}
-			sd.index_data = narrow;
-		}
-	}
+	sd.index_data = _mesh_surface_get_indices(&s);
 	sd.aabb = s.aabb;
 	sd.uv_scale = s.uv_scale;
 	for (uint32_t i = 0; i < s.lod_count; i++) {
@@ -1299,11 +1441,13 @@ void MeshStorage::mesh_debug_usage(List<RenderingServerTypes::MeshInfo> *r_info)
 		for (uint32_t surface_index = 0; surface_index < mesh->surface_count; surface_index++) {
 			MeshStorage::Mesh::Surface *surface = mesh->surfaces[surface_index];
 
-			mesh_info.vertex_buffer_size += surface->vertex_buffer_size;
-			mesh_info.attribute_buffer_size += surface->attribute_buffer_size;
-			mesh_info.skin_buffer_size += surface->skin_buffer_size;
+			if (_mesh_surface_get_sharers(surface)[0] == surface) { // Count what is shared once.
+				mesh_info.vertex_buffer_size += surface->vertex_buffer_size;
+				mesh_info.attribute_buffer_size += surface->attribute_buffer_size;
+				mesh_info.skin_buffer_size += surface->skin_buffer_size;
+				mesh_info.blend_shape_buffer_size += surface->blend_shape_buffer_size;
+			}
 			mesh_info.index_buffer_size += surface->index_buffer_size;
-			mesh_info.blend_shape_buffer_size += surface->blend_shape_buffer_size;
 			mesh_info.vertex_count += surface->vertex_count;
 
 			for (uint32_t lod_index = 0; lod_index < surface->lod_count; lod_index++) {

@@ -164,6 +164,7 @@
 #include "scene/resources/texture.h"
 #include "scene/resources/texture_rd.h"
 #include "scene/resources/theme.h"
+#include "scene/resources/trimmed_mesh.h"
 #include "scene/resources/video_stream.h"
 #include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
@@ -885,6 +886,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(MeshConvexDecompositionSettings);
 	GDREGISTER_CLASS(ArrayMesh);
 	GDREGISTER_CLASS(PlaceholderMesh);
+	GDREGISTER_CLASS(TrimmedMesh);
 	GDREGISTER_CLASS(ImmediateMesh);
 	GDREGISTER_CLASS(MultiMesh);
 	GDREGISTER_CLASS(SurfaceTool);

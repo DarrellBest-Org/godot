@@ -185,3 +185,9 @@ Blend shapes that move little are stored packed, and deform every vertex as they
     godot --path tests/checks/rendering res://packed_blend_shapes.tscn
 
 It reads each deformed vertex back bit for bit, normalized and relative, in 2D and 3D, with and without bones, and prints OK when packed and full differ by rounding only and the mesh takes less than half the memory. Run it with `--rendering-method mobile` too. Compatibility has its own storage and does not pack. `DUMP=<folder>` keeps the vertices, to compare two builds.
+
+A `TrimmedMesh` looks like a mesh made anew without the hidden triangles, and shares the memory of its source:
+
+    godot --path tests/checks/rendering res://trimmed_mesh.tscn
+
+It compares both, still, skinned and from afar, changes the hidden part and the source while they are drawn, and frees the source first. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: Compatibility copies the mesh, so its memory is only reported. `SHOTS=<folder>` keeps the pictures.
