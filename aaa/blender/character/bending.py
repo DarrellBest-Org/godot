@@ -183,7 +183,8 @@ BENDS = [
     Bend("elbow_140", "LowerArm", (0, 1, 0), -140.0, **ELBOW),
     Bend("knee_45", "LowerLeg", (1, 0, 0), 45.0, **KNEE),
     Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
-    Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE),
+    # Closed, calf and thigh press each other flat; left alone, the calf bulges over the thigh.
+    Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),
     Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0),
     Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0),
     Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),

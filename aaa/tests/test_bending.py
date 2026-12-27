@@ -107,7 +107,7 @@ def test_the_front_of_a_knee_leaves_the_rest_of_the_leg_alone(angle: float) -> N
     assert np.linalg.norm(bending.front(arc, at, knee) - arc, axis=1)[np.abs(points[:, 0]) > 0.16].max() < 1e-4
 
 
-@pytest.mark.parametrize("name", ["knee_45", "knee_90", "knee_140"])
+@pytest.mark.parametrize("name", ["knee_45", "knee_90"])
 def test_calf_and_thigh_meet_where_skinning_puts_them(name: str) -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)
@@ -119,6 +119,22 @@ def test_calf_and_thigh_meet_where_skinning_puts_them(name: str) -> None:
     off = np.linalg.norm(bending.bent(knee, at, points, near) - bending.straight(points, at), axis=1)
     assert behind.sum() > 100 and off[behind].max() < 1e-9
     assert off.max() > 0.005, "the front still changes"
+
+
+def test_a_closed_knee_presses_calf_and_thigh_flat() -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = next(bend for bend in bending.BENDS if bend.name == "knee_140")
+    near = bending.links(points, faces)
+    at = bending.joint(knee, points, share, rest, near)
+    _, out, across = bending._directions(at)
+    past = []
+    for posed in (bending.straight(points, at), bending.bent(knee, at, points, near)):
+        behind = (posed @ out < -0.03) & (np.linalg.norm(posed, axis=1) < 0.2)
+        past.append(-(np.where(at.even < 0.5, 1.0, -1.0) * (posed @ across))[behind].min())
+    assert past[0] > 0.02, "skinning lets one bulge into the other"
+    assert past[1] < 0.3 * past[0]
 
 
 def test_the_crease_keeps_the_lighting_of_skinning(arms: dict) -> None:
