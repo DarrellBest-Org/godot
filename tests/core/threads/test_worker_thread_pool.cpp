@@ -304,6 +304,65 @@ TEST_CASE("[WorkerThreadPool] A named pool runs no more tasks at once than the t
 	CHECK(running[1].get() == 2);
 }
 
+struct PumpTest {
+	WorkerThreadPool *pool = nullptr;
+	SafeNumeric<uint64_t> pump_thread;
+	SafeNumeric<int> rounds;
+	SafeNumeric<int> run_by_pump;
+	SafeNumeric<int> run;
+	SafeFlag quit;
+
+	static PumpTest *current;
+	static void run_pump() { current->pump(); }
+	void pump() {
+		pump_thread.set(Thread::get_caller_id());
+		while (!quit.is_set()) {
+			rounds.increment();
+			pool->yield();
+		}
+	}
+	void other(int p_unused) {
+		if (pump_thread.get() == Thread::get_caller_id()) {
+			run_by_pump.increment();
+		}
+		OS::get_singleton()->delay_usec(2'000);
+		run.increment();
+	}
+};
+PumpTest *PumpTest::current = nullptr;
+
+TEST_CASE("[WorkerThreadPool] A pump task that yields is not made to run other tasks") {
+	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestPumpPool", 3, 1.0);
+	PumpTest test;
+	test.pool = pool;
+	PumpTest::current = &test;
+	WorkerThreadPool::TaskID pump = pool->add_task(callable_mp_static(&PumpTest::run_pump), true, "Pump", true);
+	while (test.rounds.get() == 0) {
+		OS::get_singleton()->delay_usec(100);
+	}
+
+	LocalVector<WorkerThreadPool::TaskID> tasks;
+	for (int i = 0; i < 40; i++) {
+		tasks.push_back(pool->add_template_task(&test, &PumpTest::other, 0, i % 2 == 0));
+	}
+	OS::get_singleton()->delay_usec(5'000);
+	pool->notify_yield_over(pump); // The pump has its turn while the others still wait.
+	for (int i = 0; i < 20 && test.rounds.get() < 2; i++) {
+		OS::get_singleton()->delay_usec(500);
+	}
+	CHECK_MESSAGE(test.rounds.get() == 2, "The pump should go on at once.");
+	CHECK_MESSAGE(test.run.get() < 40, "The pump should not have to wait for the other tasks.");
+	for (WorkerThreadPool::TaskID id : tasks) {
+		pool->wait_for_task_completion(id);
+	}
+	CHECK_MESSAGE(test.run.get() == 40, "The other threads should run every task.");
+	CHECK_MESSAGE(test.run_by_pump.get() == 0, "The pump's thread should have run none of them.");
+
+	test.quit.set();
+	pool->notify_yield_over(pump);
+	pool->wait_for_task_completion(pump);
+}
+
 TEST_CASE("[WorkerThreadPool] A pool with one thread runs low priority tasks") {
 	WorkerThreadPool *pool = WorkerThreadPool::get_named_pool("TestOneThreadPool", 1, 1.0);
 	SafeNumeric<int> running[2];
