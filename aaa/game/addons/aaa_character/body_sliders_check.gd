@@ -105,6 +105,20 @@ func _run() -> void:
 
 	var measured := AaaBodySliders.measure_moves(body, rig, ["tall_up"])
 	report["measured"] = [measured["tall_up"]["hips"][1], measured["tall_up"]["chest"][1]]
+	var loose := MeshInstance3D.new()
+	loose.mesh = BoxMesh.new()
+	loose.skeleton = NodePath("..")
+	wardrobe.wear(&"loose", loose)
+	wardrobe.take_off(&"loose")
+	report["implicit_skin_restored"] = loose.skin == null
+	loose.free()
+
+	wardrobe.take_off(&"coat").free()
+	var whole := body.mesh as ArrayMesh
+	whole.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_RELATIVE
+	var relative := AaaBodySliders.measure_moves(body, rig, ["tall_up"])
+	body.mesh = AaaWardrobe.trim(whole, [hidden])
+	report["relative_trim"] = relative == AaaBodySliders.measure_moves(body, rig, ["tall_up"])
 	print("BUILD SLIDERS %s" % JSON.stringify(report))
 	quit()
 

@@ -175,6 +175,9 @@ func _on_put_on(_slot: StringName, _part: Node3D) -> void:
 func _on_taken_off(_slot: StringName, part: Node3D) -> void:
 	for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
 		var seen: Dictionary = _seen.get(mesh.get_instance_id(), {})
+		# Wardrobe may already have restored an explicit binding. Undo only our own remaining override.
+		if seen.get("ours") != null and mesh.skin == seen.ours:
+			mesh.skin = seen.skin
 		for shape: String in seen.get("before", {}):
 			mesh.set_blend_shape_value(mesh.find_blend_shape_by_name(shape), seen.before[shape])
 		_seen.erase(mesh.get_instance_id())
@@ -190,6 +193,11 @@ static func measure_moves(body: MeshInstance3D, of: Skeleton3D, shapes: Array) -
 		bones.append(skin.get_bind_bone(bind) if skin.get_bind_name(bind) == &"" else of.find_bone(skin.get_bind_name(bind)))
 	var sums := {}
 	var held := {}
+	# TrimmedMesh forwards its source's shape arrays without changing their interpretation.
+	var source := body.mesh
+	while source != null and source.is_class("TrimmedMesh"):
+		source = source.get(&"source") as Mesh
+	var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
 	for shape: String in shapes:
 		sums[shape] = {}
 	for surface in body.mesh.get_surface_count():
@@ -209,7 +217,6 @@ static func measure_moves(body: MeshInstance3D, of: Skeleton3D, shapes: Array) -
 			if at < 0:
 				continue
 			var to: PackedVector3Array = shaped[at][Mesh.ARRAY_VERTEX]
-			var relative: bool = body.mesh is ArrayMesh and body.mesh.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
 			for i in weights.size():
 				if weights[i] > 0.0:
 					var point := i / each
