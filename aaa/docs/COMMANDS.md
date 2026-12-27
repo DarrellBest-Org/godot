@@ -1749,7 +1749,8 @@ a mean abs diff of 3.76 of 255 and view_2 by 1.53, mean luma unchanged (92.7 vs 
 `aaa decal KAOS --seed 3` (MCP `make_graffiti_decal`) paints a graffiti tag into an RGBA PNG for a Decal node's
 albedo: heavy-font letters tilted and sheared off the baseline, an outline, a fill fade, a highlight, overspray,
 drips, and patchy ageing (`--age`). A seed gives the same image on any machine with the same font
-(`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold, Arial Bold). The pool's six tags
+(`AAA_DECAL_FONT`, else Inter Black, DejaVu Sans Bold, Liberation Sans Bold or Arial Bold where Debian, Windows and
+macOS keep them, else the fork's own Inter Bold in `thirdparty/fonts`). The pool's six tags
 are in `game/decals/`, placed by `build_pool.gd`'s GRAFFITI table.
 
 `aaa poster "SWIMMING GALA" "SATURDAY 14 JUNE" --seed 5` (MCP `make_poster_texture`) draws an old notice into an
