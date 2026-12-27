@@ -1,0 +1,240 @@
+"""What skin does at a joint that bends, which blended bones do not: a limb keeps its thickness, folds meet and do not
+pass through each other, and the bones under the skin come forward.
+
+Godot's skinning puts a vertex between the places that two bones want it at. Far from both, the straight way between
+them cuts the corner, and the joint gets thin. Here a vertex goes along the arc instead. The difference is a blend
+shape; the engine's `PoseDriver3D` shows it as the bone turns.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+from scipy.sparse import coo_matrix, csr_matrix
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+
+
+@dataclass(frozen=True)
+class Bend:
+    """One pose of a left bone: turned by ``angle`` degrees around an axis of the skeleton's space."""
+
+    name: str
+    bone: str
+    axis: tuple[float, float, float]
+    angle: float
+    hinge: bool = False  # turn around a line across the bone, the nearest one to ``axis``
+    wide: float = 0.0  # over how many centimetres the skin shares the turn, more than the bones' weights say
+    bone_end: float = 0.0  # how far the bones' ends fill the outside of the bend, as a share of the limb's thickness
+    sharp: float = 1.0  # how pointed that is
+    broad: float = 5.0  # cm to each side
+    reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
+    gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
+
+
+@dataclass
+class Joint:
+    """A bend on this body."""
+
+    centre: np.ndarray
+    turn: np.ndarray  # axis times angle
+    share: np.ndarray  # of the turn, as the bones give it to each vertex
+    even: np.ndarray  # the same, spread over more skin
+    down: np.ndarray  # along the bone at rest
+
+
+def links(points: np.ndarray, triangles: np.ndarray) -> csr_matrix:
+    """Each vertex's mean over its neighbours and itself."""
+    a, b, c = triangles.T
+    i, j = np.concatenate([a, b, c, b, c, a]), np.concatenate([b, c, a, a, b, c])
+    near = coo_matrix((np.ones(len(i)), (i, j)), [len(points)] * 2).tocsr()
+    near.data[:] = 1.0 / np.maximum(
+        np.linalg.norm(points[np.repeat(np.arange(len(points)), np.diff(near.indptr))] - points[near.indices], axis=1),
+        1e-5,
+    )
+    rows = np.maximum(np.asarray(near.sum(1)).ravel(), 1e-12)
+    return coo_matrix((1.0 / rows, (range(len(rows)),) * 2)).tocsr() @ near
+
+
+def spread(values: np.ndarray, near: csr_matrix, points: np.ndarray, wide: float) -> np.ndarray:
+    """``values`` blurred over about ``wide`` metres of skin."""
+    if wide <= 0.0:
+        return values
+    rows = np.repeat(np.arange(len(points)), np.diff(near.indptr))
+    edge = np.sqrt(np.mean(np.sum((points[rows] - points[near.indices]) ** 2, 1)))
+    for _ in range(int(np.ceil(2.0 * (wide / edge) ** 2))):
+        values = 0.5 * (values + near @ values)
+    return values
+
+
+def arc(points: np.ndarray, at: Joint, share: np.ndarray) -> np.ndarray:
+    return Rotation.from_rotvec(share[:, None] * at.turn).apply(points - at.centre) + at.centre
+
+
+def straight(points: np.ndarray, at: Joint) -> np.ndarray:
+    """Where the engine's skinning puts the points."""
+    return points + at.share[:, None] * (Rotation.from_rotvec(at.turn).apply(points - at.centre) + at.centre - points)
+
+
+def joint(bend: Bend, points: np.ndarray, share: np.ndarray, rest: np.ndarray, near: csr_matrix) -> Joint:
+    """``share`` is the weight of the bone and of all below it, ``rest`` the bone's place (4 x 4)."""
+    axis = np.array(bend.axis, float)
+    if bend.hinge:
+        axis -= rest[:3, 1] * (rest[:3, 1] @ axis)
+    turn = np.radians(bend.angle) * axis / np.linalg.norm(axis)
+    even = np.clip(spread(share, near, points, 0.01 * bend.wide), 0.0, 1.0)
+    return Joint(rest[:3, 3], turn, share, even, rest[:3, 1])
+
+
+def _step(low: float, high: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - low) / (high - low), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _directions(at: Joint) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The joint's axis; the way out of the bend, halfway between its parts; and across that, towards the upper part."""
+    axis = at.turn / np.linalg.norm(at.turn)
+    down = at.down - axis * (at.down @ axis)
+    down /= np.linalg.norm(down)
+    after = Rotation.from_rotvec(at.turn).apply(down)
+    out, across = down - after, -down - after
+    return axis, out / np.linalg.norm(out), across / np.linalg.norm(across)
+
+
+def corner(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
+    """The bones' ends under the skin: they fill the outside of the bend, where an arc alone is round like a hose."""
+    axis, out, _ = _directions(at)
+    off = points - at.centre
+    flat = off - (off @ axis)[:, None] * axis
+    size = np.maximum(np.linalg.norm(flat, axis=1), 1e-9)
+    outside = np.clip(flat @ out / size, 0.0, 1.0)
+    middle = (4.0 * at.even * (1.0 - at.even)) ** bend.sharp
+    beside = np.exp(-(((off @ axis) / (0.01 * bend.broad)) ** 4))
+    more = bend.bone_end * np.sin(0.5 * np.linalg.norm(at.turn)) * middle * outside**2 * beside
+    return points + (more * size)[:, None] * out
+
+
+def meet(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
+    """Presses the two sides of a fold flat where they meet, on the plane halfway between them."""
+    _, out, across = _directions(at)
+    off = points - at.centre
+    side = np.where(at.even < 0.5, 1.0, -1.0)
+    # Straight limbs lie on both sides of the plane through the joint; the upper part is where ``across`` points.
+    room = side * (off @ across)
+    soft = 1e-4 + 0.002 * np.abs(2.0 * at.even - 1.0)  # none on the line where the parts meet
+    free = soft * np.logaddexp(0.0, room / soft)
+    push = 0.01 * bend.gives * np.tanh((free - room) / (0.01 * bend.gives))
+    inside = _step(0.0, 0.02, -(off @ out)) * (1.0 - _step(0.7, 1.0, np.linalg.norm(off, axis=1) / (0.01 * bend.reach)))
+    inside *= _step(np.radians(20.0), np.radians(80.0), np.linalg.norm(at.turn))  # a straight limb has no fold
+    return points + (side * push * inside)[:, None] * across
+
+
+def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndarray:
+    """Where the skin is when the joint is bent."""
+    out = arc(points, at, at.even)
+    if bend.bone_end:
+        out = corner(out, at, bend)
+    if bend.reach:
+        out += spread(meet(out, at, bend) - out, near, points, 0.003)
+    return out
+
+
+ELBOW = {"hinge": True, "wide": 1.0, "bone_end": 0.30, "sharp": 3.0, "broad": 3.0, "reach": 18.0, "gives": 0.2}
+KNEE = {"hinge": True, "wide": 1.2, "bone_end": 0.24, "sharp": 1.2, "broad": 6.0, "reach": 24.0, "gives": 1.2}
+HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
+BENDS = [
+    # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.
+    Bend("elbow_45", "LowerArm", (0, 1, 0), -45.0, **ELBOW),
+    Bend("elbow_90", "LowerArm", (0, 1, 0), -90.0, **ELBOW),
+    Bend("elbow_140", "LowerArm", (0, 1, 0), -140.0, **ELBOW),
+    Bend("knee_45", "LowerLeg", (1, 0, 0), 45.0, **KNEE),
+    Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
+    Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE),
+    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0),
+    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0),
+    Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),
+    Bend("arm_down", "UpperArm", (0, 0, 1), -45.0, wide=3.0),
+    Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),
+    Bend("hip_front", "UpperLeg", (1, 0, 0), -100.0, **HIP),
+    Bend("hip_side", "UpperLeg", (0, 0, 1), 50.0, wide=4.0),
+    Bend("wrist_in", "Hand", (0, 0, 1), -75.0, hinge=True, wide=1.0),
+]
+
+
+@dataclass
+class Shape:
+    """What a bend adds to the skin at rest, so that the engine's skinning puts it where it should be."""
+
+    bone: str
+    turn: np.ndarray  # axis times angle, in the skeleton's space
+    moves: np.ndarray
+    share: np.ndarray
+
+    def back(self, vectors: np.ndarray, share: np.ndarray) -> np.ndarray:
+        """Undoes on directions what skinning will do to them."""
+        turned = Rotation.from_rotvec(self.turn).as_matrix()
+        blend = np.eye(3) + share[:, None, None] * (turned - np.eye(3))
+        return np.linalg.solve(blend, vectors[..., None])[..., 0]
+
+    def turned_normals(self, plain: np.ndarray, posed: np.ndarray, share: np.ndarray) -> np.ndarray:
+        """How far normals at rest must turn to be ``posed`` after skinning, which does not work out new ones."""
+        out = self.back(posed, share)
+        out = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12) - plain
+        return np.where(np.abs(out).max(1, keepdims=True) < 1e-2, 0.0, out)
+
+    def posed(self, points: np.ndarray, share: np.ndarray, centre: np.ndarray) -> np.ndarray:
+        moved = Rotation.from_rotvec(self.turn).apply(points - centre) + centre
+        return points + share[:, None] * (moved - points)
+
+
+def saved(weights: np.ndarray) -> np.ndarray:
+    """The weights as a file has them: the four largest."""
+    out = np.where(weights >= np.partition(weights, -4, axis=1)[:, -4:-3], weights, 0.0)
+    return out / out.sum(1, keepdims=True)
+
+
+def below(names: list[str], parents: list[int], bone: str) -> list[int]:
+    out = [names.index(bone)]
+    for i in range(len(names)):  # parents come first
+        if parents[i] in out:
+            out.append(i)
+    return out
+
+
+def shapes(
+    points: np.ndarray,
+    triangles: np.ndarray,
+    weights: np.ndarray,
+    rests: np.ndarray,
+    rig: tuple[list[str], list[int]],
+    still: np.ndarray,
+) -> dict[str, Shape]:
+    """The shapes of every bend on both sides. Vertices without triangles, like those of clothes, follow the skin next
+    to them. ``still`` is how much of its shape each vertex keeps, 1 for all."""
+    skin = np.unique(triangles)
+    number = np.full(len(points), -1)
+    number[skin] = np.arange(len(skin))
+    rest_of = np.setdiff1d(np.arange(len(points)), skin)
+    own, faces = points[skin], number[triangles]
+    near = links(own, faces)
+    away, which = cKDTree(own).query(points[rest_of], k=6)
+    close = 1.0 / (away + 0.003)
+    close /= close.sum(1, keepdims=True)
+    out = {}
+    for side, mirror in (("Left", 1.0), ("Right", -1.0)):
+        for bend in BENDS:
+            bone = side + bend.bone
+            here = replace(bend, axis=tuple(np.array(bend.axis) * [1.0, mirror, mirror]))
+            share = weights[:, below(*rig, bone)].sum(1)
+            at = joint(here, own, share[skin], rests[rig[0].index(bone)], near)
+            shape = Shape(bone, at.turn, np.zeros_like(points), share)
+            off = bent(here, at, own, near) - straight(own, at)
+            pull = np.zeros_like(points)
+            pull[skin] = off
+            pull[rest_of] = (off[which] * close[..., None]).sum(1)
+            moves = shape.back(pull, share) * (1.0 - still)[:, None]
+            moves[np.abs(moves).max(1) < 5e-5] = 0.0
+            shape.moves = moves
+            out[f"{side.lower()}_{bend.name}"] = shape
+    return out

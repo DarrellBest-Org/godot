@@ -32,6 +32,7 @@ import bones
 import expressions
 import fit_scan
 import folds
+import glb_tangents
 import godot_import
 import groom
 import ict_face
@@ -543,6 +544,7 @@ def main(argv: list[str]) -> None:
         export_cameras=False,
         export_lights=False,
     )
+    glb_tangents.settle(out / "head.glb")
     rims = (head.landmarks[42:48], head.landmarks[36:42])
     teeth = np.unique([i for polygon in head.faces[slice(*ict_face.TEETH)] for i in polygon])
     sidecar = {

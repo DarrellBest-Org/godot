@@ -1640,6 +1640,10 @@ body.put_on_head("res://people/anna/head")           # it bends with the neck by
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
+Shoulders, elbows, wrists, hips and knees keep their thickness when they bend, and the shirt and shorts with them:
+`bending.py` works out 28 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In an
+engine without that class the joints bend as before.
+
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
 (`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,
 `feet`) keep the neck's ring as it is, so any head goes on staying put. `height` and `weight` go from the 5th to the 95th

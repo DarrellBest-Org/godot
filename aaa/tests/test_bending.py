@@ -1,0 +1,117 @@
+"""Joints that bend: with its shape, skin that the engine moves must keep the thickness of the limb."""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender" / "character"))
+
+import bending
+
+ELBOW = {bend.name: bend for bend in bending.BENDS if bend.name.startswith("elbow")}
+
+RADIUS, LONG = 0.05, 0.6
+NAMES, PARENTS = ["Root", *(s + b for s in ("Left", "Right") for b in ("Arm", "LowerArm"))], [-1, 0, 1, 0, 3]
+
+
+def _tube(side: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A closed limb across x, its joint in the middle, and how much of the turn the bones give each vertex."""
+    rows, round_ = 61, 32
+    x = np.linspace(-LONG / 2, LONG / 2, rows)
+    angle = np.arange(round_) * 2.0 * np.pi / round_
+    points = np.array([[a, RADIUS * np.cos(t), RADIUS * np.sin(t)] for a in x for t in angle])
+    points = np.concatenate([points, [[x[0], 0, 0], [x[-1], 0, 0]]]) * [side, 1.0, 1.0]
+    faces = []
+    for i in range(rows - 1):
+        for k in range(round_):
+            a, b = i * round_ + k, i * round_ + (k + 1) % round_
+            faces += [[a, b, a + round_], [b, b + round_, a + round_]]
+    end = (rows - 1) * round_
+    for k in range(round_):
+        faces += [[len(points) - 2, (k + 1) % round_, k], [len(points) - 1, end + k, end + (k + 1) % round_]]
+    share = np.clip(0.5 + side * points[:, 0] / 0.08, 0.0, 1.0)
+    return points, np.array(faces)[:, :: 1 if side > 0 else -1], share
+
+
+def _volume(points: np.ndarray, faces: np.ndarray) -> float:
+    a, b, c = points[faces].transpose(1, 0, 2)
+    return abs(float(np.einsum("ij,ij->", a, np.cross(b, c)))) / 6.0
+
+
+@pytest.fixture
+def arms(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Both arms, 0.6 m apart, and the shapes of an elbow at 90 degrees."""
+    monkeypatch.setattr(bending, "BENDS", [ELBOW["elbow_90"]])
+    points, faces, weights, rests = [], [], [], np.tile(np.eye(4), (5, 1, 1))
+    for i, side in enumerate((1.0, -1.0)):
+        p, f, share = _tube(side)
+        faces.append(f + sum(map(len, points)))
+        points.append(p + np.array([side * 0.6, 0.0, 0.0]))
+        held = np.zeros((len(p), 5))
+        held[:, 1 + 2 * i], held[:, 2 + 2 * i] = 1.0 - share, share
+        weights.append(held)
+        for bone in (1 + 2 * i, 2 + 2 * i):  # Y along the bone
+            rests[bone][:3, :3] = Rotation.from_euler("z", -90.0 * side, degrees=True).as_matrix()
+            rests[bone][:3, 3] = [side * 0.6, 0.0, 0.0]
+    all_points, all_faces, held = (np.concatenate(x) for x in (points, faces, weights))
+    made = bending.shapes(all_points, all_faces, held, rests, (NAMES, PARENTS), np.zeros(len(all_points)))
+    return {"points": all_points, "faces": all_faces, "shapes": made, "rests": rests, "one": len(points[0])}
+
+
+def _posed(arms: dict, name: str, corrected: bool) -> np.ndarray:
+    shape = arms["shapes"][name]
+    centre = arms["rests"][NAMES.index(shape.bone)][:3, 3]
+    return shape.posed(arms["points"] + corrected * shape.moves, shape.share, centre)
+
+
+def test_a_bent_limb_keeps_more_of_its_thickness(arms: dict) -> None:
+    one, faces = arms["one"], arms["faces"]
+    faces = faces[(faces < one).all(1)]
+    whole = _volume(arms["points"][:one], faces)
+    without, with_shape = (abs(_volume(_posed(arms, "left_elbow_90", c)[:one], faces) - whole) for c in (False, True))
+    assert with_shape < 0.6 * without
+
+
+def test_the_outside_of_a_bent_elbow_comes_forward(arms: dict) -> None:
+    out = np.array([1.0, 0.0, -1.0]) / np.sqrt(2.0)  # the arm lies along x and bends to the front
+    reach = [((_posed(arms, "left_elbow_90", c)[: arms["one"]] - [0.6, 0.0, 0.0]) @ out) for c in (False, True)]
+    near = np.abs(arms["points"][: arms["one"], 0] - 0.6) < 0.02
+    assert reach[1][near].max() > reach[0][near].max() + 0.1 * RADIUS
+
+
+def test_left_and_right_are_mirror_images(arms: dict) -> None:
+    one, mirror = arms["one"], np.array([-1.0, 1.0, 1.0])
+    left, right = arms["shapes"]["left_elbow_90"].moves[:one], arms["shapes"]["right_elbow_90"].moves[one:]
+    assert np.allclose(left, right * mirror, atol=1e-9) and np.abs(left).max() > 0.001
+
+
+def test_a_shape_moves_only_its_joint(arms: dict) -> None:
+    moves, far = arms["shapes"]["left_elbow_90"].moves, np.abs(arms["points"][:, 0] - 0.6) > 0.2
+    assert not moves[far].any()
+
+
+def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    bend = replace(ELBOW["elbow_140"], gives=0.8)
+    at = bending.joint(bend, points, share, rest, bending.links(points, faces))
+    arc = bending.arc(points, at, at.even)
+    pressed = np.linalg.norm(bending.meet(arc, at, bend) - arc, axis=1)
+    assert 0.002 < pressed.max() < 0.008 + 1e-9
+
+
+def test_normals_come_out_of_skinning_as_they_should_be(arms: dict) -> None:
+    shape = arms["shapes"]["left_elbow_90"]
+    rng = np.random.default_rng(1)
+    plain, wanted = (v / np.linalg.norm(v, axis=1, keepdims=True) for v in rng.normal(size=(2, len(shape.share), 3)))
+    at_rest = plain + shape.turned_normals(plain, wanted, shape.share)
+    out = at_rest + shape.share[:, None] * (Rotation.from_rotvec(shape.turn).apply(at_rest) - at_rest)
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    assert (out * wanted).sum(1).min() > 0.9999

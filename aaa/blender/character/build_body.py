@@ -29,6 +29,7 @@ from pathlib import Path
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 import anatomy
+import bending
 import body_maps
 import body_skin
 import godot_import
@@ -42,6 +43,7 @@ from scipy.optimize import least_squares
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 # Shapes the fit may use, with the slider and the measurement that each stands for.
 PAIRS = {
@@ -383,9 +385,18 @@ class Glb:
 
 
 def _quaternion(turn: np.ndarray) -> list[float]:
-    from scipy.spatial.transform import Rotation
-
     return Rotation.from_matrix(turn).as_quat().round(7).tolist()
+
+
+def bent_poses(rests: np.ndarray, bends: dict[str, bending.Shape]) -> dict[str, list]:
+    """For each bone the poses that have a shape, as the engine has them: turned from the bone above it."""
+    rig, out = make_human.rig(), {}
+    for name, bend in bends.items():
+        i = rig.names.index(bend.bone)
+        turned = Rotation.from_rotvec(bend.turn).as_matrix() @ rests[i][:3, :3]
+        pose = _quaternion(rests[rig.parents[i]][:3, :3].T @ turned)
+        out.setdefault(bend.bone, []).append({"shape": name, "rotation": pose})
+    return out
 
 
 def save(
@@ -527,6 +538,8 @@ def build(
     weights *= (1.0 - near)[:, None]
     weights[:, rig.names.index("Neck")] += near
 
+    weights = bending.saved(weights)
+
     out.mkdir(parents=True, exist_ok=True)
     plain = normals(vertices, maker.fine_triangles)
     flat = {}
@@ -534,6 +547,17 @@ def build(
         flat[name] = normals(vertices + moved, maker.fine_triangles)
         flat[name][np.abs(flat[name] - plain).max(1) < 2e-3] = 0.0
         flat[name] = np.where(flat[name].any(1, keepdims=True), flat[name], plain)
+    around_neck = np.clip(((vertices - middle) @ up + 3.0 * STILL) / STILL, 0.0, 1.0)
+    around_neck *= np.clip(3.0 * weights[:, [rig.names.index("Neck"), rig.names.index("Head")]].sum(1), 0.0, 1.0)
+    bends = bending.shapes(vertices, maker.fine_triangles, weights, rests, (rig.names, rig.parents), around_neck)
+    moved_by, turned_by = dict(shapes), {name: flat[name] - plain for name in shapes}
+    for name, bend in bends.items():
+        centre = rests[rig.names.index(bend.bone)][:3, 3]
+        posed = normals(bend.posed(vertices + bend.moves, bend.share, centre), maker.fine_triangles)
+        moved_by[name], turned_by[name] = bend.moves, bend.turned_normals(plain, posed, bend.share)
+        turned_by[name] *= (1.0 - around_neck)[:, None]
+        far = bend.share * (1.0 - bend.share) < 1e-9
+        turned_by[name][far & ~bend.moves.any(1)] = 0.0
     skin = maker.fine
     p = skin.points
     height = (vertices[p] - middle) @ up
@@ -546,12 +570,12 @@ def build(
         plain[p],
         skin.uvs,
         weights[p],
-        *(x[p] for name in shapes for x in (shapes[name], flat[name] - plain)),
+        *(x[p] for name in moved_by for x in (moved_by[name], turned_by[name])),
     ]
     stack, below, above = cut(stack, skin.triangles, height)
     stack[3][len(p) :] = np.eye(len(rig.names))[rig.names.index("Neck")]  # or a turned head shows a slit
     vertex = dict(zip(("points", "normals", "uvs", "weights"), stack[:4], strict=True))
-    moves = {name: (stack[4 + 2 * i], stack[5 + 2 * i]) for i, name in enumerate(shapes)}
+    moves = {name: (stack[4 + 2 * i], stack[5 + 2 * i]) for i, name in enumerate(moved_by)}
     faces = np.concatenate([below, above])
     vertex["tangents"] = body_maps.tangents(vertex["points"], vertex["normals"], vertex["uvs"], faces)
     fat, muscle = maker.fatness(measured), settings[0]
@@ -571,7 +595,7 @@ def build(
     save(out / "body.glb", "Body", rests, vertex, moves, [("skin", tone, below), ("skin_head", tone, above)])
 
     worn, covered = suit(
-        maker, vertices, before - [0.0, ground, 0.0], weights, shapes, measured["crotch_height"], joint, kind
+        maker, vertices, before - [0.0, ground, 0.0], weights, shapes, bends, measured["crotch_height"], joint, kind
     )
     save(out / "suit.glb", "Suit", rests, *worn)
     hidden = np.flatnonzero(covered(vertex["points"][np.unique(below)]))
@@ -610,6 +634,7 @@ def build(
             }
             for name, moved in shapes.items()
         },
+        "bends": bent_poses(rests, bends),
         "covered": {"suit": hidden.tolist()},
         "tone": list(tone),
         "roughness": ROUGH,
@@ -626,6 +651,7 @@ def suit(
     before: np.ndarray,
     weights: np.ndarray,
     shapes: dict[str, np.ndarray],
+    bends: dict[str, bending.Shape],
     crotch: float,
     joint: dict[str, np.ndarray],
     kind: str,
@@ -643,6 +669,11 @@ def suit(
     for moved in shapes.values():
         turned = normals(vertices + moved, welded) - plain
         values += [(moved + CLOTH * turned)[p], turned[p]]
+    for bend in bends.values():
+        centre = joint[bend.bone]
+        posed = normals(bend.posed(vertices + bend.moves, bend.share, centre), welded)
+        turned = bend.turned_normals(plain, posed, bend.share)
+        values += [(bend.moves + CLOTH * turned)[p], turned[p]]
     values.append(before[p])
 
     def sleeve(points: np.ndarray, held: np.ndarray, side: str) -> np.ndarray:
@@ -665,7 +696,7 @@ def suit(
         values, triangles, _ = cut(values, triangles, off)
     vertex = dict(zip(("points", "normals", "uvs", "weights"), values[:4], strict=True))
     vertex["tangents"] = body_maps.tangents(vertex["points"], vertex["normals"], vertex["uvs"], triangles)
-    moves = {name: (values[4 + 2 * i], values[5 + 2 * i]) for i, name in enumerate(shapes)}
+    moves = {name: (values[4 + 2 * i], values[5 + 2 * i]) for i, name in enumerate([*shapes, *bends])}
 
     # The largest piece alone: the tights go on up the neck, and the collar's cut leaves scraps of them there.
     cloth = values[0]

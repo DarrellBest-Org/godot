@@ -9,6 +9,8 @@ var skeleton: Skeleton3D
 var skin: MeshInstance3D
 var wardrobe: AaaWardrobe
 var sliders: AaaBodySliders
+## A `PoseDriver3D` for each joint that keeps its shape when it bends. Empty in an engine without that class.
+var joints: Array[SkeletonModifier3D] = []
 ## All that `body.json` says: what the body measures, its sliders, the ring for a head.
 var info := {}
 ## One that build_head.py made for this body's neck, or null for the plain one.
@@ -60,7 +62,36 @@ static func from(folder: String) -> AaaBody:
 		out.skin.set_surface_override_material(surface, material)
 	out.add_child(out.wardrobe)
 	out.add_child(out.sliders)
+	out._add_joints(about.get("bends", {}))
 	return out
+
+
+## The skin and all that is worn follow the joints with the shapes that they have for it.
+func _add_joints(bends: Dictionary) -> void:
+	if not ClassDB.class_exists(&"PoseDriver3D"):
+		return
+	for bone: String in bends:
+		var driver: SkeletonModifier3D = ClassDB.instantiate(&"PoseDriver3D")
+		driver.name = bone + "Shapes"
+		skeleton.add_child(driver)
+		driver.set("bone_name", bone)
+		driver.set("falloff", 0.5)
+		for pose: Dictionary in bends[bone]:
+			var r: Array = pose.rotation
+			driver.call("add_pose", Quaternion(r[0], r[1], r[2], r[3]).normalized(), StringName(pose.shape))
+		joints.append(driver)
+	wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	_drive()
+
+
+func _drive() -> void:
+	for driver in joints:
+		var meshes: Array[NodePath] = []
+		for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+			if not mesh.is_queued_for_deletion() and mesh.find_blend_shape_by_name(driver.call("get_pose_blend_shape", 0)) >= 0:
+				meshes.append(driver.get_path_to(mesh))
+		driver.set("meshes", meshes)
 
 
 ## Puts on a part that was built with the body, such as "suit". Returns whether it worked.

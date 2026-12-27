@@ -55,6 +55,7 @@ func _run() -> void:
 		for view: String in VIEWS:
 			await _shoot(body, arguments[0].path_join("%s_%s.png" % [name, view]), view)
 		await _close(body, arguments[0].path_join(name), "rest")
+		report.joints = await _joints(body)
 		report.level = _spread(body.skeleton)
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
 		_bend(body.skeleton)
@@ -87,6 +88,36 @@ func _bones(body: AaaBody) -> Dictionary:
 			bone = profile.find_bone(profile.get_bone_parent(bone))
 		var off := rad_to_deg((body.skeleton.get_bone_global_rest(at).basis.inverse() * goal).get_rotation_quaternion().get_angle())
 		out.off[name] = snappedf(off, 0.1)
+	return out
+
+
+## Bends every joint to each pose that it has a shape for: the least that this shape then shows on the skin and on what is
+## worn, and the most that any shape still shows after that. Empty in an engine without `PoseDriver3D`.
+func _joints(body: AaaBody) -> Dictionary:
+	if body.joints.is_empty():
+		return {}
+	var driven: Array[MeshInstance3D] = [body.skin]
+	driven.append_array(AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"))
+	var out := {"drivers": body.joints.size(), "meshes": driven.size(), "poses": 0, "least": 1.0, "left": 0.0}
+	var shapes := []
+	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
+	for bone: String in body.info.bends:
+		for pose: Dictionary in body.info.bends[bone]:
+			var r: Array = pose.rotation
+			body.skeleton.set_bone_pose_rotation(body.skeleton.find_bone(bone), Quaternion(r[0], r[1], r[2], r[3]).normalized())
+			for i in 2:
+				await process_frame
+			for mesh in driven:
+				out.least = minf(out.least, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(pose.shape)))
+			out.poses += 1
+			shapes.append(pose.shape)
+		body.skeleton.reset_bone_poses()
+	for i in 2:
+		await process_frame
+	for mesh in driven:
+		for shape: String in shapes:
+			out.left = maxf(out.left, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(shape)))
+	RenderingServer.render_loop_enabled = true
 	return out
 
 
