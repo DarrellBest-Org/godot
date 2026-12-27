@@ -796,7 +796,8 @@ void RenderForwardClustered::_sort_prepass_draws(const RenderDataRD *p_render_da
 			distance = MIN(distance, MAX(float(eye.distance_to(nearest)), float(box.get_longest_axis_size()) * 0.25f));
 		}
 		// Two steps for each doubling of the distance. Within a step the list's own order is kept, which binds the least.
-		prepass_draw_keys.push_back(uint64_t(Math::log2(1.0f + distance) * 2.0f) << 32 | i);
+		// The render priority comes first, as in the list: of two surfaces in the same plane, the same one has to win in both passes.
+		prepass_draw_keys.push_back(uint64_t(rl.elements[i]->sort.priority) << 56 | uint64_t(Math::log2(1.0f + distance) * 2.0f) << 32 | i);
 	}
 	prepass_draw_keys.sort();
 

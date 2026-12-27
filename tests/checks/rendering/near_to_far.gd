@@ -11,6 +11,9 @@ const WALLS := 20
 const SLOW := "shader_type spatial; uniform vec3 color; void fragment() { vec3 n = vec3(0.0); for (int i = 0; i < 60; i++) { n += sin(FRAGCOORD.xyx * float(i) + n); } NORMAL = normalize(NORMAL + n * 0.0001); ALBEDO = color; }"
 const CUT := "shader_type spatial; void fragment() { if (length(fract(UV * 4.0) - 0.5) < 0.2) discard; ALBEDO = vec3(0.2, 0.7, 0.3); }"
 
+# Its normal is not the mesh's, which shows in the occlusion.
+const TILTED := "shader_type spatial; void fragment() { NORMAL = normalize(NORMAL + vec3(1.2, 0.0, 0.0)); ALBEDO = vec3(1.0, 0.1, 0.1); }"
+
 var _walls := Node3D.new()
 var _things := Node3D.new()
 
@@ -23,7 +26,7 @@ func _ready() -> void:
 	surroundings.environment.background_mode = Environment.BG_COLOR
 	surroundings.environment.background_color = Color.DARK_BLUE
 	surroundings.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	surroundings.environment.ambient_light_color = Color.WHITE
+	surroundings.environment.ambient_light_color = Color.DIM_GRAY
 	surroundings.environment.ssao_enabled = true
 	add_child(surroundings)
 	var camera := Camera3D.new()
@@ -79,7 +82,7 @@ func _build_walls() -> void:
 		_walls.add_child(wall)
 
 
-# Shared and own meshes, a floor around the camera, holes, a MultiMesh and mirrored things, all in front of each other.
+# Shared and own meshes, a floor around the camera, holes, two surfaces in one plane, a MultiMesh and mirrored things, all in front of each other.
 func _build_things() -> void:
 	add_child(_things)
 	var cut := ShaderMaterial.new()
@@ -105,6 +108,20 @@ func _build_things() -> void:
 			thing.scale.x = -1.0
 		thing.position = Vector3(i % 6 * 0.7 - 1.75, 0, -(9 - i / 6) * 0.9)
 		_things.add_child(thing)
+	# Two of the same shape in the same place: the render priority says which is seen. The box of the one behind makes it count as farther away.
+	var tilted := ShaderMaterial.new()
+	tilted.shader = Shader.new()
+	tilted.shader.code = TILTED
+	tilted.render_priority = 1
+	for material: Material in [StandardMaterial3D.new(), tilted]:
+		var panel := MeshInstance3D.new()
+		panel.mesh = QuadMesh.new()
+		panel.mesh.size = Vector2(5, 3)
+		panel.material_override = material
+		panel.position = Vector3(0, 1.5, -8.4)
+		if material != tilted:
+			panel.custom_aabb = AABB(Vector3(-40, -1.5, 0), Vector3(80, 3, 0))
+		_things.add_child(panel)
 	var many := MultiMeshInstance3D.new()
 	many.multimesh = MultiMesh.new()
 	many.multimesh.transform_format = MultiMesh.TRANSFORM_3D
