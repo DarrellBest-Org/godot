@@ -244,10 +244,10 @@ func _line_up(folder: String, sliders: AaaBodySliders, rig: Skeleton3D) -> void:
 	report["pixels"] = [_unlike(pictures[0], pictures[1]), _unlike(pictures[0], pictures[2])]
 
 
-func _unlike(a: Image, b: Image) -> int:
+func _unlike(a: Image, b: Image, most := 0.03) -> int:
 	var count := 0
 	for y in a.get_height():
 		for x in a.get_width():
 			var by := a.get_pixel(x, y) - b.get_pixel(x, y)
-			count += 1 if maxf(absf(by.r), maxf(absf(by.g), absf(by.b))) > 0.03 else 0
+			count += 1 if maxf(absf(by.r), maxf(absf(by.g), absf(by.b))) > most else 0
 	return count
