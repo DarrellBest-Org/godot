@@ -81,6 +81,17 @@ func _run() -> void:
 	var got: Color = ours.get_shader_parameter("albedo_tint").srgb_to_linear()
 	report["own_shader"] = [ours != shader, ours.get_shader_parameter("profile"), ours.get_shader_parameter("oil"), maxf(absf(got.r - want.r), maxf(absf(got.g - want.g), absf(got.b - want.b)))]
 	report["made_head"] = _head(one)
+	var part := MeshInstance3D.new()
+	part.mesh = SphereMesh.new()
+	var shared := _skin(LIGHT)
+	part.material_override = shared
+	one.look.tone = DARK
+	one.wardrobe.wear(&"override", part)
+	var showing := part.get_active_material(0) as StandardMaterial3D
+	report["override_toned"] = showing != shared and showing.albedo_color.r < 0.6 and shared.albedo_color == Color.WHITE
+	one.wardrobe.take_off(&"override")
+	report["override_back"] = part.material_override == shared
+	part.free()
 	print("BUILD LOOK %s" % JSON.stringify(report))
 	quit()
 
@@ -195,9 +206,16 @@ func _head(one: Dictionary) -> Array:
 	var material := ShaderMaterial.new()
 	material.shader = load("res://addons/aaa_character/shaders/skin.gdshader")
 	face.set_surface_override_material(0, material)
+	face.set_meta(&"aaa_head", true)
 	head.add_child(face)
+	var ordinary := MeshInstance3D.new()
+	var shared := _skin(LIGHT)
+	ordinary.mesh = SphereMesh.new()
+	ordinary.mesh.material = shared
+	head.add_child(ordinary)
 	one.rig.add_child(head)
 	one.look.apply()
+	report["head_isolated"] = ordinary.get_active_material(0) != shared and shared.albedo_color == Color.WHITE
 	var toned: Color = material.get_shader_parameter("albedo_tint")
 	one.look.apply()
 	var again: Color = material.get_shader_parameter("albedo_tint")

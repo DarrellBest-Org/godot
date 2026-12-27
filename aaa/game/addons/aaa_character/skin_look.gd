@@ -57,19 +57,26 @@ func apply() -> void:
 	var seen := {}
 	var made := {}
 	for mesh: MeshInstance3D in AaaWardrobe.all_in(character, "MeshInstance3D"):
-		for surface in mesh.get_surface_override_material_count():
+		# Slot -1 is the instance override. It takes precedence over every surface.
+		for surface in range(-1 if mesh.material_override != null else 0, mesh.get_surface_override_material_count()):
 			var key := [mesh.get_instance_id(), surface]
-			var override := mesh.get_surface_override_material(surface)
+			var override := mesh.material_override if surface == -1 else mesh.get_surface_override_material(surface)
 			var entry: Dictionary = _seen.get(key, {})
 			if entry.is_empty() or override != entry.ours:
-				var base := override if override != null else mesh.mesh.surface_get_material(surface)
-				if not _is_skin(base, mesh.mesh.surface_get_material(surface)):
+				if surface != -1 and mesh.material_override != null:
+					continue
+				var in_model := mesh.mesh.surface_get_material(surface) if surface != -1 else null
+				var base := override if override != null else in_model
+				if not _is_skin(base, in_model):
 					continue
 				if not _made.has(base):
-					var own := _in_head(mesh)
+					var own := surface != -1 and override != null and _in_head(mesh)
 					_made[base] = {"from": base.duplicate() if own else base, "ours": base if own else base.duplicate(), "written": []}
 				entry = {"override": override, "base": base, "ours": _made[base].ours}
-				mesh.set_surface_override_material(surface, entry.ours)
+				if surface == -1:
+					mesh.material_override = entry.ours
+				else:
+					mesh.set_surface_override_material(surface, entry.ours)
 			seen[key] = entry
 			made[entry.base] = _made[entry.base]
 	_seen = seen
@@ -88,9 +95,12 @@ func _is_skin(shown: Material, in_model: Material) -> bool:
 
 
 static func _in_head(node: Node) -> bool:
-	while node != null and not node is AaaHead:
+	# Only the generated model carries overrides owned and driven by the face rig.
+	while node != null:
+		if node.has_meta(&"aaa_head") and node.get_parent() is AaaHead:
+			return true
 		node = node.get_parent()
-	return node != null
+	return false
 
 
 func _write(entry: Dictionary, unknown: Array) -> void:
@@ -137,12 +147,15 @@ func _on_put_on(_slot: StringName, _part: Node3D) -> void:
 
 func _on_taken_off(_slot: StringName, part: Node3D) -> void:
 	for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
-		for surface in mesh.get_surface_override_material_count():
+		for surface in range(-1, mesh.get_surface_override_material_count()):
 			var entry: Dictionary = _seen.get([mesh.get_instance_id(), surface], {})
 			if entry.is_empty():
 				continue
-			if _in_head(mesh):
+			if entry.ours == entry.base:
 				_take_back(_made[entry.base])
-			else:
+			elif surface == -1:
+				if mesh.material_override == entry.ours:
+					mesh.material_override = entry.override
+			elif mesh.get_surface_override_material(surface) == entry.ours:
 				mesh.set_surface_override_material(surface, entry.override)
 			_seen.erase([mesh.get_instance_id(), surface])

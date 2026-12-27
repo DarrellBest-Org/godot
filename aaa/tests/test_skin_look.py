@@ -31,6 +31,8 @@ def test_changing_one_person_leaves_the_other(settings: Settings, tmp_path: Path
     assert report["against_painted"][0] < 50 < 5000 < report["against_painted"][1], "as if painted in that tone"
     assert report["own_shader"][:3] == [True, 1, pytest.approx(0.4)] and report["own_shader"][3] < 1e-5
     assert all(report["made_head"]), "an AaaHead keeps the materials that its face rig drives"
+    assert report["head_isolated"], "an ordinary child of a head can still share its material"
+    assert report["override_toned"] and report["override_back"], "the active material is restored on removal"
 
 
 @pytest.mark.godot
