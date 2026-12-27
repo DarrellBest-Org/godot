@@ -60,7 +60,8 @@ def test_what_does_not_fit_is_refused(settings: Settings) -> None:
         "the body has no bone wing",
         "has bones of its own",
         "follows the bone 'wing'",
+        "invalid bone for bind 0",
     ):
         assert complaint in json.dumps(error)
     report = _report(Path(error["log"]).read_text(errors="replace").splitlines())
-    assert report["refused"] == [False] * 4 and report["unchanged"]
+    assert report["refused"] == [False] * 6 and report["unchanged"]
