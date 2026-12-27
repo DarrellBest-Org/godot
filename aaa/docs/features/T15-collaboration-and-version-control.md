@@ -1,8 +1,10 @@
 # T15 Collaboration and version control (added 2026-12-21)
 
-**Rating: 30 / 100.** Goal: 100. Many people and agents editing one project.
+**Rating: 35 / 100.** Goal: 100. Many people and agents editing one project.
 
-**Rating basis:** Text scenes in git plus BOARD.md claims; no scene diffs or locking.
+**Rating basis:** Text scenes in Git and issue-based coordination earned 30. Reviewable changes and three-way
+merges for text scenes raise this to 35 (PR #285, issue #372). In the grove fixture, two changes account for
+313 lines of raw diff. Separate objects, locking and isolated editing still need proof.
 
 ## What 100 looks like
 
@@ -25,13 +27,15 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Evidence that proves it
 
-- Merge test
+- Run `python -m pytest -s tests/test_scene_diff.py` from `aaa`. The tests merge independent edits to
+  the pool scene, report conflicts on the same property and load the merged fixtures in Godot.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Text scenes.
-- **Ours:** `BOARD.md` claims.
-- **Gap to 100:** Scene diffs and locking.
+- **Ours:** GitHub Issues for ownership, review history and evidence. Use `aaa scene diff A B` to review
+  node and resource changes and `aaa scene merge BASE OURS THEIRS --out RESULT` to combine edits.
+- **Gap to 100:** Binary scenes, one file per object, locking and isolated editing.
 
 ## How it gets built
 

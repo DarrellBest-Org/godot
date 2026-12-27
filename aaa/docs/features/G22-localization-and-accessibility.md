@@ -1,8 +1,10 @@
 # G22 Localization and accessibility (added 2026-12-21)
 
-**Rating: 45 / 100.** Goal: 100. Every language and every player.
+**Rating: 47 / 100.** Goal: 100. Every language and every player.
 
-**Rating basis:** Stock credit: TranslationServer, text server and an AccessKit screen reader. No subtitle or options framework. We have built nothing.
+**Rating basis:** TranslationServer, text layout and AccessKit earned 45. The UI audit detects clipped labels
+under pseudo-localization and missing accessible names in the test menus (PR #286, issue #371). These
+checks raise the rating to 47. A screen reader walkthrough of real menus is still needed.
 
 ## What 100 looks like
 
@@ -31,8 +33,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** TranslationServer, text server, AccessKit screen reader.
-- **Ours:** Nothing.
-- **Gap to 100:** Subtitles and options.
+- **Ours:** `aaa ui-audit res://menu.tscn` expands labels and checks accessible names. Run
+  `python -m pytest -s tests/test_ui_audit.py` from `aaa` to reproduce the seeded cases.
+- **Gap to 100:** Subtitles, options, coverage of real screens and checks with assistive technology.
 
 ## How it gets built
 
