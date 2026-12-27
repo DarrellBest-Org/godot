@@ -153,7 +153,7 @@ public:
 		LocalVector<StreamedTexture> streamed_textures;
 		TextureStreaming::Handle feedback_handles[ShaderCompiler::MAX_STREAMING_SLOTS] = {};
 		uint32_t feedback_slots = 0; // Bit mask of the slots that have a handle.
-		SelfList<MaterialData> streaming_fade_element{ this };
+		LocalVector<TextureStreaming::Handle> fading_handles; // Those it is listed under in MaterialStorage::streaming_fade_materials.
 		uint32_t virtual_slots = 0; // Those of them that bind the pool of a virtual texture instead of the texture.
 		SelfList<MaterialData> virtual_textures_element{ this };
 		uint64_t feedback_pass = 0;
@@ -161,6 +161,7 @@ public:
 		UVMapping uv_mapping[2];
 		bool uv_mapping_known = false; // False for custom shaders, which can do anything with the coordinates.
 
+		void _update_fading_handles();
 		void _update_virtual_texture_infos();
 		void _update_uv_mapping(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms);
 
@@ -368,13 +369,13 @@ private:
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
 
-	SelfList<MaterialData>::List streaming_fade_materials; // All that have room for it in their uniform buffer.
+	HashMap<TextureStreaming::Handle, HashSet<MaterialData *>> streaming_fade_materials; // All that have room for it in their uniform buffer, by texture.
 	SelfList<MaterialData>::List virtual_texture_materials; // All that use one.
 
 	static void _material_uniform_set_erased(void *p_material);
 
 public:
-	void update_streaming_min_lods();
+	void update_streaming_min_lods(Span<TextureStreaming::Handle> p_handles); // Of the materials that sample any of these.
 	// The texture isn't virtual anymore, or gone.
 	void update_materials_with_virtual_texture(TextureStreaming::Handle p_handle);
 
