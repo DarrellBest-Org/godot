@@ -1315,9 +1315,11 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=here / "game/addons/aaa_rubble/pieces")
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/rubble_scans")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--pillow", type=Path, default=here / ".venv/bin/python", help="a Python that has Pillow")
+    venv = ".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python"
+    parser.add_argument("--pillow", type=Path, default=here / venv, help="a Python that has Pillow")
     parser.add_argument("--skip-textures", action="store_true", help="only rebuild the meshes")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     if not options.skip_textures:
         paint_atlas(options.out, options.cache, options.seed, options.pillow)
