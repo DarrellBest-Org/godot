@@ -2932,7 +2932,7 @@
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
 		</member>
 		<member name="rendering/driver/depth_prepass/skip_unread_roughness" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the depth prepass does not work out the roughness of surfaces where only screen-space ambient occlusion or screen-space indirect lighting read what it draws. They look at normals alone, so the picture is the same. Turn it off if a compositor effect reads the roughness without setting [member CompositorEffect.needs_normal_roughness].
+			If [code]true[/code], the depth prepass does not work out the roughness of surfaces where only screen-space ambient occlusion or screen-space indirect lighting read what it draws. They look at normals alone, so the picture is the same. Turn it off if a compositor effect reads the roughness without setting [member CompositorEffect.needs_normal_roughness]. With [member rendering/driver/depth_prepass/occlusion_normals] at [b]Depth[/b] the roughness is left out either way.
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
 		</member>
 		<member name="rendering/driver/threads/thread_model" type="int" setter="" getter="" default="1" experimental="This setting has several known bugs which can lead to crashing, especially when using particles or resizing the window. Not recommended for use in production at this stage.">
