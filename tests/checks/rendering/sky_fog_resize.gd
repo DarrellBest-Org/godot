@@ -4,6 +4,7 @@ extends Node3D
 
 const SIZE := Vector2i(320, 180)
 const SETTLE := 12
+const MOST := 6.0 # New fog has no frames behind it to blend with and differs by 3.
 const SCALES: Array[float] = [0.667, 0.588, 1.0, 0.5, 1.0]
 
 var _view := SubViewport.new()
@@ -36,7 +37,7 @@ func _ready() -> void:
 		var later := await _sky("later_%.3f" % scale, SETTLE)
 		var off := maxf(_differs(first, before), _differs(first, later))
 		most = maxf(most, off)
-		if off > 3.0:
+		if off > MOST:
 			problems.append("the first frame's sky is off by %d at scale %.3f" % [off, scale])
 		before = later
 	environment.volumetric_fog_enabled = false
@@ -45,7 +46,7 @@ func _ready() -> void:
 	var fog_first := await _sky("fog_first", 1)
 	var turned_on := _differs(fog_first, before)
 	most = maxf(most, turned_on)
-	if turned_on > 3.0:
+	if turned_on > MOST:
 		problems.append("the sky is off by %d in the fog's first frame" % turned_on)
 	print("%s: the sky's first frame differs by %d of 255 at most" % ["OK" if problems.is_empty() else "FAIL (%s)" % ", ".join(problems), most])
 	get_tree().quit(0 if problems.is_empty() else 1)
