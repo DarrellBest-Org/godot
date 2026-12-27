@@ -167,3 +167,9 @@ A whole thing with `INSTANCE_FLAG_PLAIN_DEPTH` looks as it does without it, and 
     godot --path tests/checks/rendering res://plain_depth.tscn
 
 It draws boxes that share one mesh and a material that can cut a hole, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+The sky stays as bright as it was in the first frame after a viewport with volumetric fog changes its size:
+
+    godot --path tests/checks/rendering res://sky_fog_resize.tscn
+
+It changes the 3D scale a few times, turns the fog off and on, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
