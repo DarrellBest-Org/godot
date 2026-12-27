@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-12-26 · GitHub Issues for ownership, history and evidence
+
+Issues are enabled. The [workflow](../../AGENTS.md#github-issues-workflow) supersedes the file-based tracking
+decisions of December 19 and 21. Append dated issue comments to preserve claims, handoffs, review decisions
+and verification across branches. Link evidence for each revision from the PR. This avoids conflicts over
+a shared file and preserves the history after a merge. The [migration](https://github.com/DarrellBest-Org/godot/issues/361)
+links the original snapshot and the imported work.
+
 ## 2026-12-19: stock Godot 4.7.2 for milestone 1, platform code under `aaa/`
 The fork's master is 4.9-dev and CONA ships on 4.7.2 .NET. Milestone 1 changes no engine code, so it runs on the
 official 4.7.2 build and lives in `aaa/` beside the engine tree. Engine changes come later, one at a time, each
@@ -31,7 +39,7 @@ Pixel metrics (SSIM) only mean something for the same viewpoint. Street photos n
 `look` mode compares image statistics and ranks gaps with advice. A frame pair whose edges disagree is flagged
 for review instead of scored. LPIPS/DINOv2 are deferred (PyTorch and weights).
 
-## 2026-12-19: issues tracked in `docs/BACKLOG.md`
+## 2026-12-19 · File tracking (superseded 2026-12-26)
 The fork has issues disabled and repository settings cannot be changed from the agent's environment. Move to
 issues when they are enabled.
 
@@ -148,7 +156,7 @@ exposes the hook, but these items need renderer internals).
 Status (2026-12-21): the branch is cut: `aaa/4.7` is at `ed1daf0bf0`, upstream `4.7.2-stable`. The workflow
 builds it (`engine-ref: aaa/4.7`).
 
-## 2026-12-21: claims are pushed straight to master; one board, one catalog
+## 2026-12-21 · Board claims (superseded 2026-12-26)
 
 Owner: "you claim a feature, push it to master, then start working on the feature, do a pr, and submit visual
 evidence." A claim only counts once every agent can see it, and a claim inside a PR is invisible until merge, so a

@@ -535,7 +535,8 @@ WAVE_FACE = Face(SPOTTED, 0.165, 1.0, soot=0.20)
 def pillow_python() -> str:
     """The project's own Python. A git worktree has none, so the folders above it are searched as well."""
     for folder in Path(__file__).resolve().parents:
-        for candidate in (folder / ".venv/bin/python", folder / "aaa/.venv/bin/python"):
+        venv = ".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python"
+        for candidate in (folder / venv, folder / "aaa" / venv):
             if candidate.is_file():
                 return str(candidate)
     return shutil.which("python3") or "python3"
@@ -1522,7 +1523,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--seed", type=int, default=5)
     parser.add_argument("--skip-textures", action="store_true", help="only rebuild the meshes")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     if not options.skip_textures:
         paint_atlas(options.out)
