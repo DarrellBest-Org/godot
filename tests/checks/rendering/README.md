@@ -155,3 +155,9 @@ More things with instance uniforms than there are places for in the buffer must 
     godot --path tests/checks/rendering res://instance_places.tscn
 
 It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
+
+Lists recorded on several threads give the picture that one thread gives:
+
+    godot --path tests/checks/rendering res://recorded_lists.tscn
+
+It draws 12 pictures of all kinds of instances and prints one number for all of them. The number must be the same with the project setting `rendering/rendering_device/record_draw_lists_on_threads` off, in an `override.cfg`, and with `--render-thread separate`. Forward+ only.
