@@ -128,11 +128,18 @@ static func _own_skeleton(mesh: MeshInstance3D) -> Skeleton3D:
 
 func _bones_known(part: Node3D) -> bool:
 	for mesh: MeshInstance3D in _all(part, "MeshInstance3D"):
-		if mesh.skin == null or _own_skeleton(mesh) != null:
+		if mesh.skin == null:
 			continue
+		var rig := _own_skeleton(mesh)
 		for i in mesh.skin.get_bind_count():
-			if skeleton.find_bone(mesh.skin.get_bind_name(i)) < 0:
-				push_error("AaaWardrobe: %s follows the bone '%s', which the body does not have" % [mesh.name, mesh.skin.get_bind_name(i)])
+			var bone := mesh.skin.get_bind_name(i)
+			if rig != null:
+				var at := rig.find_bone(bone) if bone != &"" else mesh.skin.get_bind_bone(i)
+				if at < 0 or at >= rig.get_bone_count():
+					push_error("AaaWardrobe: %s has an invalid bone for bind %d on its own skeleton" % [mesh.name, i])
+					return false
+			elif skeleton.find_bone(bone) < 0:
+				push_error("AaaWardrobe: %s follows the bone '%s', which the body does not have" % [mesh.name, bone])
 				return false
 	return true
 
