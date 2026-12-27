@@ -328,7 +328,7 @@ async def import_ies(
     spot_angle: float | None = None,
     size: int = 256,
 ) -> dict[str, Any]:
-    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    """Imports an IESNA LM-63 photometric profile (Types A, B, C) (.ies) into an sRGB-encoded projector PNG for Godot's
     SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
     peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
     artifacts/ies/<name>_<kind>.png."""
@@ -531,12 +531,25 @@ async def playtest(
     scene: str | None = None,
     spot: str | None = None,
     record_fps: int | None = None,
+    camera_path: str | None = None,
+    camera_preroll: int | None = None,
+    camera_samples: int = 1,
+    camera_shutter: float = 180.0,
+    camera_fstop: float | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
+    camera_path: plays that camera path or sequence of paths ("" the first) after the shots; every frame's shot,
+    pose, fov and focus are in camera_path.json,
+    and with record_fps the clip is the fly-through. camera_samples (1 to 64, with record_fps) draws that many frames
+    per clip frame and averages those inside the shutter (camera_shutter degrees) into true motion blur: slow, for final
+    footage; camera_fstop also draws each from its own point
+    on the lens (true depth of field; needs focus keys). camera_preroll (0 to 600 frames) makes it a trailer: each
+    shot's first pose is drawn that many frames before the shot starts (exposure, fog and reflections settle), and
+    the clip and sheet hold the path's own frames only.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -552,6 +565,11 @@ async def playtest(
             scene=scene,
             spot=spot,
             record_fps=record_fps,
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
         ),
         _project_lock,
     )
@@ -569,8 +587,8 @@ async def baseline_check(
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
     its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
-    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
-    the side-by-sides with view_image before approving anything."""
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip, 0.05 and lpips, 0.013: lower is better). Look at the
+    side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
             run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene

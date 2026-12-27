@@ -3,17 +3,20 @@ frames at full detail."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
-pytestmark = [pytest.mark.godot, pytest.mark.render]
-
 BARREL = "res://assets/polyhaven/Barrel_02/Barrel_02_1k.gltf"  # imported with meshes/generate_lods=true
 
 
+@pytest.mark.godot
+@pytest.mark.render
 def test_a_barrel_switches_lod_on_the_dolly_and_each_switch_is_scored(settings: Settings, tmp_path) -> None:
     report = Platform(settings).lod_pop(BARREL, out=str(tmp_path / "barrel"))
     print("LODPOP", {key: report[key] for key in ("pop", "full_detail_pop", "worst_switch_drop", "triangles")})
@@ -39,6 +42,8 @@ def test_lod_pop_refuses_a_threshold_that_turns_lods_off(settings: Settings) -> 
 GATE = ["res://assets/polyhaven/old_tyre", "res://kit/pool/pool_gable.glb"]  # a folder and a model, both with LODs
 
 
+@pytest.mark.godot
+@pytest.mark.render
 def test_the_lod_gate_measures_every_lod_model_given_and_fails_one_over_budget(settings: Settings) -> None:
     platform = Platform(settings)
     report = platform.lod_gate(GATE)
@@ -51,6 +56,29 @@ def test_the_lod_gate_measures_every_lod_model_given_and_fails_one_over_budget(s
     assert drops == sorted(drops, reverse=True) and report["worst_switch_drop"] == drops[0]
     strict = platform.lod_gate(GATE, max_drop=min(drops) / 2)  # half the smaller measured drop: both over it
     assert not strict["ok"] and set(strict["failed"]) == set(models)
+
+
+def test_lod_gate_preserves_all_frames(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    paths = ["kit/door.glb", "kit__door.glb"]
+    for path in paths:
+        model = project / path
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.touch()
+        model.with_suffix(".glb.import").write_text('importer="scene"\nmeshes/generate_lods=true\n')
+    platform = Platform(replace(settings, project=project))
+
+    def capture(model: str, threshold: float, out: str) -> dict:
+        folder = Path(out)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "frame.txt").write_text(model)
+        return {"folder": out, "switches": [], "worst_switch_drop": 0, "triangles": {"first": 1, "last": 1}}
+
+    monkeypatch.setattr(platform, "lod_pop", capture)
+    report = platform.lod_gate(["res://", "res://kit"])
+    assert report["ok"] and report["count"] == 2
+    for result in report["models"]:
+        assert (Path(result["folder"]) / "frame.txt").read_text() == result["model"]
 
 
 def test_the_lod_gate_refuses_what_it_cannot_measure(settings: Settings) -> None:

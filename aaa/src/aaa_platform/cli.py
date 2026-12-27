@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
 
-    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies = commands.add_parser("ies", help="IESNA LM-63 profile (Types A, B, C) to a Godot light projector PNG and JSON")
     ies.add_argument("source", help="IESNA LM-63 .ies file")
     ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
     ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
@@ -384,6 +384,37 @@ def build_parser() -> argparse.ArgumentParser:
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument(
+        "--camera-path",
+        nargs="?",
+        const="",
+        default=None,
+        help="play a camera path or sequence after the shots (default: the first)",
+    )
+    play.add_argument(
+        "--camera-preroll",
+        type=int,
+        metavar="FRAMES",
+        help="with --camera-path: draw each shot's first pose this many frames before it starts, and cut a "
+        "recording's clip to the path's own frames (a trailer)",
+    )
+    play.add_argument(
+        "--camera-samples",
+        type=int,
+        default=1,
+        metavar="N",
+        help="with --camera-path and --record: draw N frames per clip frame and average those inside the shutter "
+        "(true motion blur; 16 is a good start)",
+    )
+    play.add_argument(
+        "--camera-shutter", type=float, default=180.0, metavar="DEGREES", help="shutter of --camera-samples (180)"
+    )
+    play.add_argument(
+        "--camera-fstop",
+        type=float,
+        metavar="F",
+        help="with --camera-samples: true depth of field at this f-stop, focused by the path's focus keys",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -460,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--threshold",
         type=float,
-        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+        help="passing score: lowest for ssim (0.97) and dinov2 (0.99), highest for flip (0.05) and lpips (0.013)",
     )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")
@@ -585,6 +616,11 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
+            camera_path=args.camera_path,
+            camera_preroll=args.camera_preroll,
+            camera_samples=args.camera_samples,
+            camera_shutter=args.camera_shutter,
+            camera_fstop=args.camera_fstop,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,

@@ -222,8 +222,18 @@ class Platform:
         spot: str | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
+        camera_path: str | None = None,
+        camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
+        camera_fstop: float | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,
@@ -678,8 +688,8 @@ class Platform:
             raise AaaError("not_found", "No model imported with automatic LODs under the paths given.", paths=paths)
         results: list[dict[str, Any]] = []
         for model in models:
-            # Frames per model under its whole path: two models with one file name must not share a folder.
-            out = self.settings.artifacts / "lod_gate" / model.removeprefix("res://").replace("/", "__")
+            # Flattening separators aliases kit/door.glb with kit__door.glb. Keep a fixed-length key per resource.
+            out = self.settings.artifacts / "lod_gate" / hashlib.sha256(model.encode("utf-8")).hexdigest()
             try:
                 run = self.lod_pop(model, threshold, str(out))
             except AaaError as error:  # one broken model fails the gate, the others are still measured
@@ -865,7 +875,7 @@ class Platform:
         spot_angle: float | None = None,
         size: int = ies_profiles.DEFAULT_SIZE,
     ) -> dict[str, Any]:
-        """Converts an IESNA LM-63 Type C profile into a Godot SpotLight3D or OmniLight3D projector PNG and JSON
+        """Converts an IESNA LM-63 profile (Type A, B or C) to a Godot SpotLight3D or OmniLight3D projector PNG and JSON
         sidecar (see ies.export)."""
         source_path = self._path(source)
         if kind not in ("spot", "omni"):
