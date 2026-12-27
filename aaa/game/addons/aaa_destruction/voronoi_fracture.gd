@@ -10,6 +10,9 @@ extends RefCounted
 const SURFACE_OUTER := 0
 ## Surface index for freshly cut interior faces.
 const SURFACE_INNER := 1
+## Tag of an outer face that is not a side of a box. Each face's `cut` is the site across it (0 or more), or -1 to -6
+## for the box's sides +Z, -Z, +X, -X, +Y, -Y.
+const NO_SIDE := -7
 
 
 ## Fractures `solid` (`Vector3` box size in meters centred at the origin, `Array[Plane]` of outward half-spaces, or a
@@ -101,7 +104,7 @@ static func build_chunk_from_plan(plan: Dictionary, index: int) -> Dictionary:
 			continue
 		var normal := delta / length
 		var plane := Plane(normal, normal.dot((site + other) * 0.5))
-		var clipped := _clip_poly(cell, plane, on_eps, skip_eps, SURFACE_INNER, _planar_uv(normal))
+		var clipped := _clip_poly(cell, plane, on_eps, skip_eps, SURFACE_INNER, _planar_uv(normal), entry[1])
 		if clipped.is_empty():
 			return {}
 		if not is_same(clipped, cell):
@@ -290,17 +293,17 @@ static func _box_polytope(size: Vector3) -> Dictionary:
 		Vector3(-h.x, -h.y, h.z), Vector3(h.x, -h.y, h.z), Vector3(h.x, h.y, h.z), Vector3(-h.x, h.y, h.z),
 	])
 	var faces: Array[Dictionary] = [
-		{"verts": PackedInt32Array([4, 7, 6, 5]), "plane": Plane(Vector3.BACK, h.z), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([4, 7, 6, 5]), "plane": Plane(Vector3.BACK, h.z), "surface": SURFACE_OUTER, "cut": -1,
 				"uv": {"o": Vector3(-h.x, h.y, h.z), "u": Vector3.RIGHT, "v": Vector3.DOWN, "b": Vector2.ZERO}},
-		{"verts": PackedInt32Array([1, 2, 3, 0]), "plane": Plane(Vector3.FORWARD, h.z), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([1, 2, 3, 0]), "plane": Plane(Vector3.FORWARD, h.z), "surface": SURFACE_OUTER, "cut": -2,
 				"uv": {"o": Vector3(h.x, h.y, -h.z), "u": Vector3.LEFT, "v": Vector3.DOWN, "b": Vector2.ZERO}},
-		{"verts": PackedInt32Array([5, 6, 2, 1]), "plane": Plane(Vector3.RIGHT, h.x), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([5, 6, 2, 1]), "plane": Plane(Vector3.RIGHT, h.x), "surface": SURFACE_OUTER, "cut": -3,
 				"uv": {"o": Vector3(h.x, h.y, h.z), "u": Vector3.FORWARD, "v": Vector3.DOWN, "b": Vector2.ZERO}},
-		{"verts": PackedInt32Array([0, 3, 7, 4]), "plane": Plane(Vector3.LEFT, h.x), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([0, 3, 7, 4]), "plane": Plane(Vector3.LEFT, h.x), "surface": SURFACE_OUTER, "cut": -4,
 				"uv": {"o": Vector3(-h.x, h.y, -h.z), "u": Vector3.BACK, "v": Vector3.DOWN, "b": Vector2.ZERO}},
-		{"verts": PackedInt32Array([3, 2, 6, 7]), "plane": Plane(Vector3.UP, h.y), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([3, 2, 6, 7]), "plane": Plane(Vector3.UP, h.y), "surface": SURFACE_OUTER, "cut": -5,
 				"uv": {"o": Vector3(-h.x, h.y, -h.z), "u": Vector3.RIGHT, "v": Vector3.BACK, "b": Vector2.ZERO}},
-		{"verts": PackedInt32Array([0, 4, 5, 1]), "plane": Plane(Vector3.DOWN, h.y), "surface": SURFACE_OUTER,
+		{"verts": PackedInt32Array([0, 4, 5, 1]), "plane": Plane(Vector3.DOWN, h.y), "surface": SURFACE_OUTER, "cut": -6,
 				"uv": {"o": Vector3(-h.x, -h.y, h.z), "u": Vector3.RIGHT, "v": Vector3.FORWARD, "b": Vector2.ZERO}},
 	]
 	return {"verts": verts, "faces": faces}
@@ -385,7 +388,7 @@ static func _mesh_polytope(mesh: Mesh) -> Dictionary:
 ## Clips an indexed convex polytope to `plane.distance_to(p) <= 0`. Vertex signs and edge intersections are shared
 ## across faces; unmatched on-plane half-edges stitch the closed cap loop, handling degenerate and near-coplanar cuts.
 static func _clip_poly(poly: Dictionary, plane: Plane, on_eps: float, skip_eps: float, cap_surf: int,
-		cap_uv: Dictionary) -> Dictionary:
+		cap_uv: Dictionary, cap_cut: int = NO_SIDE) -> Dictionary:
 	var verts: PackedVector3Array = poly["verts"]
 	var n := verts.size()
 	var dist := PackedFloat32Array()
@@ -441,7 +444,8 @@ static func _clip_poly(poly: Dictionary, plane: Plane, on_eps: float, skip_eps: 
 			out.resize(out.size() - 1)
 		if out.size() < 3:
 			continue
-		kept.append({"verts": out, "plane": face["plane"], "surface": face["surface"], "uv": face["uv"]})
+		kept.append({"verts": out, "plane": face["plane"], "surface": face["surface"], "uv": face["uv"],
+				"cut": face["cut"]})
 		for i in out.size():
 			var u := out[i]
 			var w := out[(i + 1) % out.size()]
@@ -456,7 +460,7 @@ static func _clip_poly(poly: Dictionary, plane: Plane, on_eps: float, skip_eps: 
 	if not boundary.is_empty():
 		var cap := _chain_cap(boundary, work, plane.normal)
 		if cap.size() >= 3:
-			kept.append({"verts": cap, "plane": plane, "surface": cap_surf, "uv": cap_uv})
+			kept.append({"verts": cap, "plane": plane, "surface": cap_surf, "uv": cap_uv, "cut": cap_cut})
 	return _compact_poly(work, kept) if kept.size() >= 4 else {}
 
 
@@ -517,7 +521,8 @@ static func _compact_poly(verts: PackedVector3Array, faces: Array[Dictionary]) -
 				remap[fv[i]] = compact.size()
 				compact.append(verts[fv[i]])
 			mapped[i] = remap[fv[i]]
-		out.append({"verts": mapped, "plane": face["plane"], "surface": face["surface"], "uv": face["uv"]})
+		out.append({"verts": mapped, "plane": face["plane"], "surface": face["surface"], "uv": face["uv"],
+				"cut": face["cut"]})
 	return {"verts": compact, "faces": out}
 
 
@@ -567,7 +572,7 @@ static func _try_collapse(faces: Array[Dictionary], keep: int, drop: int) -> Arr
 		for i in mapped.size():
 			var e := Vector2i(mapped[i], mapped[(i + 1) % mapped.size()])
 			half[e] = half.get(e, 0) + 1
-		out.append({"verts": mapped, "plane": f["plane"], "surface": f["surface"], "uv": f["uv"]})
+		out.append({"verts": mapped, "plane": f["plane"], "surface": f["surface"], "uv": f["uv"], "cut": f["cut"]})
 	if out.size() < 4:
 		return []
 	for e: Vector2i in half:
@@ -606,7 +611,10 @@ static func _finalize_chunk(poly: Dictionary, site: Vector3, min_edge: float, sc
 		return {}
 	var com := ref + weighted_com / volume
 	if not relief_ctx.is_empty():
-		return _build_relieved_chunk(clean, site, volume, com, relief_ctx, chunk_index)
+		var relieved := _build_relieved_chunk(clean, site, volume, com, relief_ctx, chunk_index)
+		if not relieved.is_empty():
+			relieved["support"] = _support_part(clean, volume, chunk_index)
+		return relieved
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -633,10 +641,37 @@ static func _finalize_chunk(poly: Dictionary, site: Vector3, min_edge: float, sc
 		"vertices": vertices, "triangles": triangles, "normals": normals, "uvs": uvs,
 		"triangle_surfaces": tri_surfaces, "hull_points": pverts,
 		"volume": volume, "center_of_mass": com,
-		"seed": site, "bounds": _poly_bounds(clean),
+		"seed": site, "bounds": _poly_bounds(clean), "support": _support_part(clean, volume, chunk_index),
 	}
 	chunk["centered_surfaces"] = _pack_centered_surfaces(chunk)
 	return chunk
+
+
+## What `AaaSupportGraph` needs to know of a piece: the sites across its cut faces with each face's area and outward
+## normal, and its polygons on the sides of the box (`skins`, `[side, polygon]`).
+static func _support_part(poly: Dictionary, volume: float, index: int) -> Dictionary:
+	var verts: PackedVector3Array = poly["verts"]
+	var neighbours := PackedInt32Array()
+	var areas := PackedFloat32Array()
+	var normals := PackedVector3Array()
+	var skins: Array = []
+	for f: Dictionary in poly["faces"]:
+		var cut := int(f["cut"])
+		var fv: PackedInt32Array = f["verts"]
+		if cut >= 0:
+			var twice := Vector3.ZERO
+			for k in range(1, fv.size() - 1):
+				twice += (verts[fv[k]] - verts[fv[0]]).cross(verts[fv[k + 1]] - verts[fv[0]])
+			neighbours.append(cut)
+			areas.append(twice.length() * 0.5)
+			normals.append((f["plane"] as Plane).normal)
+		elif cut > NO_SIDE:
+			var polygon := PackedVector3Array()
+			for vi in fv:
+				polygon.append(verts[vi])
+			skins.append([-1 - cut, polygon])
+	return {"index": index, "volume": volume, "neighbours": neighbours, "areas": areas, "normals": normals,
+			"skins": skins}
 
 
 ## Packs centered surface arrays `[outer, inner]` on the worker thread so main-thread `chunk_mesh()` skips remapping.
@@ -1315,7 +1350,7 @@ static func _clone_poly(poly: Dictionary) -> Dictionary:
 	var faces: Array[Dictionary] = []
 	for f: Dictionary in poly["faces"]:
 		faces.append({"verts": (f["verts"] as PackedInt32Array).duplicate(),
-				"plane": f["plane"], "surface": f["surface"], "uv": f["uv"]})
+				"plane": f["plane"], "surface": f["surface"], "uv": f["uv"], "cut": f["cut"]})
 	return {"verts": (poly["verts"] as PackedVector3Array).duplicate(), "faces": faces}
 
 
