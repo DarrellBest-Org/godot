@@ -670,7 +670,11 @@ void RaycastOcclusionCull::_init_embree() {
 	_MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
 
-	String settings = vformat("threads=%d", MAX(1, OS::get_singleton()->get_processor_count() - 2));
+	// These threads are Embree's own, not the WorkerThreadPool's. Every one of them is woken for each rebuild and spins
+	// until it is over, whether or not there is work left for it. One for every processor would leave none for the
+	// threads that make the frame, and more than a few don't make a rebuild shorter.
+	const int thread_count = CLAMP(OS::get_singleton()->get_processor_count() / 2, 1, MAX_BUILD_THREADS);
+	String settings = vformat("threads=%d", thread_count);
 	ebr_device = rtcNewDevice(settings.utf8().ptr());
 }
 
