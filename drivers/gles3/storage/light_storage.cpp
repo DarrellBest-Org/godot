@@ -40,6 +40,8 @@
 #include "drivers/gles3/rasterizer_util_gles3.h"
 #include "drivers/gles3/storage/render_scene_buffers_gles3.h"
 #include "drivers/gles3/storage/utilities.h"
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 using namespace GLES3;
 
@@ -1014,24 +1016,34 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 				break;
 			}
 		}
-		//find the one used last
 		if (rpi->atlas_index == -1) {
-			//everything is in use, find the one least used via LRU
-			uint64_t pass_min = 0;
+			// Everything is in use: take the place of the probe not shown for the longest. Probes are drawn before the viewports, so one
+			// that is in view was last shown in the frame before.
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			uint64_t oldest = frame;
+			int oldest_index = -1;
 
 			for (int i = 0; i < atlas->reflections.size(); i++) {
 				ReflectionProbeInstance *rpi2 = reflection_probe_instance_owner.get_or_null(atlas->reflections[i].owner);
-				if (rpi2->last_pass < pass_min) {
-					pass_min = rpi2->last_pass;
-					rpi->atlas_index = i;
+				if (!rpi2->rendering && rpi2->last_pass + 1 < frame && rpi2->last_pass < oldest) {
+					oldest = rpi2->last_pass;
+					oldest_index = i;
 				}
 			}
+
+			if (oldest_index == -1) {
+				WARN_PRINT_ONCE("More reflection probes are in view than the reflection atlas has room for (" + itos(atlas->count) + "). The others show no reflections. Consider increasing Rendering > Reflections > Reflection Atlas > Reflection Count in the Project Settings.");
+				return false;
+			}
+
+			reflection_probe_release_atlas_index(atlas->reflections[oldest_index].owner);
+			rpi->atlas_index = oldest_index;
 		}
+
+		rpi->last_pass = RSG::rasterizer->get_frame_number(); // Not shown yet, but the next one to ask in this frame must not take its place.
 	}
 
-	if (rpi->atlas_index != -1) { // should we fail if this is still -1 ?
-		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
-	}
+	atlas->reflections.write[rpi->atlas_index].owner = p_instance;
 
 	rpi->atlas = p_reflection_atlas;
 	rpi->rendering = true;

@@ -155,6 +155,12 @@ The sky stays as bright as it was in the first frame after a viewport with volum
 
 It changes the 3D scale a few times, turns the fog off and on, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
 
+More reflection probes than the reflection atlas has room for:
+
+    godot --path tests/checks/rendering res://probe_room.tscn
+
+One in view takes the place of one that is not, and with all of them in view the last goes without. It prints OK when each mirror ball looked at shows its probe's picture and nothing is logged but a warning. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too.
+
 A reflection probe uses the pipelines of the color pass:
 
     godot --path tests/checks/rendering res://probe_pipelines.tscn
