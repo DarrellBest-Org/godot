@@ -89,13 +89,16 @@ class Tape:
             np.char.startswith(parts.astype(str), "Left") & arm & ~np.char.endswith(parts.astype(str), "Arm")
         )
         self.foot = np.flatnonzero(np.isin(parts, ("LeftFoot", "LeftToes")))
+        # Skin alone, not the clothes that come with the mesh.
+        self.middle, self.hand, self.foot = (np.intersect1d(x, self.used) for x in (self.middle, self.hand, self.foot))
 
     def slice(self, vertices: np.ndarray, height: float, one_leg: bool = False) -> np.ndarray:
-        a, b = vertices[self.trunk[:, 0]], vertices[self.trunk[:, 1]]
-        cut = (a[:, 1] < height) != (b[:, 1] < height)
+        below = vertices[:, 1] < height
+        cut = self.trunk[below[self.trunk[:, 0]] != below[self.trunk[:, 1]]]
+        a, b = vertices[cut[:, 0]], vertices[cut[:, 1]]
         if one_leg:
-            cut &= (a[:, 0] > 0.0) & (b[:, 0] > 0.0)
-        a, b = a[cut], b[cut]
+            left = (a[:, 0] > 0.0) & (b[:, 0] > 0.0)
+            a, b = a[left], b[left]
         return (a + (b - a) * ((height - a[:, 1]) / (b[:, 1] - a[:, 1]))[:, None])[:, [0, 2]]
 
     def round(self, vertices: np.ndarray, height: float, one_leg: bool = False) -> float:

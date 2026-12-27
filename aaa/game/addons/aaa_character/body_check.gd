@@ -8,6 +8,7 @@ const VIEWS := {"front": 0.0, "side": -90.0, "back": 180.0, "turned": -35.0}
 var _camera: Camera3D
 var _only := "*"
 var _whole: Mesh  # the skin before any of it is hidden
+var _surfaces: Array[Array] = []  # its points, and those of each of its shapes
 
 
 func _initialize() -> void:
@@ -24,15 +25,22 @@ func _run() -> void:
 		if argument.begins_with("--"):
 			continue
 		var folder := argument.get_slice(",", 0)
+		if not FileAccess.file_exists(folder.path_join("body.json")):
+			printerr("no body in ", folder)
+			return quit(1)
 		var body := AaaBody.from(folder)
 		root.add_child(body)
 		_whole = body.skin.mesh
+		_surfaces.clear()
+		for surface in _whole.get_surface_count():
+			var shapes := _whole.surface_get_blend_shape_arrays(surface).map(func(shape: Array) -> PackedVector3Array: return shape[Mesh.ARRAY_VERTEX])
+			_surfaces.append([_whole.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX], shapes])
 		var dressed := body.wear("suit")
 		var name := folder.get_file()
 		if "," in argument:
 			body.put_on_head(argument.get_slice(",", 1))
 			name += "_head"
-		var report := {"name": name, "dressed": dressed, "head": body.head != null, "bones": _bones(body), "vertices": 0, "sizes": {}, "ring": _ring(body), "collar": _collar(body)}
+		var report := {"name": name, "dressed": dressed, "head": body.head != null, "bones": _bones(body), "vertices": 0, "sizes": {}, "ring": _ring(body), "collar": _collar(body), "hidden": _hidden(body)}
 		for surface in _whole.get_surface_count():
 			report.vertices += _whole.surface_get_array_len(surface)
 		for slider: String in body.info.sliders:
@@ -110,6 +118,17 @@ func _ring(body: AaaBody) -> Array:
 	return [found, snappedf(least, 0.0001)]
 
 
+## How many vertices of the skin the suit hides, and the middle of them.
+func _hidden(body: AaaBody) -> Array:
+	var covered := body.covered_by("suit")
+	var points: PackedVector3Array = _surfaces[0][0]
+	var middle := Vector3.ZERO
+	for i in points.size():
+		middle += points[i] * covered[i]
+	middle /= maxi(covered.count(1), 1)
+	return [covered.count(1), snappedf(middle.x, 0.0001), snappedf(middle.y, 0.0001), snappedf(middle.z, 0.0001)]
+
+
 ## How far (metres) the suit's highest point is above the neck's joint.
 func _collar(body: AaaBody) -> float:
 	var high := -INF
@@ -123,14 +142,13 @@ func _collar(body: AaaBody) -> float:
 func _size(body: AaaBody) -> Array:
 	var low := INF
 	var high := -INF
-	for surface in _whole.get_surface_count():
-		var points: PackedVector3Array = _whole.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
-		var shapes := _whole.surface_get_blend_shape_arrays(surface)
+	for surface: Array in _surfaces:
+		var points: PackedVector3Array = surface[0]
 		var shown := points.duplicate()
-		for shape in shapes.size():
+		for shape: int in surface[1].size():
 			var weight := body.skin.get_blend_shape_value(shape)
 			if weight != 0.0:
-				var other: PackedVector3Array = shapes[shape][Mesh.ARRAY_VERTEX]
+				var other: PackedVector3Array = surface[1][shape]
 				for i in points.size():
 					shown[i] += (other[i] - points[i]) * weight
 		for point in shown:

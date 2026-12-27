@@ -13,6 +13,7 @@ var info := {}
 var head: AaaHead
 
 var _folder := ""
+var _numbers: PackedVector2Array  # of the skin's vertices, as build_body.py counted them
 
 
 ## Loads the body in a folder, or returns null.
@@ -33,6 +34,7 @@ static func from(folder: String) -> AaaBody:
 	out.wardrobe = AaaWardrobe.new()
 	out.wardrobe.skeleton = out.skeleton
 	out.wardrobe.body = out.skin
+	out._numbers = out.skin.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
 	out.sliders = AaaBodySliders.new()
 	out.sliders.skeleton = out.skeleton
 	out.sliders.sliders = about.sliders
@@ -45,6 +47,7 @@ static func from(folder: String) -> AaaBody:
 		material.set_shader_parameter("albedo_tint", Color(tone[0], tone[1], tone[2]).linear_to_srgb())
 		material.set_shader_parameter("roughness", about.roughness)
 		material.set_shader_parameter("oil", 0.0)
+		material.set_shader_parameter("normal_texture", _map(folder.path_join("body_normal.png")))
 		out.skin.set_surface_override_material(surface, material)
 	out.add_child(out.wardrobe)
 	out.add_child(out.sliders)
@@ -57,14 +60,21 @@ func wear(part: String, slot := &"suit") -> bool:
 	if model == null:
 		push_error("AaaBody: no %s in %s" % [part, _folder])
 		return false
-	var hidden := PackedByteArray()
-	hidden.resize(skin.mesh.surface_get_array_len(0))
-	for vertex: int in info.covered.get(part, []):
-		hidden[vertex] = 1
-	if wardrobe.wear(slot, model, [hidden, PackedByteArray()]):
+	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
 		return true
 	model.free()
 	return false
+
+
+## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
+func covered_by(part: String) -> PackedByteArray:
+	var listed := {}
+	for number: float in info.covered.get(part, []):
+		listed[int(number)] = true
+	var out := PackedByteArray()
+	for number: Vector2 in _numbers:
+		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
+	return out
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
@@ -99,9 +109,17 @@ func _bend_neck() -> void:
 	)
 
 
+static func _map(path: String) -> Texture2D:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		return load(path)
+	var image := Image.load_from_file(path)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
 ## An imported scene in a project, or a file anywhere else.
 static func _model(path: String) -> Node3D:
-	if ResourceLoader.exists(path):
+	if path.begins_with("res://") and ResourceLoader.exists(path):
 		return (load(path) as PackedScene).instantiate()
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()

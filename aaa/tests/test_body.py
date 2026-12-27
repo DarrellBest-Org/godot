@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -79,8 +81,59 @@ def test_a_built_body_measures_what_was_asked(body: Path, tools: None) -> None:
     assert info["measured"]["weight"] == pytest.approx(62.0, abs=1.0)
     for name in ("chest", "waist", "hips", "thigh", "neck", "crotch_height", "span", "hand", "foot"):
         assert info["measured"][name] == pytest.approx(usual[name], abs=0.012), name
-    for name in ("body.glb", "suit.glb", "body.json", "neck.json"):
+    for name in ("body.glb", "body_normal.png", "suit.glb", "body.json", "neck.json"):
         assert (body / name).read_bytes() == (body.parent / "again" / name).read_bytes(), "same inputs, same files"
+
+
+def test_bones_show_through_the_skin(body: Path, tools: None) -> None:
+    import anatomy
+    import build_body
+
+    maker = build_body.Maker("female")
+    plain = maker.body(np.array([0.5, 0.5, 0.5] + [0.0] * len(build_body.PAIRS)))
+    joints = dict(zip(maker.rig.names, maker.rig.heads @ plain, strict=True))
+    faired = anatomy.fair(plain, maker.links, joints)
+    assert np.array_equal(maker.rig.heads @ faired, maker.rig.heads @ plain), "smoother knees move no joint"
+
+    def raised(fat: float, muscle: float = 0.5) -> np.ndarray:
+        out, facing, relief = maker.smooth(plain, fat, muscle)
+        return relief(out[maker.skin], facing[maker.skin])
+
+    points, usual = maker.smooth(plain, 0.0, 0.5)[0][maker.skin], raised(0.0)
+    for side in ("Left", "Right"):
+        near = np.linalg.norm(points - joints[f"{side}LowerLeg"], axis=1) < 0.10
+        assert 0.003 < usual[near].max() < 0.009, "a kneecap of some millimetres"
+        assert usual[near].min() < -0.0005, "with hollows beside it"
+    assert np.abs(usual).max() < 0.015
+    assert np.abs(raised(2.0)).mean() < np.abs(usual).mean() < np.abs(raised(-1.0)).mean(), "less under more fat"
+    worn = maker.whole(plain, 0.0, 0.5)
+    sizes = maker.measure(worn)
+    worn[maker.cloth] += 0.01
+    assert maker.measure(worn) == sizes, "a tape goes round the skin, not the clothes"
+    assert np.abs(raised(0.0, 1.0)).mean() > np.abs(usual).mean(), "and more on the strong"
+
+
+def test_its_normal_map_goes_with_its_tangents(body: Path, tools: None) -> None:
+    import body_maps
+    from PIL import Image
+
+    points = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+    facing, uvs = np.tile([0.0, 0.0, 1.0], (4, 1)), np.array([[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])
+    triangles = np.array([[0, 1, 2], [0, 2, 3]])
+    for way, u in ((1.0, uvs), (-1.0, uvs * [-1.0, 1.0] + [1.0, 0.0])):  # as it is, and mirrored
+        tangent = body_maps.tangents(points, facing, u, triangles)
+        assert np.allclose(tangent, [way, 0.0, 0.0, way])
+
+        def slope(at: np.ndarray, _: np.ndarray) -> np.ndarray:
+            return 0.5 * at[:, 0]
+
+        found = body_maps.forms((points, facing), facing, tangent, u, triangles, slope, 32)[8:24, 8:24]
+        steep = np.array([-0.5 * way, 0.0, 1.0]) / np.sqrt(1.25)
+        assert np.abs(found / 127.5 - 1.0 - steep).max() < 0.02, "leans away from where it rises"
+
+    drawn = np.asarray(Image.open(body / "body_normal.png")).astype(float) / 127.5 - 1.0
+    assert drawn[..., 2].mean() > 0.97 and np.abs(drawn[..., :2].mean((0, 1))).max() < 0.02, "small forms only"
+    assert np.percentile(drawn[..., 2], 1) < 0.99, "but forms"
 
 
 def test_its_neck_ends_where_a_head_begins(body: Path) -> None:
@@ -95,10 +148,25 @@ def test_its_neck_ends_where_a_head_begins(body: Path) -> None:
 @pytest.mark.godot
 @pytest.mark.render
 def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: Path) -> None:
+    # From its folder, and from a project that imported it: as it was built, and with Godot's own import settings.
+    project = tmp_path / "project"
+    addon = settings.root / "game" / "addons" / "aaa_character"
+    shutil.copytree(addon, project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="bodies"\n')
+    shutil.copytree(body, project / "people" / "built")
+    shutil.copytree(body, project / "people" / "plain", ignore=shutil.ignore_patterns("*.import"))
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
     script = "res://addons/aaa_character/body_check.gd"
-    lines = Platform(settings).build(script, [str(tmp_path), str(body), "--only=*_front.png"], rendered=True)["lines"]
-    report = json.loads(next(line for line in lines if line.startswith(MARK))[len(MARK) :])
+    people = [str(body), "res://people/built", "res://people/plain"]
+    lines = here.build(script, [str(tmp_path), *people, "--only=*_front.png"], rendered=True)["lines"]
+    report, *imported = (json.loads(line[len(MARK) :]) for line in lines if line.startswith(MARK))
 
+    assert report["hidden"][0] > 5000 and len(imported) == 2
+    for other in imported:
+        assert other["dressed"] and other["ring"][1] > 0.999
+        assert other["hidden"][0] == pytest.approx(report["hidden"][0], rel=0.01), "the same skin is hidden"
+        assert other["hidden"][1:] == pytest.approx(report["hidden"][1:], abs=0.003), "in the same place"
     assert report["dressed"] and set(report["bones"]["lacks"]) == {"LeftEye", "RightEye", "Jaw"}
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"

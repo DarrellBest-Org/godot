@@ -1,4 +1,5 @@
-"""Import settings for a head's files, so a folder build_head.py wrote works in any Godot project as it is."""
+"""Import settings for the files of heads and bodies, so a folder that build_head.py or build_body.py wrote works in any
+Godot project as it is."""
 
 from __future__ import annotations
 

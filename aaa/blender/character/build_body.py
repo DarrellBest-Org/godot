@@ -17,16 +17,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+# Bodies are fitted side by side; numpy's own threads would only fight over the same cores. Before numpy is loaded.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+import anatomy
+import body_maps
+import godot_import
 import make_human
 import numpy as np
 import person
 import person_skin
 import tape
+from PIL import Image
 from scipy.optimize import least_squares
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
@@ -46,6 +55,7 @@ PAIRS = {
     "lower_arm_length": (("arms/measure-lowerarm-length",), "span"),
     "torso_length": (("torso/measure-napetowaist-dist",), "stature"),
     "hands": (("hands/l-hand-scale", "hands/r-hand-scale"), "hand"),
+    "depth": (("torso/torso-scale-depth",), "chest_depth"),
     "feet": (("feet/l-foot-scale", "feet/r-foot-scale"), "foot"),
 }
 LOOKS = {"shoulders": "torso/measure-shoulder-dist", "arms": "arms/measure-upperarm-circ"}  # not measured
@@ -63,37 +73,39 @@ FITTED = (
     "span",
     "hand",
     "foot",
+    "chest_depth",
 )
 REACH = 1.645  # standard deviations from the middle to the 5th and 95th percentile
 CLOSE = {"stature": 4.0, "weight": 2.0}  # these two count this much more than the others
 KEEP = 0.12  # pull towards the plain body: of two that measure the same, the less changed one
 RING = 0.35  # where between the neck's joint and the head's the head is put on
 STILL = 0.035  # metres around the ring over which it stops changing shape, so that any head goes on any body
+# How far down the arm the sleeve goes (0 shoulder, 1 elbow), and how wide the collar is (metres).
+SUITS = {"shirt": (0.45, 0.095), "vest": (0.02, 0.125)}
 CLOTH = 0.003  # metres that the suit stands off the skin
 # The size of a head against the face kit's, which is the mean of women and men (head length and breadth of the survey).
 HEAD = {"female": 0.975, "male": 1.025}
 ROUGH = 0.6
+MAP = 2048  # texels
 
 
 @dataclass(frozen=True)
 class Mesh:
     """A surface with a vertex for each pair of a point and its place on the texture."""
 
-    points: np.ndarray  # which of MakeHuman's vertices
+    points: np.ndarray  # which vertices of ``Maker.whole``
     uvs: np.ndarray
     triangles: np.ndarray
 
 
-def mesh(group: str, keep: np.ndarray | None = None) -> Mesh:
-    base = make_human.base()
+def mesh(faces: list[tuple[list[int], list[int]]], uvs: np.ndarray) -> Mesh:
     corners, places = [], []
-    for polygon, uv in base.faces[group]:
-        if keep is None or keep[polygon].all():
-            for i in range(1, len(polygon) - 1):
-                corners += [polygon[0], polygon[i], polygon[i + 1]]
-                places += [uv[0], uv[i], uv[i + 1]]
+    for polygon, uv in faces:
+        for i in range(1, len(polygon) - 1):
+            corners += [polygon[0], polygon[i], polygon[i + 1]]
+            places += [uv[0], uv[i], uv[i + 1]]
     pairs, index = np.unique(np.stack([corners, places], 1), axis=0, return_inverse=True)
-    uvs = base.uvs[pairs[:, 1]] * [1.0, -1.0] + [0.0, 1.0]  # glTF counts from the top
+    uvs = uvs[pairs[:, 1]] * [1.0, -1.0] + [0.0, 1.0]  # glTF counts from the top
     return Mesh(pairs[:, 0], uvs, index.reshape(-1, 3))
 
 
@@ -115,10 +127,50 @@ class Maker:
         polygons = [corners for corners, _ in base.faces["body"]]
         self.triangles = np.array([[p[0], p[i], p[i + 1]] for p in polygons for i in range(1, len(p) - 1)])
         self.skin = np.unique(self.triangles)
+        tights = np.array([corners for corners, _ in base.faces["helper-tights"]])
+        self.tights = np.concatenate([tights[:, [0, 1, 2]], tights[:, [0, 2, 3]]])
         parts = np.array(self.rig.names)[self.rig.weights.argmax(1)]
         joints = dict(zip(self.rig.names, self.rig.heads, strict=True))
         middle = self.skin[np.abs(base.vertices[self.skin, 0]) < 1e-5]
         self.tape = tape.Tape(self.triangles, parts, joints, middle)
+        # The skin that is saved is finer than the one that is measured, which is its first vertices.
+        self.finer = anatomy.Finer(base.faces["body"], len(base.vertices), len(base.uvs))
+        self.fine = mesh(self.finer.polygons(), self.finer.uvs(base.uvs))
+        self.fine_triangles = self.fine.points[self.fine.triangles]
+        self.weights = self.finer.spread(self.rig.weights)
+        self.cloth = base.group("helper-tights")
+        sides = self.finer.edges
+        self.links = np.concatenate([sides, sides[:, ::-1]])
+
+    def smooth(self, plain: np.ndarray, fat: float, muscle: float) -> tuple[np.ndarray, np.ndarray, Callable]:
+        """The body's vertices and normals before our anatomy is put on them, and what puts it on."""
+        joints = dict(zip(self.rig.names, self.rig.heads @ plain, strict=True))
+        plain = anatomy.fair(plain, self.links, joints)
+        facing = normals(plain, self.triangles)
+        out = self.finer.rounded(plain, facing)
+        who = anatomy.Build(self.sex == "female", fat, muscle)
+        skin = anatomy.Skin(plain[self.skin], facing[self.skin])
+        return out, normals(out, self.fine_triangles), lambda at, facing: anatomy.relief(at, facing, skin, joints, who)
+
+    def whole(self, plain: np.ndarray, fat: float, muscle: float) -> np.ndarray:
+        """A body from ``body`` with all its vertices and our anatomy. What it wears goes over the bones and across the
+        hollows."""
+        out, facing, relief = self.smooth(plain, fat, muscle)
+        skin = np.concatenate([self.skin, np.arange(len(plain), len(out))])
+        raised = relief(out[skin], facing[skin])
+        near, which = cKDTree(out[skin]).query(plain[self.cloth], k=6)
+        share = 1.0 / (near + 0.005)
+        lifted = (np.maximum(raised, 0.0)[which] * share).sum(1) / share.sum(1)
+        out[self.cloth] += lifted[:, None] * normals(plain, self.tights)[self.cloth]
+        out[skin] += raised[:, None] * facing[skin]
+        return out
+
+    def measure(self, whole: np.ndarray) -> dict[str, float]:
+        return self.tape(whole[: self.finer.before], self.survey)
+
+    def fatness(self, found: dict[str, float]) -> float:
+        usual = self.survey.given(stature=found["stature"])["weight"]
+        return (found["weight"] - usual) / self.survey.left("weight", "stature")
 
     def body(self, settings: np.ndarray) -> np.ndarray:
         pairs = {file: float(x) for (files, _), x in zip(PAIRS.values(), settings[3:], strict=True) for file in files}
@@ -139,43 +191,62 @@ class Maker:
 
         low = np.array([0.0] * 3 + [-1.0] * len(PAIRS))
         first = np.clip(plain if start is None else start, low + 1e-3, 1.0 - 1e-3)
-        result = least_squares(off, first, bounds=(low, 1.0), diff_step=0.02, x_scale=1.0, max_nfev=14)
-        return result.x, self.tape(self.body(result.x), self.survey)
+        for _ in range(2):  # the second time knowing what our anatomy adds
+            result = least_squares(off, first, bounds=(low, 1.0), diff_step=0.02, x_scale=1.0, max_nfev=14)
+            first = np.clip(result.x, low + 1e-3, 1.0 - 1e-3)
+            plain_body = self.body(result.x)
+            before = self.tape(plain_body, self.survey)
+            found = self.measure(self.whole(plain_body, self.fatness(before), result.x[0]))
+            goal = np.array([wanted[name] - found[name] + before[name] for name in FITTED])
+        return result.x, found
 
 
-def sliders(maker: Maker, settings: np.ndarray, measured: dict[str, float]) -> dict[str, np.ndarray]:
-    """For each shape of the body how far it moves every vertex."""
-    survey, middle, out = maker.survey, maker.body(settings), {}
-    known = ("stature", "weight")
+def _fit(sex: str, given: dict[str, float], start: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
+    maker = Maker(sex)
+    return maker.fit(maker.survey.given(**given), start)
+
+
+def sliders(maker: Maker, settings: np.ndarray, measured: dict[str, float]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """The body, and for each of its shapes how far it moves every vertex."""
+    survey, plain, out = maker.survey, maker.body(settings), {}
+    fat, muscle = maker.fatness(measured), settings[0]
+    middle = maker.whole(plain, fat, muscle)
+
+    def change(moved: np.ndarray, fat: float = fat, muscle: float = muscle) -> np.ndarray:
+        return maker.whole(plain + moved, fat, muscle) - middle
+
+    known, goals = ("stature", "weight"), {}
     for way, sign in (("down", -1.0), ("up", 1.0)):
-        reach = {
-            "height": {"stature": survey.given()["stature"] + sign * REACH * survey.deviation("stature")},
-            "weight": {"stature": measured["stature"]},
-        }
-        usual = survey.given(**reach["weight"])["weight"]
-        reach["weight"]["weight"] = usual + sign * REACH * survey.left("weight", "stature")
-        for name, given in reach.items():
-            found, _ = maker.fit(survey.given(**given), settings)
-            out[f"{name}_{way}"] = maker.body(found) - middle
-        muscle = settings.copy()
-        muscle[0] = np.clip(settings[0] + 0.5 * sign, 0.0, 1.0)
-        out[f"muscle_{way}"] = maker.body(muscle) - middle
+        goals[f"height_{way}"] = {"stature": survey.mean[0] + sign * REACH * survey.deviation("stature")}
+        usual = survey.given(stature=measured["stature"])["weight"]
+        heavy = usual + sign * REACH * survey.left("weight", "stature")
+        goals[f"weight_{way}"] = {"stature": measured["stature"], "weight": heavy}
+    with ProcessPoolExecutor(max_workers=len(goals)) as pool:
+        fits = pool.map(_fit, [maker.sex] * len(goals), goals.values(), [settings] * len(goals))
+        for name, (found, sizes) in zip(goals, fits, strict=True):
+            out[name] = change(maker.body(found) - plain, maker.fatness(sizes), found[0])
+    for way, sign in (("down", -1.0), ("up", 1.0)):
+        strong = settings.copy()
+        strong[0] = np.clip(settings[0] + 0.5 * sign, 0.0, 1.0)
+        out[f"muscle_{way}"] = change(maker.body(strong) - plain, fat, strong[0])
         single = {name: pair for name, pair in PAIRS.items() if not name.endswith("length")}
+        end = "-incr" if sign > 0.0 else "-decr"
         for name, (files, measure) in single.items():
-            moved = sum(make_human.shape(file + ("-incr" if sign > 0.0 else "-decr")) for file in files)
-            change = maker.tape(middle + moved, survey)[measure] - measured[measure]
+            moved = sum(make_human.shape(file + end) for file in files)
+            by = maker.tape(plain + moved, survey)[measure] - maker.tape(plain, survey)[measure]
             wanted = sign * REACH * survey.left(measure, *known)
-            out[f"{name}_{way}"] = moved * float(np.clip(wanted / change, 0.0, 1.5))
+            out[f"{name}_{way}"] = change(moved * float(np.clip(wanted / by, 0.0, 1.5)))
         for name, files in (
             ("legs", ("legs/measure-upperleg-height", "legs/measure-lowerleg-height")),
             *((name, (file,)) for name, file in LOOKS.items()),
         ):
-            out[f"{name}_{way}"] = sum(make_human.shape(f + ("-incr" if sign > 0.0 else "-decr")) for f in files) * 0.5
+            out[f"{name}_{way}"] = change(sum(make_human.shape(f + end) for f in files) * 0.5)
     for name, moved in out.items():  # feet stay on the ground
-        moved[:, 1] -= (middle + moved)[maker.skin, 1].min()
+        moved[:, 1] -= (middle + moved)[maker.fine_triangles, 1].min() - middle[maker.fine_triangles, 1].min()
+        moved[np.abs(moved).max(1) < 2e-5] = 0.0  # less than anyone sees, and the files stay small
         if not np.isfinite(moved).all():
             raise ValueError(f"the shape {name} is broken")
-    return out
+    return middle, out
 
 
 def _turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -188,12 +259,12 @@ def _turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.eye(3) + cross + cross @ cross / (1.0 + cos)
 
 
-def bones(vertices: np.ndarray) -> np.ndarray:
+def bones(plain: np.ndarray) -> np.ndarray:
     """The bones at rest in the skeleton's space (4 x 4): Y along the bone and the other axes as in Godot's
     SkeletonProfileHumanoid. Limbs turn with their bones: the profile holds its arms level, here they hang a little. The
     spine and feet keep the profile's axes, so that its straight back and flat feet are this body's natural ones."""
     rig, out = make_human.rig(), []
-    heads, tails = rig.heads @ vertices, rig.tails @ vertices
+    heads, tails = rig.heads @ plain, rig.tails @ plain
     profile = json.loads(Path(__file__).with_name("humanoid.json").read_text(encoding="utf-8"))
     for i, name in enumerate(rig.names):
         axes = np.array(profile[name], float)
@@ -205,16 +276,18 @@ def bones(vertices: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
-def steady(shapes: dict[str, np.ndarray], vertices: np.ndarray, middle: np.ndarray, up: np.ndarray) -> None:
+def steady(
+    shapes: dict[str, np.ndarray], vertices: np.ndarray, weights: np.ndarray, middle: np.ndarray, up: np.ndarray
+) -> None:
     """Near the ring and above it, a shape only moves the body, as a whole and with the head's bone."""
     rig = make_human.rig()
     above = (vertices - middle) @ up
     near = np.clip((above + 2.0 * STILL) / STILL, 0.0, 1.0)
-    neck = rig.weights[:, [rig.names.index("Neck"), rig.names.index("Head")]].sum(1)
+    neck = weights[:, [rig.names.index("Neck"), rig.names.index("Head")]].sum(1)
     share = (near * near * (3.0 - 2.0 * near) * np.clip(neck * 1.5, 0.0, 1.0))[:, None]
     head = rig.heads[rig.names.index("Head")]
     for moved in shapes.values():
-        moved += share * (head @ moved - moved)
+        moved += share * (head @ moved[: len(head)] - moved)
 
 
 def cut(
@@ -270,6 +343,24 @@ class Glb:
         self.data += b"\0" * (-len(self.data) % 4)
         return len(self.accessors) - 1
 
+    def add_moves(self, values: np.ndarray, bounds: bool = False) -> int:
+        """Movements of vertices. Most of a small shape's are none, and are left out."""
+        moves = np.flatnonzero(values.any(1))
+        if len(moves) == 0 or len(moves) > 0.7 * len(values):
+            return self.add(values, "VEC3", None, bounds)
+        entry = {"componentType": 5126, "count": len(values), "type": "VEC3"}
+        where, what = self.add(moves.astype("<u4"), "SCALAR"), self.add(values[moves], "VEC3")
+        entry["sparse"] = {
+            "count": len(moves),
+            "indices": {"bufferView": self.accessors[where]["bufferView"], "componentType": 5125},
+            "values": {"bufferView": self.accessors[what]["bufferView"]},
+        }
+        del self.accessors[-2:]
+        if bounds:
+            entry |= {"min": values.min(0).tolist(), "max": values.max(0).tolist()}
+        self.accessors.append(entry)
+        return len(self.accessors) - 1
+
     def save(self, path: Path, rest: dict) -> None:
         about = {"asset": {"version": "2.0", "generator": "aaa build_body.py", "copyright": "MakeHuman, CC0"}}
         head = (
@@ -299,7 +390,8 @@ def save(
     path: Path, name: str, rests: np.ndarray, vertex: dict[str, np.ndarray], shapes: dict[str, tuple], surfaces: list
 ) -> None:
     """``shapes``: how far each moves the vertices and turns their normals. ``surfaces``: material, colour, triangles.
-    Each surface has the vertices that it uses, in their order."""
+    Each surface has the vertices that it uses. Their numbers are in the second UVs, in two parts from 0 to 1 that even
+    compressed ones hold: Godot puts vertices in another order when it imports a model."""
     rig, file = make_human.rig(), Glb()
     order = np.argsort(-vertex["weights"], axis=1, kind="stable")[:, :4]
     weights = np.take_along_axis(vertex["weights"], order, 1)
@@ -308,17 +400,20 @@ def save(
     materials, primitives = [], []
     for material, colour, all_triangles in surfaces:
         used, triangles = np.unique(all_triangles, return_inverse=True)
+        number = np.stack(np.divmod(np.arange(len(used)), 256)[::-1], 1) / 256.0
         attributes = {
             "POSITION": file.add(vertex["points"][used].astype("<f4"), "VEC3", 34962, True),
             "NORMAL": file.add(vertex["normals"][used].astype("<f4"), "VEC3", 34962),
+            "TANGENT": file.add(vertex["tangents"][used].astype("<f4"), "VEC4", 34962),
             "TEXCOORD_0": file.add(vertex["uvs"][used].astype("<f4"), "VEC2", 34962),
+            "TEXCOORD_1": file.add(number.astype("<f4"), "VEC2", 34962),
             "JOINTS_0": file.add(order[used].astype("u1"), "VEC4", 34962),
             "WEIGHTS_0": file.add(weights[used].astype("<f4"), "VEC4", 34962),
         }
         targets = [
             {
-                "POSITION": file.add(moved[used].astype("<f4"), "VEC3", 34962, True),
-                "NORMAL": file.add(turned[used].astype("<f4"), "VEC3", 34962),
+                "POSITION": file.add_moves(moved[used].astype("<f4"), True),
+                "NORMAL": file.add_moves(turned[used].astype("<f4")),
             }
             for moved, turned in shapes.values()
         ]
@@ -352,18 +447,19 @@ def save(
     })  # fmt: skip
 
 
-def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float, float]) -> dict:
+def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float, float], kind: str = "shirt") -> dict:
     maker, base = Maker(sex), make_human.base()
     rig, survey = maker.rig, maker.survey
     settings, measured = maker.fit(survey.given(**given))
-    vertices = maker.body(settings)
-    shapes = sliders(maker, settings, measured)
-    rests = bones(vertices)
+    vertices, shapes = sliders(maker, settings, measured)
+    ground = vertices[maker.fine_triangles, 1].min()  # soles are rounder than they were
+    vertices[:, 1] -= ground
+    rests = bones(vertices[: maker.finer.before])
     joint = {name: rests[i][:3, 3] for i, name in enumerate(rig.names)}
     up = joint["Head"] - joint["Neck"]
     middle, up = joint["Neck"] + RING * up, up / np.linalg.norm(up)
-    steady(shapes, vertices, middle, up)
-    weights = rig.weights.copy()
+    steady(shapes, vertices, maker.weights, middle, up)
+    weights = maker.weights.copy()
     # The ring goes with the neck's bone alone, as the end of a head's neck does.
     near = np.clip(1.0 - np.abs((vertices - middle) @ up) / STILL, 0.0, 1.0) * (
         weights[:, rig.names.index("Neck")] > 0.0
@@ -372,9 +468,13 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
     weights[:, rig.names.index("Neck")] += near
 
     out.mkdir(parents=True, exist_ok=True)
-    flat = {name: normals(vertices + moved, maker.triangles) for name, moved in shapes.items()}
-    plain = normals(vertices, maker.triangles)
-    skin = mesh("body")
+    plain = normals(vertices, maker.fine_triangles)
+    flat = {}
+    for name, moved in shapes.items():
+        flat[name] = normals(vertices + moved, maker.fine_triangles)
+        flat[name][np.abs(flat[name] - plain).max(1) < 2e-3] = 0.0
+        flat[name] = np.where(flat[name].any(1, keepdims=True), flat[name], plain)
+    skin = maker.fine
     p = skin.points
     height = (vertices[p] - middle) @ up
     height[np.abs(height) < 1e-6] = 1e-6
@@ -392,9 +492,18 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
     stack[3][len(p) :] = np.eye(len(rig.names))[rig.names.index("Neck")]  # or a turned head shows a slit
     vertex = dict(zip(("points", "normals", "uvs", "weights"), stack[:4], strict=True))
     moves = {name: (stack[4 + 2 * i], stack[5 + 2 * i]) for i, name in enumerate(shapes)}
+    faces = np.concatenate([below, above])
+    vertex["tangents"] = body_maps.tangents(vertex["points"], vertex["normals"], vertex["uvs"], faces)
+    fat, muscle = maker.fatness(measured), settings[0]
+    before, facing, relief = maker.smooth(maker.body(settings), fat, muscle)
+    drawn = body_maps.tangents(vertices[p], plain[p], skin.uvs, skin.triangles)
+    forms = body_maps.forms((before[p], facing[p]), plain[p], drawn, skin.uvs, skin.triangles, relief, MAP)
+    Image.fromarray(forms).save(out / "body_normal.png")
     save(out / "body.glb", "Body", rests, vertex, moves, [("skin", tone, below), ("skin_head", tone, above)])
 
-    worn, covered = suit(maker, vertices, weights, shapes, measured["crotch_height"], joint)
+    worn, covered = suit(
+        maker, vertices, before - [0.0, ground, 0.0], weights, shapes, measured["crotch_height"], joint, kind
+    )
     save(out / "suit.glb", "Suit", rests, *worn)
     hidden = np.flatnonzero(covered(vertex["points"][np.unique(below)]))
 
@@ -424,7 +533,11 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
         "percentiles": {name: round(survey.percentile(name, value), 1) for name, value in measured.items()},
         "sliders": {name: [f"{name}_down", f"{name}_up"] for name in dict.fromkeys(s[: s.rindex("_")] for s in shapes)},
         "bone_moves": {
-            name: {bone: (rig.heads[i] @ moved).round(6).tolist() for i, bone in enumerate(rig.names) if bone != "Root"}
+            name: {
+                bone: (rig.heads[i] @ moved[: maker.finer.before]).round(6).tolist()
+                for i, bone in enumerate(rig.names)
+                if bone != "Root"
+            }
             for name, moved in shapes.items()
         },
         "covered": {"suit": hidden.tolist()},
@@ -433,20 +546,25 @@ def build(out: Path, sex: str, given: dict[str, float], tone: tuple[float, float
         "source": f"MakeHuman, CC0: {make_human.SOURCE}",
     }  # fmt: skip
     (out / "body.json").write_text(json.dumps(info) + "\n", encoding="utf-8")
+    godot_import.write(out)
     return info
 
 
 def suit(
     maker: Maker,
     vertices: np.ndarray,
+    before: np.ndarray,
     weights: np.ndarray,
     shapes: dict[str, np.ndarray],
     crotch: float,
     joint: dict[str, np.ndarray],
+    kind: str,
 ) -> tuple[tuple, Callable[[np.ndarray], np.ndarray]]:
-    """A shirt and shorts cut from the tights that MakeHuman's shapes move with the skin under them. Returns what
-    ``save`` takes, and which points of the skin are well inside."""
-    names, tights = maker.rig.names, mesh("helper-tights")
+    """A shirt and shorts cut from the tights that MakeHuman's shapes move with the skin under them. The collar follows
+    ``before``, the body without its bones, or it would dip between the collarbones. Returns what ``save`` takes, and
+    which points of the skin are well inside."""
+    base = make_human.base()
+    names, tights = maker.rig.names, mesh(base.faces["helper-tights"], base.uvs)
     welded = np.array(
         [[c[0], c[i], c[i + 1]] for c, _ in make_human.base().faces["helper-tights"] for i in range(1, len(c) - 1)]
     )
@@ -455,26 +573,28 @@ def suit(
     for moved in shapes.values():
         turned = normals(vertices + moved, welded) - plain
         values += [(moved + CLOTH * turned)[p], turned[p]]
+    values.append(before[p])
 
     def sleeve(points: np.ndarray, held: np.ndarray, side: str) -> np.ndarray:
         shoulder, elbow = joint[side + "UpperArm"], joint[side + "LowerArm"]
         arm = held[
             :, [i for i, name in enumerate(names) if name.startswith(side) and ("Arm" in name or "Hand" in name)]
         ].sum(1)
-        along = (points - shoulder) @ (elbow - shoulder) / ((elbow - shoulder) @ (elbow - shoulder)) - 0.45
+        along = (points - shoulder) @ (elbow - shoulder) / ((elbow - shoulder) @ (elbow - shoulder)) - SUITS[kind][0]
         return np.where(arm > 0.5, along, -1.0)
 
     triangles = tights.triangles
     for line in (
-        lambda points, held: 0.8 * crotch - points[:, 1],
-        lambda points, held: 0.095 - np.linalg.norm(points - joint["Neck"] - [0.0, 0.0, 0.03], axis=1),
-        lambda points, held: sleeve(points, held, "Left"),
-        lambda points, held: sleeve(points, held, "Right"),
+        lambda points, held, smooth: 0.8 * crotch - points[:, 1],
+        lambda _, held, smooth: SUITS[kind][1] - np.linalg.norm(smooth - joint["Neck"] - [0.0, 0.0, 0.03], axis=1),
+        lambda points, held, smooth: sleeve(points, held, "Left"),
+        lambda points, held, smooth: sleeve(points, held, "Right"),
     ):
-        off = line(values[0], values[3])
+        off = line(values[0], values[3], values[-1])
         off[np.abs(off) < 1e-6] = 1e-6
         values, triangles, _ = cut(values, triangles, off)
     vertex = dict(zip(("points", "normals", "uvs", "weights"), values[:4], strict=True))
+    vertex["tangents"] = body_maps.tangents(vertex["points"], vertex["normals"], vertex["uvs"], triangles)
     moves = {name: (values[4 + 2 * i], values[5 + 2 * i]) for i, name in enumerate(shapes)}
 
     # The largest piece alone: the tights go on up the neck, and the collar's cut leaves scraps of them there.
@@ -529,6 +649,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--sex", choices=("female", "male"), required=True)
     parser.add_argument("--measure", nargs="*", default=[], metavar="NAME=VALUE")
+    parser.add_argument("--suit", choices=tuple(SUITS), default="shirt")
     parser.add_argument("--person", type=Path, help="who it is, as for build_head.py")
     options = parser.parse_args()
     wanted = {name: float(value) for name, value in (item.split("=") for item in options.measure)}
@@ -536,6 +657,6 @@ if __name__ == "__main__":
         parser.error(f"unknown measurements {', '.join(sorted(unknown))}: choose from {', '.join(FITTED)}")
     who = person.load(options.person) if options.person else person.Person(seed=0)
     tone = np.exp(person_skin.tone(np.array([who.melanin])))[0]
-    report = build(options.out, options.sex, wanted, tuple(tone.round(4).tolist()))
+    report = build(options.out, options.sex, wanted, tuple(tone.round(4).tolist()), options.suit)
     for name, value in report["measured"].items():
         print(f"{name:14s} {value:7.3f}  percentile {report['percentiles'][name]:.0f}")

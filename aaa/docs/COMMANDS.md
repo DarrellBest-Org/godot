@@ -1611,10 +1611,12 @@ The bodies in that picture, with their heads replaced by ours, are by [Renderpeo
 [Eric Rigged 001 - Rigged 3D Business Man](https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f).
 The models themselves are not in this repository.
 
-Make a whole body from measurements (numpy and scipy, no Blender; 45 s). What you leave out is what people with the given
+Make a whole body from measurements (numpy and scipy, no Blender; one to two minutes). What you leave out is what people with the given
 measurements have on average, from a survey of 6,068 people (ANSUR II; `tape.py` lists the measurements). The mesh and its
-shapes are [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
-`~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). Same inputs give the same files:
+shapes start from [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
+`~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine and adds what that mesh
+lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones, shoulder blades, spine, tendons and muscles, clearer on lean
+and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh. Same inputs give the same files:
 
 ```bash
 cd aaa/blender/character
@@ -1624,13 +1626,13 @@ python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_ha
 
 ```gdscript
 var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
-body.wear("suit")                                    # the shirt and shorts that were built with it
+body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
 body.put_on_head("res://people/anna/head")           # it bends with the neck by itself
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
-(`height`, `weight`, `muscle`, `chest`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,
+(`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,
 `feet`) keep the neck's ring as it is, so any head goes on staying put. `height` and `weight` go from the 5th to the 95th
 percentile. The survey is of soldiers: few of them are very heavy, and none is a child or old. `body_check.gd` measures and
 draws bodies.
