@@ -419,6 +419,7 @@ public:
 
 		bool ignore_occlusion_culling;
 		bool plain_shadow = false;
+		bool plain_depth = false;
 		bool ignore_all_culling;
 
 		Vector<RID> materials;

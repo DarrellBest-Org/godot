@@ -430,6 +430,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	uint32_t prev_pipeline_hash = 0;
 
 	bool shadow_pass = (p_pass_mode == PASS_MODE_SHADOW) || (p_pass_mode == PASS_MODE_SHADOW_DP);
+	// Whether this pass takes nothing from the material of a whole mesh.
+	const bool plain_depth_pass = p_pass_mode == PASS_MODE_DEPTH || (p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS && p_params->base_specialization.normal_buffer_from_mesh && p_params->base_specialization.normal_buffer_without_roughness);
 
 	SceneState::PushConstant push_constant;
 
@@ -476,10 +478,15 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		RID material_uniform_set;
 		void *mesh_surface;
 
-		if (shadow_pass || (p_pass_mode == PASS_MODE_DEPTH && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW))) { //regular depth pass can use these too
+		if (shadow_pass || (p_pass_mode == PASS_MODE_DEPTH && !(surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW | GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH)))) { //regular depth pass can use these too
 			material_uniform_set = surf->material_uniform_set_shadow;
 			shader = surf->shader_shadow;
 			mesh_surface = surf->surface_shadow;
+
+		} else if (plain_depth_pass && (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH)) {
+			material_uniform_set = scene_shader.default_material_uniform_set;
+			shader = scene_shader.default_material_shader_ptr;
+			mesh_surface = surf->surface;
 
 		} else {
 #ifdef DEBUG_ENABLED
@@ -4905,6 +4912,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	} else {
 		material_shadow = p_material;
 	}
+	if (ginstance->data->plain_depth && p_material->shader_data->can_use_plain_depth()) {
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH;
+	}
 
 	GeometryInstanceSurfaceDataCache *sdcache = geometry_instance_surface_alloc.alloc();
 
@@ -4948,6 +4958,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	}
 	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) {
 		sdcache->sort.geometry_id |= 0x40000000u;
+	}
+	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH) {
+		sdcache->sort.geometry_id |= 0x20000000u;
 	}
 	sdcache->sort.uses_forward_gi = ginstance->can_sdfgi;
 	sdcache->sort.priority = p_material->priority;
@@ -5547,6 +5560,15 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 		// The flag can go at any time (a wall gets a hole): the material's own shadow must be ready by then.
 		surface.mesh_surface_shadow = surface.mesh_surface;
 		surface.shader_shadow = surface.shader;
+		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
+	}
+
+	if (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH) {
+		surface.mesh_surface_shadow = surface.mesh_surface;
+		surface.shader = scene_shader.default_material_shader_ptr;
+		surface.shader_shadow = surface.shader;
+		surface.uses_opaque = false;
+		surface.uses_transparent = false;
 		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 	}
 }

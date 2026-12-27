@@ -566,6 +566,7 @@ private:
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
 			FLAG_USES_PLAIN_SHADOW = 524288, // Shares the shadow material by INSTANCE_FLAG_PLAIN_SHADOW: in shadows only, not in the depth pass.
+			FLAG_USES_PLAIN_DEPTH = 1048576, // Is whole, by INSTANCE_FLAG_PLAIN_DEPTH: the depth pass can draw it without its material.
 		};
 
 		union {
