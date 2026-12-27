@@ -961,6 +961,11 @@ Files extracted from upstream source:
 - `re-spirv.h`
 - `LICENSE`
 
+Patches:
+
+- `0001-dynamic-vector-index.patch`: knows `OpVectorExtractDynamic` and `OpVectorInsertDynamic`. One of them anywhere in a shader made it give up on
+  the whole shader, which was every fragment shader of the Forward+ renderer.
+
 
 ## rvo2
 

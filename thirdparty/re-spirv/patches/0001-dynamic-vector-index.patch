@@ -1,0 +1,29 @@
+diff --git a/thirdparty/re-spirv/re-spirv.cpp b/thirdparty/re-spirv/re-spirv.cpp
+index 17345931..3227cdb8 100644
+--- a/thirdparty/re-spirv/re-spirv.cpp
++++ b/thirdparty/re-spirv/re-spirv.cpp
+@@ -70,6 +70,8 @@ namespace respv {
+         case SpvOpAccessChain:
+         case SpvOpDecorate:
+         case SpvOpMemberDecorate:
++        case SpvOpVectorExtractDynamic:
++        case SpvOpVectorInsertDynamic:
+         case SpvOpVectorShuffle:
+         case SpvOpCompositeConstruct:
+         case SpvOpCompositeExtract:
+@@ -379,6 +381,7 @@ namespace respv {
+             rOperandWordSkip = UINT32_MAX;
+             rOperandWordSkipString = false;
+             return true;
++        case SpvOpVectorExtractDynamic:
+         case SpvOpVectorShuffle:
+         case SpvOpCompositeInsert:
+         case SpvOpSampledImage:
+@@ -456,6 +459,7 @@ namespace respv {
+             rOperandWordSkipString = false;
+             return true;
+         case SpvOpImageTexelPointer:
++        case SpvOpVectorInsertDynamic:
+         case SpvOpSelect:
+         case SpvOpBitFieldSExtract:
+         case SpvOpBitFieldUExtract:

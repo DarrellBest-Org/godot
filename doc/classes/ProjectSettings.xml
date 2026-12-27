@@ -3486,6 +3486,10 @@
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
+		<member name="rendering/rendering_device/vulkan/remove_unused_shader_code" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the work a material does for things the current pass never reads is taken out of its fragment shader before the driver gets it. A depth prepass or a shadow map needs only the holes a material cuts, not its textures and lighting. Not every driver finds this out by itself, and one that doesn't pays for the whole material on every pixel of those passes. The picture is the same.
+			[b]Note:[/b] This setting is only effective when using the Vulkan rendering driver. Changing it requires a restart to take effect.
+		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
 		</member>

@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "spirv_unused_code.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -6229,6 +6231,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipelineShaderStageCreateInfo *vk_pipeline_stages = ALLOCA_ARRAY(VkPipelineShaderStageCreateInfo, shader_info->vk_stages_create_info.size());
 
 	thread_local std::vector<uint8_t> respv_optimized_data;
+	thread_local LocalVector<uint32_t> used_code;
 	thread_local LocalVector<respv::SpecConstant> respv_spec_constants;
 	thread_local LocalVector<VkShaderModule> pipeline_shader_modules;
 	thread_local LocalVector<VkSpecializationMapEntry> specialization_entries;
@@ -6307,13 +6310,20 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 				print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", spirv.size(), respv_optimized_data.size(), spec_constants, p_shader.id));
 #endif
 
-				if (create_module(respv_optimized_data.data(), respv_optimized_data.size(), vk_pipeline_stages[i].module)) {
+				const void *optimized_code = respv_optimized_data.data();
+				size_t optimized_size = respv_optimized_data.size();
+				if (remove_unused_shader_code && vk_pipeline_stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT && SpirvUnusedCode::remove((const uint32_t *)respv_optimized_data.data(), respv_optimized_data.size() / sizeof(uint32_t), used_code)) {
+					optimized_code = used_code.ptr();
+					optimized_size = used_code.size() * sizeof(uint32_t);
+				}
+
+				if (create_module(optimized_code, optimized_size, vk_pipeline_stages[i].module)) {
 					use_pipeline_spec_constants = false;
 				}
 
 #if RECORD_PIPELINE_STATISTICS
 				respv_run_time[i] = OS::get_singleton()->get_ticks_usec() - respv_start_time;
-				respv_size[i] = respv_optimized_data.size();
+				respv_size[i] = optimized_size;
 #endif
 			} else {
 #if RESPV_VERBOSE
@@ -7621,6 +7631,7 @@ RenderingDeviceDriverVulkan::RenderingDeviceDriverVulkan(RenderingContextDriverV
 	DEV_ASSERT(p_context_driver != nullptr);
 
 	context_driver = p_context_driver;
+	remove_unused_shader_code = GLOBAL_GET("rendering/rendering_device/vulkan/remove_unused_shader_code");
 	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
 }
 
