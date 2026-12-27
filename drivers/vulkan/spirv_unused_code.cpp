@@ -286,7 +286,7 @@ class Remover {
 	bool evaluate(uint32_t p_id, uint32_t &r_value, uint32_t p_depth = 0) const;
 	bool evaluate(uint32_t p_op, const uint32_t *p_operands, uint32_t p_count, uint32_t &r_value, uint32_t p_depth) const;
 	bool is_edge(uint32_t p_from, uint32_t p_to) const;
-	void mark_called(uint32_t p_function);
+	bool mark_called(uint32_t p_function);
 	bool build_constructs();
 	bool add_edge(uint32_t p_from, uint32_t p_to);
 	bool build_variables();
@@ -687,6 +687,12 @@ bool Remover::build_constructs() {
 				break;
 		}
 	}
+
+	for (const Construct &construct : constructs) {
+		if (construct.loop && blocks[construct.header].reachable && !blocks[construct.continue_target].reachable && instructions[blocks[construct.header].first].kind == Kind::PHI) {
+			return false; // The way back stays in the code, and the phi would need a value for it.
+		}
+	}
 	return true;
 }
 
@@ -740,6 +746,15 @@ uint32_t Remover::base_of(uint32_t p_pointer) const {
 }
 
 bool Remover::build_variables() {
+	if (!mark_called(function_of[entry])) {
+		return false;
+	}
+	for (const Function &function : functions) {
+		for (uint32_t b = function.first_block; !function.called && b < function.end_block; b++) {
+			blocks[b].reachable = false; // Only code that never runs calls it.
+		}
+	}
+
 	for (uint32_t i = 0; i < instructions.size(); i++) {
 		const Instruction &instruction = instructions[i];
 		if (!blocks[instruction.block].reachable) {
@@ -780,7 +795,7 @@ bool Remover::build_variables() {
 
 		if (instruction.kind == Kind::CALL) {
 			const uint32_t called = function_of[w[3]];
-			if (called == NONE || functions[called].id != w[3] || functions[called].parameters.size() + 4 != instruction.words) {
+			if (functions[called].parameters.size() + 4 != instruction.words) {
 				return false;
 			}
 			functions[called].calls.push_back(i);
@@ -790,11 +805,10 @@ bool Remover::build_variables() {
 	}
 
 	// What can be seen from outside, wherever it is.
-	mark_called(function_of[entry]);
 	need_function(function_of[entry]);
 	for (uint32_t i = 0; i < instructions.size(); i++) {
 		const Instruction &instruction = instructions[i];
-		if (!blocks[instruction.block].reachable || !functions[function_of_block(instruction.block)].called) {
+		if (!blocks[instruction.block].reachable) {
 			continue;
 		}
 		const bool outside_store = instruction.kind == Kind::STORE && variable_of[base_of(words(instruction)[1])] == NONE;
@@ -806,19 +820,24 @@ bool Remover::build_variables() {
 	return true;
 }
 
-void Remover::mark_called(uint32_t p_function) {
+bool Remover::mark_called(uint32_t p_function) {
 	Function &function = functions[p_function];
 	if (function.called) {
-		return;
+		return true;
 	}
 	function.called = true;
 	for (uint32_t b = function.first_block; b < function.end_block; b++) {
 		for (uint32_t i = blocks[b].first; blocks[b].reachable && i < blocks[b].terminator; i++) {
-			if (instructions[i].kind == Kind::CALL) {
-				mark_called(function_of[words(instructions[i])[3]]);
+			if (instructions[i].kind != Kind::CALL) {
+				continue;
+			}
+			const uint32_t id = words(instructions[i])[3];
+			if (function_of[id] == NONE || functions[function_of[id]].id != id || !mark_called(function_of[id])) {
+				return false;
 			}
 		}
 	}
+	return true;
 }
 
 // Whether a load can see what a store wrote: it comes later, or both are in one loop.

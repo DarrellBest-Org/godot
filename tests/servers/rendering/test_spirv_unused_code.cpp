@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_spirv_unused_code)
 
 #if defined(VULKAN_ENABLED) && defined(MODULE_GLSLANG_ENABLED)
 
+#include "core/templates/hash_set.h"
 #include "drivers/vulkan/spirv_unused_code.h"
 
 #include "modules/glslang/shader_compile.h"
@@ -54,6 +55,23 @@ struct Code {
 			found += (p_code[at] & 0xFFFF) == p_op ? 1 : 0;
 		}
 		return found;
+	}
+	// Whether everything that has a name is still there.
+	bool names_are_defined() const {
+		HashSet<uint32_t> defined;
+		for (uint32_t at = 5; at < after.size(); at += after[at] >> 16) {
+			const uint32_t op = after[at] & 0xFFFF;
+			const bool first = op == SpvOpLabel || op == SpvOpExtInstImport || (op >= SpvOpTypeVoid && op <= SpvOpTypeForwardPointer);
+			if (first || (op >= SpvOpConstantTrue && (after[at] >> 16) > 2 && op != SpvOpStore && op != SpvOpDecorate && op != SpvOpMemberDecorate)) {
+				defined.insert(after[at + (first ? 1 : 2)]);
+			}
+		}
+		for (uint32_t at = 5; at < after.size(); at += after[at] >> 16) {
+			if ((after[at] & 0xFFFF) == SpvOpName && !defined.has(after[at + 1])) {
+				return false;
+			}
+		}
+		return true;
 	}
 	uint32_t had(uint32_t p_op) const { return count(before, p_op); }
 	uint32_t has(uint32_t p_op) const { return count(after, p_op); }
@@ -74,6 +92,7 @@ Code clean(const String &p_functions, const String &p_main, uint32_t p_constant 
 	memcpy(code.before.ptr(), spirv.ptr(), spirv.size());
 	const SpirvUnusedCode::Constant constant = { 3, p_constant };
 	REQUIRE(SpirvUnusedCode::remove(code.before.ptr(), code.before.size(), &constant, 1, code.after));
+	CHECK(code.names_are_defined());
 	return code;
 }
 
@@ -156,6 +175,18 @@ TEST_CASE("[SpirvUnusedCode] A known constant settles a branch, and what led to 
 	const Code kills = clean(functions, "if (plain()) { discard; }\ncolor = texture(picture, uv);", 4);
 	CHECK(kills.has(SpvOpKill) == 1);
 	CHECK(kills.has(SpvOpImageSampleImplicitLod) == 0);
+}
+
+TEST_CASE("[SpirvUnusedCode] A function that only switched off code calls leaves nothing behind") {
+	const Code code = clean(
+			"float kept = 0.0;\n"
+			"void split(vec2 p, out float a) { a = texture(picture, p).r; }\n"
+			"void fill() { float inner; split(uv, inner); kept = inner; }",
+			"if (bits != 0) { fill(); }\n"
+			"color = vec4(kept);");
+	CHECK(code.had(SpvOpFunction) == 3);
+	CHECK(code.has(SpvOpFunction) == 1);
+	CHECK(code.has(SpvOpImageSampleImplicitLod) == 0);
 }
 
 TEST_CASE("[SpirvUnusedCode] What is not known is left alone") {
