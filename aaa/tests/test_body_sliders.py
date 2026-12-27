@@ -28,6 +28,8 @@ def test_a_dressed_body_grows_as_if_made_that_size(settings: Settings, tmp_path:
     assert report["by_property"] == pytest.approx([-0.5, 0.4])
     assert report["head_rest"] == pytest.approx(1.6), "a bone without a move goes with the one above it"
     assert report["coat_back"], "a part comes off as it came"
+    assert report["implicit_skin_restored"], "a detached part keeps its implicit binding"
+    assert report["relative_trim"], "trimming does not change how relative shape deltas are measured"
     assert report["without_shapes"] < 5e-5 and report["with_one_shape"] < 5e-5, "shapes a part lacks leave its form"
     assert report["hat_off_by"] < 1e-5, "what is fixed to a bone goes with it"
     assert report["fixed_mesh_shapes"] == [1.0, True], "and shows its shapes"
