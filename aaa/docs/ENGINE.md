@@ -54,9 +54,10 @@ itself, no developer prompt needed. Three things stop a Windows build that CI ne
 
 - **Keep the checkout shallow**, e.g. `C:\src\engine-4.7.2`. MSVC's `cl.exe` cannot write an object file whose
   full path passes 259 characters, even with Windows long paths on, and stops with the unhelpful
-  `fatal error C1083: Cannot open compiler generated file: '': Invalid argument`. Object paths are the checkout
-  path plus up to 143 characters on master and 130 on `4.7.2-stable` (measured 2026-12-21; the deepest is
-  `bin\obj\modules\openxr\...\*.windows.template_release.x86_64.mono.obj`).
+  `fatal error C1083: Cannot open compiler generated file: '': Invalid argument`. SCons writes objects under
+  `bin\obj` with the suffix `.windows.template_release.x86_64.obj` for release templates and
+  `.windows.editor.x86_64.obj` for the editor. The `.mono` tag applies to executable names only.
+  The preflight uses the shorter suffix for `--editor-only` and skips nested Git checkouts.
   `build.sh` now refuses a checkout that is too deep before downloading anything
   (`aaa/engine/check_windows_paths.py`, which prints how much shallower it must be). A `subst` drive does not
   help: the build resolves it back to the real path. Clone with `git -c core.longpaths=true clone ...`: the

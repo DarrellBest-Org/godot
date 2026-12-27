@@ -43,7 +43,11 @@ if command -v scons >/dev/null; then scons=(scons); else scons=("$python" -m SCo
 # MSVC cannot write an object file past 259 characters, long paths or not: on a Windows host, refuse a checkout
 # too deep to build before downloading anything (check_windows_paths.py says why and how much shallower).
 case $(uname -s) in
-	MINGW*|MSYS*|CYGWIN*) "$python" "$here/check_windows_paths.py" "$engine" ;;
+	MINGW*|MSYS*|CYGWIN*)
+		path_args=("$engine")
+		if [ "$editor_only" = yes ]; then path_args+=(--editor-only); fi
+		"$python" "$here/check_windows_paths.py" "${path_args[@]}"
+		;;
 esac
 cd "$engine"
 # Optional SDKs the official builds have, each as upstream CI installs it (.github/workflows/*_builds.yml): the

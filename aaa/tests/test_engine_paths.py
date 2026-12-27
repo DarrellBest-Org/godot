@@ -9,13 +9,14 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "engine" / "check_windows_paths.py"
-SUFFIX = ".windows.template_release.x86_64.mono.obj"
+SUFFIX = ".windows.template_release.x86_64.obj"
+EDITOR_SUFFIX = ".windows.editor.x86_64.obj"
 
 
-def _engine_with_object_path_of(tmp_path: Path, length: int) -> Path:
+def _engine_with_object_path_of(tmp_path: Path, length: int, suffix: str = SUFFIX) -> Path:
     """An engine tree whose one source file gives an object path of exactly `length` characters."""
     engine = tmp_path / "engine"
-    base = len(str(engine.resolve() / "bin" / "obj" / "core")) + 1 + len(SUFFIX)
+    base = len(str(engine.resolve() / "bin" / "obj" / "core")) + 1 + len(suffix)
     stem = "a" * (length - base)
     (engine / "core").mkdir(parents=True)
     (engine / "core" / f"{stem}.cpp").write_text("int f() { return 0; }\n")
@@ -67,6 +68,19 @@ def test_build_and_git_folders_are_not_scanned(tmp_path: Path) -> None:
     (engine / "main.cpp").write_text("")
     result = _check(engine, len(str(engine.resolve())) + 100)
     assert result.returncode == 0, result.stderr
+
+
+def test_editor_only_checks_the_shorter_editor_suffix(tmp_path: Path) -> None:
+    engine = _engine_with_object_path_of(tmp_path, 259, EDITOR_SUFFIX)
+    result = subprocess.run([sys.executable, str(SCRIPT), str(engine), "--editor-only"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "259 of 259" in result.stdout
+    full = _check(engine, 259)
+    assert full.returncode == 1 and SUFFIX in full.stderr
+    longer = _engine_with_object_path_of(tmp_path / "x", 260, EDITOR_SUFFIX)
+    result = subprocess.run([sys.executable, str(SCRIPT), str(longer), "--editor-only"], capture_output=True, text=True)
+    assert result.returncode == 1 and EDITOR_SUFFIX in result.stderr
+    assert "(260 characters, the limit is 259)" in result.stderr
 
 
 @pytest.mark.parametrize("linked", [True, False], ids=["linked-worktree", "nested-clone"])
