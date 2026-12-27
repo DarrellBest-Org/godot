@@ -30,7 +30,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Official binaries only.
-- **Ours:** `build.sh`, `install.sh`, workflow builds `aaa/4.7` (PR 26, merged). Actions are off.
+- **Ours:** `build.sh`, `install.sh`, workflow builds `aaa/4.7` (PR 26, merged). Actions are off. `build.sh` also
+  runs on a Windows machine from Git Bash with MSVC, and refuses a checkout too deep for MSVC's path limit
+  (`claude/windows-engine-build`; ENGINE.md "On Windows").
 - **Gap to 100:** Actions on, first release.
 
 ## How it gets built

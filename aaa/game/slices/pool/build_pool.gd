@@ -208,8 +208,48 @@ func _build_props() -> void:
 	_dress()
 
 
+## Camera path keys: name, where the camera is, what it looks at.
+const FLYTHROUGH := [
+	["k1_entrance", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5)],
+	["k2_doorway", Vector3(-11.4, 1.7, -1.0), Vector3(0, 2.0, -3.0)],
+	["k3_sunlight", Vector3(-10.2, 1.9, -2.6), Vector3(3, 2.6, 6)],
+	["k4_over_basin", Vector3(-2.0, 3.2, 0.0), Vector3(8, 0.0, 2)],
+	["k5_shadows", Vector3(4.5, 1.9, 4.4), Vector3(-3, 1.6, -6)],
+	["k6_basin_backlit", Vector3(2.5, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0)],
+]
+
+## The trailer's shots: name, cruise speed (m/s), length in seconds (0: the speed decides; above 0 it replaces the
+## speed), the shot this one is another take of ("": a shot of its own), keys. A key: name, where the camera is,
+## what it looks at, fov in degrees, focus distance in metres and seconds held on the key (0: the key does not set it).
+const TRAILER := [
+	["s1_push_in", 0.8, 5.0, "", [
+		["a_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0, 0.0],
+		["b_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0, 0.0]]],
+	["s2_focus_pull", 0.25, 5.15, "", [
+		["a_duck", Vector3(1.6, -1.5, 0.4), Vector3(0.6, -1.65, -0.4), 40.0, 1.3, 1.0],
+		["b_hall", Vector3(2.2, -1.4, 0.9), Vector3(-6.0, 1.5, -3.0), 40.0, 9.0, 0.0]]],
+	["s3_rise", 0.6, 5.0, "", [
+		["a_basin", Vector3(5.0, -0.2, -2.0), Vector3(-1.0, 2.6, 6.0), 68.0, 0.0, 0.0],
+		["b_deck", Vector3(3.5, 1.6, -3.2), Vector3(-1.0, 2.4, 6.0), 48.0, 0.0, 0.0]]],
+	["s3_descend", 0.6, 6.0, "s3_rise", [
+		["a_high", Vector3(-2.0, 3.2, 0.0), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0],
+		["b_low", Vector3(2.5, 1.0, -1.3), Vector3(0.6, -1.65, -0.4), 50.0, 0.0, 0.0]]],
+	["s4_sunlight", 0.6, 5.0, "", [
+		["a_window_side", Vector3(-10.2, 1.9, -2.6), Vector3(3, 2.6, 6), 55.0, 0.0, 0.0],
+		["b_over_deck", Vector3(-6.1, 2.55, -2.2), Vector3(3, 2.6, 6), 55.0, 0.0, 0.0]]],
+	["s5_shadows", 0.6, 4.85, "", [
+		["a_far_corner", Vector3(4.5, 1.9, 4.4), Vector3(-3, 1.6, -6), 45.0, 0.0, 0.0],
+		["b_to_basin", Vector3(3.5, 1.06, 1.84), Vector3(-3, 1.6, -6), 45.0, 0.0, 0.0]]],
+	["s6_pull_back", 0.8, 5.0, "", [
+		["a_doorway", Vector3(-12.6, 1.65, -1.0), Vector3(0, 2.0, 0.5), 62.0, 0.0, 0.0],
+		["b_corridor", Vector3(-15.6, 1.65, -1.0), Vector3(0, 2.2, 0.5), 38.0, 0.0, 1.0]]],
+]
+
 ## The hall leaks: its debris is soaked (0 dry, 1 dripping).
 const DEBRIS_WETNESS := 0.5
+
+## Handheld shots of the trailer: degrees the aim wanders (camera_path.gd's `shake`).
+const TRAILER_SHAKE := {"s5_shadows": 0.4}
 
 ## Set dressing from photographed CC0 models (Poly Haven, aaa_assets.json): what a pool left for years
 ## collects. Each entry: model, position, yaw degrees, and an optional tip (degrees about X, then Z).
@@ -405,6 +445,12 @@ func _hang_lamps(parent: Node3D) -> void:
 		_add(parent, cord)
 
 
+## Scanned clean, but years without a cleaner have dulled them. Smooth plastic seen at a slant mirrors the bright windows
+## and reads as a lamp.
+const GRIMY: PackedStringArray = ["plastic_monobloc_chair_01", "WetFloorSign_01"]
+const GRIME := Color(0.5, 0.47, 0.4)
+
+
 func _dress() -> void:
 	var dressing := _group("Dressing")
 	_hang_lamps(dressing)
@@ -425,6 +471,18 @@ func _dress() -> void:
 		# Props take light from the bake's probes and the sun; they move, so they are not in the lightmap.
 		for mesh in instance.find_children("*", "GeometryInstance3D", true, false):
 			(mesh as GeometryInstance3D).gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		if model in GRIMY:
+			for mesh: MeshInstance3D in instance.find_children("*", "MeshInstance3D", true, false):
+				_make_grimy(mesh.mesh.surface_get_material(0) as BaseMaterial3D)
+
+
+func _make_grimy(material: BaseMaterial3D) -> void:
+	material.albedo_color = GRIME
+	material.metallic = 0.0
+	material.metallic_texture = null
+	material.metallic_specular = 0.2
+	material.roughness = 0.9
+	material.roughness_texture = null
 
 
 ## Broken timbers and slabs of tiled screed lying on a heap (addons/aaa_rubble/large_debris.gd). `bounds` keeps them
@@ -908,6 +966,49 @@ func _build_gameplay() -> void:
 	_view(views, "view_6_materials", Vector3(9.6, 1.25, -4.3), Vector3(11.0, 1.5, -6.0))
 	_view(views, "view_7_backlit", Vector3(5.0, -0.2, -2.6), Vector3(-1.0, 2.6, 6.0))
 
+	# A fly-through for trailers and footage: in at the entrance, along the sunlit side, over the basin, round to
+	# the shadowed corner and down into the basin looking back at the light (`aaa playtest --camera-path`).
+	var flythrough := Node3D.new()
+	flythrough.name = "flythrough"
+	flythrough.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
+	_add(views, flythrough)
+	for key: Array in FLYTHROUGH:
+		var pose := Node3D.new()
+		pose.name = key[0]
+		_add(flythrough, pose)
+		pose.look_at_from_position(key[1], key[2])
+
+	# A trailer: six shots with cuts between them (camera_sequence.gd), 30 s in all. A 5 s push in from the
+	# corridor that widens the lens, a second held on the duck on the basin floor and a focus pull from it to the
+	# hall, a rise out of the basin tightening the lens, a drift along the sunlit windows, one out of the dark far
+	# corner, and the push in backwards, ending on a second's hold. s3_descend is a second take of the rise: down
+	# over the basin to the duck.
+	var trailer := Node3D.new()
+	trailer.name = "trailer"
+	trailer.set_script(load("res://addons/aaa_cinematics/camera_sequence.gd"))
+	_add(views, trailer)
+	for shot: Array in TRAILER:
+		var path := Node3D.new()
+		path.name = shot[0]
+		path.set_script(load("res://addons/aaa_cinematics/camera_path.gd"))
+		path.set(&"speed", shot[1])
+		path.set(&"seconds", shot[2])
+		path.set(&"shake", TRAILER_SHAKE.get(shot[0], 0.0))
+		if shot[3] != "":
+			path.set_meta(&"take_of", shot[3])
+		_add(trailer, path)
+		for key: Array in shot[4]:
+			var pose := Node3D.new()
+			pose.name = key[0]
+			_add(path, pose)
+			pose.look_at_from_position(key[1], key[2])
+			if key[3] > 0.0:
+				pose.set_meta(&"fov", key[3])
+			if key[4] > 0.0:
+				pose.set_meta(&"focus", key[4])
+			if key[5] > 0.0:
+				pose.set_meta(&"hold", key[5])
+
 	# Thresholds the seam test crosses: the camera 10 um either side must see the same frame.
 	var seams := _group("Seams")
 	_seam(seams, "seam_entrance_door", Vector3(-HALF_X - WALL_OFFSET, 1.6, -1), -90.0)
@@ -923,6 +1024,9 @@ func _build_gameplay() -> void:
 	at_breaker.set_meta(&"aaa_action", &"interact")
 	at_breaker.set_meta(&"aaa_expect", {"breaker.on": true, "breaker.lamps_lit": 2})
 	_checkpoint(route, "c04_north_deck", Vector3(-9.6, 0, -4.4))
+	# Round the edge of the changing cubicles' open door (build_hall.gd), then back behind the next gallery column.
+	_checkpoint(route, "c04a_open_door", Vector3(-4.65, 0, -3.9))
+	_checkpoint(route, "c04b_column", Vector3(-4.6, 0, -4.7))
 	_checkpoint(route, "c05_north_east", Vector3(11.2, 0, -4.4))
 	_checkpoint(route, "c06_south_east", Vector3(11.2, 0, 3.75))
 	_checkpoint(route, "c07_south_west", Vector3(-9.8, 0, 3.75))
