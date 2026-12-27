@@ -333,6 +333,36 @@ def test_directory_sync_unsupported_or_missing(tmp_path: Path, monkeypatch: pyte
         patch._fsync_dir(tmp_path / "missing")
 
 
+@pytest.mark.parametrize("tree", ["staged", "backup"])
+def test_scan_failure_prevents_commit(
+    tmp_path: Path, keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch, tree: str
+) -> None:
+    priv_pem, pub_pem = keypair
+    old_dir, new_dir = _make_sample_builds(tmp_path)
+    before = _tree_snapshot(old_dir)
+    patch_file = tmp_path / "scan.aaapatch"
+    patch.make_patch(old_dir, new_dir, patch_file, private_key_pem=priv_pem, from_version="1", to_version="2")
+    real_scan = os.scandir
+    target = old_dir / patch.TX_DIR_NAME / tree
+
+    def fail_scan(path: Any) -> Any:
+        if not isinstance(path, int) and Path(path) == target:
+            raise OSError(errno.EIO, "directory scan failed")
+        return real_scan(path)
+
+    with monkeypatch.context() as mp:
+
+        def after_backup(stage: str) -> None:
+            if stage == "backup_done":
+                mp.setattr(os, "scandir", fail_scan)
+
+        with pytest.raises(OSError, match="directory scan failed"):
+            patch.apply_patch(patch_file, old_dir, public_key_pem=pub_pem, _fault_hook=after_backup)
+    assert _tree_snapshot(old_dir) == before
+    assert patch.recover_build(old_dir)["ok"]
+    assert _tree_snapshot(old_dir) == before
+
+
 def test_power_loss_at_every_step_leaves_one_working_version(tmp_path: Path, keypair: tuple[str, str]) -> None:
     priv_pem, pub_pem = keypair
     old_dir, new_dir = _make_sample_builds(tmp_path)

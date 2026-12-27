@@ -1239,9 +1239,11 @@ def _atomic_install_from(src: Path, dst: Path, executable: bool) -> None:
 
 def _fsync_tree_dirs(root_dir: Path) -> None:
     """Fsyncs every directory inside ``root_dir`` (bottom-up) so newly linked/staged entries survive power loss."""
-    if not root_dir.is_dir():
-        return
-    for dirpath, _dirnames, _filenames in os.walk(root_dir, topdown=False):
+
+    def fail_scan(error: OSError) -> None:
+        raise error
+
+    for dirpath, _dirnames, _filenames in os.walk(root_dir, topdown=False, onerror=fail_scan):
         _fsync_dir(Path(dirpath))
 
 
