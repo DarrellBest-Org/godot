@@ -84,6 +84,12 @@ What an occluder that is hidden when it leaves the scene keeps in memory (it nee
 
     godot --path tests/checks/rendering res://hidden_occluders.tscn
 
+In a streamed world with thousands of occluders, one that comes or goes must not hold up the thread that draws while the occlusion scene is made anew:
+
+    godot --path tests/checks/rendering res://occluder_rebuild.tscn
+
+It compares a frame in which one of 6,000 occluders comes with one in which nothing does, and allows 2.5 ms more. Run it on a machine that does nothing else.
+
 A game that closes while its pipelines are still built in the background must end by itself:
 
     godot --path tests/checks/rendering res://quit_while_building.tscn
