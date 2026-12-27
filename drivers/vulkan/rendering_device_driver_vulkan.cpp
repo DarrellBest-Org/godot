@@ -6281,14 +6281,16 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		}
 
 		bool use_pipeline_spec_constants = p_specialization_constants.size() > 0;
+		bool has_used_code = false;
 		if (!spirv.is_empty() && remove_unused_shader_code && vk_pipeline_stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
-			// Where most of the code is for something this pass doesn't take, the driver gets the rest. A pass that needs most of it gains nothing.
+			// Where most of the code is for something this pass doesn't take, the driver gets the rest. In a pass that needs most of it, re-spirv goes first.
 			const uint32_t code_size = spirv.size() / sizeof(uint32_t);
 			used_constants.resize(p_specialization_constants.size());
 			for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
 				used_constants[j] = { p_specialization_constants[j].constant_id, p_specialization_constants[j].int_value };
 			}
-			if (SpirvUnusedCode::remove((const uint32_t *)spirv.ptr(), code_size, used_constants.ptr(), used_constants.size(), used_code) && used_code.size() < code_size / 2) {
+			has_used_code = SpirvUnusedCode::remove((const uint32_t *)spirv.ptr(), code_size, used_constants.ptr(), used_constants.size(), used_code);
+			if (has_used_code && used_code.size() < code_size / 2) {
 				create_module(used_code.ptr(), used_code.size() * sizeof(uint32_t), vk_pipeline_stages[i].module);
 			}
 		}
@@ -6297,7 +6299,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RECORD_PIPELINE_STATISTICS
 			uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
-			// Attempt to optimize the shader using re-spirv before relying on the driver.
+			// Attempt to optimize the shader using re-spirv before relying on the driver. It puts every function in the place of each of its calls, so a
+			// material that calls the same noise or texture functions many times can come out several times larger. The driver then needs that much
+			// longer for its pipeline, while it does the same with the original code by itself: such a result is not used.
 			respv_spec_constants.resize(p_specialization_constants.size());
 			for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
 				respv_spec_constants[j].specId = p_specialization_constants[j].constant_id;
@@ -6310,7 +6314,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 			respv_options.removeDeadCode = false;
 #endif
 			respv::Shader respv_shader(spirv.ptr(), spirv.size(), true);
-			if (!respv_shader.empty() && respv::Optimizer::run(respv_shader, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+			if (!respv_shader.empty() && respv::Optimizer::run(respv_shader, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options) && respv_optimized_data.size() <= (size_t)spirv.size()) {
 #if RESPV_VERBOSE
 				String spec_constants;
 				for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
@@ -6338,6 +6342,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 			}
 		}
 
+		if (has_used_code && vk_pipeline_stages[i].module == VK_NULL_HANDLE) {
+			create_module(used_code.ptr(), used_code.size() * sizeof(uint32_t), vk_pipeline_stages[i].module);
+		}
 		if (!spirv.is_empty() && vk_pipeline_stages[i].module == VK_NULL_HANDLE && !create_module(spirv.ptr(), spirv.size(), vk_pipeline_stages[i].module)) {
 			destroy_modules();
 			ERR_FAIL_V_MSG(PipelineID(), vformat("Couldn't create a module of shader %s.", shader_info->name));
