@@ -129,6 +129,10 @@ private:
 		ConditionVariable cond_var;
 		WorkerThreadPool *pool = nullptr;
 
+		// A pump task between two rounds of its own work: what it's there for (drawing a frame, stepping physics) may come at any moment,
+		// and must not wait until some other task, such as loading a texture, has ended.
+		bool is_pump_yielding() const { return awaited_task == YIELDING && current_task && current_task->is_pump_task; }
+
 		ThreadData() :
 				signaled(false),
 				yield_is_over(false),
