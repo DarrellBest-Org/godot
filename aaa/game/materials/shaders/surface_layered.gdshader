@@ -140,9 +140,12 @@ void fragment() {
 
 	vec3 view_n = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	NORMAL = bump_normal(VERTEX, view_n, coat * coat_thickness_mm * 0.001);
-	ALBEDO = albedo;
+	// Black vertices sit inside a crack (crack_shade.gd): hardly any light gets in, and nothing to reflect.
+	float open = COLOR.r;
+	ALBEDO = albedo * mix(0.1, 1.0, open);
 	ROUGHNESS = clamp(rough, 0.03, 1.0);
-	METALLIC = metal;
-	AO = ao;
+	METALLIC = metal * open;
+	SPECULAR = 0.5 * open;
+	AO = ao * open;
 	AO_LIGHT_AFFECT = 0.3;
 }

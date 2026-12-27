@@ -17,13 +17,17 @@ extends Node3D
 ## frames, rest on any nearby `RubbleField` heap via `surface_at`, and freeze once still for `settle_time` seconds.
 ## Global caps bound both loose (`max_live_bodies`) and settled (`max_settled_bodies` / `settled_body_cap`) chunks
 ## oldest-first; retiring a chunk wakes any settled pieces resting on or above it. Chunks beyond `hold_radius` stay
-## fixed until hit and never count against either cap.
+## fixed until hit or until nothing holds them up any more (`AaaSupportGraph`), and never count against either cap.
 
 const VoronoiFracture := preload("res://addons/aaa_destruction/voronoi_fracture.gd")
 const FractureFx := preload("res://addons/aaa_destruction/fracture_fx.gd")
+const SupportGraph := preload("res://addons/aaa_destruction/support_graph.gd")
 
 ## Emitted when chunks are spawned or released, carrying world-space impact `point` and `chunk_count`.
 signal broken(point: Vector3, chunk_count: int)
+## Emitted when pieces nobody hit come down: nothing linked them to the ground any more, or they carried too much.
+## `point` is their middle in the world.
+signal collapsed(point: Vector3, count: int)
 
 ## Global cap on live loose (unfrozen) RigidBody3D chunks across every AaaFractureBody in the scene.
 static var max_live_bodies := 256
@@ -32,6 +36,9 @@ static var _live_bodies: Array[RigidBody3D] = []
 ## Global cap on settled (frozen at rest) RigidBody3D chunks across every AaaFractureBody (oldest retired first; 0 = unbounded).
 static var max_settled_bodies := 512
 static var _settled_bodies: Array[RigidBody3D] = []
+
+## Which pieces a break lets go: those near the hit, none (the wall is only cut up), or all.
+enum Release { HIT, NONE, ALL }
 
 ## Maximum simultaneous landing dust puffs per wall so a large collapse stays cheap.
 const MAX_LANDING_PUFFS := 10
@@ -55,6 +62,21 @@ const MAX_LANDING_PUFFS := 10
 @export_range(0.015, 0.25, 0.005) var cut_subdivide_step := 0.065
 ## Distance from impact (meters) beyond which chunks stay fixed. 0 releases every chunk.
 @export_range(0.0, 100.0, 0.1, "or_greater") var hold_radius := 0.0
+@export_group("Support")
+## Held pieces come down when nothing links them to the ground or an anchor any more. Off: they hang until hit, and
+## count as ground for the other walls of an `AaaStructure`.
+@export var needs_support := true
+## What a link between two pieces holds in shear or pull, in N/m^2; `AaaSupportGraph.BEARING` times that in squeeze.
+## The default lets 2.4 t/m^3 concrete stick out about 3 m. Real concrete holds far more, and would hardly ever fall.
+@export_range(1000.0, 5000000.0, 1000.0, "or_greater") var link_strength := 80000.0
+## Sides of the box fixed to something that is not a static body, besides whatever ground the wall touches.
+@export_flags("Front +Z", "Back -Z", "Right +X", "Left -X", "Top +Y", "Bottom -Y") var anchor_sides := 0
+## How fast pieces that lost their support slide out of line as they start to fall, in m/s, each its own way. At 0 a
+## wall sinks straight down and may stay standing as a stack of loose blocks.
+@export_range(0.0, 5.0, 0.05) var fall_shake := 0.8
+## Boxes in the wall's own space: pieces with an outer face in one are fixed.
+@export var anchor_boxes: Array[AABB] = []
+@export_group("")
 ## Falloff distance (meters) for blast impulse: factor is `1 / (1 + (d / falloff)^2)`.
 @export_range(0.05, 50.0, 0.05, "or_greater") var impulse_falloff := 1.5
 ## Optional local-space impact clustering (`cluster_radius` > 0 meters, `cluster_share` fraction).
@@ -124,6 +146,13 @@ var _foot_task_id := -1
 var _foot_data: Dictionary = {}
 var _foot_apply_state: Dictionary = {}
 var _foot_rubble_delay := -1.0
+var _pieces: Array[RigidBody3D] = []  # by piece number, null once a piece is no longer held
+var _lost := PackedInt32Array()  # pieces let go since the structure last asked
+var _support_parts: Array[Dictionary] = []  # what the cutter noted for the graph, until the block is built
+var _block: Dictionary = {}
+var _block_task_id := -1
+var _solo_structure: AaaStructure
+var _open_mode := Release.HIT
 var _total_triangles := 0
 var _monitored_landings := 0
 
@@ -136,6 +165,9 @@ static func prewarm(parent: Node = null) -> void:
 
 func _ready() -> void:
 	_build_intact()
+	# A whole wall runs nothing. The first hit, or preparing it, starts processing, and it stops again by itself.
+	set_process(is_preparing())
+	set_physics_process(false)
 	if prepare_on_ready:
 		prepare()
 
@@ -167,10 +199,18 @@ func _enter_tree() -> void:
 	_chunks = valid
 	_enforce_live_cap()
 	_enforce_settled_cap()
+	_start_processing()
+	if has_held_pieces():
+		_find_structure().touch(self)
 
 
 func _exit_tree() -> void:
 	_wait_all_tasks()
+	var structure := _structure_above()
+	if structure != null:
+		structure.forget(self)
+	if is_instance_valid(_solo_structure):
+		_solo_structure.forget(self)
 	var kept: Array[RigidBody3D] = []
 	for body in _chunks:
 		if is_instance_valid(body):
@@ -186,13 +226,20 @@ func _process(delta: float) -> void:
 		_finish_group_task()
 	if _build_cursor < _raw_chunks.size():
 		_build_assets_step(build_chunks_per_frame, build_budget_ms)
-	elif _group_task_id == -1 and _raw_chunks.is_empty() and not _prepared.is_empty() and not _pending_hits.is_empty():
+	elif is_prepared() and not is_broken and _pending_hits.is_empty() and _open_mode != Release.HIT:
+		_execute_break(global_position, 0.0, _open_mode)
+	elif is_prepared() and not _pending_hits.is_empty():
 		var hits := _pending_hits.duplicate()
 		_pending_hits.clear()
 		_execute_break(hits[0]["point"] as Vector3, float(hits[0]["impulse"]))
 		for i in range(1, hits.size()):
 			_release_held(hits[i]["point"] as Vector3, float(hits[i]["impulse"]))
+		if _open_mode == Release.ALL:
+			drop_whole()
 	_tick_foot_rubble()
+	if _active_fx.is_empty() and _group_task_id == -1 and _raw_chunks.is_empty() and _pending_hits.is_empty() \
+			and _foot_pending == null and (is_broken or _open_mode == Release.HIT):
+		set_process(false)
 
 
 func _physics_process(delta: float) -> void:
@@ -200,6 +247,8 @@ func _physics_process(delta: float) -> void:
 		_foot_rubble_delay = maxf(0.0, _foot_rubble_delay - delta)
 	_tick_expiring(delta)
 	if _loose_state.is_empty():
+		if _expiring.is_empty() and _foot_rubble_delay <= 0.0:
+			set_physics_process(false)
 		return
 	var bodies := _loose_state.keys()
 	var has_height_only := false
@@ -277,6 +326,7 @@ func prepare() -> void:
 	var count := (plan["sites"] as PackedVector3Array).size()
 	_build_cursor = 0
 	build_frames = 0
+	_start_processing()
 	if prepare_in_thread:
 		_group_slots = []
 		_group_slots.resize(count)
@@ -284,9 +334,7 @@ func prepare() -> void:
 	else:
 		_raw_chunks = []
 		for i in count:
-			var c := VoronoiFracture.build_chunk_from_plan(plan, i)
-			if not c.is_empty():
-				_raw_chunks.append(c)
+			_keep_raw_chunk(VoronoiFracture.build_chunk_from_plan(plan, i))
 		_build_all_assets()
 
 
@@ -324,9 +372,9 @@ func wait_until_prepared() -> void:
 func break_at(point: Vector3, impulse: float) -> int:
 	if is_broken:
 		return _release_held(point, impulse)
-	if is_prepared():
+	if is_prepared() and _pending_hits.is_empty():
 		return _execute_break(point, impulse)
-	if prepare_in_thread and not prepare_on_ready:
+	if prepare_in_thread and (not prepare_on_ready or not _pending_hits.is_empty()):
 		_pending_hits.append({"point": point, "impulse": impulse})
 		_show_immediate_reaction(point)
 		prepare()
@@ -414,6 +462,7 @@ func _build_intact() -> void:
 
 func _show_immediate_reaction(point: Vector3) -> void:
 	reaction_count += 1
+	_start_processing()
 	if is_instance_valid(_intact) and _intact.get_node_or_null(^"CrackDecal") == null:
 		_intact.add_child(FractureFx.make_crack_decal(to_local(point), size))
 	if enable_dust:
@@ -423,10 +472,11 @@ func _show_immediate_reaction(point: Vector3) -> void:
 			_active_fx.append(fx)
 
 
-func _execute_break(point: Vector3, impulse: float) -> int:
+func _execute_break(point: Vector3, impulse: float, release := Release.HIT) -> int:
 	if _prepared.is_empty():
 		return 0
 	is_broken = true
+	_start_processing()
 	if is_instance_valid(_intact):
 		remove_child(_intact)
 		_intact.queue_free()
@@ -444,15 +494,20 @@ func _execute_break(point: Vector3, impulse: float) -> int:
 		if body.collision_mask != collision_mask:
 			body.collision_mask = collision_mask
 		var com_world: Vector3 = xform * (spec["com"] as Vector3)
-		var held := hold_radius > 0.0 and com_world.distance_to(point) > hold_radius
+		var held := release == Release.NONE or (release == Release.HIT and hold_radius > 0.0
+				and com_world.distance_to(point) > hold_radius)
 		if held:
 			body.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 			body.freeze = true
 			body.set_meta(&"aaa_held", true)
 		add_child(body)
 		_chunks.append(body)
+		body.set_meta(&"aaa_piece", _pieces.size())
+		_pieces.append(body if held else null)
 		if not held:
 			_activate_loose(body, spec["extent"], spec["hull"] as PackedVector3Array, com_world, point, impulse)
+			if release == Release.ALL:
+				_shake(body, _pieces.size() - 1)
 			loose_count += 1
 			loose_center += com_world
 		spawned += 1
@@ -460,14 +515,27 @@ func _execute_break(point: Vector3, impulse: float) -> int:
 	if loose_count > 0:
 		var burst_center := loose_center / float(loose_count)
 		_on_loose_released(point, burst_center)
-	broken.emit(point, spawned)
+	if loose_count == spawned:
+		_support_parts = []
+	elif _block_task_id == -1 and _block.is_empty():
+		_start_block()
+	_touch_structure()
+	if release == Release.HIT:
+		broken.emit(point, spawned)
+	elif release == Release.ALL:
+		collapsed.emit(loose_center / float(maxi(loose_count, 1)), loose_count)
 	return spawned
 
 
 func _activate_loose(body: RigidBody3D, extent: float, hull: PackedVector3Array, com_world: Vector3,
 		point: Vector3, impulse: float) -> void:
+	_start_processing()
 	body.set_meta(&"aaa_held", false)
 	body.set_meta(&"aaa_settled", false)
+	var piece := int(body.get_meta(&"aaa_piece", -1))
+	if piece >= 0 and _pieces[piece] != null:
+		_pieces[piece] = null
+		_lost.append(piece)
 	_settled_bodies.erase(body)
 	if not _live_bodies.has(body):
 		_live_bodies.append(body)
@@ -483,11 +551,12 @@ func _activate_loose(body: RigidBody3D, extent: float, hull: PackedVector3Array,
 func _on_loose_released(point: Vector3, burst_center: Vector3) -> void:
 	if enable_dust:
 		dust_burst_count += 1
+	if enable_dust and _active_fx.size() < MAX_LANDING_PUFFS + 2:
 		var fx := FractureFx.spawn_hit_burst(self, burst_center, burst_center - point,
 				clampf(minf(size.x, size.y) * 0.42, 0.55, 1.4))
 		if fx != null:
 			_active_fx.append(fx)
-	if spawn_foot_rubble and _foot_rubble == null and _foot_pending == null:
+	if spawn_foot_rubble and _foot_rubble == null and _foot_pending == null and _foot_on_ground():
 		_start_foot_rubble_async(point)
 
 
@@ -536,13 +605,15 @@ func _finish_group_task() -> void:
 	_group_task_id = -1
 	_raw_chunks = []
 	for c in _group_slots:
-		if not c.is_empty():
-			_raw_chunks.append(c)
+		_keep_raw_chunk(c)
 	_group_slots = []
 
 
 func _wait_all_tasks() -> void:
 	_finish_group_task()
+	if _block_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_block_task_id)
+		_block_task_id = -1
 	if _foot_task_id != -1:
 		WorkerThreadPool.wait_for_task_completion(_foot_task_id)
 		_foot_task_id = -1
@@ -639,8 +710,213 @@ func _release_held(point: Vector3, impulse: float) -> int:
 	if released > 0:
 		_enforce_live_cap()
 		_on_loose_released(point, loose_center / float(released))
+		_touch_structure()
 		broken.emit(point, released)
 	return released
+
+
+# --- support: what AaaStructure asks of a wall and tells it ----------------------------------------------------------
+
+
+## True once the wall's links are worked out (on a worker thread) and `support_block()` will not have to wait.
+func support_block_ready() -> bool:
+	if _block_task_id != -1:
+		if not WorkerThreadPool.is_task_completed(_block_task_id):
+			return false
+		WorkerThreadPool.wait_for_task_completion(_block_task_id)
+		_block_task_id = -1
+	return true
+
+
+## The pieces' weights and links for `AaaSupportGraph.add_block()`.
+func support_block() -> Dictionary:
+	if _block_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_block_task_id)
+		_block_task_id = -1
+	return _block
+
+
+## Numbers of the pieces let go since the last call.
+func take_lost_pieces() -> PackedInt32Array:
+	for i in _pieces.size():
+		if _pieces[i] != null and not is_instance_valid(_pieces[i]):  # freed by someone else
+			_pieces[i] = null
+			_lost.append(i)
+	var lost := _lost
+	_lost = PackedInt32Array()
+	return lost
+
+
+func is_piece_held(piece: int) -> bool:
+	return is_instance_valid(_pieces[piece])
+
+
+func has_held_pieces() -> bool:
+	for body in _pieces:
+		if is_instance_valid(body):
+			return true
+	return false
+
+
+func has_anchors() -> bool:
+	return anchor_sides != 0 or not anchor_boxes.is_empty()
+
+
+## Pieces on an anchored side or with an outer face in an anchor box.
+func anchored_pieces(skins: Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if not has_anchors():
+		return out
+	for i in skins.size():
+		for skin: Array in skins[i]:
+			var fixed := bool(anchor_sides & (1 << int(skin[0])))
+			var box := AABB((skin[1] as PackedVector3Array)[0], Vector3.ZERO)
+			for p in skin[1] as PackedVector3Array:
+				box = box.expand(p)
+			for anchor in anchor_boxes:
+				fixed = fixed or anchor.grow(0.001).intersects(box.grow(0.001))
+			if fixed:
+				out.append(i)
+				break
+	return out
+
+
+## Lets held pieces fall, each with a small slide and turn of its own (`fall_shake`). Returns how many fell.
+func drop_pieces(pieces: PackedInt32Array) -> int:
+	var middle := Vector3.ZERO
+	var boxes: Array[AABB] = []
+	for i in pieces:
+		var body := _pieces[i] if is_piece_held(i) else null
+		_pieces[i] = null
+		if body == null or body.get_parent() != self:
+			continue
+		boxes.append(_chunk_world_aabb(body))
+		middle += body.global_position
+		body.freeze = false
+		body.sleeping = false
+		_activate_loose(body, float(body.get_meta(&"aaa_extent", 0.0)),
+				body.get_meta(&"aaa_hull", PackedVector3Array()), body.global_position, body.global_position, 0.0)
+		_shake(body, i)
+	if boxes.is_empty():
+		return 0
+	middle /= float(boxes.size())
+	_wake_above(boxes, null)
+	_enforce_live_cap()
+	_on_loose_released(middle, middle)
+	collapsed.emit(middle, boxes.size())
+	return boxes.size()
+
+
+func _shake(body: RigidBody3D, piece: int) -> void:
+	if fall_shake <= 0.0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(rng_seed, piece))
+	# Out of the wall's plane, where nothing is in the way, more than along it.
+	var thin := global_basis[size.min_axis_index()].normalized()
+	var slide := thin * rng.randf_range(-1.0, 1.0) + Vector3(rng.randf_range(-0.2, 0.2), 0.0, rng.randf_range(-0.2, 0.2))
+	body.linear_velocity += slide * fall_shake
+	body.angular_velocity += Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0),
+			rng.randf_range(-1.0, 1.0)) * fall_shake * 2.0
+
+
+## Cuts the wall into pieces that all stay where they are.
+func open_up() -> void:
+	_open_as(Release.NONE)
+
+
+## Cuts the wall if it is still whole, and lets all of it fall.
+func drop_whole() -> void:
+	if not is_broken:
+		_open_as(Release.ALL)
+		return
+	var held := PackedInt32Array()
+	for i in _pieces.size():
+		if is_piece_held(i):
+			held.append(i)
+	drop_pieces(held)
+
+
+func _open_as(release: Release) -> void:
+	if is_broken:
+		return
+	_open_mode = release
+	_start_processing()
+	if is_prepared():
+		if _pending_hits.is_empty():
+			_execute_break(global_position, 0.0, release)
+		return
+	prepare()
+	if not prepare_in_thread:
+		_execute_break(global_position, 0.0, release)
+
+
+func _start_processing() -> void:
+	set_process(true)
+	set_physics_process(true)
+
+
+func _keep_raw_chunk(chunk: Dictionary) -> void:
+	if chunk.is_empty() or (chunk["hull_points"] as PackedVector3Array).size() < 4:
+		return
+	_raw_chunks.append(chunk)
+	_support_parts.append(chunk["support"])
+
+
+func _start_block() -> void:
+	var up := global_basis.orthonormalized().inverse() * Vector3.UP
+	var parts := _support_parts
+	_support_parts = []
+	if prepare_in_thread:
+		_block_task_id = WorkerThreadPool.add_task(func() -> void:
+			_block = SupportGraph.block_from_chunks(parts, density, link_strength, up))
+	else:
+		_block = SupportGraph.block_from_chunks(parts, density, link_strength, up)
+
+
+func _structure_above() -> AaaStructure:
+	var node := get_parent()
+	while node != null:
+		if node is AaaStructure:
+			return node as AaaStructure
+		node = node.get_parent()
+	return null
+
+
+## The `AaaStructure` this wall is part of, or a private one that is made when first needed.
+func _find_structure() -> AaaStructure:
+	var above := _structure_above()
+	if above != null:
+		if is_instance_valid(_solo_structure):
+			_solo_structure.queue_free()
+			_solo_structure = null
+		return above
+	if not is_instance_valid(_solo_structure):
+		_solo_structure = AaaStructure.for_wall(self)
+		add_child(_solo_structure, false, Node.INTERNAL_MODE_BACK)
+	return _solo_structure
+
+
+func _touch_structure() -> void:
+	if not is_inside_tree():
+		return
+	if has_held_pieces() or _structure_above() != null:
+		_find_structure().touch(self)
+
+
+## False for a wall on an upper floor of a structure, whose foot has nothing under it to lie on.
+func _foot_on_ground() -> bool:
+	if _structure_above() == null:
+		return true
+	var foot := global_transform * Vector3(0.0, -size.y * 0.5, 0.0)
+	var side := global_basis.z.normalized() * (size.z * 0.5 + 0.4)
+	for at: Vector3 in [foot + side, foot - side]:
+		var ray := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.2, at + Vector3.DOWN * 0.3, collision_mask)
+		var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty() and not hit["collider"] is RigidBody3D \
+				and not (hit["collider"] as Node).get_parent() is AaaFractureBody:
+			return true
+	return false
 
 
 func _on_chunk_body_entered(other: Node, body: RigidBody3D) -> void:
@@ -678,6 +954,8 @@ func _freeze_settled(body: RigidBody3D) -> void:
 	if bool(st.get("monitoring", false)):
 		_monitored_landings = maxi(_monitored_landings - 1, 0)
 		body.set_deferred(&"contact_monitor", false)
+	body.set_meta(&"aaa_settled_box", _chunk_world_aabb(body))
+	body.set_meta(&"aaa_settled_at", body.global_transform)
 	body.set_meta(&"aaa_settled", true)
 	_live_bodies.erase(body)
 	_loose_state.erase(body)
@@ -690,6 +968,7 @@ func _freeze_settled(body: RigidBody3D) -> void:
 func _wake_settled(body: RigidBody3D) -> void:
 	if not is_instance_valid(body) or body.get_parent() != self or not body.get_meta(&"aaa_settled", false):
 		return
+	_start_processing()
 	body.set_meta(&"aaa_settled", false)
 	_settled_bodies.erase(body)
 	body.freeze = false
@@ -856,6 +1135,8 @@ func _retire_chunk(body: RigidBody3D, wake_supported: bool = true) -> void:
 
 
 static func _chunk_world_aabb(body: RigidBody3D) -> AABB:
+	if body.get_meta(&"aaa_settled", false) and body.get_meta(&"aaa_settled_at", Transform3D()) == body.global_transform:
+		return body.get_meta(&"aaa_settled_box", AABB())
 	var hull: PackedVector3Array = body.get_meta(&"aaa_hull", PackedVector3Array())
 	var xform := body.global_transform
 	if hull.is_empty():
@@ -869,10 +1150,14 @@ static func _chunk_world_aabb(body: RigidBody3D) -> AABB:
 
 ## Transitively wakes settled chunks resting on or stacked above `removed_box` across every AaaFractureBody.
 static func _wake_supported_above(removed_box: AABB, ignore: RigidBody3D) -> void:
+	_wake_above([removed_box], ignore)
+
+
+static func _wake_above(removed: Array[AABB], ignore: RigidBody3D) -> void:
 	_prune_settled_bodies()
 	if _settled_bodies.is_empty():
 		return
-	var queue: Array[AABB] = [removed_box]
+	var queue := removed.duplicate()
 	var woke_any := false
 	while not queue.is_empty():
 		var box: AABB = queue.pop_front()

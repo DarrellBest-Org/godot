@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from aaa_platform import decals
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
@@ -31,6 +32,25 @@ def test_age_fades_the_paint(settings: Settings, tmp_path: Path) -> None:
     fresh = platform.graffiti("ZEPH", 1, str(tmp_path / "fresh.png"), (512, 256), age=0.0)
     old = platform.graffiti("ZEPH", 1, str(tmp_path / "old.png"), (512, 256), age=1.0)
     assert old["coverage"] < fresh["coverage"]
+
+
+def test_a_machine_without_the_listed_fonts_uses_the_bundled_one(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("AAA_DECAL_FONT", raising=False)
+    monkeypatch.setattr(decals, "FONT_CANDIDATES", (str(tmp_path / "absent.ttf"),))
+    assert decals.find_font() == decals.BUNDLED_FONT
+    tag = Platform(settings).graffiti("KAOS", 3, str(tmp_path / "tag.png"), (512, 256))
+    assert 0.1 < tag["coverage"] < 0.8
+    monkeypatch.setattr(decals, "FONT_CANDIDATES", (decals.__file__,))  # any file that exists
+    assert decals.find_font() == Path(decals.__file__)  # a listed font still comes first: its tags do not change
+
+
+def test_a_chosen_font_that_is_missing_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AAA_DECAL_FONT", str(tmp_path / "absent.ttf"))
+    with pytest.raises(AaaError, match="AAA_DECAL_FONT") as error:
+        decals.find_font()
+    assert error.value.code == "font_not_found"
 
 
 @pytest.mark.parametrize("text", ["", "TOO LONG TEXT", "../x", "ÅÄÖ"])
