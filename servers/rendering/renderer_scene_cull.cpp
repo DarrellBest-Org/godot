@@ -3059,9 +3059,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						} else {
 							cull_data.cull->lock.lock();
 							RSG::particles_storage->particles_request_process(idata.base_rid);
+							cull_data.visible_particles.push_back(idata.base_rid);
 							cull_data.cull->lock.unlock();
 
-							RS::get_singleton()->call_on_render_thread(callable_mp_static(&RendererSceneCull::_scene_particles_set_view_axis).bind(idata.base_rid, -cull_data.cam_transform.basis.get_column(2).normalized(), cull_data.cam_transform.basis.get_column(1).normalized()));
 							//particles visible? request redraw
 							RenderingServerDefault::redraw_request();
 						}
@@ -3558,6 +3558,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		} else {
 			//single threaded
 			_scene_cull(cull_data, scene_cull_result, cull_from, cull_to);
+		}
+
+		// Not through the command queue: this is the render thread, and flushing it here could free what was just found.
+		for (const RID &particles : cull_data.visible_particles) {
+			_scene_particles_set_view_axis(particles, -cull_data.cam_transform.basis.get_column(2).normalized(), cull_data.cam_transform.basis.get_column(1).normalized());
 		}
 
 #ifdef DEBUG_CULL_TIME

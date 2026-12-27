@@ -197,3 +197,9 @@ The same things are in the picture whether one thread looks through the scene or
     godot --path tests/checks/rendering res://shared_culling.tscn
 
 It draws things that show, cast a shadow, do both or neither, then the same with 40,000 more out of sight, and prints OK when the pictures are the same. Then it prints how long the processor takes to prepare the frame, alone and with every processor busy, to compare two builds on one machine.
+
+Other threads may make and free things while the drawing thread looks through the scene:
+
+    godot --path tests/checks/rendering --render-thread safe res://culling_while_freeing.tscn
+
+It prints OK after 10 seconds, or crashes. Run it with `--render-thread separate` too.
