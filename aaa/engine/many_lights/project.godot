@@ -1,0 +1,15 @@
+config_version=5
+
+[application]
+config/name="many_lights"
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+ray_tracing/enabled=true
+ray_tracing/final_gather=false
+lights_and_shadows/positional_shadow/atlas_size=8192
+textures/vram_compression/import_etc2_astc=false
