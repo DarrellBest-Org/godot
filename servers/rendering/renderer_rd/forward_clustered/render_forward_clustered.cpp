@@ -47,6 +47,7 @@ using namespace RendererSceneRenderImplementation;
 #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
 
 #define FADE_ALPHA_PASS_THRESHOLD 0.999
+#define FADE_PIPELINES_RETRY_FRAMES 8
 
 void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_specular() {
 	ERR_FAIL_NULL(render_buffers);
@@ -1214,6 +1215,14 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			} else if (inst->fade_near && fade_dist < inst->fade_near_end) {
 				fade_alpha = Math::smoothstep(0.0f, 1.0f, (fade_dist - inst->fade_near_begin) / (inst->fade_near_end - inst->fade_near_begin));
 			}
+		}
+
+		if (p_pass_mode == PASS_MODE_COLOR && fade_alpha < FADE_ALPHA_PASS_THRESHOLD && !_request_fade_pipelines(inst, frame)) {
+			// Nothing to blend it with yet: it comes and goes halfway instead of making the frame wait for the driver.
+			if (fade_alpha < 0.5) {
+				continue;
+			}
+			fade_alpha = 1.0;
 		}
 
 		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha;
@@ -5584,7 +5593,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 RenderForwardClustered::SurfacePipelineData RenderForwardClustered::_get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
 	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha;
-	bool uses_fade = (multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->owner->fade_near || p_surface_cache->owner->fade_far;
+	bool uses_fade = (multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->uses_fade_pipelines;
 	SurfacePipelineData surface;
 	surface.mesh_surface = p_surface_cache->surface;
 	surface.mesh_surface_shadow = p_surface_cache->surface_shadow;
@@ -5606,6 +5615,9 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	p_surface_cache->uses_motion_pipelines = p_surface_cache->uses_motion_pipelines || always_moves;
 	p_surface_cache->motion_pipelines_ready = false;
 
+	// Fading with the distance takes a second, transparent version of an opaque material. It is asked for when something first fades, not for all that could.
+	p_surface_cache->fade_pipelines_ready = false;
+
 	SurfacePipelineData surface = _get_surface_pipeline_data(p_surface_cache);
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 
@@ -5624,6 +5636,40 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 		surface.uses_transparent = false;
 		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 	}
+}
+
+// Returns whether the instance can be drawn while it fades with the distance, and asks for the pipelines if they are missing.
+bool RenderForwardClustered::_request_fade_pipelines(GeometryInstanceForwardClustered *p_instance, uint64_t p_frame) {
+	if (!use_ubershaders) {
+		return true;
+	}
+
+	bool all_ready = true;
+	thread_local Vector<ShaderPipelinePair> pipeline_pairs;
+	for (GeometryInstanceSurfaceDataCache *surf = p_instance->surface_caches; surf != nullptr; surf = surf->next) {
+		if (surf->fade_pipelines_ready || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
+			continue;
+		}
+
+		if (surf->uses_fade_pipelines && p_frame < surf->fade_pipelines_retry_frame) {
+			all_ready = false;
+			continue;
+		}
+
+		surf->uses_fade_pipelines = true;
+		surf->fade_pipelines_ready = true;
+		pipeline_pairs.clear();
+		_mesh_compile_pipelines_for_surface(_get_surface_pipeline_data(surf), global_pipeline_data_required, RSE::PIPELINE_SOURCE_SURFACE, &pipeline_pairs);
+		for (const ShaderPipelinePair &pair : pipeline_pairs) {
+			if ((pair.second.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) && pair.first->pipeline_hash_map.get_pipeline(pair.second, pair.second.hash(), false, RSE::PIPELINE_SOURCE_SURFACE).is_null()) {
+				surf->fade_pipelines_ready = false;
+				surf->fade_pipelines_retry_frame = p_frame + FADE_PIPELINES_RETRY_FRAMES;
+				all_ready = false;
+				break;
+			}
+		}
+	}
+	return all_ready;
 }
 
 // Returns whether the surface can be drawn in the motion pass. Until its pipelines are compiled it is drawn with those of what stands still:
