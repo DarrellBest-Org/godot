@@ -15,6 +15,7 @@ layout(push_constant, std430) uniform Push {
 	mat4 unproject; // from the screen and its depth to the camera's space
 	vec4 frame; // width, height, range in km, km per unit of the world
 	vec4 lamp; // toward the lamp that clouds shade, in the camera's space; 1 when there are such shadows
+	vec4 fog; // how much of the light the engine's own distance fog takes per unit of the world; the rest unused
 }
 push;
 
@@ -39,7 +40,13 @@ void main() {
 		}
 		return;
 	}
-	float away = length(view.xyz) * push.frame.w;
+	float away = length(view.xyz);
+	// What fog hides, the air in it hides no more: of a thing deep in fog we see fog, on average this far away. Hazed by
+	// its own distance, far fog would end in the light of clear air, paler than the clouds behind it.
+	if (push.fog.x * away > 1e-4) {
+		away = (1.0 - exp(-push.fog.x * away)) / push.fog.x;
+	}
+	away *= push.frame.w;
 	vec3 at_grid = (vec3(uv, sqrt(clamp(away / push.frame.z, 0.0, 1.0))) * (grid - 1.0) + 0.5) / grid;
 	value.rgb = value.rgb * textureLod(kept, at_grid, 0.0).rgb + textureLod(added, at_grid, 0.0).rgb;
 	imageStore(colour, at, value);
