@@ -164,6 +164,7 @@
 #include "scene/resources/texture.h"
 #include "scene/resources/texture_rd.h"
 #include "scene/resources/theme.h"
+#include "scene/resources/trimmed_mesh.h"
 #include "scene/resources/video_stream.h"
 #include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
@@ -304,7 +305,6 @@
 
 #if !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
 #include "scene/resources/physics_material.h"
-#include "scene/resources/trimmed_mesh.h"
 #endif // !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
 
 #ifndef PHYSICS_2D_DISABLED

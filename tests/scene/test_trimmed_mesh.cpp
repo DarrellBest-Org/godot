@@ -199,6 +199,23 @@ TEST_CASE("[SceneTree][TrimmedMesh] Follows changes") {
 	SIGNAL_UNWATCH(trimmed.ptr(), "changed");
 }
 
+TEST_CASE("[SceneTree][TrimmedMesh] An existing RID tracks source mode and surface removal") {
+	const Ref<ArrayMesh> source = make_source();
+	Ref<TrimmedMesh> trimmed;
+	trimmed.instantiate();
+	trimmed->set_source(source);
+	const RID rid = trimmed->get_rid();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	REQUIRE(rs->mesh_get_surface_count(rid) == 1);
+	REQUIRE(rs->mesh_get_blend_shape_mode(rid) == RSE::BLEND_SHAPE_MODE_RELATIVE);
+
+	source->set_blend_shape_mode(Mesh::BLEND_SHAPE_MODE_NORMALIZED);
+	CHECK(rs->mesh_get_blend_shape_mode(rid) == RSE::BLEND_SHAPE_MODE_NORMALIZED);
+	source->clear_surfaces();
+	CHECK(trimmed->get_surface_count() == 0);
+	CHECK(rs->mesh_get_surface_count(rid) == 0);
+}
+
 TEST_CASE("[SceneTree][TrimmedMesh] Can't be its own source") {
 	Ref<TrimmedMesh> a;
 	a.instantiate();
