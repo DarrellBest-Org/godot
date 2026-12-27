@@ -26,6 +26,8 @@ func check_looks(skinned: bool) -> void:
 	var source := make_mesh(skinned)
 	var hidden := hide_band(source)
 	var trimmed := trim(source, hidden)
+	# Let first-use shaders finish before comparing the source with itself pixel for pixel.
+	await picture(source, skinned)
 	var whole := await picture(source, skinned)
 	var wanted := await picture(make_again(source, hidden), skinned)
 	expect(different(whole, wanted) > 1000, "%s: hiding a band can be seen" % label)
