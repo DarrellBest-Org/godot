@@ -1,6 +1,7 @@
 """IESNA LM-63 photometric profiles (R15): parsing, photometry and Godot light projector textures.
 
-Parses Type C IESNA LM-63 files (1986, 1991, 1995, 2002 and 2019 headers; ``TILT=NONE`` and ``TILT=INCLUDE``;
+Parses IESNA LM-63 files of photometric Types C, B and A (1986, 1991, 1995, 2002 and 2019 headers; ``TILT=NONE`` and
+``TILT=INCLUDE``;
 lateral symmetries 0, 90, 180 and 360 degrees; candela multiplier and ballast factor; wrapped lines and comma or
 space separators) and turns them into sRGB-encoded projector PNGs plus a JSON sidecar for ``AaaIesLight``
 (``addons/aaa_render/ies_light.gd``).
@@ -25,6 +26,17 @@ Godot projector conventions (verified against ``origin/aaa/4.7``):
   (``-Y``, vertical 0 deg) and bottom row (``v = 1``) is zenith (``+Y``, vertical 180 deg). Rolling the panorama
   azimuth by ``+90 deg`` (``phi = (360 * u + 90) mod 360 = atan2(-d.z, d.x) mod 360``) aligns an unrotated omni
   light identically with a downward-aimed spot light: horizontal 0 deg along ``+X`` and 90 deg along ``-Z``.
+
+Types B (floodlights) and A (headlamps) measure ``V`` and ``H``, both -90 to 90 deg, from the beam axis. The beam is
+taken as nadir, so a ``SpotLight3D`` shines along it; intensities are read from the file's own table (``BeamTable``).
+With the beam along ``-Z``:
+
+- Type A, pole vertical: direction ``(cos V sin H, sin V, -cos V cos H)``.
+- Type B, pole horizontal, along ``X``: direction ``(sin H, cos H sin V, -cos H cos V)``.
+
+The poles are those of figure 6 in I. Ashdown, "Thinking Photometrically II". The senses of ``+V`` and ``+H`` are not
+certain: that text says the literature shows ``H`` both ways, and its figure draws B half a turn round from A. Here they
+are up and right for both. For a file where that matters the report says so (``orientation_note``).
 """
 
 from __future__ import annotations
@@ -38,6 +50,7 @@ from typing import Any
 
 import numpy as np
 from PIL import Image
+from scipy.interpolate import RegularGridInterpolator
 
 from aaa_platform.errors import AaaError
 
@@ -47,6 +60,7 @@ MAX_SIZE = 4096
 MIN_SPOT_ANGLE_DEG = 1.0
 MAX_SPOT_ANGLE_DEG = 89.0  # Godot's shadowed SpotLight3D refuses spot_angle >= 90 degrees
 DEFAULT_MAX_SPOT_ANGLE_DEG = 85.0
+PHOTOMETRIC_TYPES = {1: "C", 2: "B", 3: "A"}  # LM-63's numbers
 
 _TILT_RE = re.compile(r"^\s*TILT\s*=\s*(.+?)\s*$", re.IGNORECASE)
 _KEYWORD_RE = re.compile(r"^\s*\[([A-Za-z0-9_/\-]+)\]\s*(.*)$")
@@ -69,8 +83,50 @@ class IesTilt:
 
 
 @dataclass(frozen=True)
+class BeamTable:
+    """A Type A or B table (candela) in its own angles about the beam axis."""
+
+    type_name: str  # "A" or "B"
+    vertical: np.ndarray  # V, degrees, increasing within -90..90
+    horizontal: np.ndarray  # H, the same
+    candela: np.ndarray  # shape (len(horizontal), len(vertical))
+
+    def at(self, vertical_deg: np.ndarray, horizontal_deg: np.ndarray) -> np.ndarray:
+        """Bilinear intensity at the table's own kind of angles; 0 outside it."""
+        read = RegularGridInterpolator((self.horizontal, self.vertical), self.candela, bounds_error=False, fill_value=0)
+        # Rounded: an angle on the table's edge must not fall outside it by the sine's last digit.
+        found: np.ndarray = read(np.stack([np.round(horizontal_deg, 9), np.round(vertical_deg, 9)], axis=-1))
+        return found.reshape(np.shape(vertical_deg))  # a single point comes back as an array of one
+
+    def about_beam(self, theta_deg: np.ndarray, phi_deg: np.ndarray) -> np.ndarray:
+        """Intensity ``theta`` degrees off the beam, towards ``phi`` (0 right, 90 up). None behind the lamp."""
+        theta, phi = np.radians(theta_deg), np.radians(phi_deg)
+        right, up, ahead = np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)
+        if self.type_name == "A":
+            v, h = np.arcsin(np.clip(up, -1.0, 1.0)), np.arctan2(right, ahead)
+        else:
+            v, h = np.arctan2(up, ahead), np.arcsin(np.clip(right, -1.0, 1.0))
+        lit: np.ndarray = np.where(theta_deg > 90.0 + 1e-9, 0.0, self.at(np.degrees(v), np.degrees(h)))
+        return lit
+
+    def lumens(self) -> float:
+        """The table's exact flux: bilinear intensity times the cosine of the angle from the pole's equator."""
+        along, table = np.radians(self.vertical), self.candela
+        across = np.radians(self.horizontal)
+        if self.type_name == "B":
+            along, across, table = across, along, table.T
+        d = np.diff(along)
+        w1 = np.sin(along[1:]) + (np.cos(along[1:]) - np.cos(along[:-1])) / d
+        w0 = np.sin(along[1:]) - np.sin(along[:-1]) - w1
+        strips = (table[:, :-1] * w0 + table[:, 1:] * w1).sum(axis=1)
+        return float((0.5 * (strips[:-1] + strips[1:]) * np.diff(across)).sum())
+
+
+@dataclass(frozen=True)
 class IesProfile:
-    """Parsed Type C IESNA LM-63 photometric distribution (candela already scaled by multiplier, ballast and tilt)."""
+    """Parsed IESNA LM-63 photometric distribution (candela already scaled by multiplier, ballast and tilt), as Type C
+    angles. ``beam``: a Type A or B file's own table, which intensity, peak and lumens come from; ``candela_table`` is
+    then only its resampling, for the cone angles."""
 
     version: str
     metadata: dict[str, str]
@@ -86,11 +142,26 @@ class IesProfile:
     vertical_angles: np.ndarray  # strictly increasing, degrees in [0, 180]
     horizontal_angles: np.ndarray  # strictly increasing, degrees in [0, 360]
     candela_table: np.ndarray  # shape (len(horizontal_angles), len(vertical_angles)), in candela
+    beam: BeamTable | None = None
+
+    @property
+    def photometric_type(self) -> str:
+        """What the file was measured in: "A", "B" or "C"."""
+        return "C" if self.beam is None else self.beam.type_name
+
+    @property
+    def senses_matter(self) -> bool:
+        """For Types A and B: whether +V or +H pointing the other way changes the light by over 1 % of its peak."""
+        if self.beam is None:
+            return False
+        v, h = np.meshgrid(self.beam.vertical, self.beam.horizontal)
+        flipped = (self.beam.at(-v, h), self.beam.at(v, -h))
+        return bool(max(np.abs(other - self.beam.candela).max() for other in flipped) > 0.01 * self.peak_candela)
 
     @property
     def peak_candela(self) -> float:
         """Maximum luminous intensity in the table (candela)."""
-        return float(self.candela_table.max())
+        return float((self.candela_table if self.beam is None else self.beam.candela).max())
 
     def _horizontal_lookup(self) -> tuple[np.ndarray, np.ndarray]:
         """Horizontal knots and table, closing a 0..<360 full table periodically at 360 deg."""
@@ -122,6 +193,8 @@ class IesProfile:
         v, h = np.broadcast_arrays(
             np.asarray(vertical_deg, dtype=np.float64), np.asarray(horizontal_deg, dtype=np.float64)
         )
+        if self.beam is not None:
+            return self.beam.about_beam(v, h)
         v_angles = self.vertical_angles
         outside = (v < v_angles[0] - 1e-9) | (v > v_angles[-1] + 1e-9)
         vc = np.clip(v, v_angles[0], v_angles[-1])
@@ -161,6 +234,8 @@ class IesProfile:
 
     def total_lumens(self) -> float:
         """Total luminous flux (lm) integrated analytically over the sphere for the piecewise-bilinear profile."""
+        if self.beam is not None:
+            return self.beam.lumens()
         v_mean = self._vertical_mean()
         theta = np.radians(self.vertical_angles)
         dt = np.diff(theta)
@@ -258,7 +333,7 @@ class _TokenReader:
 
 
 def parse(text: str, source: str = "<memory>") -> IesProfile:
-    """Parses an IESNA LM-63 file (1986, 1991, 1995, 2002 or 2019, Type C photometry) into an ``IesProfile``."""
+    """Parses an IESNA LM-63 file (1986, 1991, 1995, 2002 or 2019; Type C, B or A photometry) into an ``IesProfile``."""
     cleaned = text.lstrip("\ufeff")
     lines = cleaned.splitlines()
     first_idx = next((i for i, line in enumerate(lines) if line.strip()), None)
@@ -343,18 +418,11 @@ def parse(text: str, source: str = "<memory>") -> IesProfile:
     _future_use = reader.take_float("ballast-lamp / future-use factor")
     input_watts = reader.take_float("input watts")
 
-    if photometric_type == 2:
+    if photometric_type not in PHOTOMETRIC_TYPES:
         raise AaaError(
-            "unsupported_photometry",
-            f"{source}: Type B photometry (type 2) is not supported; only Type C (type 1) is supported.",
+            "bad_ies", f"{source}: invalid photometric type {photometric_type}; expected 1 (Type C), 2 (B) or 3 (A)."
         )
-    if photometric_type == 3:
-        raise AaaError(
-            "unsupported_photometry",
-            f"{source}: Type A photometry (type 3) is not supported; only Type C (type 1) is supported.",
-        )
-    if photometric_type != 1:
-        raise AaaError("bad_ies", f"{source}: invalid photometric type {photometric_type}; expected 1 (Type C).")
+    type_name = PHOTOMETRIC_TYPES[photometric_type]
     if units_type not in (1, 2):
         raise AaaError("bad_ies", f"{source}: invalid units type {units_type}; expected 1 (feet) or 2 (meters).")
     if num_lamps < 1:
@@ -373,14 +441,18 @@ def parse(text: str, source: str = "<memory>") -> IesProfile:
         raise AaaError("bad_ies", f"{source}: at least 1 horizontal angle is required, got {num_horizontal}.")
 
     v_angles = reader.take_floats(num_vertical, "vertical angles")
-    if v_angles[0] < 0.0 or v_angles[-1] > 180.0 or np.any(np.diff(v_angles) <= 0.0):
+    if type_name != "C":
+        _check_beam_angles(v_angles, "vertical", type_name, source)
+    elif v_angles[0] < 0.0 or v_angles[-1] > 180.0 or np.any(np.diff(v_angles) <= 0.0):
         raise AaaError("bad_ies", f"{source}: vertical angles must be strictly increasing within 0..180 degrees.")
 
     h_angles = reader.take_floats(num_horizontal, "horizontal angles")
-    if h_angles[0] < 0.0 or h_angles[-1] > 360.0 or (num_horizontal > 1 and np.any(np.diff(h_angles) <= 0.0)):
+    if type_name != "C":
+        _check_beam_angles(h_angles, "horizontal", type_name, source)
+    elif h_angles[0] < 0.0 or h_angles[-1] > 360.0 or (num_horizontal > 1 and np.any(np.diff(h_angles) <= 0.0)):
         raise AaaError("bad_ies", f"{source}: horizontal angles must be strictly increasing within 0..360 degrees.")
 
-    symmetry_deg = _detect_symmetry(h_angles, source)
+    symmetry_deg = _detect_symmetry(h_angles, source) if type_name == "C" else 360
     raw_candela = reader.take_floats(num_horizontal * num_vertical, "candela values").reshape(
         num_horizontal, num_vertical
     )
@@ -390,6 +462,15 @@ def parse(text: str, source: str = "<memory>") -> IesProfile:
         raise AaaError("bad_ies", f"{source}: candela values must be non-negative.")
 
     scale = candela_multiplier * ballast_factor * (tilt.factor_at(0.0) if tilt is not None else 1.0)
+    candela = raw_candela * scale
+    beam: BeamTable | None = None
+    if type_name != "C":
+        beam = _beam_table(v_angles, h_angles, candela, type_name)
+        v_angles = np.unique(
+            np.round(np.concatenate([np.abs(beam.vertical), np.abs(beam.horizontal), np.arange(91.0)]), 6)
+        )
+        h_angles = np.arange(0.0, 360.0, 1.0)
+        candela = beam.about_beam(*np.meshgrid(v_angles, h_angles))
     return IesProfile(
         version=version,
         metadata=metadata,
@@ -404,8 +485,35 @@ def parse(text: str, source: str = "<memory>") -> IesProfile:
         symmetry_deg=symmetry_deg,
         vertical_angles=v_angles,
         horizontal_angles=h_angles,
-        candela_table=raw_candela * scale,
+        candela_table=candela,
+        beam=beam,
     )
+
+
+def _check_beam_angles(angles: np.ndarray, which: str, type_name: str, source: str) -> None:
+    """Type A and B angles: from -90, or from 0 (then the other side is taken to be the same, which LM-63
+    says for the horizontal ones only), up to 90 degrees."""
+    if len(angles) < 2 or np.any(np.diff(angles) <= 0.0) or angles[0] < -90.0 or angles[-1] > 90.0:
+        raise AaaError(
+            "bad_ies",
+            f"{source}: Type {type_name} {which} angles must be 2 or more, strictly increasing within -90..90 deg.",
+        )
+    if angles[0] > 1e-6 or angles[-1] <= 0.0:
+        raise AaaError(
+            "bad_ies",
+            f"{source}: Type {type_name} {which} angles {angles[0]:g}..{angles[-1]:g} deg leave the beam axis (0) out.",
+        )
+
+
+def _beam_table(vertical: np.ndarray, horizontal: np.ndarray, candela: np.ndarray, type_name: str) -> BeamTable:
+    """The table of a Type A or B file (rows: horizontal angles), mirrored to the other side where it starts at 0."""
+    if abs(vertical[0]) < 1e-6:
+        vertical = np.concatenate([-vertical[:0:-1], vertical])
+        candela = np.hstack([candela[:, :0:-1], candela])
+    if abs(horizontal[0]) < 1e-6:
+        horizontal = np.concatenate([-horizontal[:0:-1], horizontal])
+        candela = np.vstack([candela[:0:-1], candela])
+    return BeamTable(type_name, vertical, horizontal, candela)
 
 
 def _detect_symmetry(h_angles: np.ndarray, source: str) -> int:
@@ -548,6 +656,7 @@ def export(
     sidecar: dict[str, Any] = {
         "source": source.name,
         "version": profile.version,
+        "photometric_type": profile.photometric_type,
         "kind": kind,
         "layout": layout,
         "image": out.name,
@@ -562,6 +671,12 @@ def export(
         "input_watts": profile.input_watts,
         "metadata": profile.metadata,
     }
+    if profile.senses_matter:
+        sidecar["orientation_note"] = (
+            f"Type {profile.photometric_type}, not the same on all sides: +V is taken as up and +H as right, which not "
+            "every source does. Upside down: turn the light 180 degrees about its beam. Mirrored left to right: the "
+            "file's H runs the other way, which turning the light cannot correct."
+        )
     json_path = out.with_suffix(".json")
     json_path.write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
     return {"ok": True, "path": str(out), "json": str(json_path), **sidecar}
