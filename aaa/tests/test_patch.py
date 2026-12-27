@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
 import shutil
+import stat
 import struct
 import zipfile
 import zlib
@@ -292,6 +294,43 @@ def test_cut_altered_wrong_version_and_path_traversal_refused(
     assert exc_info.value.code == "bad_path"
     assert not (tmp_path / "escape.txt").exists()
     assert _tree_snapshot(work) == before_snap
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not expose directory fsync through os.open")
+def test_directory_sync_failure_stops_install(
+    tmp_path: Path, keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    priv_pem, pub_pem = keypair
+    old_dir, new_dir = _make_sample_builds(tmp_path)
+    before = _tree_snapshot(old_dir)
+    patch_file = tmp_path / "sync.aaapatch"
+    patch.make_patch(old_dir, new_dir, patch_file, private_key_pem=priv_pem, from_version="1", to_version="2")
+    real_sync = os.fsync
+
+    def fail_directory(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "directory write failed")
+        real_sync(fd)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "fsync", fail_directory)
+        with pytest.raises(OSError, match="directory write failed"):
+            patch.apply_patch(patch_file, old_dir, public_key_pem=pub_pem)
+    assert _tree_snapshot(old_dir) == before
+    assert patch.recover_build(old_dir)["ok"]
+    assert _tree_snapshot(old_dir) == before
+    assert not (old_dir / patch.TX_DIR_NAME).exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not expose directory fsync through os.open")
+def test_directory_sync_unsupported_or_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unsupported(fd: int) -> None:
+        raise OSError(errno.EINVAL, "directory sync unsupported")
+
+    monkeypatch.setattr(os, "fsync", unsupported)
+    patch._fsync_dir(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        patch._fsync_dir(tmp_path / "missing")
 
 
 def test_power_loss_at_every_step_leaves_one_working_version(tmp_path: Path, keypair: tuple[str, str]) -> None:

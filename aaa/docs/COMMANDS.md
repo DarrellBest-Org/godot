@@ -378,6 +378,10 @@ Small binary delta updates and folder-sandboxed add-on packs (T18):
     installs files via atomic `replace`. Power loss before the commit marker leaves the old build immediately intact;
     power loss at or after commit converges cleanly on `recover_build` (forward to the exact new build by default, or
     `prefer="rollback"` to the exact old build).
+      Directory open or write errors stop installation. On Windows and filesystems without directory sync,
+      file contents are flushed but a sudden power cut can still lose directory changes. After an interruption,
+      run `recover_build(build_dir)` before launch and check the build digest against the expected release.
+      Restore a known-good build if recovery fails or the digest matches neither release.
   - **Signed packs (`make_pack` / `verify_pack`)**: packs a content directory into a deterministic Godot `.pck` (V2)
     scoped to `<allowed_root>/<pack_id>/` beside a signed `.aaapack.json` manifest.
 - **`addons/aaa_packs/pack_loader.gd` (`AaaPackLoader`, `RefCounted`)**:

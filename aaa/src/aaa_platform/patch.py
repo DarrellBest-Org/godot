@@ -14,6 +14,7 @@ build untouched; power loss at or after the commit marker converges to the exact
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import hmac
 import json
@@ -528,14 +529,13 @@ def _fsync_file(path: Path) -> None:
 def _fsync_dir(path: Path) -> None:
     if os.name == "nt":
         return
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        # Some filesystems reject directory sync. Never treat a failed write as an unsupported operation.
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
     finally:
         os.close(fd)
 
