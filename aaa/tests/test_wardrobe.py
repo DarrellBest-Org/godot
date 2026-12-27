@@ -61,7 +61,9 @@ def test_what_does_not_fit_is_refused(settings: Settings) -> None:
         "has bones of its own",
         "follows the bone 'wing'",
         "invalid bone for bind 0",
+        "attachment bone 'absent'",
     ):
         assert complaint in json.dumps(error)
     report = _report(Path(error["log"]).read_text(errors="replace").splitlines())
     assert report["refused"] == [False] * 6 and report["unchanged"]
+    assert report["attachment_refused"] and report["unsupported_refused"] and report["occupied_kept"]

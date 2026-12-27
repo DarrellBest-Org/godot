@@ -133,6 +133,26 @@ func _refuse(wardrobe: AaaWardrobe) -> void:
 	for part: Node in parts:
 		report["unchanged"] = report["unchanged"] and part.get_parent() == null
 		part.free()
+	var kept := Node3D.new()
+	wardrobe.wear(&"occupied", kept)
+	var broken := _coat()
+	var pin: BoneAttachment3D = broken.get_node("Armature/Skeleton3D").get_child(1)
+	pin.bone_name = &"absent"
+	report["attachment_refused"] = not wardrobe.wear(&"occupied", broken)
+	report["unsupported_refused"] = true
+	if not ClassDB.class_exists(&"TrimmedMesh"):
+		var box := BoxMesh.new()
+		wardrobe.body.mesh = box
+		var mask := PackedByteArray()
+		mask.resize(box.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size())
+		var extra := Node3D.new()
+		report["unsupported_refused"] = not wardrobe.wear(&"occupied", extra, [mask])
+		if extra.get_parent() == null:
+			extra.free()
+	report["occupied_kept"] = wardrobe.worn(&"occupied") == kept and not kept.is_queued_for_deletion() and wardrobe.skeleton.get_bone_count() == bones
+	if broken.get_parent() == null:
+		broken.free()
+	wardrobe.take_off(&"occupied").free()
 	print("BUILD WARDROBE %s" % JSON.stringify(report))
 	quit()
 

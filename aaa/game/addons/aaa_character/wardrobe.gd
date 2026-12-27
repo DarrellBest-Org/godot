@@ -36,6 +36,11 @@ func wear(slot: StringName, part: Node3D, hides: Array[PackedByteArray] = [], bo
 	if bone != &"" and not (meshes.is_empty() and attachments.is_empty()):
 		push_error("AaaWardrobe: %s has bones of its own, so it can't be fixed to one" % part.name)
 		return false
+	for attachment: BoneAttachment3D in attachments:
+		var rig := attachment.get_parent() as Skeleton3D
+		if rig.find_bone(attachment.bone_name) < 0:
+			push_error("AaaWardrobe: missing attachment bone '%s' on the part's skeleton" % attachment.bone_name)
+			return false
 	for other: StringName in slots():
 		if worn(other) == part:
 			take_off(other)
@@ -151,6 +156,9 @@ func _fits_body(hides: Array[PackedByteArray]) -> bool:
 		push_error("AaaWardrobe: the hidden skin needs a list for each surface of the body")
 		return false
 	var mesh := _whole if _trimmed != null and body.mesh == _trimmed else body.mesh
+	if not mesh is ArrayMesh and not ClassDB.class_exists(&"TrimmedMesh"):
+		push_error("AaaWardrobe: this engine can only hide parts of an ArrayMesh")
+		return false
 	for surface in hides.size():
 		if not hides[surface].is_empty() and hides[surface].size() != _vertices(mesh, surface):
 			push_error("AaaWardrobe: the hidden skin needs a byte for each vertex of the body's surface %d" % surface)
