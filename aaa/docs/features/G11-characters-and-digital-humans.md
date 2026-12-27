@@ -33,7 +33,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Skinning and blend shapes.
-- **Ours:** `AaaHead` and `blender/character/` (see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): a photogrammetry head refitted to ICT-FaceKit topology, its photo unlit, hair grown where the photo has hair. Slice: `slices/portrait/`. The kit's 55 expressions, scaled to this head's eyes, move skin, teeth, tears and hair through one 4.6 MB rig; gaze with lids, idle life.
+- **Ours:** `AaaHead` and `blender/character/` (see [COMMANDS](../COMMANDS.md#people-addonsaaa_character)): a photogrammetry head refitted to ICT-FaceKit topology, its photo unlit, hair grown where the photo has hair. Slice: `slices/portrait/`. The kit's 55 expressions, scaled to this head's eyes, move skin, teeth, tears and hair through one 4.6 MB rig; gaze with lids, idle life. `AaaWardrobe` puts clothes, hair and other parts on any body by the names of their bones, takes them off again and leaves out the skin they cover ([picture](../images/worn-parts.png): the body, dressed, and what is left of it).
 - **Gap to 100:** Corrective shapes, a tongue that moves, motion vectors for the moving face, bodies of our own, women's and men's faces on request, a level of detail below 55,000 triangles, GPU cost.
 
 ## How it gets built
