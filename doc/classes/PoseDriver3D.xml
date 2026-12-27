@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PoseDriver3D" inherits="SkeletonModifier3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Sets blend shape weights from the pose of a bone.
+	</brief_description>
+	<description>
+		Skinned meshes lose their form where a joint bends far: a raised shoulder collapses and an elbow folds in. [PoseDriver3D] fades in blend shapes that correct this, following the pose of one bone.
+		Give it example poses, each a rotation of the bone and the blend shape that belongs to it. At an example its blend shape has a weight of 1 and those of the other examples 0. At the bone's rest all are 0. In between, the weights are interpolated smoothly. A pose without a blend shape holds the others at 0 there.
+		[codeblock]
+		# Raise the arm in the editor or an animation, then store that pose with its correction.
+		var driver = PoseDriver3D.new()
+		$Skeleton3D.add_child(driver)
+		driver.bone_name = "LeftUpperArm"
+		driver.add_pose($Skeleton3D.get_bone_pose_rotation(driver.bone), "left_arm_up")
+		[/codeblock]
+		Like every [SkeletonModifier3D] it runs in the order of the skeleton's children, so place it after inverse kinematics and constraints to follow the final pose. Only the bone's own rotation relative to its parent counts. Use one [PoseDriver3D] for each bone.
+		[b]Note:[/b] A blend shape named in a pose belongs to the driver: any other value set on it is overwritten. It returns to 0 when the driver is made inactive or removed, and its weight is not saved with the scene. Two drivers should not use the same blend shape on the same mesh.
+		[b]Note:[/b] [member SkeletonModifier3D.influence] multiplies the weights.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_pose">
+			<return type="int" />
+			<param index="0" name="rotation" type="Quaternion" />
+			<param index="1" name="blend_shape" type="StringName" />
+			<description>
+				Adds an example pose and returns its index. See [method set_pose_rotation].
+			</description>
+		</method>
+		<method name="clear_poses">
+			<return type="void" />
+			<description>
+				Removes all example poses.
+			</description>
+		</method>
+		<method name="get_pose_blend_shape" qualifiers="const">
+			<return type="StringName" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the name of the blend shape of the pose at [param index].
+			</description>
+		</method>
+		<method name="get_pose_rotation" qualifiers="const">
+			<return type="Quaternion" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the bone rotation of the pose at [param index].
+			</description>
+		</method>
+		<method name="get_pose_weight" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Returns the weight the pose at [param index] had in the last update, between 0 and 1.
+			</description>
+		</method>
+		<method name="set_pose_blend_shape">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="blend_shape" type="StringName" />
+			<description>
+				Sets the name of the blend shape of the pose at [param index]. Several poses can use the same one, then their weights are added, up to 1. Every driven mesh that has a blend shape with this name follows.
+			</description>
+		</method>
+		<method name="set_pose_rotation">
+			<return type="void" />
+			<param index="0" name="index" type="int" />
+			<param index="1" name="rotation" type="Quaternion" />
+			<description>
+				Sets the bone rotation of the pose at [param index], in the same space as [method Skeleton3D.get_bone_pose_rotation].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="bone" type="int" setter="set_bone" getter="get_bone" default="-1">
+			The index of the bone to follow.
+		</member>
+		<member name="bone_axis" type="int" setter="set_bone_axis" getter="get_bone_axis" enum="SkeletonModifier3D.BoneAxis" default="2">
+			The axis that points along the bone. Used with [constant MATCH_MODE_DIRECTION].
+		</member>
+		<member name="bone_name" type="String" setter="set_bone_name" getter="get_bone_name" default="&quot;&quot;">
+			The name of the bone to follow.
+		</member>
+		<member name="falloff" type="float" setter="set_falloff" getter="get_falloff" default="0.0">
+			The angle from a pose at which its pull has fallen to a half, in radians. If [code]0.0[/code], it is chosen from how far apart the poses are. Lower values keep a correction close to its own pose, higher values blend more widely.
+		</member>
+		<member name="match_mode" type="int" setter="set_match_mode" getter="get_match_mode" enum="PoseDriver3D.MatchMode" default="0">
+			What is compared between the bone and the poses.
+		</member>
+		<member name="meshes" type="NodePath[]" setter="set_meshes" getter="get_meshes" default="[]">
+			The [MeshInstance3D] nodes to drive, relative to this node. If empty, every [MeshInstance3D] that is a direct child of the skeleton is driven.
+		</member>
+		<member name="pose_count" type="int" setter="set_pose_count" getter="get_pose_count" default="0">
+			The number of example poses.
+		</member>
+	</members>
+	<constants>
+		<constant name="MATCH_MODE_DIRECTION" value="0" enum="MatchMode">
+			Compares where the bone points. A twist around [member bone_axis] makes no difference. Suits shoulders and hips.
+		</constant>
+		<constant name="MATCH_MODE_ROTATION" value="1" enum="MatchMode">
+			Compares the whole rotation, twist included. Suits wrists and forearms.
+		</constant>
+	</constants>
+</class>
