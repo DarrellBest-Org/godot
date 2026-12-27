@@ -213,7 +213,7 @@ is part of the first feature that needs it.
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
 | T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
 | T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |
-| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 35 | Tools |
+| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |
 | T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) | 35 | Tools |

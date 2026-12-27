@@ -54,6 +54,7 @@ EXPECTED = {
     "make_poster_texture",
     "make_crack_texture",
     "playtest",
+    "explore",
     "compare_images",
     "view_image",
     "run_start",
@@ -157,6 +158,7 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
         ("measure_motion_blur", {}, "motion_blur"),
         ("audit_assets", {}, "audit"),
         ("ui_audit", {"scene": "res://menu.tscn"}, "ui_audit"),
+        ("explore", {"scene": "res://a.tscn", "minutes": 1.0}, "explore"),
     ],
 )
 async def test_tools_that_run_godot_on_the_project_take_turns(
