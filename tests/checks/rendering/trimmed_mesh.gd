@@ -17,6 +17,7 @@ func _ready() -> void:
 	await check_levels()
 	await check_life()
 	await check_memory()
+	await check_copies()
 	print("FAIL" if failed else "OK")
 	get_tree().quit(1 if failed else 0)
 
@@ -130,6 +131,70 @@ func check_memory() -> void:
 	if not compatibility:
 		expect(after == before, "memory: all of it is given back, %d bytes left" % (after - before))
 		expect(shared > 0 and shared < copied / 10, "memory: less than a tenth of that of copies")
+
+
+# With nothing hidden it is a copy for nothing, with materials of its own.
+func check_copies() -> void:
+	var importer := ImporterMesh.new()
+	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, make_mesh(false).surface_get_arrays(0), [], {}, make_mesh(false).surface_get_material(0))
+	importer.generate_lods(60.0, 60.0, [])
+	var source := importer.get_mesh()
+	source.shadow_mesh = make_shadow_mesh(importer)
+	var near := await picture(source, false)
+	var far := await picture(source, false, 14.0)
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.2, 0.4, 0.9)
+	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var before := await memory()
+	var waits := gpu_waits()
+	var many: Array[TrimmedMesh] = []
+	for i in 10:
+		many.append(TrimmedMesh.new())
+		many[i].source = source if i < 5 else many[i - 5] # Copies of copies too.
+		many[i].get_rid()
+	var used := (await memory()) - before
+	waits = gpu_waits() - waits
+	many[9].surface_set_material(0, paint)
+	var duplicate_waits := gpu_waits()
+	source.duplicate()
+	duplicate_waits = gpu_waits() - duplicate_waits
+	print("  10 copies: %d bytes, %d waits for the GPU, a duplicate %d" % [used, waits, duplicate_waits])
+	if not compatibility:
+		expect(used == 0, "copies: take no memory")
+		expect(waits == 0 and duplicate_waits > 0, "copies: are made without waiting for the GPU")
+	expect(different(await picture(many[8], false), near) == 0, "copies: look like the source")
+	expect(different(await picture(many[8], false, 14.0), far) == 0, "copies: and from afar")
+	expect(different(await picture(many[9], false), near) > 1000, "copies: one is painted")
+	expect(different(await picture(source, false), near) == 0, "copies: and the source is not")
+	many[8].hidden_vertices = [hide_band(source)]
+	expect(different(await picture(many[8], false), near) > 1000, "copies: one is trimmed later")
+	expect(different(await picture(many[3], false), near) == 0, "copies: and its source is not")
+	var last := many[7]
+	many.clear()
+	source.clear_surfaces() # Its buffers are the copies' as well, until they hear of it.
+	await settle()
+	expect(last.get_surface_count() == 0, "copies: end with their source")
+	expect((await memory()) < before, "copies: and give all of it back")
+
+
+# Positions only, as the importer makes them for shadows and the depth pass.
+func make_shadow_mesh(from: ImporterMesh) -> ArrayMesh:
+	var full := from.get_surface_arrays(0)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = full[Mesh.ARRAY_VERTEX]
+	arrays[Mesh.ARRAY_INDEX] = full[Mesh.ARRAY_INDEX]
+	var levels := {}
+	for i in from.get_surface_lod_count(0):
+		levels[from.get_surface_lod_size(0, i)] = from.get_surface_lod_indices(0, i)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], levels)
+	return mesh
+
+
+func gpu_waits() -> int:
+	var rd := RenderingServer.get_rendering_device()
+	return rd.get_perf_report().get_slice("full waits:", 1).strip_edges().get_slice("\n", 0).to_int() if rd else 0
 
 
 func expect(what: bool, text: String) -> void:

@@ -38,6 +38,7 @@ class TrimmedMesh : public Mesh {
 
 	Ref<Mesh> source;
 	TypedArray<PackedByteArray> hidden_vertices;
+	Vector<Ref<Material>> materials; // Its own. Null, or none, for the source's.
 
 	mutable RID mesh;
 	mutable bool built = false; // Only once something asks for it, so that setting both properties builds it once.
@@ -45,8 +46,12 @@ class TrimmedMesh : public Mesh {
 	void _build() const;
 	void _source_changed();
 	void _update();
+	static int _get_material_surface(const StringName &p_property);
 
 protected:
+	bool _set(const StringName &p_name, const Variant &p_value);
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	void _get_property_list(List<PropertyInfo> *p_list) const;
 	static void _bind_methods();
 
 public:

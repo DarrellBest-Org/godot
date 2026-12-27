@@ -45,6 +45,7 @@ void TrimmedMesh::_build() const {
 		return;
 	}
 	const RID source_rid = source->get_rid();
+	bool whole = true;
 	for (int i = 0; i < source->get_surface_count(); i++) {
 		PackedByteArray hidden;
 		if (i < hidden_vertices.size()) {
@@ -54,8 +55,16 @@ void TrimmedMesh::_build() const {
 			ERR_PRINT(vformat("Surface %d has %d vertices, but %d are listed in hidden_vertices. All of it is shown.", i, source->surface_get_array_len(i), hidden.size()));
 			hidden.clear();
 		}
+		whole = whole && hidden.is_empty();
 		rs->mesh_add_trimmed_surface(mesh, source_rid, i, hidden);
+		if (i < materials.size() && materials[i].is_valid()) {
+			rs->mesh_surface_set_material(mesh, i, materials[i]->get_rid());
+		}
 	}
+	// The source's shadow mesh has all of its triangles.
+	const Ref<ArrayMesh> array_source = source;
+	const Ref<ArrayMesh> shadow_mesh = whole && array_source.is_valid() ? array_source->get_shadow_mesh() : Ref<ArrayMesh>();
+	rs->mesh_set_shadow_mesh(mesh, shadow_mesh.is_valid() ? shadow_mesh->get_rid() : RID());
 }
 
 void TrimmedMesh::_update() {
@@ -135,7 +144,22 @@ BitField<Mesh::ArrayFormat> TrimmedMesh::surface_get_format(int p_idx) const {
 }
 
 void TrimmedMesh::surface_set_material(int p_idx, const Ref<Material> &p_material) {
-	ERR_FAIL_MSG("The materials of a TrimmedMesh are those of its source, which others may use too. Set a surface override material on the MeshInstance3D instead.");
+	ERR_FAIL_INDEX(p_idx, get_surface_count());
+	if (p_idx >= materials.size()) {
+		if (p_material.is_null()) {
+			return;
+		}
+		materials.resize(p_idx + 1);
+	}
+	if (materials[p_idx] == p_material) {
+		return;
+	}
+	materials.write[p_idx] = p_material;
+	if (built) {
+		const Ref<Material> shown = surface_get_material(p_idx);
+		RenderingServer::get_singleton()->mesh_surface_set_material(mesh, p_idx, shown.is_valid() ? shown->get_rid() : RID());
+	}
+	emit_changed();
 }
 
 void TrimmedMesh::set_blend_shape_name(int p_index, const StringName &p_name) {
@@ -164,6 +188,9 @@ Mesh::PrimitiveType TrimmedMesh::surface_get_primitive_type(int p_idx) const {
 }
 
 Ref<Material> TrimmedMesh::surface_get_material(int p_idx) const {
+	if (p_idx >= 0 && p_idx < materials.size() && materials[p_idx].is_valid()) {
+		return materials[p_idx];
+	}
 	return source.is_valid() ? source->surface_get_material(p_idx) : Ref<Material>();
 }
 
@@ -185,6 +212,47 @@ int TrimmedMesh::get_builtin_bind_pose_count() const {
 
 Transform3D TrimmedMesh::get_builtin_bind_pose(int p_index) const {
 	return source.is_valid() ? source->get_builtin_bind_pose(p_index) : Transform3D();
+}
+
+// The surface that "surface_N/material" is about, or -1.
+int TrimmedMesh::_get_material_surface(const StringName &p_property) {
+	const String property = p_property;
+	if (!property.begins_with("surface_") || !property.ends_with("/material")) {
+		return -1;
+	}
+	const String number = property.trim_prefix("surface_").trim_suffix("/material");
+	return number.is_valid_int() ? number.to_int() : -1;
+}
+
+bool TrimmedMesh::_set(const StringName &p_name, const Variant &p_value) {
+	const int surface = _get_material_surface(p_name);
+	if (surface < 0 || surface >= RSE::MAX_MESH_SURFACES) {
+		return false;
+	}
+	if (surface < get_surface_count()) {
+		surface_set_material(surface, p_value);
+	} else { // The source may come after it.
+		if (surface >= materials.size()) {
+			materials.resize(surface + 1);
+		}
+		materials.write[surface] = p_value;
+	}
+	return true;
+}
+
+bool TrimmedMesh::_get(const StringName &p_name, Variant &r_ret) const {
+	const int surface = _get_material_surface(p_name);
+	if (surface < 0 || surface >= MAX(get_surface_count(), materials.size())) {
+		return false;
+	}
+	r_ret = surface < materials.size() ? materials[surface] : Ref<Material>();
+	return true;
+}
+
+void TrimmedMesh::_get_property_list(List<PropertyInfo> *p_list) const {
+	for (int i = 0; i < MAX(get_surface_count(), materials.size()); i++) {
+		p_list->push_back(PropertyInfo(Variant::OBJECT, vformat("surface_%d/material", i), PROPERTY_HINT_RESOURCE_TYPE, "BaseMaterial3D,ShaderMaterial"));
+	}
 }
 
 void TrimmedMesh::_bind_methods() {

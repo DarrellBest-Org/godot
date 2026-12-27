@@ -212,6 +212,7 @@ private:
 			RID uniform_set;
 
 			// All surfaces that use the same buffers for everything but indices, this one included. Null if it is the only one.
+			// Those with the same index_buffer share their indices too, levels of detail included.
 			LocalVector<Surface *> *sharers = nullptr;
 		};
 
@@ -283,6 +284,8 @@ private:
 	Vector<uint8_t> _mesh_surface_get_vertices(const Mesh::Surface *p_surface) const;
 	Vector<uint8_t> _mesh_surface_get_indices(const Mesh::Surface *p_surface) const;
 	static Span<Mesh::Surface *> _mesh_surface_get_sharers(Mesh::Surface *const &p_surface);
+	static bool _mesh_surface_shares_indices(const Mesh::Surface *p_surface);
+	static void _mesh_surface_free_index_buffer(Mesh::Surface *p_surface);
 	void _mesh_surface_make_indices_writable(Mesh::Surface *p_surface);
 	void _mesh_surface_create_uniform_set(Mesh::Surface *p_surface);
 	static BlendShapePacker::Layout _mesh_surface_get_blend_shape_layout(uint64_t p_format, uint32_t p_vertex_count, uint32_t p_shape_count);

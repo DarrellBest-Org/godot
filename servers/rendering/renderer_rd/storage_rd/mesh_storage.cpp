@@ -609,15 +609,27 @@ void MeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surfa
 	const bool is_index_16 = s->vertex_count > 0 && s->vertex_count <= 65536;
 	const RD::IndexBufferFormat index_format = is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32;
 	const uint32_t index_size = is_index_16 ? sizeof(uint16_t) : sizeof(uint32_t);
-	Vector<uint8_t> indices = _mesh_surface_get_indices(source);
-	if (source->index_draw_count) {
-		indices.resize(source->index_draw_count * index_size);
+	const bool traced = ray_tracing_listener && s->primitive == RSE::PRIMITIVE_TRIANGLES && !(s->format & RSE::ARRAY_FLAG_USE_2D_VERTICES);
+	// Indices that a compute shader writes are the source's alone.
+	const bool shares_indices = !trims && source->index_buffer.is_valid() && !source->index_buffer_writable;
+	Vector<uint8_t> indices;
+	if (!shares_indices || traced) { // Reading them back waits for the GPU.
+		indices = _mesh_surface_get_indices(source);
+		if (source->index_draw_count) {
+			indices.resize(source->index_draw_count * index_size);
+		}
 	}
 	if (trims) {
 		indices = _trim_triangles(indices, s->vertex_count, p_hidden_vertices);
 		s->format |= RSE::ARRAY_FORMAT_INDEX;
 	}
-	if (!indices.is_empty()) {
+	if (shares_indices) {
+		s->index_count = source->index_count;
+		s->index_draw_count = source->index_draw_count;
+		s->index_buffer = source->index_buffer;
+		s->index_buffer_size = source->index_buffer_size;
+		s->index_array = rd->index_array_create(s->index_buffer, 0, s->index_draw_count ? s->index_draw_count : s->index_count);
+	} else if (!indices.is_empty()) {
 		s->index_count = indices.size() / index_size;
 		s->index_buffer = rd->index_buffer_create(s->index_count, index_format, indices);
 		s->index_buffer_size = indices.size();
@@ -628,6 +640,11 @@ void MeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surfa
 		s->lod_count = source->lod_count;
 		for (uint32_t i = 0; i < s->lod_count; i++) {
 			Mesh::Surface::LOD &lod = s->lods[i];
+			if (shares_indices) {
+				lod = source->lods[i];
+				lod.index_array = rd->index_array_create(lod.index_buffer, 0, lod.index_count);
+				continue;
+			}
 			Vector<uint8_t> lod_indices = rd->buffer_get_data(source->lods[i].index_buffer);
 			if (trims) {
 				lod_indices = _trim_triangles(lod_indices, s->vertex_count, p_hidden_vertices);
@@ -650,7 +667,7 @@ void MeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surfa
 		_mesh_surface_create_uniform_set(s);
 	}
 
-	if (ray_tracing_listener && s->primitive == RSE::PRIMITIVE_TRIANGLES && !(s->format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+	if (traced) {
 		// It keeps geometry of its own, and has no use for bones and blend shapes.
 		RenderingServerTypes::SurfaceData data;
 		data.primitive = s->primitive;
@@ -660,7 +677,7 @@ void MeshStorage::mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surfa
 		if (s->attribute_buffer.is_valid()) {
 			data.attribute_data = rd->buffer_get_data(s->attribute_buffer);
 		}
-		data.index_count = s->index_count;
+		data.index_count = indices.size() / index_size;
 		data.index_data = indices;
 		data.aabb = s->aabb;
 		data.uv_scale = s->uv_scale;
@@ -703,6 +720,25 @@ void MeshStorage::_mesh_attach_surface(Mesh *p_mesh, Mesh::Surface *p_surface) {
 
 Span<MeshStorage::Mesh::Surface *> MeshStorage::_mesh_surface_get_sharers(Mesh::Surface *const &p_surface) {
 	return p_surface->sharers ? p_surface->sharers->span() : Span<Mesh::Surface *>(&p_surface, 1);
+}
+
+bool MeshStorage::_mesh_surface_shares_indices(const Mesh::Surface *p_surface) {
+	if (p_surface->sharers && p_surface->index_buffer.is_valid()) {
+		for (const Mesh::Surface *other : *p_surface->sharers) {
+			if (other != p_surface && other->index_buffer == p_surface->index_buffer) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Before the surface gets another one. Not for surfaces with levels of detail, which are never given another.
+void MeshStorage::_mesh_surface_free_index_buffer(Mesh::Surface *p_surface) {
+	RD::get_singleton()->free_rid(p_surface->index_array);
+	if (!_mesh_surface_shares_indices(p_surface)) {
+		RD::get_singleton()->free_rid(p_surface->index_buffer);
+	}
 }
 
 // The vertices as they were added.
@@ -813,6 +849,7 @@ void MeshStorage::_mesh_surface_unpack_blend_shapes(const Mesh *p_mesh, Mesh::Su
 
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
+	const bool shares_indices = _mesh_surface_shares_indices(&s);
 
 	if (s.sharers) {
 		// Others still use the buffers: free only what this surface made from them.
@@ -847,12 +884,12 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	}
 
 	if (s.index_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.index_buffer);
+		RD::get_singleton()->free_rid(shares_indices ? s.index_array : s.index_buffer); // The buffer's arrays go with it.
 	}
 
 	if (s.lod_count) {
 		for (uint32_t j = 0; j < s.lod_count; j++) {
-			RD::get_singleton()->free_rid(s.lods[j].index_buffer);
+			RD::get_singleton()->free_rid(shares_indices ? s.lods[j].index_array : s.lods[j].index_buffer);
 		}
 		memdelete_arr(s.lods);
 	}
@@ -966,8 +1003,7 @@ bool MeshStorage::mesh_surface_replace_index_buffer(RID p_mesh, int p_surface, u
 	}
 	const uint32_t size = p_index_count * sizeof(uint32_t);
 	rd->buffer_clear(writable, 0, size);
-	rd->free_rid(s->index_array);
-	rd->free_rid(s->index_buffer);
+	_mesh_surface_free_index_buffer(s);
 	s->index_buffer = writable;
 	s->index_buffer_size = size;
 	s->index_count = p_index_count;
@@ -985,8 +1021,7 @@ void MeshStorage::_mesh_surface_make_indices_writable(Mesh::Surface *p_surface) 
 	const RID writable = rd->index_buffer_create(s->index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, Span<uint8_t>(), false, RD::BUFFER_CREATION_AS_STORAGE_BIT);
 	ERR_FAIL_COND(writable.is_null());
 	rd->buffer_copy(s->index_buffer, writable, 0, 0, s->index_buffer_size);
-	rd->free_rid(s->index_array);
-	rd->free_rid(s->index_buffer);
+	_mesh_surface_free_index_buffer(s);
 	s->index_buffer = writable;
 	s->index_array = rd->index_array_create(writable, 0, s->index_draw_count ? s->index_draw_count : s->index_count);
 	s->index_buffer_writable = true;
@@ -1441,14 +1476,25 @@ void MeshStorage::mesh_debug_usage(List<RenderingServerTypes::MeshInfo> *r_info)
 		for (uint32_t surface_index = 0; surface_index < mesh->surface_count; surface_index++) {
 			MeshStorage::Mesh::Surface *surface = mesh->surfaces[surface_index];
 
-			if (_mesh_surface_get_sharers(surface)[0] == surface) { // Count what is shared once.
+			Span<Mesh::Surface *> sharers = _mesh_surface_get_sharers(surface);
+			if (sharers[0] == surface) { // Count what is shared once.
 				mesh_info.vertex_buffer_size += surface->vertex_buffer_size;
 				mesh_info.attribute_buffer_size += surface->attribute_buffer_size;
 				mesh_info.skin_buffer_size += surface->skin_buffer_size;
 				mesh_info.blend_shape_buffer_size += surface->blend_shape_buffer_size;
 			}
-			mesh_info.index_buffer_size += surface->index_buffer_size;
 			mesh_info.vertex_count += surface->vertex_count;
+			bool counted = false;
+			for (const Mesh::Surface *sharer : sharers) {
+				if (sharer == surface) {
+					break;
+				}
+				counted = counted || (surface->index_buffer.is_valid() && sharer->index_buffer == surface->index_buffer);
+			}
+			if (counted) {
+				continue;
+			}
+			mesh_info.index_buffer_size += surface->index_buffer_size;
 
 			for (uint32_t lod_index = 0; lod_index < surface->lod_count; lod_index++) {
 				mesh_info.lod_index_buffers_size += surface->lods[lod_index].index_buffer_size;

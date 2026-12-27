@@ -196,7 +196,7 @@ A `TrimmedMesh` looks like a mesh made anew without the hidden triangles, and sh
 
     godot --path tests/checks/rendering res://trimmed_mesh.tscn
 
-It compares both, still, skinned and from afar, changes the hidden part and the source while they are drawn, and frees the source first. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: Compatibility copies the mesh, so its memory is only reported. `SHOTS=<folder>` keeps the pictures.
+It compares both, still, skinned and from afar, changes the hidden part and the source while they are drawn, and frees the source first. With nothing hidden, ten copies must take no memory and no wait for the GPU, look like the source from near and far, and wear a material of their own. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: Compatibility copies the mesh, so its memory is only reported. `SHOTS=<folder>` keeps the pictures.
 
 The same things are in the picture whether one thread looks through the scene or several do, and the drawing thread does not wait for the others:
 
