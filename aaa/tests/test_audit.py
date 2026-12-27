@@ -146,6 +146,25 @@ def test_clean_project_gives_no_findings(tmp_path: Path) -> None:
     assert result["unsure_bytes"] == 0
 
 
+@pytest.mark.parametrize(
+    ("source", "line"),
+    [
+        ("project.godot", 'config/icon="res://art/my icon.png"'),
+        ("main.tscn", 'texture_path = "res://art/my icon.png"'),
+        ("paths.cfg", "icon='res://art/my icon.png'"),
+    ],
+)
+def test_quoted_paths_with_spaces_stay_in_use(tmp_path: Path, source: str, line: str) -> None:
+    project = _clean_project(tmp_path)
+    icon = project / "art" / "my icon.png"
+    _make_png(icon)
+    _make_tex_import(icon, "res://art/my icon.png")
+    with (project / source).open("a", encoding="utf-8") as stream:
+        stream.write(f"\n{line}\n")
+    result = _audit(project, tmp_path)
+    assert not [f for f in result["findings"] if f["kind"] == "unused" and f["path"] == "res://art/my icon.png"]
+
+
 def test_unused_asset_seeded_once_is_found_once(tmp_path: Path) -> None:
     project = _clean_project(tmp_path)
     spare = project / "textures" / "spare.png"

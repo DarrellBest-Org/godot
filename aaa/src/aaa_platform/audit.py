@@ -66,7 +66,7 @@ from aaa_platform.validate import (
     _any_image_size,
 )
 
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 DEFAULT_MAX_MATERIALS = 8
 DEFAULT_MAX_TEXELS_PER_METER = 2048.0
 MIN_TEXTURE_FOR_MIP_COMPRESS = 32
@@ -96,7 +96,11 @@ LFS_OID = re.compile(rb"^oid sha256:([0-9a-fA-F]{64})\r?$", re.MULTILINE)
 LFS_SIZE = re.compile(rb"^size (\d+)\r?$", re.MULTILINE)
 
 # Reference extraction patterns.
-RES_TOKEN = re.compile(r"(?:res|uid)://[^\s\"'<>()\[\],;{}\\]+")
+RES_TOKEN = re.compile(
+    r'"(?:res|uid)://[^"\r\n]+"'
+    r"|'(?:res|uid)://[^'\r\n]+'"
+    r"|(?:res|uid)://[^\s\"'<>()\[\],;{}\\]+"
+)
 BYTES_TOKEN = re.compile(rb"(?:res|uid)://[A-Za-z0-9_./:-]+")
 IMPORT_MIPMAPS = re.compile(r"^mipmaps/generate=(true|false)", re.MULTILINE)
 IMPORT_SIZE_LIMIT = re.compile(r"^process/size_limit=(\d+)", re.MULTILINE)
@@ -1058,6 +1062,11 @@ def _primitive_extent_m(mesh_type: str, props: dict[str, str]) -> tuple[float, f
     return None
 
 
+def _resource_paths(text: str) -> set[str]:
+    """Keep quoted paths intact, including spaces and punctuation in filenames."""
+    return {token[1:-1] if token[0] in ('"', "'") else token for token in RES_TOKEN.findall(text)}
+
+
 def _scan_scene_or_resource(
     text: str,
     res_path: str,
@@ -1143,8 +1152,7 @@ def _scan_scene_or_resource(
 
     # Any raw res:// or uid:// tokens in the file.
     if "res://" in text or "uid://" in text:
-        for token in RES_TOKEN.findall(text):
-            refs.add(token)
+        refs.update(_resource_paths(text))
 
     # Pass 2: [node] sections for UI, Sprite, Decal, MeshInstance3D bounds & material counts.
     # Godot serializes nodes in preorder, so ancestor transforms/scales are always known before children.
@@ -1995,7 +2003,7 @@ class AssetAuditor:
             except OSError:
                 return entry
             if "res://" in text or "uid://" in text:
-                entry["r"] = sorted(set(RES_TOKEN.findall(text)) - {res})
+                entry["r"] = sorted(_resource_paths(text) - {res})
             return entry
 
         if suffix in BINARY_RESOURCE_SUFFIXES and stat_size > 0:
