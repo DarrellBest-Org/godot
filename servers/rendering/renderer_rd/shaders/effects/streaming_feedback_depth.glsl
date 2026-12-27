@@ -29,17 +29,20 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
+float depth_at(ivec2 pixel) {
+	// The third argument is the sample or the mip.
+	return texelFetch(source_depth, clamp(pixel, ivec2(0), params.last_pixel), 0).r;
+}
+
 void main() {
 	ivec2 center = ivec2((gl_FragCoord.xy - params.offset) * params.scale);
-	// The farthest depth around the point that the pass looks at. The view has its own jitter, and surfaces that are seen
-	// at a grazing angle change their depth a lot from one pixel to the next.
-	float depth = 1.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			// The third argument is the sample or the mip.
-			depth = min(depth, texelFetch(source_depth, clamp(center + ivec2(x, y), ivec2(0), params.last_pixel), 0).r);
-		}
-	}
-	// Room for rounding, where the surface faces the camera.
-	gl_FragDepth = depth * 0.999;
+	float depth = depth_at(center);
+	// The view has its own jitter and looks through the middle of its pixels, so the point that the pass looks at can be up to
+	// a pixel away. Over a flat surface, depth changes evenly from pixel to pixel. At an edge, the smaller of the two steps is
+	// the one along the surface, and what lies behind the edge stays hidden.
+	vec2 before = abs(vec2(depth_at(center - ivec2(1, 0)), depth_at(center - ivec2(0, 1))) - depth);
+	vec2 after = abs(vec2(depth_at(center + ivec2(1, 0)), depth_at(center + ivec2(0, 1))) - depth);
+	vec2 slope = min(before, after);
+	// Some more room for rounding. Too much would let through what is right behind the surface.
+	gl_FragDepth = max((depth - slope.x - slope.y) * 0.9999, 0.0);
 }

@@ -282,8 +282,10 @@ TextureStreaming::FeedbackParts TextureStreaming::begin_feedback(FeedbackView &r
 		}
 		r_view.pass = FeedbackPass();
 		r_view.pass.id = ++last_feedback_id;
+		r_view.pass_number++;
 	}
 	parts.first = r_view.next_part;
+	parts.turn = r_view.pass_number + r_view.pass_number / 16; // Not in step with the point that the pass looks at, which comes round after 16.
 	parts.count = MIN(elapsed, uint64_t(FEEDBACK_PARTS - r_view.next_part));
 	r_view.last_part_frame = frame;
 	feedback_view = &r_view;

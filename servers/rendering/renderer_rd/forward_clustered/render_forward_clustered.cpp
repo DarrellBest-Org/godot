@@ -3163,6 +3163,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT, p_render_data);
 	}
 
+	if (can_use_streaming_feedback) {
+		// Before the transparent pass: a transparent surface that writes depth would hide what is seen through it.
+		_render_streaming_feedback(p_render_data, reverse_cull, samplers);
+	}
+
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
 
 	RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
@@ -3183,10 +3188,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	RD::get_singleton()->draw_command_end_label();
-
-	if (can_use_streaming_feedback) {
-		_render_streaming_feedback(p_render_data, reverse_cull, samplers);
-	}
 
 	RENDER_TIMESTAMP("Resolve");
 

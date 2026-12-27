@@ -73,6 +73,7 @@ public:
 	// The feedback pass of one view. It is drawn in parts, one in each frame, so that no frame has to pay for all of it.
 	struct FeedbackView {
 		FeedbackPass pass; // Being drawn.
+		uint32_t pass_number = 0; // Counts the passes of this view.
 		uint32_t next_part = 0;
 		uint64_t last_part_frame = 0; // 0 if there was none.
 		uint64_t finished_frame = 0; // When the last whole pass was done, 0 if none was.
@@ -82,7 +83,8 @@ public:
 	struct FeedbackParts {
 		uint32_t first = 0;
 		uint32_t count = 0;
-		bool has(uint32_t p_hash) const { return p_hash % FEEDBACK_PARTS - first < count; }
+		uint32_t turn = 0; // Which draws come first changes with each pass, so that the same one doesn't always end up on top.
+		bool has(uint32_t p_hash) const { return (p_hash + turn) % FEEDBACK_PARTS - first < count; }
 		bool has_last() const { return first + count == FEEDBACK_PARTS; }
 	};
 
