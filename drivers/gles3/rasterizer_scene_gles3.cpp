@@ -2458,6 +2458,9 @@ void RasterizerSceneGLES3::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.instances = &p_instances;
 		render_data.lights = &p_lights;
 		render_data.reflection_probes = &p_reflection_probes;
+		for (uint32_t i = 0; i < (uint32_t)p_reflection_probes.size(); i++) {
+			GLES3::LightStorage::get_singleton()->reflection_probe_instance_set_render_pass(p_reflection_probes[i], RSG::rasterizer->get_frame_number()); // Shown, so its place in the atlas is not free to take.
+		}
 		render_data.environment = p_environment;
 		render_data.camera_attributes = p_camera_attributes;
 		render_data.shadow_atlas = p_shadow_atlas;
