@@ -299,7 +299,19 @@ LocalVector<MeshInstance3D *> PoseDriver3D::_get_mesh_instances(bool *r_missing)
 
 bool PoseDriver3D::_is_target_current(const Target &p_target, const MeshInstance3D *p_instance) const {
 	const Ref<Mesh> mesh = p_instance->get_mesh();
-	return (mesh.is_valid() ? mesh->get_instance_id() : ObjectID()) == p_target.mesh && p_instance->get_blend_shape_count() == p_target.shape_count;
+	if (mesh.is_null()) {
+		return p_target.mesh.is_null();
+	}
+	if (mesh->get_instance_id() != p_target.mesh || mesh->get_blend_shape_count() != (int)p_target.shapes.size()) {
+		return false;
+	}
+	// A mesh does not say when a blend shape is renamed.
+	for (uint32_t i = 0; i < p_target.shapes.size(); i++) {
+		if (mesh->get_blend_shape_name(i) != p_target.shapes[i]) {
+			return false;
+		}
+	}
+	return true;
 }
 
 bool PoseDriver3D::_are_targets_valid() const {
@@ -338,7 +350,9 @@ void PoseDriver3D::_update_targets() {
 		const Ref<Mesh> mesh = mi->get_mesh();
 		if (mesh.is_valid()) {
 			target.mesh = mesh->get_instance_id();
-			target.shape_count = mi->get_blend_shape_count();
+			for (int i = 0; i < mesh->get_blend_shape_count(); i++) {
+				target.shapes.push_back(mesh->get_blend_shape_name(i));
+			}
 		}
 		for (uint32_t i = 0; i < channels.size(); i++) {
 			ShapeLink link;
@@ -354,7 +368,7 @@ void PoseDriver3D::_update_targets() {
 }
 
 void PoseDriver3D::_clear_weights() {
-	// A MeshInstance3D that gets another mesh keeps its weights by index, where they now belong to other blend shapes.
+	// A MeshInstance3D keeps its weights by index. After a change of mesh or names they belong to other blend shapes.
 	for (const Target &target : targets) {
 		MeshInstance3D *mi = ObjectDB::get_instance<MeshInstance3D>(target.instance);
 		if (!mi || _is_target_current(target, mi)) {
@@ -373,13 +387,13 @@ void PoseDriver3D::_clear_weights() {
 	for (Channel &channel : channels) {
 		channel.weight = 0.0;
 	}
-	_apply_weights();
+	_apply_weights(false);
 }
 
-void PoseDriver3D::_apply_weights() {
+void PoseDriver3D::_apply_weights(bool p_targets_checked) {
 	for (const Target &target : targets) {
 		MeshInstance3D *mi = ObjectDB::get_instance<MeshInstance3D>(target.instance);
-		if (!mi || !_is_target_current(target, mi)) {
+		if (!mi || (!p_targets_checked && !_is_target_current(target, mi))) {
 			continue;
 		}
 		for (const ShapeLink &link : target.links) {
@@ -453,7 +467,7 @@ void PoseDriver3D::_process_modification(double p_delta) {
 	for (Channel &channel : channels) {
 		channel.weight = MIN(channel.weight, 1.0);
 	}
-	_apply_weights();
+	_apply_weights(true);
 }
 
 void PoseDriver3D::_poses_changed() {

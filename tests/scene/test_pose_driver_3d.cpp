@@ -318,6 +318,60 @@ TEST_CASE("[SceneTree][PoseDriver3D] Meshes that come, go and change are followe
 	CHECK(rig.driver->get_configuration_warnings().size() == 2);
 }
 
+TEST_CASE("[SceneTree][PoseDriver3D] Blend shapes renamed in the same mesh are followed by name") {
+	const Ref<ArrayMesh> mesh = make_mesh({ "up", "spare", "own" });
+	Rig rig(mesh);
+	const Quaternion up = rig.turned(Vector3(0, 0, 1), 90);
+	rig.driver->add_pose(up, "up");
+	rig.mesh->set_blend_shape_value(2, 0.3);
+	rig.pose(up);
+	CHECK(near(rig.mesh->get_blend_shape_value(0), 1.0));
+
+	SUBCASE("The name moves to another shape") {
+		mesh->set_blend_shape_name(0, "old");
+		mesh->set_blend_shape_name(1, "up");
+		rig.pose(up);
+		CHECK(near(rig.mesh->get_blend_shape_value(0), 0.0));
+		CHECK(near(rig.mesh->get_blend_shape_value(1), 1.0));
+	}
+	SUBCASE("The name disappears, then appears elsewhere") {
+		mesh->set_blend_shape_name(0, "old");
+		rig.pose(up);
+		CHECK(near(rig.mesh->get_blend_shape_value(0), 0.0));
+		CHECK(near(rig.mesh->get_blend_shape_value(1), 0.0));
+		mesh->set_blend_shape_name(1, "up");
+		rig.pose(up);
+		CHECK(near(rig.mesh->get_blend_shape_value(0), 0.0));
+		CHECK(near(rig.mesh->get_blend_shape_value(1), 1.0));
+	}
+	SUBCASE("The driver is switched off before it has seen the new names") {
+		mesh->set_blend_shape_name(0, "old");
+		mesh->set_blend_shape_name(1, "up");
+		rig.driver->set_active(false);
+		CHECK(near(rig.mesh->get_blend_shape_value(0), 0.0));
+		CHECK(near(rig.mesh->get_blend_shape_value(1), 0.0));
+	}
+	SUBCASE("A shape that is not driven is renamed") {
+		mesh->set_blend_shape_name(1, "other");
+		rig.pose(up);
+		CHECK(near(rig.mesh->get_blend_shape_value(0), 1.0));
+		CHECK(near(rig.mesh->get_blend_shape_value(1), 0.0));
+	}
+	CHECK(near(rig.mesh->get_blend_shape_value(2), 0.3));
+}
+
+TEST_CASE("[SceneTree][PoseDriver3D] A missing blend shape is driven once a shape gets its name") {
+	const Ref<ArrayMesh> mesh = make_mesh({ "other" });
+	Rig rig(mesh);
+	const Quaternion up = rig.turned(Vector3(0, 0, 1), 90);
+	rig.driver->add_pose(up, "up");
+	rig.pose(up);
+	CHECK(near(rig.mesh->get_blend_shape_value(0), 0.0));
+	mesh->set_blend_shape_name(0, "up");
+	rig.pose(up);
+	CHECK(near(rig.mesh->get_blend_shape_value(0), 1.0));
+}
+
 TEST_CASE("[SceneTree][PoseDriver3D] Setups that cannot work drive nothing and say why") {
 	Rig rig(make_mesh({ "up" }));
 	const Quaternion up = rig.turned(Vector3(0, 0, 1), 90);

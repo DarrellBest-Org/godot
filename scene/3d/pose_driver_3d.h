@@ -59,7 +59,7 @@ private:
 	struct Target {
 		ObjectID instance;
 		ObjectID mesh;
-		int shape_count = 0;
+		LocalVector<StringName> shapes; // All names in the mesh, to notice when one is renamed.
 		LocalVector<ShapeLink> links;
 	};
 
@@ -100,7 +100,7 @@ private:
 	bool _are_targets_valid() const;
 	void _update_targets();
 	void _clear_weights();
-	void _apply_weights();
+	void _apply_weights(bool p_targets_checked);
 
 	void _poses_changed();
 	void _targets_changed();
