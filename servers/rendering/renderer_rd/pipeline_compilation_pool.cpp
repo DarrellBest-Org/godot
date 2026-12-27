@@ -46,8 +46,17 @@ static int _get_thread_count() {
 	return max_threads > 0 ? max_threads : MIN(OS::get_singleton()->get_default_thread_pool_size(), 8);
 }
 
+static float _get_background_ratio() {
+	int max_background_threads = GLOBAL_GET("rendering/rendering_device/pipeline_compilation/max_background_threads");
+	int thread_count = _get_thread_count();
+	if (max_background_threads <= 0 || max_background_threads >= thread_count) {
+		return 1.0;
+	}
+	return (max_background_threads + 0.5) / thread_count; // Rounded down by the pool.
+}
+
 WorkerThreadPool *PipelineCompilationPool::get() {
-	// Pipelines nobody waits for may use every thread but one, which stays free for those that are needed right away.
-	static WorkerThreadPool *pool = WorkerThreadPool::get_named_pool(SNAME("PipelineCompilation"), _get_thread_count(), 1.0);
+	// Pipelines nobody waits for never use every thread, so one stays free for those that are needed right away.
+	static WorkerThreadPool *pool = WorkerThreadPool::get_named_pool(SNAME("PipelineCompilation"), _get_thread_count(), _get_background_ratio());
 	return pool;
 }
