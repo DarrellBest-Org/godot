@@ -401,8 +401,28 @@ void RaycastOcclusionCull::Scenario::free() {
 
 void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	Scenario *scenario = (Scenario *)p_ud;
-	int commit_idx = 1 - (scenario->current_scene_idx);
-	rtcCommitScene(scenario->ebr_scene[commit_idx]);
+	RTCDevice device = raycast_singleton->ebr_device;
+	RTCScene &scene = scenario->ebr_scene[1 - scenario->current_scene_idx];
+
+	// With thousands of occluders, taking the old scene apart and filling the new one takes several milliseconds,
+	// so it's done here rather than by the thread that draws.
+	if (scene) {
+		rtcReleaseScene(scene);
+	}
+
+	scene = rtcNewScene(device);
+	rtcSetSceneBuildQuality(scene, scenario->commit_quality);
+
+	for (const CommitGeometry &source : scenario->commit_geometries) {
+		RTCGeometry geom = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, source.vertices, 0, sizeof(float) * 3, source.vertex_count);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, source.indices, 0, sizeof(uint32_t) * 3, source.triangle_count);
+		rtcCommitGeometry(geom);
+		rtcAttachGeometry(scene, geom);
+		rtcReleaseGeometry(geom);
+	}
+
+	rtcCommitScene(scene);
 	scenario->commit_done = true;
 }
 
@@ -451,15 +471,8 @@ void RaycastOcclusionCull::Scenario::update() {
 		raycast_singleton->_init_embree();
 	}
 
-	int next_scene_idx = 1 - current_scene_idx;
-	RTCScene &next_scene = ebr_scene[next_scene_idx];
-
-	if (next_scene) {
-		rtcReleaseScene(next_scene);
-	}
-
-	next_scene = rtcNewScene(raycast_singleton->ebr_device);
-	rtcSetSceneBuildQuality(next_scene, RTCBuildQuality(raycast_singleton->build_quality));
+	commit_quality = RTCBuildQuality(raycast_singleton->build_quality);
+	commit_geometries.clear();
 
 	for (const KeyValue<RID, OccluderInstance> &E : instances) {
 		const OccluderInstance *occ_inst = &E.value;
@@ -469,14 +482,12 @@ void RaycastOcclusionCull::Scenario::update() {
 			continue;
 		}
 
-		RTCGeometry geom = rtcNewGeometry(raycast_singleton->ebr_device, RTC_GEOMETRY_TYPE_TRIANGLE);
-		// The last element is the padding, not a vertex.
-		const uint32_t vertex_count = MAX(occ_inst->xformed_vertices.size() / 3, 1u) - 1;
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, occ_inst->xformed_vertices.ptr(), 0, sizeof(float) * 3, vertex_count);
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, occ_inst->indices.ptr(), 0, sizeof(uint32_t) * 3, occ_inst->indices.size() / 3);
-		rtcCommitGeometry(geom);
-		rtcAttachGeometry(next_scene, geom);
-		rtcReleaseGeometry(geom);
+		CommitGeometry geometry;
+		geometry.vertices = occ_inst->xformed_vertices.ptr();
+		geometry.indices = occ_inst->indices.ptr();
+		geometry.vertex_count = MAX(occ_inst->xformed_vertices.size() / 3, 1u) - 1; // The last element is the padding, not a vertex.
+		geometry.triangle_count = occ_inst->indices.size() / 3;
+		commit_geometries.push_back(geometry);
 	}
 
 	dirty = false;
