@@ -53,4 +53,6 @@ game/addons/aaa_rubble/pieces/stucco.glb filter=lfs diff=lfs merge=lfs -text
 game/addons/aaa_rubble/pieces/stucco_albedo.jpg filter=lfs diff=lfs merge=lfs -text
 game/addons/aaa_rubble/pieces/stucco_normal.jpg filter=lfs diff=lfs merge=lfs -text
 game/addons/aaa_rubble/pieces/stucco_orm.jpg filter=lfs diff=lfs merge=lfs -text
+docs/images/pose-driver-without.png filter=lfs diff=lfs merge=lfs -text
+docs/images/pose-driver-with.png filter=lfs diff=lfs merge=lfs -text
 docs/images/worn-parts.png filter=lfs diff=lfs merge=lfs -text
