@@ -103,6 +103,7 @@ void RaycastOcclusionCull::RaycastHZBuffer::update_camera_rays(const Transform3D
 	debug_tex_range = td.z_far;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RaycastHZBuffer::_camera_rays_threaded, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCullUpdateCamera"));
+	WorkerThreadPool::get_singleton()->help_group_task(group_task);
 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 }
 
@@ -351,6 +352,7 @@ void RaycastOcclusionCull::Scenario::_update_dirty_instance(int p_idx, RID *p_in
 		td.vertex_count = vertices_size;
 		td.thread_count = WorkerThreadPool::get_singleton()->get_thread_count();
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_transform_vertices_thread, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCull"));
+		WorkerThreadPool::get_singleton()->help_group_task(group_task);
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
 	} else {
@@ -431,6 +433,7 @@ void RaycastOcclusionCull::Scenario::update() {
 	if (dirty_instances_array.size() / WorkerThreadPool::get_singleton()->get_thread_count() > 128) {
 		// Lots of instances, use per-instance threading
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_update_dirty_instance_thread, dirty_instances_array.ptr(), dirty_instances_array.size(), -1, true, SNAME("RaycastOcclusionCullUpdate"));
+		WorkerThreadPool::get_singleton()->help_group_task(group_task);
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
 	} else {
@@ -506,6 +509,7 @@ void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32
 	td.masks = p_valid_masks;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_raycast, &td, p_tile_count, -1, true, SNAME("RaycastOcclusionCullRaycast"));
+	WorkerThreadPool::get_singleton()->help_group_task(group_task);
 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 }
 

@@ -128,6 +128,7 @@ private:
 	float fade_time = 0.0f; // In seconds. 0 if mips appear and disappear at once.
 
 	LocalVector<Entry> entries;
+	LocalVector<Handle> faded; // Textures whose shown or finest loaded mip changed since the materials were last told.
 	LocalVector<uint32_t> free_entries;
 	uint64_t frame = 1;
 	bool dirty = false;
@@ -142,6 +143,7 @@ private:
 	uint32_t fading_in = 0;
 
 	Entry *_get(Handle p_handle);
+	Handle _get_handle(const Entry &p_entry) const { return (uint64_t(p_entry.generation) << 32) | uint32_t(&p_entry - entries.ptr()); }
 	const Entry *_get(Handle p_handle) const { return const_cast<TextureStreaming *>(this)->_get(p_handle); }
 	static void _load_job(void *p_job);
 	void _apply_finished_jobs();

@@ -257,6 +257,7 @@ bool TextureStreaming::_evict(Entry &p_entry) {
 	resident_bytes -= p_entry.chain_bytes[p_entry.resident_mip];
 	resident_bytes += p_entry.chain_bytes[p_entry.target_mip];
 	p_entry.resident_mip = p_entry.target_mip;
+	faded.push_back(_get_handle(p_entry)); // What shaders may show is counted from it.
 	return true;
 }
 
@@ -398,6 +399,8 @@ void TextureStreaming::_update_wanted() {
 void TextureStreaming::_update_targets() {
 	LocalVector<TextureStreamingSolver::Item> items;
 	LocalVector<uint32_t> indices;
+	items.reserve(entries.size());
+	indices.reserve(entries.size());
 	for (uint32_t i = 0; i < entries.size(); i++) {
 		const Entry &entry = entries[i];
 		if (!entry.used) {
@@ -520,7 +523,6 @@ void TextureStreaming::_start_jobs() {
 
 void TextureStreaming::_update_fades(float p_step) {
 	fading_in = 0;
-	bool changed = false;
 	for (Entry &entry : entries) {
 		if (!entry.used) {
 			continue;
@@ -536,7 +538,7 @@ void TextureStreaming::_update_fades(float p_step) {
 			continue;
 		}
 
-		changed = true;
+		faded.push_back(_get_handle(entry));
 		if (fade_time <= 0.0f || !_is_visible(entry)) {
 			entry.shown_mip = goal;
 		} else {
@@ -548,9 +550,10 @@ void TextureStreaming::_update_fades(float p_step) {
 			dirty = true; // Nobody sees the mips anymore, so they can go.
 		}
 	}
-	if (changed && fade_time > 0.0f) {
-		MaterialStorage::get_singleton()->update_streaming_min_lods();
+	if (!faded.is_empty() && fade_time > 0.0f) {
+		MaterialStorage::get_singleton()->update_streaming_min_lods(faded.span());
 	}
+	faded.clear();
 }
 
 void TextureStreaming::begin_frame(float p_step) {
