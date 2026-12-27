@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "spirv_unused_code.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -6229,6 +6231,8 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipelineShaderStageCreateInfo *vk_pipeline_stages = ALLOCA_ARRAY(VkPipelineShaderStageCreateInfo, shader_info->vk_stages_create_info.size());
 
 	thread_local std::vector<uint8_t> respv_optimized_data;
+	thread_local LocalVector<uint32_t> used_code;
+	thread_local LocalVector<SpirvUnusedCode::Constant> used_constants;
 	thread_local LocalVector<respv::SpecConstant> respv_spec_constants;
 	thread_local LocalVector<VkShaderModule> pipeline_shader_modules;
 	thread_local LocalVector<VkSpecializationMapEntry> specialization_entries;
@@ -6277,7 +6281,19 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		}
 
 		bool use_pipeline_spec_constants = p_specialization_constants.size() > 0;
-		if (!spirv.is_empty() && p_specialization_constants.size()) {
+		if (!spirv.is_empty() && remove_unused_shader_code && vk_pipeline_stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
+			// Where most of the code is for something this pass doesn't take, the driver gets the rest. A pass that needs most of it gains nothing.
+			const uint32_t code_size = spirv.size() / sizeof(uint32_t);
+			used_constants.resize(p_specialization_constants.size());
+			for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
+				used_constants[j] = { p_specialization_constants[j].constant_id, p_specialization_constants[j].int_value };
+			}
+			if (SpirvUnusedCode::remove((const uint32_t *)spirv.ptr(), code_size, used_constants.ptr(), used_constants.size(), used_code) && used_code.size() < code_size / 2) {
+				create_module(used_code.ptr(), used_code.size() * sizeof(uint32_t), vk_pipeline_stages[i].module);
+			}
+		}
+
+		if (!spirv.is_empty() && p_specialization_constants.size() && vk_pipeline_stages[i].module == VK_NULL_HANDLE) {
 #if RECORD_PIPELINE_STATISTICS
 			uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -7621,6 +7637,7 @@ RenderingDeviceDriverVulkan::RenderingDeviceDriverVulkan(RenderingContextDriverV
 	DEV_ASSERT(p_context_driver != nullptr);
 
 	context_driver = p_context_driver;
+	remove_unused_shader_code = GLOBAL_GET("rendering/rendering_device/vulkan/remove_unused_shader_code");
 	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
 }
 

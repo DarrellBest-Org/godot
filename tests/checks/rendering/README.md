@@ -143,6 +143,12 @@ A view that goes frees its drawing buffers, also while a script still holds a re
 
 It prints OK when the view's memory is given back at once, and must print no errors and no leaked objects.
 
+The sky stays as bright as it was in the first frame after a viewport with volumetric fog changes its size:
+
+    godot --path tests/checks/rendering res://sky_fog_resize.tscn
+
+It changes the 3D scale a few times, turns the fog off and on, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
 A reflection probe uses the pipelines of the color pass:
 
     godot --path tests/checks/rendering res://probe_pipelines.tscn
@@ -155,3 +161,33 @@ More things with instance uniforms than there are places for in the buffer must 
     godot --path tests/checks/rendering res://instance_places.tscn
 
 It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
+
+Normals for ambient occlusion and indirect light in screen space come from the material, the mesh or the depth buffer, as the project settings say, and nothing else gets less than before:
+
+    godot --path tests/checks/rendering res://prepass_normals.tscn
+
+It prints OK when the picture is the same without the unread roughness, and with screen-space reflections, which need everything, whatever the settings say. The occlusion on plain meshes looks the same with normals rebuilt from depth. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+A whole thing with `INSTANCE_FLAG_PLAIN_DEPTH` looks as it does without it, and a hole shows in the first frame after the flag is gone:
+
+    godot --path tests/checks/rendering res://plain_depth.tscn
+
+It draws boxes that share one mesh and a material that can cut a hole, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+With `depth_prepass/near_to_far` the depth prepass draws near things first, and the picture stays the same:
+
+    godot --path tests/checks/rendering res://near_to_far.tscn
+
+It prints OK when nothing in the picture changes and 20 walls behind each other take the graphics card far less time than in the usual order. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+Blend shapes that move little are stored packed, and deform every vertex as they do in full:
+
+    godot --path tests/checks/rendering res://packed_blend_shapes.tscn
+
+It reads each deformed vertex back bit for bit, normalized and relative, in 2D and 3D, with and without bones, and prints OK when packed and full differ by rounding only and the mesh takes less than half the memory. Run it with `--rendering-method mobile` too. Compatibility has its own storage and does not pack. `DUMP=<folder>` keeps the vertices, to compare two builds.
+
+A `TrimmedMesh` looks like a mesh made anew without the hidden triangles, and shares the memory of its source:
+
+    godot --path tests/checks/rendering res://trimmed_mesh.tscn
+
+It compares both, still, skinned and from afar, changes the hidden part and the source while they are drawn, and frees the source first. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: Compatibility copies the mesh, so its memory is only reported. `SHOTS=<folder>` keeps the pictures.

@@ -234,6 +234,14 @@ private:
 		RID lut2_texture;
 	} ltc;
 
+	// Where the normals come from that ambient occlusion and indirect lighting in screen space read, if nothing else reads them.
+	enum PrepassNormals {
+		PREPASS_NORMALS_MATERIAL,
+		PREPASS_NORMALS_MESH,
+		PREPASS_NORMALS_DEPTH,
+		PREPASS_NORMALS_MAX,
+	};
+
 	enum PassMode {
 		PASS_MODE_COLOR,
 		PASS_MODE_SHADOW,
@@ -268,6 +276,8 @@ private:
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
 		RenderElementInfo *element_info = nullptr;
 		int element_count = 0;
+		const uint32_t *draw_order = nullptr; // Where each draw starts in elements, in the order to draw them. Without it, as they lie in the list.
+		uint32_t draw_count = 0;
 		bool reverse_cull = false;
 		PassMode pass_mode = PASS_MODE_COLOR;
 		uint32_t color_pass_flags = 0;
@@ -558,6 +568,7 @@ private:
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
 			FLAG_USES_PLAIN_SHADOW = 524288, // Shares the shadow material by INSTANCE_FLAG_PLAIN_SHADOW: in shadows only, not in the depth pass.
+			FLAG_USES_PLAIN_DEPTH = 1048576, // Is whole, by INSTANCE_FLAG_PLAIN_DEPTH: the depth pass can draw it without its material.
 		};
 
 		union {
@@ -776,6 +787,11 @@ private:
 
 	/* Render List */
 
+	// The draws of the opaque list from near to far, for the depth prepass.
+	LocalVector<uint32_t> prepass_draw_order;
+	LocalVector<uint64_t> prepass_draw_keys;
+	void _sort_prepass_draws(const RenderDataRD *p_render_data);
+
 	struct RenderList {
 		LocalVector<GeometryInstanceSurfaceDataCache *> elements;
 		LocalVector<RenderElementInfo> element_info;
@@ -859,6 +875,7 @@ private:
 	/* Volumetric fog */
 	RID shadow_sampler;
 
+	void _prepare_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment);
 	void _update_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const Projection &p_cam_projection, const Transform3D &p_cam_transform, const Transform3D &p_prev_cam_inv_transform, RID p_shadow_atlas, int p_directional_light_count, bool p_use_directional_shadows, int p_positional_light_count, int p_voxel_gi_count, const PagedArray<RID> &p_fog_volumes);
 
 	/* Render shadows */
@@ -890,7 +907,7 @@ private:
 	void _ensure_ltc_textures();
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, RendererRD::SSEffects::SSRTraceHook *p_trace_hook);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
-	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer);
+	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer, bool p_normals_from_depth);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, bool p_other_surfaces_have_specular);
 
 	/* Debug */

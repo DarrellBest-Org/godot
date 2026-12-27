@@ -430,6 +430,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	uint32_t prev_pipeline_hash = 0;
 
 	bool shadow_pass = (p_pass_mode == PASS_MODE_SHADOW) || (p_pass_mode == PASS_MODE_SHADOW_DP);
+	// Whether this pass takes nothing from the material of a whole mesh.
+	const bool plain_depth_pass = p_pass_mode == PASS_MODE_DEPTH || (p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS && p_params->base_specialization.normal_buffer_from_mesh && p_params->base_specialization.normal_buffer_without_roughness);
 
 	SceneState::PushConstant push_constant;
 
@@ -442,8 +444,21 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 	bool should_request_redraw = false;
 
-	for (uint32_t i = p_from_element; i < p_to_element; i++) {
-		_prefetch_elements(p_params->elements, i, p_to_element, true);
+	const uint32_t *draw_order = p_params->draw_order;
+	if (draw_order) {
+		p_to_element = p_params->draw_count;
+	}
+
+	for (uint32_t draw = p_from_element; draw < p_to_element; draw++) {
+		uint32_t i = draw;
+		if (draw_order) {
+			i = draw_order[draw];
+			if (draw + 5 < p_to_element) {
+				prefetch_memory(p_params->elements[draw_order[draw + 5]]);
+			}
+		} else {
+			_prefetch_elements(p_params->elements, i, p_to_element, true);
+		}
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
 
@@ -476,10 +491,15 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		RID material_uniform_set;
 		void *mesh_surface;
 
-		if (shadow_pass || (p_pass_mode == PASS_MODE_DEPTH && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW))) { //regular depth pass can use these too
+		if (shadow_pass || (p_pass_mode == PASS_MODE_DEPTH && !(surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_SHADOW | GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH)))) { //regular depth pass can use these too
 			material_uniform_set = surf->material_uniform_set_shadow;
 			shader = surf->shader_shadow;
 			mesh_surface = surf->surface_shadow;
+
+		} else if (plain_depth_pass && (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH)) {
+			material_uniform_set = scene_shader.default_material_uniform_set;
+			shader = scene_shader.default_material_shader_ptr;
+			mesh_surface = surf->surface;
 
 		} else {
 #ifdef DEBUG_ENABLED
@@ -751,12 +771,39 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
-		i += element_info.repeat - 1; //skip equal elements
+		if (!draw_order) {
+			draw += element_info.repeat - 1; //skip equal elements
+		}
 	}
 
 	// Make the actual redraw request
 	if (should_request_redraw) {
 		RenderingServerDefault::redraw_request();
+	}
+}
+
+void RenderForwardClustered::_sort_prepass_draws(const RenderDataRD *p_render_data) {
+	const RenderList &rl = render_list[RENDER_LIST_OPAQUE];
+	const Vector3 eye = p_render_data->scene_data->cam_transform.origin;
+
+	prepass_draw_keys.clear();
+	for (uint32_t i = 0; i < rl.elements.size(); i += rl.element_info[i].repeat) {
+		float distance = Math::INF;
+		for (uint32_t j = i; j < i + rl.element_info[i].repeat; j++) {
+			const AABB &box = rl.elements[j]->owner->transformed_aabb;
+			// The near side, but large things count as farther: most of a city block or of the ground lies behind where its box begins.
+			const Vector3 nearest = eye.clamp(box.position, box.get_end());
+			distance = MIN(distance, MAX(float(eye.distance_to(nearest)), float(box.get_longest_axis_size()) * 0.25f));
+		}
+		// Two steps for each doubling of the distance. Within a step the list's own order is kept, which binds the least.
+		// The render priority comes first, as in the list: of two surfaces in the same plane, the same one has to win in both passes.
+		prepass_draw_keys.push_back(uint64_t(rl.elements[i]->sort.priority) << 56 | uint64_t(Math::log2(1.0f + distance) * 2.0f) << 32 | i);
+	}
+	prepass_draw_keys.sort();
+
+	prepass_draw_order.resize(prepass_draw_keys.size());
+	for (uint32_t i = 0; i < prepass_draw_keys.size(); i++) {
+		prepass_draw_order[i] = uint32_t(prepass_draw_keys[i]);
 	}
 }
 
@@ -1505,6 +1552,35 @@ void RenderForwardClustered::_debug_draw_cluster(Ref<RenderSceneBuffersRD> p_ren
 ////////////////////////////////////////////////////////////////////////////////
 // FOG SHADER
 
+void RenderForwardClustered::_prepare_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment) {
+	if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment)) {
+		if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+			p_render_buffers->set_custom_data(RB_SCOPE_FOG, Ref<RenderBufferCustomDataRD>());
+		}
+		return;
+	}
+
+	Size2i size = p_render_buffers->get_internal_size();
+	float ratio = float(size.x) / float((size.x + size.y) / 2);
+	uint32_t target_width = uint32_t(float(get_volumetric_fog_size()) * ratio);
+	uint32_t target_height = uint32_t(float(get_volumetric_fog_size()) / ratio);
+
+	Ref<RendererRD::Fog::VolumetricFog> fog;
+	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+		fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
+	}
+
+	if (fog.is_null() || fog->width != target_width || fog->height != target_height || fog->depth != get_volumetric_fog_depth()) {
+		fog.instantiate();
+		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd);
+		// The sky and the scene read these before the fog of this frame is computed.
+		fog->length = environment_get_volumetric_fog_length(p_environment);
+		fog->spread = environment_get_volumetric_fog_detail_spread(p_environment);
+
+		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
+	}
+}
+
 void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const Projection &p_cam_projection, const Transform3D &p_cam_transform, const Transform3D &p_prev_cam_inv_transform, RID p_shadow_atlas, int p_directional_light_count, bool p_use_directional_shadows, int p_positional_light_count, int p_voxel_gi_count, const PagedArray<RID> &p_fog_volumes) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -1519,39 +1595,13 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
 	}
 
-	Size2i size = p_render_buffers->get_internal_size();
-	float ratio = float(size.x) / float((size.x + size.y) / 2);
-	uint32_t target_width = uint32_t(float(get_volumetric_fog_size()) * ratio);
-	uint32_t target_height = uint32_t(float(get_volumetric_fog_size()) / ratio);
-
-	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
-		Ref<RendererRD::Fog::VolumetricFog> fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
-		//validate
-		if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment) || fog->width != target_width || fog->height != target_height || fog->depth != get_volumetric_fog_depth()) {
-			p_render_buffers->set_custom_data(RB_SCOPE_FOG, Ref<RenderBufferCustomDataRD>());
-		}
-	}
-
-	if (p_environment.is_null() || !environment_get_volumetric_fog_enabled(p_environment)) {
-		//no reason to enable or update, bye
-		return;
-	}
-
-	if (p_environment.is_valid() && environment_get_volumetric_fog_enabled(p_environment) && !p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
-		//required volumetric fog but not existing, create
-		Ref<RendererRD::Fog::VolumetricFog> fog;
-
-		fog.instantiate();
-		fog->init(Vector3i(target_width, target_height, get_volumetric_fog_depth()), sky.sky_shader.default_shader_rd);
-
-		p_render_buffers->set_custom_data(RB_SCOPE_FOG, fog);
-	}
+	_prepare_volumetric_fog(p_render_buffers, p_environment);
 
 	if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
 		Ref<RendererRD::Fog::VolumetricFog> fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
 
 		RendererRD::Fog::VolumetricFogSettings settings;
-		settings.rb_size = size;
+		settings.rb_size = p_render_buffers->get_internal_size();
 		settings.time = time;
 		settings.is_using_radiance_octmap_array = is_using_radiance_octmap_array();
 		settings.max_cluster_elements = RendererRD::LightStorage::get_singleton()->get_max_cluster_elements();
@@ -2023,7 +2073,7 @@ void RenderForwardClustered::_copy_framebuffer_to_ss_effects(Ref<RenderSceneBuff
 	ss_effects->copy_internal_texture_to_last_frame(p_render_buffers, *copy_effects);
 }
 
-void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer) {
+void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer, bool p_normals_from_depth) {
 	// Render shadows while GI is rendering, due to how barriers are handled, this should happen at the same time
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -2143,6 +2193,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			// Convert our depth buffer data to linear data in
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
+			}
+
+			if (p_normals_from_depth) {
+				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+					ss_effects->generate_normals_from_depth(rb->get_depth_texture(v), p_normal_roughness_slices[v], p_render_data->scene_data->view_projection[v], rb->get_internal_size());
+				}
 			}
 
 			if (p_use_ssao) {
@@ -2414,6 +2470,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RendererRD::MaterialStorage::Samplers samplers;
 
 	PassMode depth_pass_mode = PASS_MODE_DEPTH;
+	PrepassNormals prepass_normals = PREPASS_NORMALS_MATERIAL;
+	bool prepass_roughness = true;
 	uint32_t color_pass_flags = 0;
 	Vector<Color> depth_pass_clear;
 	bool using_separate_specular = false;
@@ -2519,27 +2577,24 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RD::get_singleton()->draw_command_end_label();
 
 	if (!is_reflection_probe) {
+		const bool drawing_normals = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture;
+		RID sun;
 		if (using_voxelgi) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
-		} else if (p_render_data->environment.is_valid()) {
-			if (using_ssr ||
-					using_sdfgi ||
-					environment_get_ssao_enabled(p_render_data->environment) ||
-					using_ssil ||
-					ce_needs_normal_roughness ||
-					get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER ||
-					scene_state.used_normal_texture) {
-				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+		} else if (drawing_normals || using_probe_gi || (p_render_data->environment.is_valid() && (using_ssr || using_sdfgi || ce_needs_normal_roughness)) || _find_ray_traced_sun(p_render_data, sun) >= 0 || _can_sample_lights(rb)) {
+			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+		} else if (using_ssil || (p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment))) {
+			// Only effects that read normals, and nothing else, of the surfaces.
+			prepass_normals = PrepassNormals(CLAMP(GLOBAL_GET_CACHED(int, "rendering/driver/depth_prepass/occlusion_normals"), 0, PREPASS_NORMALS_MAX - 1));
+			if (prepass_normals == PREPASS_NORMALS_DEPTH && !rb->get_can_be_storage()) {
+				prepass_normals = PREPASS_NORMALS_MESH;
 			}
-		} else if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
-		}
-		if (using_probe_gi && depth_pass_mode == PASS_MODE_DEPTH) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
-		}
-		RID sun;
-		if (depth_pass_mode == PASS_MODE_DEPTH && (_find_ray_traced_sun(p_render_data, sun) >= 0 || _can_sample_lights(rb))) {
-			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+			if (prepass_normals == PREPASS_NORMALS_DEPTH) {
+				rb_data->ensure_normal_roughness_texture();
+			} else {
+				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
+				prepass_roughness = !GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/skip_unread_roughness");
+			}
 		}
 
 		switch (depth_pass_mode) {
@@ -2684,6 +2739,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RENDER_TIMESTAMP("Setup Sky");
 			RD::get_singleton()->draw_command_begin_label("Setup Sky");
 
+			if (rb_data.is_valid()) {
+				// The sky takes on the fog's volume now, and draws with it after the fog is computed: it has to be the same one.
+				_prepare_volumetric_fog(rb, p_render_data->environment);
+			}
+
 			// Setup our sky render information for this frame/viewport
 			sky.setup_sky(p_render_data, screen_size);
 
@@ -2757,7 +2817,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers, depth_prepass_uniform_buffer_index);
 
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || using_probe_gi || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
-		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
+		SceneShaderForwardClustered::ShaderSpecialization prepass_specialization = base_specialization;
+		prepass_specialization.normal_buffer_without_roughness = !prepass_roughness;
+		prepass_specialization.normal_buffer_from_mesh = prepass_normals == PREPASS_NORMALS_MESH;
+		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, prepass_specialization);
+		if (GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/near_to_far")) {
+			_sort_prepass_draws(p_render_data);
+			render_list_params.draw_order = prepass_draw_order.ptr();
+			render_list_params.draw_count = prepass_draw_order.size();
+		}
 		render_list_params.indirect_view = indirect_view;
 		render_list_params.indirect_view.pass = RendererRD::MeshStorage::INDIRECT_PASS_EARLY;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
@@ -2810,7 +2878,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			normal_roughness_views[v] = rb_data->get_normal_roughness(v);
 		}
 	}
-	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sdfgi || using_voxelgi || using_probe_gi, normal_roughness_views, rb_data.is_valid() && rb_data->has_voxelgi() ? rb_data->get_voxelgi() : RID());
+	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sdfgi || using_voxelgi || using_probe_gi, normal_roughness_views, rb_data.is_valid() && rb_data->has_voxelgi() ? rb_data->get_voxelgi() : RID(), prepass_normals == PREPASS_NORMALS_DEPTH);
 
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
@@ -4897,6 +4965,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	} else {
 		material_shadow = p_material;
 	}
+	if (ginstance->data->plain_depth && p_material->shader_data->can_use_plain_depth()) {
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH;
+	}
 
 	GeometryInstanceSurfaceDataCache *sdcache = geometry_instance_surface_alloc.alloc();
 
@@ -4940,6 +5011,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	}
 	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) {
 		sdcache->sort.geometry_id |= 0x40000000u;
+	}
+	if (flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH) {
+		sdcache->sort.geometry_id |= 0x20000000u;
 	}
 	sdcache->sort.uses_forward_gi = ginstance->can_sdfgi;
 	sdcache->sort.priority = p_material->priority;
@@ -5539,6 +5613,15 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 		// The flag can go at any time (a wall gets a hole): the material's own shadow must be ready by then.
 		surface.mesh_surface_shadow = surface.mesh_surface;
 		surface.shader_shadow = surface.shader;
+		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
+	}
+
+	if (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PLAIN_DEPTH) {
+		surface.mesh_surface_shadow = surface.mesh_surface;
+		surface.shader = scene_shader.default_material_shader_ptr;
+		surface.shader_shadow = surface.shader;
+		surface.uses_opaque = false;
+		surface.uses_transparent = false;
 		_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 	}
 }

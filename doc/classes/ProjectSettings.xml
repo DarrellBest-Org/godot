@@ -2919,6 +2919,22 @@
 			If [code]true[/code], performs a previous depth pass before rendering 3D materials. This increases performance significantly in scenes with high overdraw, when complex materials and lighting are used. However, in scenes with few occluded surfaces, the depth prepass may reduce performance. If your game is viewed from a fixed angle that makes it easy to avoid overdraw (such as top-down or side-scrolling perspective), consider disabling the depth prepass to improve performance. This setting can be changed at run-time to optimize performance depending on the scene currently being viewed.
 			[b]Note:[/b] Depth prepass is only supported when using the Forward+ or Compatibility rendering method. When using the Mobile rendering method, there is no depth prepass performed.
 		</member>
+		<member name="rendering/driver/depth_prepass/near_to_far" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the depth prepass draws what is near the camera first. Things behind it are then rejected by their depth, and their shaders don't run for pixels that would be painted over. This takes work off the GPU in scenes where much is hidden, above all at high resolutions, and costs some CPU time for sorting and for changing materials more often. The picture is the same. If [code]false[/code], everything is drawn in the order that changes shaders, materials and meshes the least. This setting can be changed at run-time.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
+		<member name="rendering/driver/depth_prepass/occlusion_normals" type="int" setter="" getter="" default="0">
+			Where screen-space ambient occlusion and screen-space indirect lighting take the normals of surfaces from, as long as nothing else on screen needs them. The depth prepass draws them, which takes much more time on the GPU than depth alone, above all at high resolutions. This setting can be changed at run-time.
+			- [b]Material[/b] runs the shader of every material twice, once for the normals and once for the picture. Normal maps show in the occlusion.
+			- [b]Mesh[/b] takes the normals of the meshes, without the normal maps.
+			- [b]Depth[/b] draws no normals at all, and rebuilds them from the depth buffer. Curved surfaces with few triangles look faceted to the effects. Needs a viewport that compute shaders can write to, and is like [b]Mesh[/b] otherwise.
+			Screen-space reflections, SDFGI, [VoxelGI], [ProbeGIVolume], ray traced sunlight and lights, shaders that use [code]hint_normal_roughness_texture[/code] and compositor effects with [member CompositorEffect.needs_normal_roughness] all need what the material writes. Where one of them is in use, this setting has no effect.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
+		<member name="rendering/driver/depth_prepass/skip_unread_roughness" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the depth prepass does not work out the roughness of surfaces where only screen-space ambient occlusion or screen-space indirect lighting read what it draws. They look at normals alone, so the picture is the same. Turn it off if a compositor effect reads the roughness without setting [member CompositorEffect.needs_normal_roughness]. With [member rendering/driver/depth_prepass/occlusion_normals] at [b]Depth[/b] the roughness is left out either way.
+			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method.
+		</member>
 		<member name="rendering/driver/threads/thread_model" type="int" setter="" getter="" default="1" experimental="This setting has several known bugs which can lead to crashing, especially when using particles or resizing the window. Not recommended for use in production at this stage.">
 			The thread model to use for rendering. Rendering on a thread may improve performance, but synchronizing to the main thread can cause a bit more jitter.
 		</member>
@@ -3469,6 +3485,10 @@
 			The number of descriptors per pool. Godot's Vulkan backend uses linear pools for descriptors that will be created and destroyed within a single frame. Instead of destroying every single descriptor every frame, they all can be destroyed at once by resetting the pool they belong to.
 			A larger number is more efficient up to a limit, after that it will only waste RAM (maximum efficiency is achieved when there is no more than 1 pool per frame). A small number could end up with one pool per descriptor, which negatively impacts performance.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/remove_unused_shader_code" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the work a material does for things the current pass never reads is taken out of its fragment shader before the driver gets it. A depth prepass or a shadow map needs only the holes a material cuts, not its textures and lighting. Not every driver finds this out by itself, and one that doesn't pays for the whole material on every pixel of those passes. The picture is the same.
+			[b]Note:[/b] This setting is only effective when using the Vulkan rendering driver. Changing it requires a restart to take effect.
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.

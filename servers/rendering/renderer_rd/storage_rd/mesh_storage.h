@@ -36,6 +36,7 @@
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/blend_shape_packer.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/utilities.h"
@@ -195,6 +196,7 @@ private:
 
 			RID blend_shape_buffer;
 			uint32_t blend_shape_buffer_size = 0;
+			BlendShapePacker::Storage blend_shape_storage = BlendShapePacker::STORAGE_FULL;
 
 			RID material;
 
@@ -208,6 +210,9 @@ private:
 			uint64_t particles_render_pass = 0;
 
 			RID uniform_set;
+
+			// All surfaces that use the same buffers for everything but indices, this one included. Null if it is the only one.
+			LocalVector<Surface *> *sharers = nullptr;
 		};
 
 		uint32_t blend_shape_count = 0;
@@ -273,8 +278,16 @@ private:
 
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
+	void _mesh_attach_surface(Mesh *p_mesh, Mesh::Surface *p_surface);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
+	Vector<uint8_t> _mesh_surface_get_vertices(const Mesh::Surface *p_surface) const;
+	Vector<uint8_t> _mesh_surface_get_indices(const Mesh::Surface *p_surface) const;
+	static Span<Mesh::Surface *> _mesh_surface_get_sharers(Mesh::Surface *const &p_surface);
 	void _mesh_surface_make_indices_writable(Mesh::Surface *p_surface);
+	void _mesh_surface_create_uniform_set(Mesh::Surface *p_surface);
+	static BlendShapePacker::Layout _mesh_surface_get_blend_shape_layout(uint64_t p_format, uint32_t p_vertex_count, uint32_t p_shape_count);
+	Vector<uint8_t> _mesh_surface_get_blend_shapes(const Mesh *p_mesh, const Mesh::Surface *p_surface) const;
+	void _mesh_surface_unpack_blend_shapes(const Mesh *p_mesh, Mesh::Surface *p_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);
@@ -368,7 +381,7 @@ private:
 			uint32_t blend_shape_count;
 			uint32_t normalized_blend_shapes;
 			uint32_t normal_tangent_stride;
-			uint32_t pad1;
+			uint32_t blend_shape_storage;
 			float skeleton_transform_x[2];
 			float skeleton_transform_y[2];
 
@@ -377,6 +390,9 @@ private:
 
 			float inverse_transform_y[2];
 			float inverse_transform_offset[2];
+
+			float blend_total;
+			uint32_t pad[3];
 		};
 
 		enum {
@@ -450,6 +466,7 @@ public:
 
 	/// Return stride
 	virtual void mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) override;
+	virtual void mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surface, const Vector<uint8_t> &p_hidden_vertices) override;
 
 	virtual int mesh_get_blend_shape_count(RID p_mesh) const override;
 

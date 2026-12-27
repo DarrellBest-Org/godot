@@ -38,6 +38,11 @@
 #include "servers/rendering/storage/utilities.h"
 
 class RendererMeshStorage {
+protected:
+	// Leaves out the triangles whose corners are all hidden. Never empty: a surface without indices would draw all vertices.
+	static Vector<uint8_t> _trim_triangles(const Vector<uint8_t> &p_indices, uint32_t p_vertex_count, const Vector<uint8_t> &p_hidden_vertices);
+	bool _mesh_prepare_for_trimmed_surface(RID p_mesh, RID p_source, int p_surface);
+
 public:
 	virtual ~RendererMeshStorage() {}
 
@@ -51,6 +56,10 @@ public:
 
 	/// Returns stride
 	virtual void mesh_add_surface(RID p_mesh, const RenderingServerTypes::SurfaceData &p_surface) = 0;
+
+	// Adds a surface of another mesh without the triangles whose corners are all hidden. p_hidden_vertices has a byte for
+	// each vertex, or none to keep all. This one copies the surface. Storages that can share its vertices override it.
+	virtual void mesh_add_trimmed_surface(RID p_mesh, RID p_source, int p_surface, const Vector<uint8_t> &p_hidden_vertices);
 
 	virtual int mesh_get_blend_shape_count(RID p_mesh) const = 0;
 

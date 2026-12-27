@@ -1914,9 +1914,13 @@ void ArrayMesh::clear_blend_shapes() {
 }
 
 void ArrayMesh::set_blend_shape_mode(BlendShapeMode p_mode) {
+	const bool mode_changed = blend_shape_mode != p_mode;
 	blend_shape_mode = p_mode;
 	if (mesh.is_valid()) {
 		RS::get_singleton()->mesh_set_blend_shape_mode(mesh, (RSE::BlendShapeMode)p_mode);
+	}
+	if (mode_changed) {
+		emit_changed();
 	}
 }
 
@@ -2016,12 +2020,15 @@ AABB ArrayMesh::get_aabb() const {
 }
 
 void ArrayMesh::clear_surfaces() {
-	if (!mesh.is_valid()) {
+	if (!mesh.is_valid() || surfaces.is_empty()) {
 		return;
 	}
 	RS::get_singleton()->mesh_clear(mesh);
 	surfaces.clear();
 	aabb = AABB();
+	clear_cache();
+	notify_property_list_changed();
+	emit_changed();
 }
 
 void ArrayMesh::surface_remove(int p_surface) {

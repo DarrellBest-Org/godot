@@ -348,6 +348,14 @@ SSEffects::SSEffects() {
 	sss_depth_scale = GLOBAL_GET("rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale");
 
 	{
+		Vector<String> modes;
+		modes.push_back("\n");
+		normals_from_depth.shader.initialize(modes);
+		normals_from_depth.shader_version = normals_from_depth.shader.version_create();
+		normals_from_depth.pipeline.create_compute_pipeline(normals_from_depth.shader.version_get_shader(normals_from_depth.shader_version, 0));
+	}
+
+	{
 		Vector<String> sss_modes;
 		sss_modes.push_back("\n#define USE_11_SAMPLES\n");
 		sss_modes.push_back("\n#define USE_17_SAMPLES\n");
@@ -494,7 +502,44 @@ SSEffects::~SSEffects() {
 		sss.shader.version_free(sss.shader_version);
 	}
 
+	{
+		// Cleanup normals from depth
+		normals_from_depth.pipeline.free();
+		normals_from_depth.shader.version_free(normals_from_depth.shader_version);
+	}
+
 	singleton = nullptr;
+}
+
+/* Normals from depth */
+
+void SSEffects::generate_normals_from_depth(RID p_depth, RID p_normal_buffer, const Projection &p_projection, const Size2i &p_screen_size) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	Projection correction;
+	correction.set_depth_correction(true);
+
+	NormalsFromDepthPushConstant push_constant = {};
+	store_camera((correction * p_projection).inverse(), push_constant.inv_projection);
+	push_constant.screen_size[0] = p_screen_size.x;
+	push_constant.screen_size[1] = p_screen_size.y;
+
+	const RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID shader = normals_from_depth.shader.version_get_shader(normals_from_depth.shader_version, 0);
+	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, p_depth }));
+	RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+
+	RD::get_singleton()->draw_command_begin_label("Normals from Depth");
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, normals_from_depth.pipeline.get_rid());
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(NormalsFromDepthPushConstant));
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.x, p_screen_size.y, 1);
+	RD::get_singleton()->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
 }
 
 /* SS Downsampler */

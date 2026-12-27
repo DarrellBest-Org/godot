@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="TrimmedMesh" inherits="Mesh" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Another mesh without some of its triangles, which shares everything else with it.
+	</brief_description>
+	<description>
+		Leaves out parts of a [member source] mesh that can't be seen, such as the skin that a character's clothes cover. This saves drawing them, and keeps them from showing through the clothes when the character moves.
+		In the Forward+ and Mobile renderers, only the triangles take video memory of their own. Vertices, bones and blend shapes are those of the source, so any number of characters can wear different clothes over one body. The Compatibility renderer copies the whole mesh.
+		[codeblock]
+		# One byte for each vertex of the surface. A triangle is left out if its three corners are hidden.
+		var hidden = PackedByteArray()
+		hidden.resize(body.surface_get_array_len(0))
+		for vertex in covered_vertices:
+			hidden[vertex] = 1
+
+		var trimmed = TrimmedMesh.new()
+		trimmed.source = body
+		trimmed.hidden_vertices = [hidden]
+		$Body.mesh = trimmed
+		[/codeblock]
+		Everything else is taken from the source and follows its changes, blend shapes, materials and levels of detail included. To give one character another material, use [method MeshInstance3D.set_surface_override_material].
+		[b]Note:[/b] Skinning and blend shapes are still computed for hidden vertices.
+		[b]Note:[/b] If [member ProjectSettings.rendering/ray_tracing/enabled] is active, ray tracing keeps a copy of the geometry of each mesh, trimmed ones included.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="hidden_vertices" type="PackedByteArray[]" setter="set_hidden_vertices" getter="get_hidden_vertices" default="[]">
+			The hidden vertices of each surface of the [member source], in order. Each element has one byte for each vertex of its surface, which hides it if it isn't 0. Surfaces that have no element, or an empty one, are kept whole.
+			[b]Note:[/b] The returned array is a copy. Set the property again for changes to it to take effect.
+		</member>
+		<member name="source" type="Mesh" setter="set_source" getter="get_source">
+			The mesh to take triangles from. It isn't changed.
+		</member>
+	</members>
+</class>

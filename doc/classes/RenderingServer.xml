@@ -2503,6 +2503,18 @@
 				[b]Note:[/b] When using indices, it is recommended to only use points, lines, or triangles.
 			</description>
 		</method>
+		<method name="mesh_add_trimmed_surface">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="source" type="RID" />
+			<param index="2" name="surface" type="int" />
+			<param index="3" name="hidden_vertices" type="PackedByteArray" />
+			<description>
+				Adds to [param mesh] the given [param surface] of the [param source] mesh, without the triangles whose three corners are all hidden. [param hidden_vertices] has one byte for each vertex of the surface, which hides it if it isn't 0. If it is empty, all triangles are kept. Levels of detail are trimmed in the same way. Only surfaces made of [constant PRIMITIVE_TRIANGLES] are trimmed, others are kept whole.
+				In the Forward+ and Mobile renderers, both meshes then use the same vertices, bones and blend shapes in video memory, and only the triangles are stored again. Changes made to them with [method mesh_surface_update_vertex_region] and the like show in both. The memory is freed with the last mesh that uses it. The Compatibility renderer copies the surface.
+				All surfaces of a mesh must come from meshes with the same number of blend shapes. [TrimmedMesh] does this for a whole mesh.
+			</description>
+		</method>
 		<method name="mesh_clear">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />
@@ -6064,7 +6076,11 @@
 		<constant name="INSTANCE_FLAG_PLAIN_SHADOW" value="4" enum="InstanceFlags">
 			The instance's shadow is that of its meshes as they are, whatever its materials discard, move or cut with alpha. The renderer then uses its own small depth shader, instead of running the whole shader of a material that could do any of these for every texel of the shadow map it covers. Set it while the materials leave the mesh whole, such as a wall that has no holes yet, and unset it when that changes. The flag can be changed at any time and takes effect in the next frame drawn. Materials that have no backface culling cast from both sides. Ignored for materials that cull front faces, and for particle trails, point sizes and stencils.
 		</constant>
-		<constant name="INSTANCE_FLAG_MAX" value="5" enum="InstanceFlags">
+		<constant name="INSTANCE_FLAG_PLAIN_DEPTH" value="5" enum="InstanceFlags">
+			The depth prepass draws the instance's meshes as they are, whatever its materials discard or cut with alpha. The renderer then uses its own small shader, which lets the GPU skip what is hidden, instead of running a material that could discard for every pixel it covers. Set it while the materials leave the mesh whole, and unset it when that changes: what the material discards shows nothing behind it otherwise. The flag can be changed at any time and takes effect in the next frame drawn. Ignored for materials that move vertices, and for those that do not cull back faces.
+			[b]Note:[/b] Only effective when using the Forward+ rendering method, and only where the depth prepass draws depth alone, or takes its normals from the mesh (see [member ProjectSettings.rendering/driver/depth_prepass/occlusion_normals]).
+		</constant>
+		<constant name="INSTANCE_FLAG_MAX" value="6" enum="InstanceFlags">
 			Represents the size of the [enum InstanceFlags] enum.
 		</constant>
 		<constant name="SHADOW_CASTING_SETTING_OFF" value="0" enum="ShadowCastingSetting">

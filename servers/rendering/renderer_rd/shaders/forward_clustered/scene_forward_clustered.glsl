@@ -1332,6 +1332,9 @@ void fragment_shader(in SceneData scene_data) {
 		normal_highp = -normal_highp;
 	}
 #endif // DO_SIDE_CHECK
+#ifdef MODE_RENDER_NORMAL_ROUGHNESS
+	vec3 mesh_normal = normal_highp;
+#endif
 #endif // NORMAL_USED
 
 #ifdef UV_USED
@@ -3135,7 +3138,24 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 
 #ifdef MODE_RENDER_NORMAL_ROUGHNESS
-	normal_roughness_output_buffer = vec4(encode24(normal) * 0.5 + 0.5, roughness);
+	// The compiler drops the material's code for what is not taken from it, textures included.
+	// Branches, each with its own value: once a pipeline's constants are known, the other one is gone, and all that led to it.
+	vec3 buffer_normal;
+#ifdef NORMAL_USED
+	if (sc_normal_buffer_from_mesh()) {
+		buffer_normal = normalize(vec3(mesh_normal));
+	} else
+#endif
+	{
+		buffer_normal = normal;
+	}
+	float buffer_roughness;
+	if (sc_normal_buffer_without_roughness()) {
+		buffer_roughness = 1.0;
+	} else {
+		buffer_roughness = roughness;
+	}
+	normal_roughness_output_buffer = vec4(encode24(buffer_normal) * 0.5 + 0.5, buffer_roughness);
 
 	// We encode the dynamic static into roughness.
 	// Values over 0.5 are dynamic, under 0.5 are static.

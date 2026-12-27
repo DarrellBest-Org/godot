@@ -31,6 +31,7 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
+#include "servers/rendering/renderer_rd/shaders/effects/normals_from_depth.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_downsample.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_filter.glsl.gen.h"
@@ -89,6 +90,9 @@ public:
 	void copy_internal_texture_to_last_frame(Ref<RenderSceneBuffersRD> p_render_buffers, CopyEffects &p_copy_effects);
 
 	/* SS Downsampler */
+
+	/* Normals rebuilt from depth, for SSAO and SSIL when nothing drew them */
+	void generate_normals_from_depth(RID p_depth, RID p_normal_buffer, const Projection &p_projection, const Size2i &p_screen_size);
 
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
 
@@ -521,6 +525,18 @@ private:
 		SUBSURFACE_SCATTERING_MODE_HIGH_QUALITY,
 		SUBSURFACE_SCATTERING_MODE_MAX
 	};
+
+	struct NormalsFromDepthPushConstant {
+		float inv_projection[16];
+		int32_t screen_size[2];
+		int32_t pad[2];
+	};
+
+	struct NormalsFromDepth {
+		NormalsFromDepthShaderRD shader;
+		RID shader_version;
+		PipelineDeferredRD pipeline;
+	} normals_from_depth;
 
 	struct SubSurfaceScatteringPushConstant {
 		int32_t screen_size[2];

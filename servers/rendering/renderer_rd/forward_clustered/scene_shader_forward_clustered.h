@@ -134,6 +134,8 @@ public:
 				uint32_t fog_use_legacy_blending : 1;
 				uint32_t cluster_has_area_light : 1;
 				uint32_t multimesh_skinned : 1;
+				uint32_t normal_buffer_without_roughness : 1;
+				uint32_t normal_buffer_from_mesh : 1;
 			};
 		};
 
@@ -317,6 +319,11 @@ public:
 		// Whether the shadow can be the mesh's own, as INSTANCE_FLAG_PLAIN_SHADOW asks.
 		_FORCE_INLINE_ bool can_use_plain_shadow() const {
 			return cull_mode != RSE::CULL_MODE_FRONT && !uses_particle_trails && !uses_point_size && !wireframe && !stencil_enabled;
+		}
+
+		// Whether the depth pass can draw the mesh itself, as INSTANCE_FLAG_PLAIN_DEPTH asks. The color pass has to land on the same depth.
+		_FORCE_INLINE_ bool can_use_plain_depth() const {
+			return can_cull_by_mesh() && can_use_plain_shadow() && cull_mode == RSE::CULL_MODE_BACK && !uses_world_coordinates;
 		}
 
 		_FORCE_INLINE_ bool uses_shared_shadow_material() const {
