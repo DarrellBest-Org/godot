@@ -124,8 +124,12 @@ Dictionary TrimmedMesh::surface_get_lods(int p_surface) const {
 BitField<Mesh::ArrayFormat> TrimmedMesh::surface_get_format(int p_idx) const {
 	ERR_FAIL_INDEX_V(p_idx, get_surface_count(), 0);
 	BitField<ArrayFormat> format = source->surface_get_format(p_idx);
-	if (p_idx < hidden_vertices.size() && !PackedByteArray(hidden_vertices[p_idx]).is_empty() && surface_get_primitive_type(p_idx) == PRIMITIVE_TRIANGLES) {
-		format.set_flag(ARRAY_FORMAT_INDEX);
+	if (p_idx < hidden_vertices.size() && surface_get_primitive_type(p_idx) == PRIMITIVE_TRIANGLES) {
+		// A mismatched mask is ignored by _build(), so the original index format still applies.
+		const PackedByteArray hidden = hidden_vertices[p_idx];
+		if (!hidden.is_empty() && hidden.size() == source->surface_get_array_len(p_idx)) {
+			format.set_flag(ARRAY_FORMAT_INDEX);
+		}
 	}
 	return format;
 }

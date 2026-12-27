@@ -58,7 +58,9 @@ static Ref<ArrayMesh> make_source(bool p_indexed = true, Mesh::PrimitiveType p_p
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	mesh->add_blend_shape("Raised");
-	mesh->add_surface_from_arrays(p_primitive, arrays, TypedArray<Array>({ shape }), lods);
+	TypedArray<Array> shapes;
+	shapes.push_back(shape);
+	mesh->add_surface_from_arrays(p_primitive, arrays, shapes, lods);
 	return mesh;
 }
 
@@ -130,6 +132,13 @@ TEST_CASE("[SceneTree][TrimmedMesh] Surfaces without indices, and those not made
 	Ref<TrimmedMesh> trimmed;
 	trimmed.instantiate();
 	trimmed->set_source(make_source(false));
+	// A mask with the wrong vertex count is ignored, including in the reported format.
+	trimmed->set_hidden_vertices(hide({ 1, 1, 1 }));
+	ERR_PRINT_OFF;
+	CHECK(indices_of(trimmed).is_empty());
+	ERR_PRINT_ON;
+	CHECK_FALSE(trimmed->surface_get_format(0).has_flag(Mesh::ARRAY_FORMAT_INDEX));
+
 	trimmed->set_hidden_vertices(hide({ 1, 1, 1, 0, 0, 0 }));
 	CHECK(indices_of(trimmed) == PackedInt32Array({ 3, 4, 5 }));
 	CHECK(trimmed->surface_get_format(0).has_flag(Mesh::ARRAY_FORMAT_INDEX));
