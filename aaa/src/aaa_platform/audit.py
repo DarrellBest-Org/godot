@@ -65,7 +65,7 @@ from aaa_platform.validate import (
     _any_image_size,
 )
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 DEFAULT_MAX_MATERIALS = 8
 DEFAULT_MAX_TEXELS_PER_METER = 2048.0
 MIN_TEXTURE_FOR_MIP_COMPRESS = 32
@@ -90,7 +90,7 @@ TEXT_REF_SUFFIXES = (
 )
 # Only check for Git LFS pointers when a file is smaller than this many bytes.
 LFS_MAX_BYTES = 256
-LFS_PREFIX = b"version https://git-lfs.github.com/spec/v1\n"
+LFS_VERSION = b"version https://git-lfs.github.com/spec/v1"
 LFS_OID = re.compile(rb"^oid sha256:([0-9a-fA-F]{64})\r?$", re.MULTILINE)
 LFS_SIZE = re.compile(rb"^size (\d+)\r?$", re.MULTILINE)
 
@@ -224,7 +224,7 @@ def _scan_lfs(path: Path, stat_size: int) -> tuple[int, str | None]:
         raw = path.read_bytes()
     except OSError:
         return stat_size, None
-    if not raw.startswith(LFS_PREFIX):
+    if raw.partition(b"\n")[0].removesuffix(b"\r") != LFS_VERSION:
         return stat_size, None
     oid_m = LFS_OID.search(raw)
     size_m = LFS_SIZE.search(raw)

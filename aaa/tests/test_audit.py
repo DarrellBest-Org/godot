@@ -191,6 +191,13 @@ def test_duplicate_file_seeded_once_is_found_once(tmp_path: Path) -> None:
     assert result["disk_savings_bytes"] == wall.stat().st_size
 
 
+def test_lfs_pointer_requires_exact_version_line(tmp_path: Path) -> None:
+    pointer = tmp_path / "unsupported.wav"
+    pointer.write_bytes(b"version https://git-lfs.github.com/spec/v10\noid sha256:" + b"a" * 64 + b"\nsize 5000000\n")
+    size = pointer.stat().st_size
+    assert audit_mod._scan_lfs(pointer, size) == (size, None)
+
+
 def test_duplicate_lfs_pointers_match_by_oid_and_use_real_size(tmp_path: Path) -> None:
     project = _clean_project(tmp_path)
     oid = "a" * 64
@@ -198,8 +205,8 @@ def test_duplicate_lfs_pointers_match_by_oid_and_use_real_size(tmp_path: Path) -
     a = project / "audio" / "a.wav"
     b = project / "audio" / "b.wav"
     a.parent.mkdir(parents=True)
-    a.write_text(pointer, encoding="utf-8")
-    b.write_text(pointer, encoding="utf-8")
+    a.write_bytes(pointer.encode("ascii"))
+    b.write_bytes(pointer.replace("\n", "\r\n").encode("ascii"))
     (project / "scripts" / "mover.gd").write_text(
         'extends Node3D\nconst A := "res://audio/a.wav"\nconst B := "res://audio/b.wav"\n',
         encoding="utf-8",
