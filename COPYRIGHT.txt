@@ -186,6 +186,12 @@ Copyright: 2013, Jorge Jimenez
  2013, Diego Gutierrez
 License: Expat
 
+Files: tests/data/motion_matching/motion_library.res
+ tests/data/motion_matching/motion_skeleton.scn
+Comment: Microsoft Rocketbox avatar library
+Copyright: 2020, Microsoft
+License: Expat
+
 Files: thirdparty/accesskit/*
 Comment: AccessKit
 Copyright: 2023, The AccessKit Authors.
