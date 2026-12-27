@@ -190,8 +190,8 @@ is part of the first feature that needs it.
 | G19 | [Networking](G19-networking.md) | 25 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](G21-save-and-world-state.md) (new) | 40 | Add-on |
-| G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
-| G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |
+| G22 | [Localization and accessibility](G22-localization-and-accessibility.md) | 47 | Add-on and tools |
+| G23 | [UI framework](G23-ui-framework.md) | 57 | Add-on and tools |
 | G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 45 | GDExtension |
 | G25 | [Facial animation and performance capture](G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
 | G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
