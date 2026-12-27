@@ -869,6 +869,78 @@ def test_cli_diff_merge_conflicts_and_errors(tmp_path: Path, capsys: pytest.Capt
     assert err.value.code == "bad_path"
 
 
+def _menu(order: str) -> str:
+    root = '[gd_scene format=3]\n\n[node name="Menu" type="VBoxContainer"]\n'
+    return root + "".join(f'\n[node name="{name}" type="Button" parent="."]\n' for name in order)
+
+
+@pytest.mark.parametrize(
+    ("base", "ours", "theirs", "expected"),
+    [("AB", "AXB", "AB", "AXB"), ("AB", "XAB", "AB", "XAB"), ("A", "XA", "AY", "XAY"), ("AB", "AXYB", "ZAB", "ZAXYB")],
+)
+def test_child_insertions_keep_their_anchors(base: str, ours: str, theirs: str, expected: str) -> None:
+    for left, right in ((ours, theirs), (theirs, ours)):
+        result = scene_diff.merge_scenes(_menu(base), _menu(left), _menu(right))
+        assert result["ok"], result
+        nodes = scene_diff.parse_scene(result["merged"]).nodes
+        assert [n.name for n in nodes[1:]] == list(expected)
+
+
+def test_child_insertions_conflict_when_the_anchors_are_reversed() -> None:
+    result = scene_diff.merge_scenes(_menu("AB"), _menu("AXB"), _menu("BA"))
+    assert not result["ok"] and result["conflicts"][0]["kind"] == "child_order_conflict"
+
+
+def test_connection_additions_with_different_flags_conflict() -> None:
+    base = _menu("A")
+    edge = '\n[connection signal="pressed" from="A" to="." method="_pressed" flags={}]\n'
+    for left, right in ((3, 5), (5, 3)):
+        result = scene_diff.merge_scenes(base, base + edge.format(left), base + edge.format(right))
+        assert not result["ok"] and result["conflicts"][0]["kind"] == "connection_conflict"
+    both = base + edge.format(3)
+    assert scene_diff.merge_scenes(base, both, both)["ok"]
+
+
+def test_connection_binds_remap_colliding_subresources() -> None:
+    base = _menu("AB")
+
+    def bind(button: str, value: int) -> str:
+        resource = f'[sub_resource type="Resource" id="shared"]\nmetadata/value = {value}\n'
+        scene = base.replace('[node name="Menu"', resource + '\n[node name="Menu"')
+        return scene + (
+            f'\n[connection signal="pressed" from="{button}" to="." method="_pressed" binds=[SubResource("shared")]]\n'
+        )
+
+    result = scene_diff.merge_scenes(base, bind("A", 1), bind("B", 2))
+    assert result["ok"], result
+    scene = scene_diff.parse_scene(result["merged"])
+    ids = {resource.properties["metadata/value"]: resource.id for resource in scene.sub_resources}
+    assert len(ids) == len(scene.connections) == 2
+    for edge in scene.connections:
+        rid = ids["1" if edge.from_path == "A" else "2"]
+        assert edge.extra["binds"] == f'[SubResource("{rid}")]'
+
+
+def test_connection_binds_keep_and_remap_resource_ids() -> None:
+    def with_bind(button: str, rid: str) -> str:
+        resource = f'[ext_resource type="Texture2D" path="res://{button}.png" id="{rid}"]\n'
+        scene = _menu("AB").replace('[node name="Menu"', resource + '\n[node name="Menu"')
+        return scene + (
+            f'\n[connection signal="pressed" from="{button}" to="." method="_pressed" binds=[ExtResource("{rid}")]]\n'
+        )
+
+    a, b = with_bind("A", "1_tex"), with_bind("B", "1_tex")
+    for base, ours, theirs, count in [(a, a, a, 1), (a, with_bind("A", "new_id"), a, 1), (_menu("AB"), a, b, 2)]:
+        result = scene_diff.merge_scenes(base, ours, theirs)
+        assert result["ok"], result
+        scene = scene_diff.parse_scene(result["merged"])
+        ids = {resource.path: resource.id for resource in scene.ext_resources}
+        assert len(ids) == len(scene.connections) == count
+        for edge in scene.connections:
+            rid = ids[f"res://{edge.from_path}.png"]
+            assert edge.extra["binds"] == f'[ExtResource("{rid}")]'
+
+
 # --- 5. Godot verification: every merged scene opens cleanly in Godot --------------------------------------
 
 

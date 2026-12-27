@@ -16,6 +16,8 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -1381,7 +1383,7 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
         )
         return canon, logical
 
-    canon_b, _ = make_side_rewriters(ib, slid_b)
+    canon_b, log_b = make_side_rewriters(ib, slid_b)
     canon_o, log_o = make_side_rewriters(io, slid_o)
     canon_t, log_t = make_side_rewriters(it, slid_t)
 
@@ -1828,18 +1830,34 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
         return pos
 
     for p_lid, kids in list(children_map.items()):
-        if p_lid is None or not p_lid.startswith("nb:") or len(kids) < 2:
+        if p_lid is None or len(kids) < 2:
             continue
         b_pos = _side_child_pos(ib, nlid_b, lid_to_idx_b, p_lid)
         o_pos = _side_child_pos(io, nlid_o, lid_to_idx_o, p_lid)
         t_pos = _side_child_pos(it, nlid_t, lid_to_idx_t, p_lid)
         common = [c for c in kids if c in b_pos and c in o_pos and c in t_pos]
-        if len(common) < 2:
-            continue
         b_seq = sorted(common, key=lambda c: b_pos[c])
         o_seq = sorted(common, key=lambda c: o_pos[c])
         t_seq = sorted(common, key=lambda c: t_pos[c])
         ok_ord, chosen_seq = _three_way(b_seq, o_seq, t_seq)
+        if ok_ord and len(common) < len(kids):
+            # Keep the agreed order of surviving siblings. An insertion or reparenting also fixes
+            # the order relative to its neighbors. Report incompatible anchors instead of moving a control.
+            order: TopologicalSorter[str] = TopologicalSorter()
+            for child in kids:
+                order.add(child)
+            for prev, child in pairwise(chosen_seq):
+                order.add(child, prev)
+            anchors = set(common)
+            for positions in (o_pos, t_pos):
+                present = sorted((c for c in kids if c in positions), key=positions.__getitem__)
+                for prev, child in pairwise(present):
+                    if prev not in anchors or child not in anchors:
+                        order.add(child, prev)
+            try:
+                chosen_seq = list(order.static_order())
+            except CycleError:
+                ok_ord = False
         if not ok_ord:
             p_name = merged_nodes[p_lid].name
             conflicts.append(
@@ -1853,11 +1871,7 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 }
             )
             continue
-        if chosen_seq != b_seq:
-            use_pos = t_pos if (o_seq == b_seq and t_seq != b_seq) else o_pos
-            fallback = len(use_pos)
-            kid_rank = {c: i for i, c in enumerate(kids)}
-            children_map[p_lid] = sorted(kids, key=lambda c: (use_pos.get(c, fallback), kid_rank[c]))
+        children_map[p_lid] = chosen_seq
 
     # Three-way merge [gd_scene ...] header_extra.
     merged_header_extra: dict[str, str] = {}
@@ -1982,121 +1996,27 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
     if conflicts:
         return _fail()
 
-    # 5. Revive any one-side-deleted base sub-resource still referenced by surviving nodes/sub-resources.
-    sub_queue: deque[str] = deque()
-    seen_srefs: set[str] = set()
-    for node in ordered_nodes:
-        for v in node.properties.values():
-            if "SubResource(" in v:
-                for sid in _find_refs(v)[1]:
-                    if sid not in seen_srefs:
-                        seen_srefs.add(sid)
-                        sub_queue.append(sid)
-    for _, sr in merged_subs.values():
-        for v in sr.properties.values():
-            if "SubResource(" in v:
-                for sid in _find_refs(v)[1]:
-                    if sid not in seen_srefs:
-                        seen_srefs.add(sid)
-                        sub_queue.append(sid)
-    while sub_queue:
-        sid = sub_queue.popleft()
-        if sid in merged_subs:
-            continue
-        if sid in deleted_subs:
-            merged_subs[sid] = deleted_subs[sid]
-            for v in deleted_subs[sid][1].properties.values():
-                if "SubResource(" in v:
-                    for child_sid in _find_refs(v)[1]:
-                        if child_sid not in seen_srefs:
-                            seen_srefs.add(child_sid)
-                            sub_queue.append(child_sid)
-        elif sid.startswith(("sb:", "so:", "st:")):
-            conflicts.append(
-                {
-                    "kind": "resource_conflict",
-                    "path": sid,
-                    "summary": f"Conflict: surviving scene references missing sub-resource {sid}",
-                }
-            )
-    if conflicts:
-        return _fail()
-
-    # Allocate non-colliding SubResource and ExtResource IDs and rewrite all references.
-    final_sub_id: dict[str, str] = {}
-    used_sids: set[str] = set()
-    for lid, (pref, _) in merged_subs.items():
-        cid, suf = pref, 2
-        while cid in used_sids:
-            cid, suf = f"{pref}_{suf}", suf + 1
-        final_sub_id[lid] = cid
-        used_sids.add(cid)
-
-    ext_keys: list[tuple[str, str]] = []
-    ext_seen: set[tuple[str, str]] = set()
-    for val in (
-        *(v for _, sr in merged_subs.values() for v in sr.properties.values()),
-        *(n.instance for n in ordered_nodes if n.instance is not None),
-        *(v for n in ordered_nodes for v in n.properties.values()),
-    ):
-        if "ExtResource(" in val:
-            for rk in _find_refs(val)[0]:
-                if "|" in rk:
-                    et, ep = rk.split("|", 1)
-                    if (et, ep) not in ext_seen:
-                        ext_seen.add((et, ep))
-                        ext_keys.append((et, ep))
-
-    final_ext_id: dict[tuple[str, str], str] = {}
-    used_eids: set[str] = set()
-    final_exts: list[ExtResource] = []
-    for idx_e, ek in enumerate(ext_keys, start=1):
-        meta = ext_meta.get(ek)
-        cid, suf = (meta.id if meta is not None else str(idx_e)), 2
-        while cid in used_eids:
-            cid, suf = f"{idx_e}_{suf}", suf + 1
-        used_eids.add(cid)
-        final_ext_id[ek] = cid
-        final_exts.append(ExtResource(cid, ek[0], ek[1], meta.uid if meta else None, dict(meta.extra) if meta else {}))
-
-    finalize = _cached_rewriter(
-        ext_fn=lambda rk: (
-            f"ExtResource({_quote(final_ext_id.get((rk.split('|', 1)[0], rk.split('|', 1)[1]), rk))})"
-            if "|" in rk
-            else f"ExtResource({_quote(rk)})"
-        ),
-        sub_fn=lambda lid: f"SubResource({_quote(final_sub_id.get(lid, lid))})",
-    )
-    final_subs = _toposort_subs(
-        [
-            SubResource(final_sub_id[lid], sr.type, {k: finalize(v) for k, v in sr.properties.items()}, dict(sr.extra))
-            for lid, (_, sr) in merged_subs.items()
-        ]
-    )
-    for node in ordered_nodes:
-        if node.instance is not None:
-            node.instance = finalize(node.instance)
-        node.properties = {k: finalize(v) for k, v in node.properties.items()}
-
-    # 6. Merge connections (with binds in key, delete-vs-modify, and dangling endpoint checks) and editables.
+    # 5. Merge connections before allocating IDs. A bind can be the only reference to a resource.
     def norm_conns(
-        sc: Scene, sidx: _SceneIndex, nlid: dict[int, str]
+        sc: Scene, sidx: _SceneIndex, nlid: dict[int, str], logical: Callable[[str], str]
     ) -> dict[tuple[str, str, str, str, str], tuple[Connection, bool]]:
         out: dict[tuple[str, str, str, str, str], tuple[Connection, bool]] = {}
         for c in sc.connections:
             ok_f, fp = _remap_target_path(c.from_path, sidx, nlid)
             ok_t, tp = _remap_target_path(c.to_path, sidx, nlid)
-            nc = Connection(c.signal, fp, tp, c.method, dict(c.extra))
+            nc = Connection(c.signal, fp, tp, c.method, {k: logical(v) for k, v in c.extra.items()})
             out[nc.key] = (nc, ok_f and ok_t)
         return out
 
-    cb_c, co_c, ct_c = norm_conns(base, ib, nlid_b), norm_conns(ours, io, nlid_o), norm_conns(theirs, it, nlid_t)
+    cb_c = norm_conns(base, ib, nlid_b, log_b)
+    co_c = norm_conns(ours, io, nlid_o, log_o)
+    ct_c = norm_conns(theirs, it, nlid_t, log_t)
     merged_conns: list[Connection] = []
     for ck in dict.fromkeys((*cb_c, *co_c, *ct_c)):
         in_b, in_o, in_t = ck in cb_c, ck in co_c, ck in ct_c
         edge = f"{ck[1]}.{ck[0]} -> {ck[2]}.{ck[3]}"
         if in_o and in_t:
-            base_ex = cb_c[ck][0].extra if in_b else co_c[ck][0].extra
+            base_ex = cb_c[ck][0].extra if in_b else None
             ok_c, chosen_ex = _three_way(base_ex, co_c[ck][0].extra, ct_c[ck][0].extra)
             if not ok_c:
                 conflicts.append(
@@ -2152,6 +2072,112 @@ def merge_scenes(base_text: str, ours_text: str, theirs_text: str) -> dict[str, 
                 )
             else:
                 merged_conns.append(ct_c[ck][0])
+
+    # 6. Revive referenced sub-resources and assign final IDs across nodes, resources and connections.
+    sub_queue: deque[str] = deque()
+    seen_srefs: set[str] = set()
+    for conn in merged_conns:
+        for value in conn.extra.values():
+            for sid in _find_refs(value)[1]:
+                if sid not in seen_srefs:
+                    seen_srefs.add(sid)
+                    sub_queue.append(sid)
+    for node in ordered_nodes:
+        for v in node.properties.values():
+            if "SubResource(" in v:
+                for sid in _find_refs(v)[1]:
+                    if sid not in seen_srefs:
+                        seen_srefs.add(sid)
+                        sub_queue.append(sid)
+    for _, sr in merged_subs.values():
+        for v in sr.properties.values():
+            if "SubResource(" in v:
+                for sid in _find_refs(v)[1]:
+                    if sid not in seen_srefs:
+                        seen_srefs.add(sid)
+                        sub_queue.append(sid)
+    while sub_queue:
+        sid = sub_queue.popleft()
+        if sid in merged_subs:
+            continue
+        if sid in deleted_subs:
+            merged_subs[sid] = deleted_subs[sid]
+            for v in deleted_subs[sid][1].properties.values():
+                if "SubResource(" in v:
+                    for child_sid in _find_refs(v)[1]:
+                        if child_sid not in seen_srefs:
+                            seen_srefs.add(child_sid)
+                            sub_queue.append(child_sid)
+        elif sid.startswith(("sb:", "so:", "st:")):
+            conflicts.append(
+                {
+                    "kind": "resource_conflict",
+                    "path": sid,
+                    "summary": f"Conflict: surviving scene references missing sub-resource {sid}",
+                }
+            )
+    if conflicts:
+        return _fail()
+
+    # Allocate non-colliding SubResource and ExtResource IDs and rewrite all references.
+    final_sub_id: dict[str, str] = {}
+    used_sids: set[str] = set()
+    for lid, (pref, _) in merged_subs.items():
+        cid, suf = pref, 2
+        while cid in used_sids:
+            cid, suf = f"{pref}_{suf}", suf + 1
+        final_sub_id[lid] = cid
+        used_sids.add(cid)
+
+    ext_keys: list[tuple[str, str]] = []
+    ext_seen: set[tuple[str, str]] = set()
+    for val in (
+        *(v for _, sr in merged_subs.values() for v in sr.properties.values()),
+        *(n.instance for n in ordered_nodes if n.instance is not None),
+        *(v for n in ordered_nodes for v in n.properties.values()),
+        *(v for conn in merged_conns for v in conn.extra.values()),
+    ):
+        if "ExtResource(" in val:
+            for rk in _find_refs(val)[0]:
+                if "|" in rk:
+                    et, ep = rk.split("|", 1)
+                    if (et, ep) not in ext_seen:
+                        ext_seen.add((et, ep))
+                        ext_keys.append((et, ep))
+
+    final_ext_id: dict[tuple[str, str], str] = {}
+    used_eids: set[str] = set()
+    final_exts: list[ExtResource] = []
+    for idx_e, ek in enumerate(ext_keys, start=1):
+        meta = ext_meta.get(ek)
+        cid, suf = (meta.id if meta is not None else str(idx_e)), 2
+        while cid in used_eids:
+            cid, suf = f"{idx_e}_{suf}", suf + 1
+        used_eids.add(cid)
+        final_ext_id[ek] = cid
+        final_exts.append(ExtResource(cid, ek[0], ek[1], meta.uid if meta else None, dict(meta.extra) if meta else {}))
+
+    finalize = _cached_rewriter(
+        ext_fn=lambda rk: (
+            f"ExtResource({_quote(final_ext_id.get((rk.split('|', 1)[0], rk.split('|', 1)[1]), rk))})"
+            if "|" in rk
+            else f"ExtResource({_quote(rk)})"
+        ),
+        sub_fn=lambda lid: f"SubResource({_quote(final_sub_id.get(lid, lid))})",
+    )
+    final_subs = _toposort_subs(
+        [
+            SubResource(final_sub_id[lid], sr.type, {k: finalize(v) for k, v in sr.properties.items()}, dict(sr.extra))
+            for lid, (_, sr) in merged_subs.items()
+        ]
+    )
+    for node in ordered_nodes:
+        if node.instance is not None:
+            node.instance = finalize(node.instance)
+        node.properties = {k: finalize(v) for k, v in node.properties.items()}
+
+    for conn in merged_conns:
+        conn.extra = {k: finalize(v) for k, v in conn.extra.items()}
 
     def norm_edits(sc: Scene, sidx: _SceneIndex, nlid: dict[int, str]) -> tuple[list[str], dict[str, bool]]:
         paths: list[str] = []
