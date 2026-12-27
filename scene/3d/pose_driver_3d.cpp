@@ -420,19 +420,33 @@ void PoseDriver3D::_process_modification(double p_delta) {
 	const Quaternion current = skeleton->get_bone_pose_rotation(bone).normalized();
 	const uint32_t n = poses.size() + 1;
 	kernels.resize(n);
+	double nearest = 4.0;
 	for (uint32_t i = 0; i < n; i++) {
-		kernels[i] = Math::exp(-sharpness * _get_distance_squared(current, i == 0 ? rest : poses[i - 1].rotation));
+		kernels[i] = _get_distance_squared(current, i == 0 ? rest : poses[i - 1].rotation);
+		nearest = MIN(nearest, kernels[i]);
+	}
+	for (double &kernel : kernels) {
+		kernel = Math::exp(-sharpness * (kernel - nearest)); // Relative to the nearest, so that they cannot all vanish.
 	}
 
 	for (Channel &channel : channels) {
 		channel.weight = 0.0;
 	}
-	for (uint32_t i = 1; i < n; i++) {
+	// The weights are shared out to add up to 1, rest included. Otherwise a correction would fade between examples and
+	// past the last one. The sum is at least 1: the matrix times the weights gives the kernels, the nearest of which is
+	// 1, and no value in the matrix is above 1.
+	double sum = 0.0;
+	weights.resize(n);
+	for (uint32_t i = 0; i < n; i++) {
 		double weight = 0.0;
 		for (uint32_t j = 0; j < n; j++) {
 			weight += inverse[i * n + j] * kernels[j];
 		}
-		weight = CLAMP(weight, 0.0, 1.0) * influence;
+		weights[i] = MAX(weight, 0.0);
+		sum += weights[i];
+	}
+	for (uint32_t i = 1; i < n; i++) {
+		const double weight = weights[i] / sum * influence;
 		poses[i - 1].weight = weight;
 		channels[pose_channels[i - 1]].weight += weight;
 	}

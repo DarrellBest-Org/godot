@@ -170,6 +170,31 @@ TEST_CASE("[SceneTree][PoseDriver3D] Weights rise steadily, without jumps, and s
 	CHECK(largest_change < 0.03);
 }
 
+TEST_CASE("[SceneTree][PoseDriver3D] The correction does not fade between examples or past the last one") {
+	Rig rig(make_mesh({ "a", "b", "c" }));
+	rig.driver->add_pose(rig.turned(Vector3(0, 0, 1), 30), "a");
+	rig.driver->add_pose(rig.turned(Vector3(0, 0, 1), 60), "b");
+	rig.driver->add_pose(rig.turned(Vector3(0, 0, 1), 110), "c");
+	double lowest = 1.0;
+	double highest = 0.0;
+	for (int degrees = 30; degrees <= 110; degrees++) {
+		rig.pose(rig.turned(Vector3(0, 0, 1), degrees));
+		const double total = rig.shape("a") + rig.shape("b") + rig.shape("c");
+		lowest = MIN(lowest, total);
+		highest = MAX(highest, total);
+	}
+	CHECK(lowest > 0.95);
+	CHECK(highest < 1.001);
+	rig.pose(rig.turned(Vector3(0, 0, 1), 140));
+	CHECK(rig.shape("c") > 0.95);
+	rig.pose(rig.turned(Vector3(0, 0, 1), -40)); // Past rest, the other way.
+	CHECK(rig.shape("a") + rig.shape("b") + rig.shape("c") < 0.05);
+
+	rig.driver->set_falloff(Math::deg_to_rad(2.0)); // So narrow that every kernel is almost 0 between examples.
+	rig.pose(rig.turned(Vector3(0, 0, 1), 140));
+	CHECK(near(rig.shape("c"), 1.0));
+}
+
 TEST_CASE("[SceneTree][PoseDriver3D] Direction ignores twist, Rotation does not") {
 	Rig rig(make_mesh({ "up" }));
 	const Quaternion up = rig.turned(Vector3(0, 0, 1), 90);
@@ -178,8 +203,11 @@ TEST_CASE("[SceneTree][PoseDriver3D] Direction ignores twist, Rotation does not"
 	rig.pose(twisted);
 	CHECK(near(rig.shape("up"), 1.0));
 	rig.driver->set_match_mode(PoseDriver3D::MATCH_MODE_ROTATION);
+	rig.driver->add_pose(twisted, StringName()); // Holds the correction off when twisted.
 	rig.pose(twisted);
-	CHECK(rig.shape("up") < 0.7);
+	CHECK(near(rig.shape("up"), 0.0));
+	rig.pose(up);
+	CHECK(near(rig.shape("up"), 1.0));
 }
 
 TEST_CASE("[SceneTree][PoseDriver3D] It sees what an earlier modifier did, and the parent's turn is left out") {

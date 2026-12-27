@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Skinned meshes lose their form where a joint bends far: a raised shoulder collapses and an elbow folds in. [PoseDriver3D] fades in blend shapes that correct this, following the pose of one bone.
-		Give it example poses, each a rotation of the bone and the blend shape that belongs to it. At an example its blend shape has a weight of 1 and those of the other examples 0. At the bone's rest all are 0. In between, the weights are interpolated smoothly. A pose without a blend shape holds the others at 0 there.
+		Give it example poses, each a rotation of the bone and the blend shape that belongs to it. At an example its blend shape has a weight of 1 and those of the other examples 0. At the bone's rest all are 0. In between, the weights are interpolated smoothly and, with the share of the rest, add up to 1. Past the last example its blend shape stays on. A pose without a blend shape holds the others at 0 there.
 		[codeblock]
 		# Raise the arm in the editor or an animation, then store that pose with its correction.
 		var driver = PoseDriver3D.new()
@@ -83,7 +83,7 @@
 			The name of the bone to follow.
 		</member>
 		<member name="falloff" type="float" setter="set_falloff" getter="get_falloff" default="0.0">
-			The angle from a pose at which its pull has fallen to a half, in radians. If [code]0.0[/code], it is chosen from how far apart the poses are. Lower values keep a correction close to its own pose, higher values blend more widely.
+			The angle from a pose at which its pull has fallen to a half, in radians. If [code]0.0[/code], it is chosen from how far apart the poses are. Lower values change over more abruptly halfway between poses, higher values blend more widely.
 		</member>
 		<member name="match_mode" type="int" setter="set_match_mode" getter="get_match_mode" enum="PoseDriver3D.MatchMode" default="0">
 			What is compared between the bone and the poses.

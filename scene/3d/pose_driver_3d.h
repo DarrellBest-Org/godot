@@ -84,6 +84,7 @@ private:
 	Quaternion solved_rest;
 	LocalVector<double> inverse;
 	LocalVector<double> kernels;
+	LocalVector<double> weights;
 
 	bool targets_dirty = true;
 	LocalVector<Target> targets;
