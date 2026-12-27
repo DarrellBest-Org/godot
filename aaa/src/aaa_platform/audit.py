@@ -36,6 +36,7 @@ import threading
 import time
 import zlib
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -216,7 +217,7 @@ def _current_memory_bytes() -> int:
     return 0
 
 
-def _scan_lfs(path: Path, stat_size: int) -> tuple[int, str | None]:
+def _scan_lfs(path: Path, stat_size: int, entry: dict[str, Any] | None = None) -> tuple[int, str | None]:
     """If ``path`` is a Git LFS pointer, returns ``(real_size, sha256_oid)``; else ``(stat_size, None)``."""
     if stat_size == 0 or stat_size > LFS_MAX_BYTES:
         return stat_size, None
@@ -225,6 +226,9 @@ def _scan_lfs(path: Path, stat_size: int) -> tuple[int, str | None]:
     except OSError:
         return stat_size, None
     if raw.partition(b"\n")[0].removesuffix(b"\r") != LFS_VERSION:
+        # Avoid opening small files again for duplicate detection.
+        if entry is not None and len(raw) == stat_size and path.suffix.lower() not in (".import", ".uid"):
+            entry["hh"] = hashlib.blake2b(raw, digest_size=16).hexdigest()
         return stat_size, None
     oid_m = LFS_OID.search(raw)
     size_m = LFS_SIZE.search(raw)
@@ -1429,7 +1433,9 @@ class AssetAuditor:
         cache_hits = 0
         cache_dirty = not cache_loaded
 
-        # Per-file metadata pass (served from cache when mtime_ns and stat_size match).
+        # Only overlap small reads on Windows. Large models and compressed resources
+        # stay serial so a cold scan cannot multiply peak decoding memory.
+        small: list[tuple[str, Path, int, int]] = []
         for rel, path, mtime_ns, stat_size in all_files:
             cached = cache_entries.get(rel)
             if cached is not None and cached.get("m") == mtime_ns and cached.get("s") == stat_size:
@@ -1437,7 +1443,20 @@ class AssetAuditor:
                 cache_hits += 1
                 continue
             cache_dirty = True
-            new_cache[rel] = self._analyze_file(rel, path, mtime_ns, stat_size, viewport)
+            if sys.platform == "win32" and stat_size <= 4096 and path.suffix.lower() not in BINARY_RESOURCE_SUFFIXES:
+                small.append((rel, path, mtime_ns, stat_size))
+            else:
+                new_cache[rel] = self._analyze_file(rel, path, mtime_ns, stat_size, viewport)
+
+        def analyze(item: tuple[str, Path, int, int]) -> tuple[str, dict[str, Any]]:
+            return item[0], self._analyze_file(*item, viewport)
+
+        if len(small) < 128:
+            new_cache.update(map(analyze, small))
+        else:
+            with ThreadPoolExecutor(max_workers=8) as readers:
+                for start in range(0, len(small), 512):
+                    new_cache.update(readers.map(analyze, small[start : start + 512]))
 
         if len(new_cache) != len(cache_entries):
             cache_dirty = True
@@ -1919,8 +1938,9 @@ class AssetAuditor:
 
     @staticmethod
     def _analyze_file(rel: str, path: Path, mtime_ns: int, stat_size: int, viewport: tuple[int, int]) -> dict[str, Any]:
-        eff_size, lfs_oid = _scan_lfs(path, stat_size)
-        entry: dict[str, Any] = {"m": mtime_ns, "s": stat_size, "es": eff_size}
+        entry: dict[str, Any] = {"m": mtime_ns, "s": stat_size}
+        eff_size, lfs_oid = _scan_lfs(path, stat_size, entry)
+        entry["es"] = eff_size
         if lfs_oid:
             entry["oid"] = lfs_oid
             return entry  # LFS pointer text has no local image/model/scene content to parse.

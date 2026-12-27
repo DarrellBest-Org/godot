@@ -155,8 +155,8 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
         ("measure_impostor_swap", {"model": "res://a.tscn", "impostor": "res://b.tscn"}, "impostor_swap"),
         ("measure_ghost_trail", {}, "ghost_trail"),
         ("measure_motion_blur", {}, "motion_blur"),
-        ("ui_audit", {"scene": "res://menu.tscn"}, "ui_audit"),
         ("audit_assets", {}, "audit"),
+        ("ui_audit", {"scene": "res://menu.tscn"}, "ui_audit"),
     ],
 )
 async def test_tools_that_run_godot_on_the_project_take_turns(
