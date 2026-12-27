@@ -82,7 +82,7 @@ def test_the_outside_of_a_bent_elbow_comes_forward(arms: dict) -> None:
     out = np.array([1.0, 0.0, -1.0]) / np.sqrt(2.0)  # the arm lies along x and bends to the front
     reach = [((_posed(arms, "left_elbow_90", c)[: arms["one"]] - [0.6, 0.0, 0.0]) @ out) for c in (False, True)]
     near = np.abs(arms["points"][: arms["one"], 0] - 0.6) < 0.02
-    assert reach[1][near].max() > reach[0][near].max() + 0.1 * RADIUS
+    assert reach[1][near].max() > reach[0][near].max() + 0.05 * RADIUS
 
 
 def test_left_and_right_are_mirror_images(arms: dict) -> None:
@@ -105,6 +105,31 @@ def test_the_front_of_a_knee_leaves_the_rest_of_the_leg_alone(angle: float) -> N
     at = bending.joint(knee, points, share, rest, bending.links(points, faces))
     arc = bending.arc(points, at, at.even)
     assert np.linalg.norm(bending.front(arc, at, knee) - arc, axis=1)[np.abs(points[:, 0]) > 0.16].max() < 1e-4
+
+
+@pytest.mark.parametrize("name", ["knee_45", "knee_90", "knee_140"])
+def test_calf_and_thigh_meet_where_skinning_puts_them(name: str) -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = next(bend for bend in bending.BENDS if bend.name == name)
+    near = bending.links(points, faces)
+    at = bending.joint(knee, points, share, rest, near)
+    behind = points @ Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1]) < -0.021
+    off = np.linalg.norm(bending.bent(knee, at, points, near) - bending.straight(points, at), axis=1)
+    assert behind.sum() > 100 and off[behind].max() < 1e-9
+    assert off.max() > 0.005, "the front still changes"
+
+
+def test_the_crease_keeps_the_lighting_of_skinning(arms: dict) -> None:
+    shape, one = arms["shapes"]["left_elbow_90"], arms["one"]
+    points = arms["points"][:one] - [0.6, 0.0, 0.0]
+    inside, outside = points[:, 2] > 0.03, (points[:, 2] < -0.045) & (np.abs(points[:, 0]) < 0.02)
+    assert shape.soft[:one][inside].min() == 1.0 and shape.soft[:one][outside].max() < 0.7
+    rng = np.random.default_rng(1)
+    plain, wanted = (v / np.linalg.norm(v, axis=1, keepdims=True) for v in rng.normal(size=(2, len(shape.share), 3)))
+    turned = shape.turned_normals(plain, wanted, shape.share)[:one]
+    assert not turned[inside].any() and np.abs(turned[outside]).max() > 0.1
 
 
 def test_a_bent_knee_has_a_flat_front_and_not_a_ball() -> None:
@@ -131,7 +156,7 @@ def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)
     rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
-    bend = replace(ELBOW["elbow_140"], gives=0.8)
+    bend = replace(ELBOW["elbow_140"], wide=1.0, reach=14.0, gives=0.8)
     at = bending.joint(bend, points, share, rest, bending.links(points, faces))
     arc = bending.arc(points, at, at.even)
     pressed = np.linalg.norm(bending.meet(arc, at, bend) - arc, axis=1)
@@ -139,7 +164,7 @@ def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
 
 
 def test_normals_come_out_of_skinning_as_they_should_be(arms: dict) -> None:
-    shape = arms["shapes"]["left_elbow_90"]
+    shape = replace(arms["shapes"]["left_elbow_90"], soft=np.zeros(len(arms["points"])))
     rng = np.random.default_rng(1)
     plain, wanted = (v / np.linalg.norm(v, axis=1, keepdims=True) for v in rng.normal(size=(2, len(shape.share), 3)))
     at_rest = plain + shape.turned_normals(plain, wanted, shape.share)
