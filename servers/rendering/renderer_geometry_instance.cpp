@@ -140,6 +140,12 @@ void RenderGeometryInstanceBase::set_plain_shadow(bool p_enable) {
 	_mark_dirty();
 }
 
+void RenderGeometryInstanceBase::set_plain_depth(bool p_enable) {
+	data->plain_depth = p_enable;
+
+	_mark_dirty();
+}
+
 void RenderGeometryInstanceBase::reset_motion_vectors() {
 }
 
