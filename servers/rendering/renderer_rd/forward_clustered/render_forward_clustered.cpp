@@ -6019,8 +6019,8 @@ RenderForwardClustered::RenderForwardClustered() {
 	}
 
 	if (GLOBAL_GET("rendering/rendering_device/record_draw_lists_on_threads")) {
-		// One of the threads can be the one that draws.
-		list_recorder.helpers = CLAMP(WorkerThreadPool::get_singleton()->get_thread_count() - 1, 0, int(ListRecorder::MAX_HELPERS));
+		// Only with threads to spare: the game and the driver have work of their own at this time. With four, a frame of a large city took 1 ms longer.
+		list_recorder.helpers = CLAMP((WorkerThreadPool::get_singleton()->get_thread_count() - 4) / 2, 0, int(ListRecorder::MAX_HELPERS));
 	}
 
 	/* SCENE SHADER */
