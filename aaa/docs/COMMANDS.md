@@ -1432,6 +1432,26 @@ The parts also work alone, on any mesh:
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
+`AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:
+
+```gdscript
+var wardrobe := AaaWardrobe.new()
+wardrobe.skeleton = $Body/Skeleton3D
+wardrobe.body = $Body/Skeleton3D/Skin
+add_child(wardrobe)
+wardrobe.wear(&"coat", preload("res://coat.glb").instantiate(), [covered])  # covered: a byte per vertex of the skin
+wardrobe.wear(&"hat", preload("res://hat.glb").instantiate(), [], &"Head")  # no bones of its own: fixed to one
+var coat := wardrobe.take_off(&"coat")                                       # as it was, to free or wear again
+```
+
+- A part follows the body's bones with the same names, also what hangs on a `BoneAttachment3D`. It has to be modelled on
+  the same rig; other bones, their order and where the rig is in its scene don't matter.
+- Bones that only the part has are added to the body's skeleton and stay there after it is taken off.
+- Skin covered by any part is left out of the body, in every level of detail. With an engine that has `TrimmedMesh` the
+  body's memory is shared; otherwise each change copies the body. Working out what a part covers is up to you for now.
+- Not done: body shape values are not passed on to parts, and a `SkeletonModifier3D` in a part goes on moving the part's
+  own skeleton, not the body's.
+
 The face moves:
 
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
