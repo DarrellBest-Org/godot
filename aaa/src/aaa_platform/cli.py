@@ -1,5 +1,6 @@
 """``aaa``: the platform's command line. Every command prints one JSON object on stdout and exits 0 on
-success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool.
+success, 1 when the operation ran and failed (a failed test, a failed bake), 2 for bad usage or a missing tool, 3 when
+a performance gate cannot tell (too few or too noisy runs, no baseline).
 
 Examples::
 
@@ -18,6 +19,8 @@ Examples::
     aaa survey spots.json         # game renders vs real photos, gaps ranked across all spots
     aaa baseline check            # new shots-only run vs the approved frames
     aaa baseline approve RUN_ID --note "looked at all six"
+    aaa perf-gate --scene res://slices/pool/pool.tscn --perf 10    # new runs vs the budget and the baseline
+    aaa perf-gate RUN RUN RUN RUN RUN --against OLD OLD OLD OLD OLD
     aaa session requests.json
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
@@ -69,6 +72,12 @@ USAGE_CODES = {
     "bad_json",
     "no_scene",
     "bad_scene",
+    "bad_budget",
+    "unknown_pass",
+    "perf_mismatch",
+    "no_perf",
+    "no_budget",
+    "too_few_runs",
 }
 
 
@@ -194,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
 
-    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies = commands.add_parser("ies", help="IESNA LM-63 profile (Types A, B, C) to a Godot light projector PNG and JSON")
     ies.add_argument("source", help="IESNA LM-63 .ies file")
     ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
     ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
@@ -303,6 +312,10 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+    lod_gate = commands.add_parser("lod-gate", help="lod-pop for every model with LODs under folders; fail over budget")
+    lod_gate.add_argument("paths", nargs="+", help="res:// folders or models")
+    lod_gate.add_argument("--max-drop", type=float, default=0.02, help="worst switch_drop allowed (G1's POP budget)")
+    lod_gate.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
 
     world = commands.add_parser(
         "world-stream", help="hitches, pop-in, thrash and memory of a camera flown through a streamed world (G6)"
@@ -381,6 +394,37 @@ def build_parser() -> argparse.ArgumentParser:
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument(
+        "--camera-path",
+        nargs="?",
+        const="",
+        default=None,
+        help="play a camera path or sequence after the shots (default: the first)",
+    )
+    play.add_argument(
+        "--camera-preroll",
+        type=int,
+        metavar="FRAMES",
+        help="with --camera-path: draw each shot's first pose this many frames before it starts, and cut a "
+        "recording's clip to the path's own frames (a trailer)",
+    )
+    play.add_argument(
+        "--camera-samples",
+        type=int,
+        default=1,
+        metavar="N",
+        help="with --camera-path and --record: draw N frames per clip frame and average those inside the shutter "
+        "(true motion blur; 16 is a good start)",
+    )
+    play.add_argument(
+        "--camera-shutter", type=float, default=180.0, metavar="DEGREES", help="shutter of --camera-samples (180)"
+    )
+    play.add_argument(
+        "--camera-fstop",
+        type=float,
+        metavar="F",
+        help="with --camera-samples: true depth of field at this f-stop, focused by the path's focus keys",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -457,7 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--threshold",
         type=float,
-        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+        help="passing score: lowest for ssim (0.97) and dinov2 (0.99), highest for flip (0.05) and lpips (0.013)",
     )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")
@@ -467,6 +511,25 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--view", action="append", help="only this view (repeatable)")
     approve.add_argument("--note", default="", help="what was checked")
     baseline_commands.add_parser("list", help="the approved baselines")
+
+    gate = commands.add_parser(
+        "perf-gate",
+        help="hold --perf runs to the scene's budget and approved baseline: exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    gate.add_argument("runs", nargs="*", metavar="RUN", help="finished --perf runs of one setup (default: make them)")
+    gate.add_argument("--budget", help="budget file, TOML or JSON (default: <project>/perf/budgets/<scene>.toml)")
+    gate.add_argument("--against", nargs="+", metavar="RUN", help="compare with these runs, not the approved baseline")
+    gate.add_argument("--no-baseline", action="store_true", help="judge the budget alone")
+    gate.add_argument("--approve", action="store_true", help="make the runs the baseline, judging nothing")
+    gate.add_argument("--note", default="", help="with --approve: what was checked")
+    gate.add_argument("--repeats", type=int, help="runs to make (default 7, with --approve 10)")
+    gate.add_argument("--perf", type=float, default=10.0, metavar="SECONDS", help="how long each records (default 10)")
+    gate.add_argument("--route", nargs="?", const="", default=None, help="record along a route (default: the first)")
+    gate.add_argument("--scene", help="res:// scene to run instead of the main scene")
+    gate.add_argument("--quality", default="medium")
+    gate.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    gate.add_argument("--headless", action="store_true", help="no rendering: the main thread's work and load time only")
+    gate.add_argument("--out", help="folder for the report and chart (default: artifacts/perf_gate/<last run>)")
 
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
@@ -520,6 +583,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
         "world-stream": lambda: platform.world_stream(
             Flight(
                 speed=args.speed,
@@ -562,6 +626,11 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
+            camera_path=args.camera_path,
+            camera_preroll=args.camera_preroll,
+            camera_samples=args.camera_samples,
+            camera_shutter=args.camera_shutter,
+            camera_fstop=args.camera_fstop,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,
@@ -622,6 +691,28 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.baseline_command == "approve":
             return platform.baseline_approve(args.run, args.view, args.note)
         return platform.baseline_list()
+    if args.command == "perf-gate":
+        setup = {
+            "seconds": args.perf,
+            "route": args.route,
+            "quality": args.quality,
+            "resolution": args.resolution,
+            "scene": args.scene,
+            "headless": args.headless,
+            **({} if args.repeats is None else {"repeats": args.repeats}),
+        }
+        if args.approve:
+            return platform.perf_approve(args.runs, args.note, **setup)
+        report = platform.perf_gate(
+            args.runs,
+            budget=args.budget,
+            against=args.against,
+            use_baseline=not args.no_baseline,
+            out=args.out,
+            **setup,
+        )
+        print("\n".join(report["report"]), file=sys.stderr)  # for a person; stdout stays one JSON object
+        return report
     if args.command == "fit-camera":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.fit_camera(
@@ -659,6 +750,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if getattr(args, "exposure_hud", False) and getattr(args, "perf", None) is not None:
         # The HUD reads the exposure back from the GPU every frame, a sync that would inflate the timings.
         parser.error("--exposure-hud and --perf do not go together: the HUD's GPU readback skews the frame times")
+    if args.command == "perf-gate" and args.approve and (args.budget or args.against or args.no_baseline or args.out):
+        parser.error("--approve judges nothing: it goes without --budget, --against, --no-baseline and --out")
     if threading.current_thread() is threading.main_thread():
         # `timeout 100 aaa ...` or a job runner's stop ends only this process: end what it started too (below).
         signal.signal(signal.SIGTERM, _terminated)
@@ -674,6 +767,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         process.stop_running()
         platform.runs.stop_all()
     print(json.dumps(result, indent=2))
+    if result.get("status") == "cannot_tell":
+        return 3
     passed = (
         result.get("ok", True)
         and result.get("status", "pass") == "pass"
