@@ -1,18 +1,24 @@
-<!--
-Please target the `master` branch and read the checklist for contributors:
-https://contributing.godotengine.org/en/latest/development/engine/introduction.html#checklist-for-new-contributors
--->
+## Scope and issue
 
-## Problem(s) solved by this PR
+- Related issue and dependencies
+- Change and acceptance criteria
+- Base branch, tested revision and stacked PRs
 
-- Closes #
+## Evidence
 
-## Additional information
+- [ ] I posted a dated evidence comment on the issue and linked it below.
+- [ ] I included the measured results, artifact links, failures, skips and remaining checks.
+- [ ] I recorded how to reproduce the result on this revision.
 
-<!--
-Provide an explanation of your PR, including any parts you are uncertain about or that require special attention from reviewers. PR description guidelines can be found here:
-https://contributing.godotengine.org/en/latest/development/contribution_rules.html#explain-your-contributions
--->
+Evidence comment and summary
+
+<!-- See https://github.com/DarrellBest-Org/godot/blob/master/.github/EVIDENCE.md -->
+<!-- Platform changes target master. Engine changes target aaa/4.7. Include score updates for capability changes. -->
+
+## Review and verification
+
+- Independent review and resolution of findings
+- After merge, record the target branch, merge SHA, verification and remaining work on the issue.
 
 ## Author disclosure
 
