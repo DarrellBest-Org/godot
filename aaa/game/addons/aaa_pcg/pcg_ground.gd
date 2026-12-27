@@ -97,6 +97,11 @@ func sample_vec4(x: float, z: float) -> Vector4:
 	return Vector4(0.0, 1.0, 0.0, NAN)
 
 
+## Whether several threads may sample at once: a physics ground may not, and a Callable must be written for it.
+func is_thread_safe() -> bool:
+	return _kind != Kind.PHYSICS
+
+
 ## Convenience height query in metres (`NAN` on miss).
 func height_at(x: float, z: float) -> float:
 	return sample_vec4(x, z).w
