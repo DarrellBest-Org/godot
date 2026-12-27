@@ -304,6 +304,7 @@
 
 #if !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
 #include "scene/resources/physics_material.h"
+#include "scene/resources/trimmed_mesh.h"
 #endif // !defined(PHYSICS_2D_DISABLED) || !defined(PHYSICS_3D_DISABLED)
 
 #ifndef PHYSICS_2D_DISABLED
@@ -883,6 +884,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(MeshConvexDecompositionSettings);
 	GDREGISTER_CLASS(ArrayMesh);
 	GDREGISTER_CLASS(PlaceholderMesh);
+	GDREGISTER_CLASS(TrimmedMesh);
 	GDREGISTER_CLASS(ImmediateMesh);
 	GDREGISTER_CLASS(MultiMesh);
 	GDREGISTER_CLASS(SurfaceTool);

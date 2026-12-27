@@ -451,6 +451,7 @@ public:
 	FUNCRIDSPLIT(mesh)
 
 	FUNC2(mesh_add_surface, RID, const RenderingServerTypes::SurfaceData &)
+	FUNC4(mesh_add_trimmed_surface, RID, RID, int, const Vector<uint8_t> &)
 
 	FUNC1RC(int, mesh_get_blend_shape_count, RID)
 
