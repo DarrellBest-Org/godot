@@ -4,8 +4,8 @@ extends CompositorEffect
 ## scatters toward the eye, so they fade into the sky behind them whatever the hour. AaaSky makes and feeds it; put it
 ## first on the Compositor (exposure and lens effects should see the hazed frame). Under broken clouds their shadows
 ## show in it as shafts and dark bands. It covers opaque surfaces and what is drawn over them; a transparent material
-## gets the haze of the surface behind it, unless it asks for its own (see `feed`). Leave Environment's own distance
-## fog off with it; volumetric fog still adds what is close.
+## gets the haze of the surface behind it, unless it asks for its own (see `feed`). Environment's own distance fog is for
+## weather thicker than this air: tell it how thick (`fog_density`). Volumetric fog still adds what is close.
 
 ## Cells across, down and away.
 const VOLUME := Vector3i(64, 40, 48)
@@ -20,6 +20,9 @@ const APPLY_SHADER := "res://addons/aaa_sky/shaders/haze_apply.glsl"
 @export_range(1.0, 100.0, 0.5) var range_km := 40.0
 ## Contrast of the shafts of light under clouds: 1 is what this air gives, 0 leaves only an even shade.
 @export_range(0.0, 4.0, 0.05) var shaft_strength := 1.0
+## Environment's fog_density while its fog is on (exponential mode), 0 without: the haze is then only of the air in front
+## of what is seen of that fog. Materials given to `feed` do not know it yet.
+@export_range(0.0, 1.0, 0.0001, "or_greater") var fog_density := 0.0
 
 var tables: AaaSkyTables
 ## Kilometres per unit of the world, and the height of the world's origin above the sky's ground.
@@ -46,6 +49,27 @@ var _nearest: RID
 var _owned: Array[RID] = []
 ## Copies of the last frame's volumes for transparent materials, made only once a material asked for them.
 var _for_materials: Array[Texture3DRD] = []
+## The textures behind them, for the render thread.
+var _copies: Array[RID] = []
+## What the frame that is being drawn uses. Only the render thread touches it: with the engine's separate render thread,
+## the values above change while that frame is drawn, and new tables are set before they exist.
+var _look: Look
+## The last looks handed over, so that they and their tables are let go here and not on the render thread.
+var _handed: Array[Look] = []
+
+
+class Look:
+	var tables: AaaSkyTables
+	var range_km: float
+	var shaft_strength: float
+	var fog_density: float
+	var km_per_unit: float
+	var origin_height: float
+	var moonlit: bool
+	var shaded: bool
+	var shaded_lamp: int
+	var shade: Vector4
+	var lamp: Vector3
 
 
 func _init() -> void:
@@ -55,6 +79,7 @@ func _init() -> void:
 	_rd = RenderingServer.get_rendering_device()
 	if _rd != null:
 		RenderingServer.call_on_render_thread(_create)
+		RenderingServer.frame_pre_draw.connect(_hand_over)
 
 
 func _notification(what: int) -> void:
@@ -88,6 +113,31 @@ func _create_for_materials() -> void:
 		_rd.texture_clear(rid, [Color(0.0, 0.0, 0.0, 1.0), Color(1.0, 1.0, 1.0, 0.001)][i], 0, 1, 0, 1)
 		_owned.append(rid)
 		_for_materials[i].texture_rd_rid = rid
+		_copies.append(rid)
+
+
+## Gives the render thread the values that the next frame is drawn with.
+func _hand_over() -> void:
+	var look := Look.new()
+	look.tables = tables
+	look.range_km = range_km
+	look.shaft_strength = shaft_strength
+	look.fog_density = fog_density
+	look.km_per_unit = km_per_unit
+	look.origin_height = origin_height
+	look.moonlit = moonlit
+	look.shaded = shaded
+	look.shaded_lamp = shaded_lamp
+	look.shade = shade
+	look.lamp = lamp
+	RenderingServer.call_on_render_thread(_take.bind(look))
+	_handed.append(look)
+	if _handed.size() > 3:
+		_handed.pop_front()
+
+
+func _take(look: Look) -> void:
+	_look = look
 
 
 func _create() -> void:
@@ -103,7 +153,8 @@ func _create() -> void:
 
 
 func _render_callback(_callback_type: int, render_data: RenderData) -> void:
-	if tables == null or tables.failed or not _apply_pipeline.is_valid():
+	var look := _look
+	if look == null or look.tables == null or look.tables.failed or not _apply_pipeline.is_valid():
 		return
 	var buffers := render_data.get_render_scene_buffers() as RenderSceneBuffersRD
 	var scene := render_data.get_render_scene_data() as RenderSceneDataRD
@@ -132,48 +183,49 @@ func _render_callback(_callback_type: int, render_data: RenderData) -> void:
 		var added := buffers.get_texture(CONTEXT, StringName("added_" + str(view)))
 		var kept := buffers.get_texture(CONTEXT, StringName("kept_" + str(view)))
 		var shafts := buffers.get_texture(CONTEXT, StringName("shafts_" + str(view)))
-		var under := shade - Vector4(eye.x * km_per_unit, eye.z * km_per_unit, 0.0, 0.0)
-		var lamps: Array[RID] = [tables.params]
-		if moonlit:
-			lamps.append(tables.moon_params)
-		if tables.city_on_one_side:
-			lamps.append(tables.city_params)
+		var under := look.shade - Vector4(eye.x * look.km_per_unit, eye.z * look.km_per_unit, 0.0, 0.0)
+		var lamps: Array[RID] = [look.tables.params]
+		if look.moonlit:
+			lamps.append(look.tables.moon_params)
+		if look.tables.city_on_one_side:
+			lamps.append(look.tables.city_params)
 		for i in lamps.size():
 			_dispatch(_volume_pipeline, _volume_shader, [
-				AaaSkyTables.block(lamps[i]), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
-				AaaSkyTables.sampled(2, tables.linear, tables.multiple_rid), AaaSkyTables.image(3, added),
-				AaaSkyTables.image(4, kept), AaaSkyTables.sampled(5, tables.linear, tables.air_shadow_rid),
-				AaaSkyTables.sampled(6, tables.linear, tables.air_mean_rid),
+				AaaSkyTables.block(lamps[i]), AaaSkyTables.sampled(1, look.tables.linear, look.tables.transmittance_rid),
+				AaaSkyTables.sampled(2, look.tables.linear, look.tables.multiple_rid), AaaSkyTables.image(3, added),
+				AaaSkyTables.image(4, kept), AaaSkyTables.sampled(5, look.tables.linear, look.tables.air_shadow_rid),
+				AaaSkyTables.sampled(6, look.tables.linear, look.tables.air_mean_rid),
 			], PackedFloat32Array([
-				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, shaft_strength, down.x, down.y, down.z, range_km,
-				origin_height + eye.y * km_per_unit, float(i), km_per_unit, float(shaded and i == shaded_lamp),
+				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, look.shaft_strength, down.x, down.y, down.z, look.range_km,
+				look.origin_height + eye.y * look.km_per_unit, float(i), look.km_per_unit, float(look.shaded and i == look.shaded_lamp),
 				under.x, under.y, under.z, under.w,
 			]), Vector2i(VOLUME.x, VOLUME.y))
-		var lamp_block := lamps[mini(shaded_lamp, lamps.size() - 1)]
-		if shaded:
+		var lamp_block := lamps[mini(look.shaded_lamp, lamps.size() - 1)]
+		if look.shaded:
 			_dispatch(_shafts_pipeline, _shafts_shader, [
-				AaaSkyTables.block(lamp_block), AaaSkyTables.sampled(1, tables.linear, tables.transmittance_rid),
-				AaaSkyTables.image(3, shafts), AaaSkyTables.sampled(5, tables.linear, tables.air_shadow_rid),
-				AaaSkyTables.sampled(6, tables.linear, tables.air_mean_rid),
+				AaaSkyTables.block(lamp_block), AaaSkyTables.sampled(1, look.tables.linear, look.tables.transmittance_rid),
+				AaaSkyTables.image(3, shafts), AaaSkyTables.sampled(5, look.tables.linear, look.tables.air_shadow_rid),
+				AaaSkyTables.sampled(6, look.tables.linear, look.tables.air_mean_rid),
 			], PackedFloat32Array([
-				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, shaft_strength, down.x, down.y, down.z, range_km,
-				origin_height + eye.y * km_per_unit, 0.0, 0.0, 0.0, under.x, under.y, under.z, under.w,
+				corner.x, corner.y, corner.z, 0.0, across.x, across.y, across.z, look.shaft_strength, down.x, down.y, down.z, look.range_km,
+				look.origin_height + eye.y * look.km_per_unit, 0.0, 0.0, 0.0, under.x, under.y, under.z, under.w,
 			]), SHAFTS)
 		var push := PackedFloat32Array()
 		for column: Vector4 in [unproject.x, unproject.y, unproject.z, unproject.w]:
 			push.append_array([column.x, column.y, column.z, column.w])
-		var seen_lamp := lamp * camera.basis.orthonormalized()
-		push.append_array([size.x, size.y, range_km, km_per_unit, seen_lamp.x, seen_lamp.y, seen_lamp.z, float(shaded)])
+		var seen_lamp := look.lamp * camera.basis.orthonormalized()
+		push.append_array([size.x, size.y, look.range_km, look.km_per_unit, seen_lamp.x, seen_lamp.y, seen_lamp.z, float(look.shaded),
+			look.fog_density, 0.0, 0.0, 0.0])
 		_dispatch(_apply_pipeline, _apply_shader, [
 			AaaSkyTables.block(lamp_block),
 			AaaSkyTables.image(4, buffers.get_color_layer(view)),
 			AaaSkyTables.sampled(1, _nearest, buffers.get_depth_layer(view)),
-			AaaSkyTables.sampled(2, tables.linear, added), AaaSkyTables.sampled(3, tables.linear, kept),
-			AaaSkyTables.sampled(5, tables.linear, shafts),
+			AaaSkyTables.sampled(2, look.tables.linear, added), AaaSkyTables.sampled(3, look.tables.linear, kept),
+			AaaSkyTables.sampled(5, look.tables.linear, shafts),
 		], push, size)
-		if view == 0 and not _for_materials.is_empty():
+		if view == 0 and not _copies.is_empty():
 			for i in 2:
-				_rd.texture_copy([added, kept][i], _for_materials[i].texture_rd_rid, Vector3.ZERO, Vector3.ZERO, VOLUME,
+				_rd.texture_copy([added, kept][i], _copies[i], Vector3.ZERO, Vector3.ZERO, VOLUME,
 					0, 0, 0, 0)
 	_rd.draw_command_end_label()
 
