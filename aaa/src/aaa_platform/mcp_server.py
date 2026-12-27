@@ -140,6 +140,20 @@ async def scene_edit(
 
 
 @server.tool()
+async def scene_diff(a: str, b: str) -> dict[str, Any]:
+    """Human-readable semantic diff of two Godot text scenes (.tscn), without launching Godot. Ignores reordered or
+    renumbered ExtResource/SubResource IDs, load_steps and regenerated node unique_ids."""
+    return await _call(lambda: platform().scene_diff(a, b))
+
+
+@server.tool()
+async def scene_merge(base: str, ours: str, theirs: str, out: str | None = None) -> dict[str, Any]:
+    """Three-way semantic merge of Godot text scenes (.tscn) without launching Godot. Edits to different nodes or
+    properties merge cleanly into a valid scene; edits to the same property return named conflicts."""
+    return await _call(lambda: platform().scene_merge(base, ours, theirs, out=out), _project_lock if out else None)
+
+
+@server.tool()
 async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
     """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
     node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
@@ -328,7 +342,7 @@ async def import_ies(
     spot_angle: float | None = None,
     size: int = 256,
 ) -> dict[str, Any]:
-    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    """Imports an IESNA LM-63 photometric profile (Types A, B, C) (.ies) into an sRGB-encoded projector PNG for Godot's
     SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
     peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
     artifacts/ies/<name>_<kind>.png."""
@@ -367,6 +381,14 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is
     the SSIM a switch loses against the same frames at full detail. Needs a renderer."""
     return await _call(lambda: platform().lod_pop(model, threshold, out), _project_lock)
+
+
+@server.tool()
+async def lod_gate(paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+    """The LOD gate: measure_lod_pop for every model under paths (res:// folders or models) imported with automatic
+    LODs; ok is false when any model's worst switch_drop is over max_drop (0.02) or its run failed. Worst first.
+    Needs a renderer; about 7 s a model once warm (62 pool models: 7 min 20 s on an RTX 3080)."""
+    return await _call(lambda: platform().lod_gate(paths, max_drop, threshold), _project_lock)
 
 
 @server.tool()
@@ -506,6 +528,21 @@ async def validate_assets(folders: list[str] | None = None, max_texture: int = 4
     return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
 
 
+@server.tool()
+async def ui_audit(
+    scene: str,
+    out: str | None = None,
+    expansion: float = 0.4,
+    rendered: bool = False,
+) -> dict[str, Any]:
+    """Audits a UI scene (res:// path) for gamepad navigation and localization/accessibility faults (G22, G23):
+    walks focus with D-pad events to find unreachable controls and focus traps, checks popup close focus
+    restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text to detect
+    clipped labels, and writes ui_audit.json plus a focus_map.png proof image with faults marked. ok is false
+    when any fault is found."""
+    return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
@@ -523,12 +560,25 @@ async def playtest(
     scene: str | None = None,
     spot: str | None = None,
     record_fps: int | None = None,
+    camera_path: str | None = None,
+    camera_preroll: int | None = None,
+    camera_samples: int = 1,
+    camera_shutter: float = 180.0,
+    camera_fstop: float | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
+    camera_path: plays that camera path or sequence of paths ("" the first) after the shots; every frame's shot,
+    pose, fov and focus are in camera_path.json,
+    and with record_fps the clip is the fly-through. camera_samples (1 to 64, with record_fps) draws that many frames
+    per clip frame and averages those inside the shutter (camera_shutter degrees) into true motion blur: slow, for final
+    footage; camera_fstop also draws each from its own point
+    on the lens (true depth of field; needs focus keys). camera_preroll (0 to 600 frames) makes it a trailer: each
+    shot's first pose is drawn that many frames before the shot starts (exposure, fog and reflections settle), and
+    the clip and sheet hold the path's own frames only.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -544,6 +594,11 @@ async def playtest(
             scene=scene,
             spot=spot,
             record_fps=record_fps,
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
         ),
         _project_lock,
     )
@@ -590,8 +645,8 @@ async def baseline_check(
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
     its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
-    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
-    the side-by-sides with view_image before approving anything."""
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip, 0.05 and lpips, 0.013: lower is better). Look at the
+    side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
             run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene

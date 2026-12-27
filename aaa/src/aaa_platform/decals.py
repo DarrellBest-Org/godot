@@ -23,7 +23,9 @@ from scipy.ndimage import distance_transform_edt
 
 from aaa_platform.errors import AaaError
 
-#: Heavy fonts tried in order (all free licences); AAA_DECAL_FONT overrides.
+#: The fork's own Inter Bold (SIL OFL): the same poster text on every machine, and graffiti's last resort.
+BUNDLED_FONT = Path(__file__).resolve().parents[3] / "thirdparty" / "fonts" / "Inter_Bold.woff2"
+#: Heavy system fonts tried in order, then BUNDLED_FONT; AAA_DECAL_FONT overrides.
 FONT_CANDIDATES = (
     "/usr/share/fonts/opentype/inter/InterDisplay-Black.otf",
     "/usr/share/fonts/opentype/inter/Inter-Black.otf",
@@ -46,10 +48,13 @@ MAX_TEXT = 12
 
 
 def find_font() -> Path:
+    """AAA_DECAL_FONT if set (never replaced by another font), else the first heavy font this machine has."""
     chosen = os.environ.get("AAA_DECAL_FONT")
-    for candidate in [chosen] if chosen else FONT_CANDIDATES:
-        if candidate and Path(candidate).is_file():
+    for candidate in [chosen] if chosen else [*FONT_CANDIDATES, str(BUNDLED_FONT)]:
+        if Path(candidate).is_file():
             return Path(candidate)
+    if chosen:
+        raise AaaError("font_not_found", f"AAA_DECAL_FONT is set to {chosen}, which is not a file.")
     raise AaaError(
         "font_not_found",
         "No heavy font for decals. Install fonts-inter or fonts-dejavu, or set AAA_DECAL_FONT to a .ttf/.otf.",
@@ -482,9 +487,6 @@ def crack(seed: int, out: Path, size: int = 512, branches: int = 3) -> dict[str,
     }
 
 
-#: The fork's own Inter Bold (SIL OFL, thirdparty/fonts), so poster text is the same on every machine; system
-#: heavy fonts (find_font) are the fallback outside the fork.
-POSTER_FONT = Path(__file__).resolve().parents[3] / "thirdparty" / "fonts" / "Inter_Bold.woff2"
 #: Poster and sign colour schemes: (background, accent, ink).
 POSTER_SCHEMES = {
     "paper": [
@@ -514,7 +516,7 @@ def poster(
         raise AaaError("bad_request", "age must be within 0..1.")
     if not lines or not lines[0].strip():
         raise AaaError("bad_request", "Give at least a title line.")
-    font = POSTER_FONT if POSTER_FONT.is_file() else find_font()
+    font = BUNDLED_FONT if BUNDLED_FONT.is_file() else find_font()
     rng = random.Random(seed)
     noise_rng = np.random.default_rng(seed)
     background, accent, ink = rng.choice(POSTER_SCHEMES[style])
