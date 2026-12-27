@@ -150,6 +150,15 @@ bool sc_multimesh_skinned() {
 	return ((sc_packed_1() >> 6) & 1U) != 0;
 }
 
+// What the normal and roughness buffer gets less exactly, where nothing reads it better.
+bool sc_normal_buffer_without_roughness() {
+	return ((sc_packed_1() >> 7) & 1U) != 0;
+}
+
+bool sc_normal_buffer_from_mesh() {
+	return ((sc_packed_1() >> 8) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;

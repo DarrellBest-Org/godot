@@ -134,6 +134,8 @@ public:
 				uint32_t fog_use_legacy_blending : 1;
 				uint32_t cluster_has_area_light : 1;
 				uint32_t multimesh_skinned : 1;
+				uint32_t normal_buffer_without_roughness : 1;
+				uint32_t normal_buffer_from_mesh : 1;
 			};
 		};
 

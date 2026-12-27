@@ -155,3 +155,9 @@ More things with instance uniforms than there are places for in the buffer must 
     godot --path tests/checks/rendering res://instance_places.tscn
 
 It prints OK when there was one error in all and the last thing shows its own colour in the end, and how long the changes took. Run it with `--rendering-method gl_compatibility` too.
+
+Normals for ambient occlusion and indirect light in screen space come from the material, the mesh or the depth buffer, as the project settings say, and nothing else gets less than before:
+
+    godot --path tests/checks/rendering res://prepass_normals.tscn
+
+It prints OK when the picture is the same without the unread roughness, and with screen-space reflections, which need everything, whatever the settings say. The occlusion on plain meshes looks the same with normals rebuilt from depth. `SHOTS=<folder>` keeps the pictures. Forward+ only.
