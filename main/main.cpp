@@ -285,6 +285,7 @@ static int fixed_fps = -1;
 static MovieWriter *movie_writer = nullptr;
 static bool disable_vsync = false;
 static bool print_fps = false;
+static String render_thread_mark;
 #ifdef TOOLS_ENABLED
 static bool editor_pseudolocalization = false;
 static bool dump_gdextension_interface = false;
@@ -1028,6 +1029,35 @@ int Main::test_entrypoint(int argc, char *argv[], bool &tests_need_run) {
 	}
 	tests_need_run = false;
 	return EXIT_SUCCESS;
+}
+
+// A driver that can't stand a thread of its own for drawing may end the program before the project's code runs, at every start.
+// So while the project setting asks for that thread, a file stands from setup to the first frame. One left by the last start means
+// that it never got there. Returns whether this start may draw on a separate thread.
+static bool _mark_render_thread_start(bool p_separate) {
+	const String mark = OS::get_singleton()->get_user_data_dir().path_join("render_thread_starting");
+	const bool left_over = FileAccess::exists(mark);
+	if (p_separate && !left_over) {
+		if (FileAccess::open(mark, FileAccess::WRITE).is_valid()) {
+			render_thread_mark = mark;
+		}
+		return true;
+	}
+	if (left_over) {
+		DirAccess::remove_absolute(mark);
+	}
+	if (p_separate) {
+		WARN_PRINT("The last start with a separate rendering thread ended before its first frame. This one draws on the main thread.");
+	}
+	return false;
+}
+
+// The separate rendering thread has drawn its first frame, or the program ends as it should.
+static void _remove_render_thread_mark() {
+	if (!render_thread_mark.is_empty()) {
+		DirAccess::remove_absolute(render_thread_mark);
+		render_thread_mark = String();
+	}
 }
 
 /* Engine initialization
@@ -2798,6 +2828,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 
 	if (separate_thread_render == -1) {
 		separate_thread_render = (int)GLOBAL_DEF("rendering/driver/threads/thread_model", OS::RENDER_THREAD_SAFE) == OS::RENDER_SEPARATE_THREAD;
+		if (!editor && !project_manager) {
+			separate_thread_render = _mark_render_thread_start(separate_thread_render);
+		}
 	}
 
 	if (editor || project_manager) {
@@ -5110,6 +5143,9 @@ bool Main::iteration() {
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
+	if (Engine::get_singleton()->get_frames_drawn() > 0) {
+		_remove_render_thread_mark();
+	}
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 	const bool has_pending_resources_for_processing = RD::get_singleton() && RD::get_singleton()->has_pending_resources_for_processing();
@@ -5269,6 +5305,8 @@ void Main::cleanup(bool p_force) {
 	if (!p_force) {
 		ERR_FAIL_COND(!_start_success);
 	}
+
+	_remove_render_thread_mark();
 
 	// Printing in the usual way can become problematic during/after cleanup.
 	CoreGlobals::print_ready = false;
