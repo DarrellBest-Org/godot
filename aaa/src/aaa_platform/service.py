@@ -37,7 +37,9 @@ from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import patch as patch_tools
 from aaa_platform import reference as lighting_reference
+from aaa_platform import scene_diff as scene_diff_mod
 from aaa_platform import survey as reality
+from aaa_platform import ui_audit as ui_auditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -172,6 +174,22 @@ class Platform:
         """Broken references, files that fail to load, textures over budget, stale imports."""
         return self.validator.validate(under, max_texture)
 
+    def ui_audit(
+        self,
+        scene: str,
+        out: str | None = None,
+        expansion: float = ui_auditor.DEFAULT_EXPANSION,
+        rendered: bool = False,
+    ) -> dict[str, Any]:
+        """Walks gamepad focus across a UI scene, checks popup focus restoration, swaps in pseudo-localized text to
+        catch clipped labels, checks screen-reader names, and draws a focus map with faults marked (G22, G23)."""
+        folder = (
+            self._path(out, write=True)
+            if out
+            else self.settings.artifacts / "ui_audit" / Path(scene.removeprefix("res://")).stem
+        )
+        return ui_auditor.audit_scene(self.godot, scene, folder, expansion=expansion, rendered=rendered)
+
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
         # tracked .import files but not the downloads, and the import fails on each of them until they are fetched.
@@ -193,6 +211,18 @@ class Platform:
         save_as: str | None = None,
     ) -> dict[str, Any]:
         return self.godot.edit_scene(scene, ops, save, create=create, root_type=root_type, save_as=save_as)
+
+    def scene_diff(self, a: str, b: str) -> dict[str, Any]:
+        """Human-readable semantic diff of two Godot text scenes (.tscn), without launching Godot."""
+        return scene_diff_mod.diff_files(self._path(a), self._path(b))
+
+    def scene_merge(self, base: str, ours: str, theirs: str, out: str | None = None) -> dict[str, Any]:
+        """Three-way semantic merge of Godot text scenes (.tscn); writes ``out`` only when there are no conflicts."""
+        out_path = self._path(out, write=True) if out is not None else None
+        result = scene_diff_mod.merge_files(self._path(base), self._path(ours), self._path(theirs), out=out_path)
+        if out_path is not None and result.get("ok"):
+            result.pop("merged", None)
+        return result
 
     def bake(self, scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
         return self.godot.bake(scene, quality=quality, texel_scale=texel_scale)
@@ -223,8 +253,18 @@ class Platform:
         spot: str | None = None,
         record_fps: int | None = None,
         keep_frames: bool = False,
+        camera_path: str | None = None,
+        camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
+        camera_fstop: float | None = None,
     ) -> dict[str, Any]:
         return self.godot.playtest(
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
             shots=shots,
             route=route,
             perf_seconds=perf_seconds,
@@ -649,6 +689,67 @@ class Platform:
         (folder / "lod_pop.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def lod_gate(self, paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+        """The LOD gate (G1): ``lod_pop`` for every model under ``paths`` (res:// folders or models) imported with
+        automatic LODs (``meshes/generate_lods=true`` in its .import), worst switch first. ``ok`` is false when any
+        model's ``worst_switch_drop`` is over ``max_drop`` (G1's POP budget, 0.02) or its run failed."""
+        if not paths:
+            raise AaaError("bad_request", "Give at least one res:// folder or model.")
+        if not math.isfinite(max_drop) or not 0 < max_drop <= 1:
+            raise AaaError("bad_request", "max_drop is an SSIM drop above 0 and at most 1.")
+        if not math.isfinite(threshold) or threshold <= 0:
+            raise AaaError("bad_request", "threshold must be above 0 pixels (0 turns LODs off; that is the baseline).")
+        project = self.settings.project.resolve()
+        models: list[str] = []
+        for path in paths:
+            target = self.settings.inside_project(path)
+            if not target.exists():
+                raise AaaError("not_found", f"Nothing at {path}.")
+            imports = (
+                [target.with_name(target.name + ".import")] if target.is_file() else sorted(target.rglob("*.import"))
+            )
+            for found in imports:
+                if not found.is_file() or not found.resolve().is_relative_to(project):
+                    continue  # missing, or a link out of the project: not read
+                if AssetValidator.has_lods(found.read_text(encoding="utf-8", errors="replace")):
+                    model = "res://" + found.resolve().relative_to(project).as_posix().removesuffix(".import")
+                    if model not in models:
+                        models.append(model)
+        if not models:
+            raise AaaError("not_found", "No model imported with automatic LODs under the paths given.", paths=paths)
+        results: list[dict[str, Any]] = []
+        for model in models:
+            # Flattening separators aliases kit/door.glb with kit__door.glb. Keep a fixed-length key per resource.
+            out = self.settings.artifacts / "lod_gate" / hashlib.sha256(model.encode("utf-8")).hexdigest()
+            try:
+                run = self.lod_pop(model, threshold, str(out))
+            except AaaError as error:  # one broken model fails the gate, the others are still measured
+                results.append({"model": model, "ok": False, "code": error.code, "error": error.message})
+                continue
+            except Exception as error:  # a crash in one model's run (a missing frame, a process error) as well
+                results.append({"model": model, "ok": False, "code": type(error).__name__, "error": str(error)})
+                continue
+            results.append(
+                {
+                    "model": model,
+                    "ok": run["worst_switch_drop"] <= max_drop,
+                    "switches": len(run["switches"]),
+                    "worst_switch_drop": run["worst_switch_drop"],
+                    "triangles": [run["triangles"]["first"], run["triangles"]["last"]],
+                    "folder": run["folder"],
+                }
+            )
+        results.sort(key=lambda result: (result["ok"], -result.get("worst_switch_drop", 0.0)))
+        return {
+            "ok": all(result["ok"] for result in results),
+            "max_drop": max_drop,
+            "threshold": threshold,
+            "count": len(results),
+            "failed": [result["model"] for result in results if not result["ok"]],
+            "worst_switch_drop": max((result.get("worst_switch_drop", 0.0) for result in results), default=0.0),
+            "models": results,
+        }
+
     def world_stream(
         self,
         flight: world.Flight | None = None,
@@ -805,7 +906,7 @@ class Platform:
         spot_angle: float | None = None,
         size: int = ies_profiles.DEFAULT_SIZE,
     ) -> dict[str, Any]:
-        """Converts an IESNA LM-63 Type C profile into a Godot SpotLight3D or OmniLight3D projector PNG and JSON
+        """Converts an IESNA LM-63 profile (Type A, B or C) to a Godot SpotLight3D or OmniLight3D projector PNG and JSON
         sidecar (see ies.export)."""
         source_path = self._path(source)
         if kind not in ("spot", "omni"):

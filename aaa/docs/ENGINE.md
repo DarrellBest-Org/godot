@@ -47,6 +47,26 @@ tools and as `GODOT` for CONA's scripts. A stock Godot stays untouched.
 
 On the cloud container (4 cores, no LTO) the Linux editor takes about 35 minutes; templates add two more builds.
 
+### On Windows
+
+Run `build.sh` from Git Bash with the Visual Studio Build Tools (C++ workload) installed; SCons finds MSVC by
+itself, no developer prompt needed. Three things stop a Windows build that CI never meets:
+
+- **Keep the checkout shallow**, e.g. `C:\src\engine-4.7.2`. MSVC's `cl.exe` cannot write an object file whose
+  full path passes 259 characters, even with Windows long paths on, and stops with the unhelpful
+  `fatal error C1083: Cannot open compiler generated file: '': Invalid argument`. SCons writes objects under
+  `bin\obj` with the suffix `.windows.template_release.x86_64.obj` for release templates and
+  `.windows.editor.x86_64.obj` for the editor. The `.mono` tag applies to executable names only.
+  The preflight uses the shorter suffix for `--editor-only` and skips nested Git checkouts.
+  `build.sh` now refuses a checkout that is too deep before downloading anything
+  (`aaa/engine/check_windows_paths.py`, which prints how much shallower it must be). A `subst` drive does not
+  help: the build resolves it back to the real path. Clone with `git -c core.longpaths=true clone ...`: the
+  fork's own test baselines have paths git cannot check out otherwise.
+- **`python3` may be the Microsoft Store stub**, which only prints "Python was not found". `build.sh` takes the
+  first of `python3` and `python` that runs, and runs SCons as `python -m SCons` when pip left no `scons` on PATH.
+- The SDKs come from the engine's own scripts, which `build.sh` runs: AccessKit and Direct3D 12 (the build fails
+  without Direct3D 12), ANGLE when it can be fetched.
+
 ## Where our engine differs from stock on purpose
 
 Fixes on `aaa/4.7` that change a picture stock Godot draws. Check each one when the engine moves to a newer Godot: an
