@@ -221,7 +221,7 @@ func _paint(colour: Color) -> StandardMaterial3D:
 
 
 ## A tube around the rig, each ring held by the two nearest bones; the back of a rig with a tail follows that.
-func _tube(rig: Skeleton3D, radius: float, from: float, to: float, colour: Color) -> MeshInstance3D:
+func _tube(rig: Skeleton3D, radius: float, from: float, to: float, colour: Color, tailed := true) -> MeshInstance3D:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var points := PackedVector3Array()
@@ -231,7 +231,7 @@ func _tube(rig: Skeleton3D, radius: float, from: float, to: float, colour: Color
 	var indices := PackedInt32Array()
 	var hips := rig.find_bone("hips")
 	var chest := rig.find_bone("chest")
-	var tail := rig.find_bone("tail")
+	var tail := rig.find_bone("tail") if tailed else -1
 	for r in RINGS:
 		for s in SIDES:
 			var y := lerpf(from, to, r / (RINGS - 1.0))
@@ -302,7 +302,7 @@ func _apart(a: PackedVector3Array, b: PackedVector3Array) -> float:
 
 func _triangles(mesh: Mesh) -> Array:
 	var out := [mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() / 3]
-	for level: Dictionary in RenderingServer.mesh_get_surface(mesh.get_rid(), 0).lods:
+	for level: Dictionary in RenderingServer.mesh_get_surface(mesh.get_rid(), 0).get("lods", []):
 		out.append(level.index_data.size() / 6)
 	return out
 

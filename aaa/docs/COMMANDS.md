@@ -1469,6 +1469,24 @@ sliders.set_slider("height", 0.6)                                             # 
   from the skin if a body came without them. On one body half of the bones were within about 2 mm, the worst 2.3 cm off.
 - The skeleton's rests change. An animation that sets bone positions, not only rotations, overrides that for its bones.
 
+`AaaSkinLook` gives one character a skin of its own, although characters from one scene share their materials:
+
+```gdscript
+var look := AaaSkinLook.new()
+look.character = $Body
+look.wardrobe = wardrobe                          # skin that comes with a coat gets the tone while it is worn
+look.materials = ["skin"]                         # names of the skin materials in the model; skin.gdshader always counts
+look.painted = Color(0.73, 0.56, 0.45)            # the tone the texture was painted in
+look.tone = Color(0.37, 0.25, 0.18)               # and the one to show; freckles and lips change in proportion
+look.settings = {"roughness": 0.6}                # anything else the material has, by name
+add_child(look)
+```
+
+- Each character gets a copy of the material. Textures and shader stay shared.
+- A tone far from the painted one also stretches what the texture lacks: palms, soles and lips of a dark skin are not just
+  a darker light skin. `profile` 1 is the scattering of dark skin; there are four profiles for the whole scene.
+- `tests/test_skin_look.py` changes one of two people from one scene in every way above. The other keeps every vertex and pixel.
+
 The face moves:
 
 - `set_expression("mouthSmile_L", 0.8)`: 55 expressions with ARKit's names (`expressions()` lists them), 16 at once. Each is
