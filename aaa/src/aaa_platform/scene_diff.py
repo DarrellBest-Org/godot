@@ -1239,11 +1239,20 @@ def diff_scenes(text_a: str, text_b: str, *, name_a: str = "A", name_b: str = "B
             return _join_path(ib.node_paths[match.node_a_to_b[anc]], subp)
         return p
 
-    conns_a = {
-        (c.signal, remap_a(c.from_path), remap_a(c.to_path), c.method, c.extra.get("binds", "")): c
-        for c in scene_a.connections
-    }
-    conns_b = {c.key: c for c in scene_b.connections}
+    # A connection can be the sole user of a resource. Compare the resources its binds point
+    # to, even when the editor renumbers IDs or reuses an ID for a different resource.
+    def connection_index(
+        scene: Scene, rewrite: Callable[[str], str], remap: Callable[[str], str]
+    ) -> dict[tuple[str, str, str, str, str], Connection]:
+        index = {}
+        for conn in scene.connections:
+            extra = {name: rewrite(value) for name, value in conn.extra.items()}
+            edge = Connection(conn.signal, remap(conn.from_path), remap(conn.to_path), conn.method, extra)
+            index[edge.key] = edge
+        return index
+
+    conns_a = connection_index(scene_a, rw_a, remap_a)
+    conns_b = connection_index(scene_b, rw_b, lambda path: path)
     for key, c in conns_b.items():
         edge = f"{c.from_path}.{c.signal} -> {c.to_path}.{c.method}"
         if key not in conns_a:

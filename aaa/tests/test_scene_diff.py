@@ -930,6 +930,9 @@ def test_connection_binds_keep_and_remap_resource_ids() -> None:
         )
 
     a, b = with_bind("A", "1_tex"), with_bind("B", "1_tex")
+    assert scene_diff.diff_scenes(a, with_bind("A", "new_id"))["change_count"] == 0
+    replacement = scene_diff.diff_scenes(a, a.replace("res://A.png", "res://replacement.png"))
+    assert {change["kind"] for change in replacement["changes"]} == {"connection_added", "connection_removed"}
     for base, ours, theirs, count in [(a, a, a, 1), (a, with_bind("A", "new_id"), a, 1), (_menu("AB"), a, b, 2)]:
         result = scene_diff.merge_scenes(base, ours, theirs)
         assert result["ok"], result
