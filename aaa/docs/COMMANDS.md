@@ -1449,8 +1449,25 @@ var coat := wardrobe.take_off(&"coat")                                       # a
 - Bones that only the part has are added to the body's skeleton and stay there after it is taken off.
 - Skin covered by any part is left out of the body, in every level of detail. With an engine that has `TrimmedMesh` the
   body's memory is shared; otherwise each change copies the body. Working out what a part covers is up to you for now.
-- Not done: body shape values are not passed on to parts, and a `SkeletonModifier3D` in a part goes on moving the part's
-  own skeleton, not the body's.
+- Not done: a `SkeletonModifier3D` in a part goes on moving the part's own skeleton, not the body's.
+
+`AaaBodySliders` changes the shape of a body, everything worn on it and its bones together:
+
+```gdscript
+var sliders := AaaBodySliders.new()
+sliders.skeleton = $Body/Skeleton3D
+sliders.wardrobe = wardrobe                                                   # what is put on later gets the same shape
+sliders.sliders = {"height": ["height_down", "height_up"]}                    # blend shapes shown at -1 and 1
+sliders.bone_moves = {"height_up": {"Hips": Vector3(0, 0.07, 0)}}             # and where they put the bones, in metres
+add_child(sliders)
+sliders.set_slider("height", 0.6)                                             # also a property, slider/height
+```
+
+- Body and parts need blend shapes with the same names. A part without them keeps its form and goes with the bones, so it
+  fits only small changes. Hard things (a badge) go with their bone, not outward with a fuller body, unless they have the shapes.
+- A bone without a move goes with the one above it. `AaaBodySliders.measure_moves(body, skeleton, shapes)` works the moves out
+  from the skin if a body came without them. On one body half of the bones were within about 2 mm, the worst 2.3 cm off.
+- The skeleton's rests change. An animation that sets bone positions, not only rotations, overrides that for its bones.
 
 The face moves:
 
