@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MotionMatcher" inherits="SkeletonModifier3D" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Moves a character with the recorded motion that fits best at every moment.
+	</brief_description>
+	<description>
+		Motion matching: instead of a state machine with a blend for every case, the character has a [MotionDatabase] of recorded motion. Several times a second, this node looks for the frame that goes on best from the way the body moves now, and that leads where the player wants to go. Set [member desired_velocity], and the character starts, turns, runs and stops with the recordings of people who did just that.
+		Add it as a child of the character's [Skeleton3D]. It poses the bones and moves the [member root_node]:
+		[codeblock]
+		func _process(_delta):
+		    var input = Input.get_vector("left", "right", "forward", "back")
+		    $Character/Skeleton3D/MotionMatcher.desired_velocity = Vector3(input.x, 0, input.y) * 1.4
+		[/codeblock]
+		In each step:
+		- The wanted velocity and direction pull an unseen body along on critically damped springs. The same springs tell where it will be ([method predict]).
+		- The clip plays on, and its movement over the ground moves the character. What is missing to the unseen body is made up for softly, and never grows over [member maximum_drift].
+		- Every [member search_interval] seconds, and at once when the player changes their mind, the database is searched.
+		- When the clip changes, the old one is dropped at once. Only the difference to it is kept, in place and in speed, and dies away over [member blend_halflife] (inertialization). So there is never more than one clip to sample.
+		- A planted foot is held where it is ([member foot_lock]).
+		As a [SkeletonModifier3D], it works in the order of the skeleton's children: modifiers after it, such as [LookAtModifier3D], [SpringBoneSimulator3D] or [PhysicalBoneSimulator3D], build on its pose, and an [AnimationMixer] that animates other bones is not disturbed. With an [member SkeletonModifier3D.influence] under 1, its pose is mixed with the one before it.
+		For a [CharacterBody3D], turn [member apply_root_motion] off and move the body yourself. If a wall stops it, the matcher takes note:
+		[codeblock]
+		func _physics_process(delta): # With callback_mode_process set to physics.
+		    velocity = global_basis * matcher.get_root_motion_position() / delta
+		    global_basis *= Basis(matcher.get_root_motion_rotation())
+		    move_and_slide()
+		[/codeblock]
+		[b]Note:[/b] The up direction is always global Y, and the ground is as flat for the feet as it is in the recordings: on stairs and slopes, add an IK modifier after this one.
+		[b]Note:[/b] It does not run in the editor.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="advance">
+			<return type="void" />
+			<param index="0" name="delta" type="float" />
+			<description>
+				Moves on by [param delta] seconds. For [constant CALLBACK_MODE_PROCESS_MANUAL].
+			</description>
+		</method>
+		<method name="get_current_animation" qualifiers="const">
+			<return type="StringName" />
+			<description>
+				Returns the name of the animation that plays, or an empty name.
+			</description>
+		</method>
+		<method name="get_current_frame" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the frame of the [member database] that plays, or -1.
+			</description>
+		</method>
+		<method name="get_current_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the time in the animation that plays, in seconds.
+			</description>
+		</method>
+		<method name="get_last_search_cost" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns how far the last pose chosen was from what was wanted. A cost that is often high in the same situation shows which recording is missing.
+			</description>
+		</method>
+		<method name="get_last_search_usec" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how long the last search took, in microseconds.
+			</description>
+		</method>
+		<method name="get_predicted_directions" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns where the character will face, in global space, for each of [member MotionDatabase.trajectory_times].
+			</description>
+		</method>
+		<method name="get_predicted_positions" qualifiers="const">
+			<return type="PackedVector3Array" />
+			<description>
+				Returns where the character will be, in global space, for each of [member MotionDatabase.trajectory_times].
+			</description>
+		</method>
+		<method name="get_root_motion_position" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns how far the character went in the last step, in its own space as it stood before the step, and in global units.
+			</description>
+		</method>
+		<method name="get_root_motion_rotation" qualifiers="const">
+			<return type="Quaternion" />
+			<description>
+				Returns how far the character turned in the last step.
+			</description>
+		</method>
+		<method name="get_search_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of searches since the node was made.
+			</description>
+		</method>
+		<method name="get_velocity" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Returns the velocity of the unseen body, in global space.
+			</description>
+		</method>
+		<method name="has_foot_contact" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="foot" type="int" />
+			<description>
+				Returns [code]true[/code] while the given foot stands on the ground: the recording has it planted, and it is not taking a step to catch up. [param foot] is an index in [member MotionDatabase.foot_bones].
+			</description>
+		</method>
+		<method name="is_foot_locked" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="foot" type="int" />
+			<description>
+				Returns [code]true[/code] while the given foot is held in its place.
+			</description>
+		</method>
+		<method name="predict" qualifiers="const">
+			<return type="Transform3D" />
+			<param index="0" name="seconds" type="float" />
+			<description>
+				Returns where the skeleton will be in [param seconds] and which way it will be turned, if the wish stays the same.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Forgets the clip, the speed and the feet, and starts afresh from where the character is. After a teleport this is not needed.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="apply_root_motion" type="bool" setter="set_apply_root_motion" getter="is_applying_root_motion" default="true">
+			If [code]true[/code], the [member root_node] is moved and turned. If [code]false[/code], use [method get_root_motion_position] and [method get_root_motion_rotation] to do it yourself.
+		</member>
+		<member name="blend_halflife" type="float" setter="set_blend_halflife" getter="get_blend_halflife" default="0.1">
+			After a change of clip, about half of the difference to the old one is gone after this many seconds.
+		</member>
+		<member name="callback_mode_process" type="int" setter="set_callback_mode_process" getter="get_callback_mode_process" enum="MotionMatcher.CallbackModeProcess" default="1">
+			When the character moves on.
+		</member>
+		<member name="continuing_bias" type="float" setter="set_continuing_bias" getter="get_continuing_bias" default="0.2">
+			How much better, as a part of its cost, another frame must fit before the clip that plays is left for it. Higher values give longer pieces of each recording, lower ones a quicker reaction.
+		</member>
+		<member name="database" type="MotionDatabase" setter="set_database" getter="get_database">
+			The motion to choose from. Changing it starts the character afresh.
+		</member>
+		<member name="desired_facing" type="Vector3" setter="set_desired_facing" getter="get_desired_facing" default="Vector3(0, 0, 0)">
+			The direction the character should face, in global space. Zero is the direction of [member desired_velocity], and on standing still, the last one.
+		</member>
+		<member name="desired_velocity" type="Vector3" setter="set_desired_velocity" getter="get_desired_velocity" default="Vector3(0, 0, 0)">
+			How fast the character should go, and where, in global space and meters per second. Y is ignored. It works best near speeds that the recordings have.
+		</member>
+		<member name="drift_halflife" type="float" setter="set_drift_halflife" getter="get_drift_halflife" default="0.1">
+			Half of the distance between the character and the unseen body is made up for in this many seconds.
+		</member>
+		<member name="excluded_tags" type="PackedStringArray" setter="set_excluded_tags" getter="get_excluded_tags" default="PackedStringArray()">
+			No frame with any of these tags is played. See [member MotionDatabase.animation_tags].
+		</member>
+		<member name="facing_halflife" type="float" setter="set_facing_halflife" getter="get_facing_halflife" default="0.25">
+			About half of a turn towards the wanted direction is done after this many seconds.
+		</member>
+		<member name="foot_lock" type="bool" setter="set_foot_lock" getter="is_foot_lock" default="true">
+			If [code]true[/code], a foot stays where it is for as long as the recording has it planted, and the leg is bent to reach it. When the body gets too far away, the foot takes a small step after it.
+		</member>
+		<member name="foot_step_duration" type="float" setter="set_foot_step_duration" getter="get_foot_step_duration" default="0.22">
+			How long a step takes that a planted foot makes to catch up with the body, in seconds.
+		</member>
+		<member name="foot_step_height" type="float" setter="set_foot_step_height" getter="get_foot_step_height" default="0.06">
+			How high the foot is lifted in such a step, in meters.
+		</member>
+		<member name="foot_unlock_distance" type="float" setter="set_foot_unlock_distance" getter="get_foot_unlock_distance" default="0.2">
+			How far the body can move a planted foot from its recorded place before it takes a step, in meters.
+		</member>
+		<member name="foot_unlock_halflife" type="float" setter="set_foot_unlock_halflife" getter="get_foot_unlock_halflife" default="0.08">
+			When a foot leaves the ground, half of its distance to its recorded place is gone after about this many seconds.
+		</member>
+		<member name="hidden_mode" type="int" setter="set_hidden_mode" getter="get_hidden_mode" enum="MotionMatcher.HiddenMode" default="0">
+			What goes on while the character can not be seen: when the skeleton or this node is hidden, or when the [member visibility_notifier] is off screen.
+		</member>
+		<member name="maximum_drift" type="float" setter="set_maximum_drift" getter="get_maximum_drift" default="0.08">
+			The character is never farther from the unseen body than this, in meters. This is also the largest error of [method predict] while the wish stays the same.
+		</member>
+		<member name="maximum_drift_angle" type="float" setter="set_maximum_drift_angle" getter="get_maximum_drift_angle" default="0.35">
+			The character never faces farther away from the unseen body than this, in radians.
+		</member>
+		<member name="playback_warp" type="float" setter="set_playback_warp" getter="get_playback_warp" default="0.1">
+			How much faster or slower than recorded a clip can play to match the wanted speed. 0.1 is 10%.
+		</member>
+		<member name="required_tags" type="PackedStringArray" setter="set_required_tags" getter="get_required_tags" default="PackedStringArray()">
+			Only frames that have all of these tags are played. See [member MotionDatabase.animation_tags].
+		</member>
+		<member name="root_node" type="NodePath" setter="set_root_node" getter="get_root_node" default="NodePath(&quot;&quot;)">
+			The node to move, usually the one that holds the whole character. It must be the [Skeleton3D] or one of its ancestors. Empty is the skeleton's parent, or the skeleton itself if that is no [Node3D].
+		</member>
+		<member name="search_interval" type="float" setter="set_search_interval" getter="get_search_interval" default="0.1">
+			Seconds between two searches. The searches of several characters are spread over it, so that they do not all fall into the same frame.
+		</member>
+		<member name="velocity_halflife" type="float" setter="set_velocity_halflife" getter="get_velocity_halflife" default="0.3">
+			About half of a change of speed is done after this many seconds. Less feels quicker and asks more of the recordings.
+		</member>
+		<member name="visibility_notifier" type="NodePath" setter="set_visibility_notifier" getter="get_visibility_notifier" default="NodePath(&quot;&quot;)">
+			A [VisibleOnScreenNotifier3D]. While it is off screen, the character counts as hidden for [member hidden_mode].
+		</member>
+	</members>
+	<signals>
+		<signal name="advanced">
+			<description>
+				Emitted after each step, when the character has moved and the root motion is known. The bones are posed later in the same frame.
+			</description>
+		</signal>
+		<signal name="animation_changed">
+			<param index="0" name="animation" type="StringName" />
+			<param index="1" name="time" type="float" />
+			<description>
+				Emitted when another animation begins to play, from [param time] seconds on.
+			</description>
+		</signal>
+	</signals>
+	<constants>
+		<constant name="CALLBACK_MODE_PROCESS_PHYSICS" value="0" enum="CallbackModeProcess">
+			Move on in physics frames.
+		</constant>
+		<constant name="CALLBACK_MODE_PROCESS_IDLE" value="1" enum="CallbackModeProcess">
+			Move on in process frames.
+		</constant>
+		<constant name="CALLBACK_MODE_PROCESS_MANUAL" value="2" enum="CallbackModeProcess">
+			Move on only when [method advance] is called.
+		</constant>
+		<constant name="HIDDEN_MODE_STOP" value="0" enum="HiddenMode">
+			Nothing runs, and the character stays where it is.
+		</constant>
+		<constant name="HIDDEN_MODE_ROOT_MOTION_ONLY" value="1" enum="HiddenMode">
+			The character goes on its way, but its bones are not posed.
+		</constant>
+		<constant name="HIDDEN_MODE_FULL" value="2" enum="HiddenMode">
+			Everything goes on.
+		</constant>
+	</constants>
+</class>
