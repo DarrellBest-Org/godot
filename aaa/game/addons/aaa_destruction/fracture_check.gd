@@ -32,6 +32,7 @@ func _run() -> void:
 	await _check_settling_and_heap(report)
 	await _check_settled_cap_and_support_wake(report)
 	await _check_prepared_rubble_matches(report)
+	await _check_unfinished_rubble_freed(report)
 	await _check_lazy_and_memory_100_walls(report)
 	FractureBody.clear_live_bodies()
 	FractureBody.clear_settled_bodies()
@@ -1130,3 +1131,26 @@ func _check_prepared_rubble_matches(report: Dictionary) -> void:
 		piles.append({"generated": pair[0], "prepared": pair[1]})
 	await process_frame
 	report["prepared_rubble"] = piles
+
+
+## A pile freed while its collision is still being built (its wall was removed) leaves no nodes behind.
+func _check_unfinished_rubble_freed(report: Dictionary) -> void:
+	var orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
+	var field := RubbleField.new()
+	field.seed = 41
+	field.footprint = Vector2(3.0, 2.0)
+	field.peak_height = 0.6
+	field.fragment_count = 900
+	field.set_meta(&"aaa_defer_generate", true)
+	root.add_child(field)
+	var data := field.prepare_offline_data()
+	var state := {}
+	while int(state.get("hull_cursor", 0)) == 0 and not field.apply_prepared_step(data, state):
+		pass
+	var shapes_built := int(state["hull_cursor"])
+	field.queue_free()
+	await process_frame
+	report["unfinished_rubble"] = {
+		"shapes_built": shapes_built,
+		"nodes_left": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) - orphans),
+	}

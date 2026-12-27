@@ -159,6 +159,8 @@ def test_a_tree_stand_is_seeded_spaced_and_keeps_out_of_its_boxes(settings: Sett
     assert stats["a"]["shadows"] == 0
     # An impostor is built only where some camera position is past the swap distance, whatever preset is applied.
     assert stats["impostors"] == {"anywhere": 1, "near": 0, "across": 1, "near_low": 1, "near_high_again": 0}
+    assert stats["gloss"]["near"] == stats["gloss"]["far"], "leaves keep their shine past the swap"
+    assert stats["gloss"]["near"][1] == 0.5, "a waxed leaf"
     assert stats["white"] == [True, False], "all-white vertex colours are dropped, others kept"
 
     thinning = stats["thinning"]
@@ -188,6 +190,31 @@ def test_a_scanned_bush_hands_over_to_its_impostor_without_a_pop(settings: Setti
     swap, mesh = (np.array(pair_ssim([Path(frame) for frame in run["frames"][film]])[0]) for film in ("swap", "mesh"))
     print("DROP", float((mesh - swap).max()))
     assert (mesh - swap).max() <= 0.02
+
+
+@pytest.mark.render
+def test_a_far_sprig_draws_as_many_pixels_as_its_leaves_cover(settings: Settings) -> None:
+    """A card a quarter covered by leaves stays a quarter covered 40 pixels wide. With one cut it fills in solid, and a
+    crown's sprigs read as big leaves."""
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", ["cover"], rendered=True)["lines"]
+    marker = "BUILD LEAFCOVER "
+    drawn = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert drawn["1_900"] == pytest.approx(drawn["leaves"], abs=0.03), "near, leaf by leaf"
+    assert drawn["1_40"] == pytest.approx(drawn["leaves"], abs=0.05), "far, the same share"
+    assert drawn["0_40"] > 2 * drawn["leaves"], "the card is far enough for one cut to fill it"
+
+
+@pytest.mark.render
+def test_a_tree_halfway_to_its_impostor_casts_one_shadow_not_two(settings: Settings) -> None:
+    """Both versions are in the shadow map through the handover, and each must cast only its share of the pixels."""
+    tree = "res://foliage/trees/searsia_lucida_a"
+    arguments = ["shadow", f"{tree}.glb", f"{tree}_far.tscn"]
+    lines = Platform(settings).build("res://addons/aaa_foliage/tree_stand_check.gd", arguments, rendered=True)["lines"]
+    marker = "BUILD STANDSHADOW "
+    lost = json.loads(next(line for line in lines if line.startswith(marker))[len(marker) :])
+    assert min(lost["mesh"], lost["impostor"]) > 0.01
+    assert lost["handover"] <= max(lost["mesh"], lost["impostor"]) * 1.03
+    assert lost["handover"] >= min(lost["mesh"], lost["impostor"]) * 0.97
 
 
 def test_the_pool_trees_stand_outside_the_hall_and_cast_no_shadow() -> None:

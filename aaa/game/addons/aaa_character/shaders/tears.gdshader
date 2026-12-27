@@ -4,7 +4,7 @@ render_mode blend_add, depth_draw_never, specular_schlick_ggx;
 
 #include "res://addons/aaa_character/shaders/rig.gdshaderinc"
 
-uniform float roughness : hint_range(0.0, 0.5) = 0.18;
+uniform float roughness : hint_range(0.0, 0.5) = 0.3;
 
 void vertex() {
 	rig_mesh(UV2.x, UV2.y, CUSTOM0.x, VERTEX, NORMAL);
@@ -13,5 +13,5 @@ void vertex() {
 void fragment() {
 	ALBEDO = vec3(0.0);
 	ROUGHNESS = roughness;
-	SPECULAR = 0.42;
+	SPECULAR = 0.2;
 }

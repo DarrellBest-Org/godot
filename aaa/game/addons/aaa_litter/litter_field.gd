@@ -58,7 +58,7 @@ const HULL_DIRECTIONS := 40
 @export_range(0.0, 1.0, 0.01) var wetness := 0.0
 ## 0 fresh, 1 trodden in, stained and grey.
 @export_range(0.0, 1.0, 0.01) var dirt := 0.6
-@export var soil_color := Color(0.4, 0.345, 0.28)
+@export var soil_color := Color(0.57, 0.495, 0.405)
 @export var paper_colors := PackedColorArray([Color(0.86, 0.85, 0.81), Color(0.82, 0.80, 0.74), Color(0.84, 0.80, 0.68),
 		Color(0.74, 0.77, 0.77)])
 @export var newspaper_color := Color(0.74, 0.72, 0.66)

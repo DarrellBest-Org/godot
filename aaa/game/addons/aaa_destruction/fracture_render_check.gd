@@ -221,6 +221,10 @@ func _measure_rendered_timing() -> Dictionary:
 			var sorted := frames.duplicate()
 			sorted.sort()
 			sorted.reverse()
+			# A software renderer draws few frames in 4 s, and the foot rubble is applied over many: wait for it, untimed.
+			var give_up := Time.get_ticks_msec() + 60000
+			while w.get(&"_foot_rubble") == null and Time.get_ticks_msec() < give_up:
+				await process_frame
 			var foot := w.get_node_or_null(^"FootRubble")
 			var foot_drawn := int(foot.get("stats").get("drawn", 0)) if foot != null else 0
 			out["p%d_n%d" % [pass_i, n]] = {

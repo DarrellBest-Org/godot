@@ -19,6 +19,7 @@ const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
 ## Share of the light that strands pass on to each other: all of it in a thick head of hair, little in thin growth, where
 ## it is lost to the skin. head.json's "scatter" goes before it.
+const LID_SHADE := 0.88
 const SCATTER := {"lashes": 0.3}
 ## Degrees of gaze at which the lids' look expressions are at full strength, and the farthest an eye turns.
 const LOOK := 35.0
@@ -237,7 +238,7 @@ func _show() -> void:
 		var shut: float = strengths.get("eyeBlink_" + side, 0.0) + 0.4 * strengths.get("eyeSquint_" + side, 0.0)
 		var lids: Array = _eye_measures[i]["lids"]
 		var half: float = lids[1] * maxf(1.0 - shut, 0.1)
-		var shade := Vector3(0.75, lids[0] - 0.8 * (lids[1] - half) - sin(deg_to_rad(look.y)), half)
+		var shade := Vector3(LID_SHADE, lids[0] - 0.8 * (lids[1] - half) - sin(deg_to_rad(look.y)), half)
 		(_eyes[i].get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("lid_shade", shade)
 
 
@@ -267,7 +268,7 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 			"use_surface_texture": true,
 			"profile": skin_profile if skin_profile >= 0 else int(measures.get("skin_profile", 0)),
 			# The neck ends under the collar: its open rim looks as thin as an ear to a lamp behind it.
-			"transmission": 4.0 if slot == "skin_face" else 0.0,
+			"transmission": 1.2 if slot == "skin_face" else 0.0,
 		})
 		if ResourceLoader.exists(part + "_folds.png"):
 			skin.set_shader_parameter("fold_texture", load(part + "_folds.png"))
@@ -281,7 +282,7 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 			return _shader("eye", {
 				"tip": eye["tip"],
 				"iris_radius": eye["iris"],
-				"lid_shade": Vector3(0.75, eye["lids"][0], eye["lids"][1]),
+				"lid_shade": Vector3(LID_SHADE, eye["lids"][0], eye["lids"][1]),
 				"iris_tint": iris_tint * Color(tint[0], tint[1], tint[2]),
 				"sclera_tint": Color(white[0], white[1], white[2]),
 				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),

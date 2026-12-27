@@ -8,7 +8,7 @@ shader_type spatial;
 uniform sampler2D wood_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 uniform sampler2D wood_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D wood_arm : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
-uniform vec3 tint : source_color = vec3(0.86, 0.72, 0.58);
+uniform vec3 tint : source_color = vec3(1.0, 0.96, 0.9);
 uniform vec3 split_color : source_color = vec3(0.62, 0.47, 0.31);
 
 varying vec3 world_pos;

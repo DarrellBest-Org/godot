@@ -4,7 +4,9 @@
 
 **Rating basis:** Stock credit: AgX, ACES, Filmic and 3D LUTs are good. `AaaGrade` adds grading on the HDR frame (white
 balance, contrast, and exposure, tint and saturation for shadows, midtones and highlights) and edge-following local
-exposure, each control tested. No curves, Resolve round trip, grade volumes or GPU timing yet.
+exposure, each control tested. The pool's contrast now comes
+from the grade alone, which no longer cuts dark tones to black (near black in seven views 6 to 16 % before, 1.5 to 6.5 %
+after; score unchanged). No curves, Resolve round trip, grade volumes or GPU timing yet.
 
 ## What 100 looks like
 

@@ -2,7 +2,7 @@
 
 **Rating: 30 / 100.** Goal: 100. Many people and agents editing one project.
 
-**Rating basis:** Text scenes in git plus BOARD.md claims; no scene diffs or locking.
+**Rating basis:** Text scenes in git plus issue-based coordination. Scene diffs and locking remain open.
 
 ## What 100 looks like
 
@@ -30,7 +30,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Text scenes.
-- **Ours:** `BOARD.md` claims.
+- **Ours:** GitHub Issues for ownership, review history and evidence.
 - **Gap to 100:** Scene diffs and locking.
 
 ## How it gets built

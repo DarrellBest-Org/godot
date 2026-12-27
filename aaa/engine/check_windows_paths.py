@@ -34,6 +34,10 @@ def deepest_object(engine: Path) -> tuple[int, str]:
     obj_dir = root / "bin" / "obj"
     longest = (0, "")
     for folder, dirs, files in os.walk(root):
+        # A nested checkout has its own build. Linked worktrees have a .git file, clones a directory.
+        if folder != str(root) and (".git" in files or ".git" in dirs):
+            dirs.clear()
+            continue
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in files:
             source = Path(folder, name)

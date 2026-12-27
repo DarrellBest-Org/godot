@@ -15,6 +15,9 @@ uniform vec3 scan_color : source_color = vec3(0.81);
 uniform float finish_is_saturated : hint_range(0.0, 1.0) = 0.0;
 // How much darker than the scan a piece may be, each its own (old and new timber in one heap).
 uniform float tone_spread : hint_range(0.0, 1.0) = 0.0;
+// Share of the finish that has come off, in flakes and scuffs, down to `bare_color`. 0: none. What is left is faded unevenly.
+uniform float finish_wear : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 bare_color : source_color = vec3(0.56, 0.54, 0.51);
 uniform sampler2D piece_shapes : filter_nearest, repeat_disable;
 uniform int piece_table_size = 0;
 // Shadows come from the far version, shrunk to this so that it stays under the surface of the others.
@@ -76,7 +79,15 @@ void fragment() {
 	float high = max(albedo.r, max(albedo.g, albedo.b));
 	float low = min(albedo.r, min(albedo.g, albedo.b));
 	float strong = smoothstep(0.3, 0.6, (high - low) / max(high, 0.001));
-	albedo *= mix(vec3(1.0), finish / max(scan_color, vec3(0.01)), finished * mix(1.0, strong, finish_is_saturated));
+	vec3 coat = finish;
+	if (finish_wear > 0.0) {
+		float patches = fbm_filtered(p * 5.0 + 9.0, reach * 5.0) + 0.45 * (fbm_filtered(p * 26.0, reach * 26.0) - 0.47);
+		float left = smoothstep(-0.012, 0.012, patches - mix(0.2, 0.7, finish_wear));
+		float faded = 0.55 * smoothstep(0.3, 0.6, fbm_filtered(p * 2.2 + 31.0, reach * 2.2));
+		coat = mix(coat, vec3(dot(coat, vec3(0.2126, 0.7152, 0.0722))), faded) * (0.82 + 0.35 * fine);
+		coat = mix(bare_color * (0.75 + 0.5 * fine), coat, left);
+	}
+	albedo *= mix(vec3(1.0), coat / max(scan_color, vec3(0.01)), finished * mix(1.0, strong, finish_is_saturated));
 	albedo *= 1.0 - tone_spread * fract(piece_random * 7.31);
 	float rough = orm.g;
 	float water;

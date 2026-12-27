@@ -11,7 +11,7 @@ const PATCH := 8.0
 
 ## Tufts per square metre in the thick of it; bare spots come from the noise.
 @export var density := 75.0
-@export var region := Rect2(-32.0, -20.0, 64.0, 44.0)
+@export var region := Rect2(-64.0, -20.0, 128.0, 44.0)
 ## The tufts' size over the scan's (the scan is lawn, 10 cm tall).
 @export var tuft_size := Vector2(2.2, 4.6)
 @export var grass_seed := 4

@@ -67,3 +67,23 @@ def test_build_and_git_folders_are_not_scanned(tmp_path: Path) -> None:
     (engine / "main.cpp").write_text("")
     result = _check(engine, len(str(engine.resolve())) + 100)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked-worktree", "nested-clone"])
+def test_only_the_selected_checkout_counts(tmp_path: Path, linked: bool) -> None:
+    engine = tmp_path / "engine"
+    nested = engine / ".claude" / "worktrees" / "other"
+    nested.mkdir(parents=True)
+    (engine / ".git").mkdir()
+    if linked:
+        (nested / ".git").write_text("gitdir: ../../../.git/worktrees/other\n")
+    else:
+        (nested / ".git").mkdir()
+    (engine / "main.cpp").touch()
+    (nested / "a_much_longer_source_name.cpp").touch()
+    limit = len(str(engine.resolve() / "bin" / "obj" / "main")) + len(SUFFIX)
+    result = _check(engine, limit)
+    assert result.returncode == 0, result.stderr
+    assert f"deepest object path is {limit} of" in result.stdout
+    # The same worktree must still be scanned when it is itself the build root.
+    assert _check(nested, limit).returncode == 1
