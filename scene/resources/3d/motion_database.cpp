@@ -995,20 +995,15 @@ void MotionDatabase::_run_job_task(void *p_job) {
 	_run_job(*build_job);
 	MotionDatabase *owner = ObjectDB::get_instance<MotionDatabase>(build_job->owner);
 	if (owner) { // Always there: its destructor waits for this task.
-		callable_mp(owner, &MotionDatabase::_job_done).call_deferred();
+		callable_mp(owner, &MotionDatabase::_job_done).call_deferred(build_job->number);
 	}
 }
 
-void MotionDatabase::_job_done() {
-	if (!job) {
-		return; // Taken already by wait_for_build().
+void MotionDatabase::_job_done(uint64_t p_number) {
+	if (!job || job->number != p_number) {
+		return; // The message of a build that wait_for_build() took already. A newer one sends its own.
 	}
-	if (!WorkerThreadPool::get_singleton()->is_task_completed(job_task)) {
-		// Called by an earlier build's message, or a moment before the task is marked as done.
-		callable_mp(this, &MotionDatabase::_job_done).call_deferred();
-		return;
-	}
-	wait_for_build();
+	wait_for_build(); // Its work is done: this waits at most for the task to be marked as completed.
 }
 
 Error MotionDatabase::wait_for_build() {
@@ -1057,6 +1052,7 @@ Error MotionDatabase::build_threaded(RequiredParam<Skeleton3D> rp_skeleton) {
 		memdelete(made);
 		return error;
 	}
+	made->number = ++last_job_number;
 	job = made;
 	job_task = WorkerThreadPool::get_singleton()->add_native_task(&MotionDatabase::_run_job_task, made, false, SNAME("MotionDatabaseBuild"));
 	return OK;

@@ -204,6 +204,7 @@ private:
 		LocalVector<int> contacts;
 		float motion_scale = 1.0f;
 		ObjectID owner;
+		uint64_t number = 0; // Tells its message from an earlier build's.
 		Ref<MotionDatabaseData> result;
 		Error error = OK;
 	};
@@ -214,11 +215,12 @@ private:
 
 	BuildJob *job = nullptr;
 	WorkerThreadPool::TaskID job_task = WorkerThreadPool::INVALID_TASK_ID;
+	uint64_t last_job_number = 0;
 
 	Error _make_job(const Skeleton3D *p_skeleton, BuildJob &r_job) const;
 	static void _run_job(BuildJob &r_job);
 	static void _run_job_task(void *p_job);
-	void _job_done();
+	void _job_done(uint64_t p_number);
 	void _set_result(const Ref<MotionDatabaseData> &p_result);
 
 	void _set_data(const Vector<uint8_t> &p_data);

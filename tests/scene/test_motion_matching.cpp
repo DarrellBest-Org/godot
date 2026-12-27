@@ -353,6 +353,29 @@ TEST_CASE("[SceneTree][MotionDatabase] Built on another thread") {
 	memdelete(skeleton);
 }
 
+TEST_CASE("[SceneTree][MotionDatabase] An earlier build's message leaves the next build running") {
+	Skeleton3D *skeleton = load_skeleton();
+	REQUIRE(skeleton);
+	const Ref<AnimationLibrary> long_library = make_long_library();
+	Ref<MotionDatabase> database;
+	database.instantiate();
+	database->set_animation_library(load_library());
+	CHECK(database->build_threaded(skeleton) == OK);
+	CHECK(database->wait_for_build() == OK);
+	database->set_animation_library(long_library);
+	SIGNAL_WATCH(database.ptr(), "build_finished");
+	CHECK(database->build_threaded(skeleton) == OK);
+	MessageQueue::get_singleton()->flush(); // The first build's message is in the queue.
+	CHECK_MESSAGE(database->is_building(), "The message neither waits for the new build nor ends it.");
+	SIGNAL_CHECK_FALSE("build_finished");
+	CHECK(database->wait_for_build() == OK);
+	CHECK(database->get_duration() >= 599.0f);
+	MessageQueue::get_singleton()->flush();
+	SIGNAL_CHECK("build_finished", { { OK } });
+	SIGNAL_UNWATCH(database.ptr(), "build_finished");
+	memdelete(skeleton);
+}
+
 TEST_CASE("[MotionDatabase] The search finds what trying every frame finds") {
 	Skeleton3D *skeleton = load_skeleton();
 	REQUIRE(skeleton);
