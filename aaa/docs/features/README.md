@@ -207,13 +207,13 @@ is part of the first feature that needs it.
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
 | T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 56 | Tools |
-| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
+| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 66 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
 | T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
 | T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |
-| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 35 | Tools |
+| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |
 | T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) | 35 | Tools |
