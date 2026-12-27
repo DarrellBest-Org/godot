@@ -56,3 +56,4 @@ game/addons/aaa_rubble/pieces/stucco_orm.jpg filter=lfs diff=lfs merge=lfs -text
 docs/images/pose-driver-without.png filter=lfs diff=lfs merge=lfs -text
 docs/images/pose-driver-with.png filter=lfs diff=lfs merge=lfs -text
 docs/images/worn-parts.png filter=lfs diff=lfs merge=lfs -text
+docs/images/body-sliders.png filter=lfs diff=lfs merge=lfs -text

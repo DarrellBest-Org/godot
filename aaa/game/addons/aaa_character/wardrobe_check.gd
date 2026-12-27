@@ -319,6 +319,19 @@ func _kept(mesh: Mesh, hidden: PackedByteArray) -> Array:
 
 
 func _pictures(folder: String, wardrobe: AaaWardrobe, body: MeshInstance3D, rig: Skeleton3D, skin: Mesh) -> void:
+	_stage(rig, 3.4)
+	var coat := wardrobe.worn(&"coat")
+	var hat := wardrobe.worn(&"hat")
+	for shot: Array in [["bare", false, skin], ["dressed", true, body.mesh], ["hidden", false, body.mesh]]:
+		coat.visible = shot[1]
+		hat.visible = shot[1]
+		body.mesh = shot[2]
+		await _picture(folder.path_join("%s.png" % shot[0]))
+	coat.visible = true
+	hat.visible = true
+
+
+func _stage(rig: Skeleton3D, distance: float) -> void:
 	root.size = Vector2i(480, 640)
 	var world := WorldEnvironment.new()
 	world.environment = Environment.new()
@@ -334,15 +347,10 @@ func _pictures(folder: String, wardrobe: AaaWardrobe, body: MeshInstance3D, rig:
 	camera.fov = 40.0
 	root.add_child(camera)
 	var centre := rig.global_position + Vector3.UP * 1.0
-	camera.look_at_from_position(centre + Vector3(1.4, 0.7, 3.4), centre)
-	var coat := wardrobe.worn(&"coat")
-	var hat := wardrobe.worn(&"hat")
-	for shot: Array in [["bare", false, skin], ["dressed", true, body.mesh], ["hidden", false, body.mesh]]:
-		coat.visible = shot[1]
-		hat.visible = shot[1]
-		body.mesh = shot[2]
-		await _frames(4)
-		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png(folder.path_join("%s.png" % shot[0]))
-	coat.visible = true
-	hat.visible = true
+	camera.look_at_from_position(centre + Vector3(1.4, 0.7, distance), centre)
+
+
+func _picture(path: String) -> void:
+	await _frames(4)
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(path)

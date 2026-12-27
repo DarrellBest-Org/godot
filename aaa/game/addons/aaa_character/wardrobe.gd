@@ -7,6 +7,10 @@ extends Node
 ## the part has (the tail of a coat) are added to the body's skeleton, and stay there. The skin that parts cover is left
 ## out of the body.
 
+signal put_on(slot: StringName, part: Node3D)
+## After the part is as it was before.
+signal taken_off(slot: StringName, part: Node3D)
+
 ## The body's skeleton, which everything worn follows.
 @export var skeleton: Skeleton3D
 ## The skin that parts can hide. Not needed if no part hides any.
@@ -31,8 +35,8 @@ func wear(slot: StringName, part: Node3D, hides: Array[PackedByteArray] = [], bo
 		return false
 	if not _fits_body(hides) or not _bones_known(part):
 		return false
-	var meshes := _all(part, "MeshInstance3D").filter(func(mesh: MeshInstance3D) -> bool: return mesh.skin != null or _own_skeleton(mesh) != null)
-	var attachments := _all(part, "BoneAttachment3D").filter(func(node: BoneAttachment3D) -> bool: return node.get_parent() is Skeleton3D)
+	var meshes := all_in(part, "MeshInstance3D").filter(func(mesh: MeshInstance3D) -> bool: return mesh.skin != null or _own_skeleton(mesh) != null)
+	var attachments := all_in(part, "BoneAttachment3D").filter(func(node: BoneAttachment3D) -> bool: return node.get_parent() is Skeleton3D)
 	if bone != &"" and not (meshes.is_empty() and attachments.is_empty()):
 		push_error("AaaWardrobe: %s has bones of its own, so it can't be fixed to one" % part.name)
 		return false
@@ -76,7 +80,7 @@ func wear(slot: StringName, part: Node3D, hides: Array[PackedByteArray] = [], bo
 		holder = BoneAttachment3D.new()
 		skeleton.add_child(holder)
 		holder.bone_name = bone
-		part.transform = skeleton.get_bone_global_rest(skeleton.find_bone(bone)).affine_inverse() * part.transform
+		part.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone(bone)).affine_inverse() * part.transform
 		holder.add_child(part)
 	else:
 		skeleton.add_child(part)
@@ -88,6 +92,7 @@ func wear(slot: StringName, part: Node3D, hides: Array[PackedByteArray] = [], bo
 	_worn[slot] = {"part": part, "hides": hides, "undo": undo, "holder": holder}
 	if not hides.is_empty():
 		_hide_skin()
+	put_on.emit(slot, part)
 	return true
 
 
@@ -107,6 +112,8 @@ func take_off(slot: StringName) -> Node3D:
 		entry.holder.queue_free()
 	if not entry.hides.is_empty():
 		_hide_skin()
+	if part != null:
+		taken_off.emit(slot, part)
 	return part
 
 
@@ -120,7 +127,8 @@ func slots() -> Array:
 	return _worn.keys()
 
 
-static func _all(part: Node, type: String) -> Array[Node]:
+## The nodes of a type in a part, itself included.
+static func all_in(part: Node, type: String) -> Array[Node]:
 	var found := part.find_children("*", type, true, false)
 	if part.is_class(type):
 		found.push_front(part)
@@ -132,7 +140,7 @@ static func _own_skeleton(mesh: MeshInstance3D) -> Skeleton3D:
 
 
 func _bones_known(part: Node3D) -> bool:
-	for mesh: MeshInstance3D in _all(part, "MeshInstance3D"):
+	for mesh: MeshInstance3D in all_in(part, "MeshInstance3D"):
 		if mesh.skin == null:
 			continue
 		var rig := _own_skeleton(mesh)
