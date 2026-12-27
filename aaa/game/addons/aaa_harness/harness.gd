@@ -4,6 +4,7 @@ extends Node
 ##
 ## - `aaa_view`: Camera3D nodes, the fixed viewpoints (the node name is the stable file name: no two alike).
 ## - `aaa_route`: a node whose Node3D children are checkpoints (see route_runner.gd).
+## - `aaa_camera_path`: camera paths for fly-throughs and trailers (see addons/aaa_cinematics/camera_path.gd).
 ## - `aaa_player`: the player body, with `look(yaw, pitch)` and `place(position, yaw_degrees)`.
 ## - `aaa_seam`: Node3D thresholds for the seam test; the node's -Z is the crossing direction.
 ## - `aaa_state`: nodes with `aaa_get_state() -> Dictionary`, merged into one state for assertions.
@@ -13,15 +14,18 @@ extends Node
 ##
 ## Arguments (after `--`): --aaa-artifacts=DIR --aaa-run-id=ID --aaa-revision=SHA --aaa-quality=NAME
 ## --aaa-warmup=FRAMES --aaa-set=NODEPATH:PROPERTY=VALUE --aaa-set-shader=RES_PATH:PARAM=VALUE
-## --aaa-shots --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
+## --aaa-shots --aaa-camera-path[=NAME] --aaa-route[=NAME] --aaa-perf=SECONDS --aaa-smoke=SECONDS --aaa-control-port=PORT
 ## --aaa-spot=X,Y,Z,YAW[,PITCH] --aaa-exposure-hud (draws each AaaAutoExposure's readout on screen, every frame:
 ## for recordings that must show the exposure, such as P4's walk video)
+## --aaa-camera-samples=N (with --aaa-camera-path: the frames are samples of a clip's frames, N each)
+## --aaa-camera-fstop=F (with --aaa-camera-samples: each sample from its own point on the lens)
 ## Game systems log what they did with `Harness.record_event(category, data)` (no-op unless automated); a test
 ## reads them back with the `events` control op or from events.json. Steps run in that order; the process exits 0 if all passed, 1 otherwise. With a control port it stays
 ## up until told to quit. Everything it writes goes under the artifacts directory.
 
 const ErrorLog := preload("res://addons/aaa_harness/error_log.gd")
 const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
+const CAMERA_CLEARANCE := 0.25  # metres a camera path keeps from collision geometry
 const RouteRunner := preload("res://addons/aaa_harness/route_runner.gd")
 const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
 # Preloaded, not global class names: those exist only after an import has built the class cache, and an
@@ -77,10 +81,26 @@ func is_automated() -> bool:
 ## Runs before the engine loads the main scene, so a scene that takes long to load is not taken for a harness that
 ## failed to load.
 func _init() -> void:
+	_size_the_movie()
 	for raw in OS.get_cmdline_user_args():
 		if raw.begins_with("--aaa-") and (OS.is_debug_build() or OS.has_feature("aaa_harness")):
 			_print_starting("harness loaded")
 			return
+
+
+## A recording as large as the run asks. Godot's Movie Maker takes a movie's size from the project settings (the
+## base viewport size, or these window size overrides) when it starts, just after the autoloads are made, never from
+## `--resolution`, and scales every frame to it: a 4K run of a 1280x720 project recorded 1280x720. Set in memory only.
+## Godot ignores the override for a project whose stretch mode is "viewport": its movie stays the base size.
+func _size_the_movie() -> void:
+	if not OS.has_feature("movie"):  # Movie Maker is on (the engine keeps `--write-movie` out of the arguments)
+		return
+	for raw in OS.get_cmdline_user_args():
+		if raw.begins_with("--aaa-resolution="):
+			var wanted := raw.trim_prefix("--aaa-resolution=").split("x")
+			if wanted.size() == 2 and wanted[0].to_int() > 0 and wanted[1].to_int() > 0:
+				ProjectSettings.set_setting("display/window/size/window_width_override", wanted[0].to_int())
+				ProjectSettings.set_setting("display/window/size/window_height_override", wanted[1].to_int())
 
 
 func _enter_tree() -> void:
@@ -148,6 +168,8 @@ func _run() -> void:
 
 	if _args.has("shots"):
 		_steps.append(await _step_shots())
+	if _args.has("camera-path"):
+		_steps.append(await _step_camera_path(_args["camera-path"]))
 	if _args.has("route") or _args.has("perf"):
 		_steps.append_array(await _step_route_and_perf())
 	if _args.has("smoke"):
@@ -199,6 +221,194 @@ func _step_shots() -> Dictionary:
 	var ok := reasons.is_empty()
 	print("SHOTS %s %d views %s" % ["OK" if ok else "FAIL", shots.size(), "; ".join(reasons)])
 	return {"step": "shots", "ok": ok, "shots": shots, "reason": "; ".join(reasons)}
+
+
+## Plays a camera path or a sequence of them (the first in group aaa_camera_path when no name is given), each shot
+## on its own camera, frame by frame in game time (a recording's fixed steps make it exact), and writes every
+## frame's pose, fov and focus distance to camera_path.json. A sequence cuts: the next shot's first pose is the
+## frame after the last shot's final pose. A shot is known by its own name whichever take of it plays; the take
+## that played is in "take" ("" for the shot itself).
+func _step_camera_path(path_name: String) -> Dictionary:
+	var path: Node3D = null
+	for node in get_tree().get_nodes_in_group(&"aaa_camera_path"):
+		if path_name.is_empty() or node.name == path_name:
+			path = node
+			break
+	if path == null:
+		print("CAMERA PATH FAIL no path %s" % path_name)
+		return {"step": "camera_path", "ok": false, "reason": "no camera path %s in group aaa_camera_path" % path_name}
+	var shots: Array = path.call(&"shots") if path.has_method(&"shots") else [path]
+	for shot: Node3D in shots:
+		shot.call(&"rebuild")
+	var cannot: String = path.call(&"problem")
+	if not cannot.is_empty():
+		print("CAMERA PATH FAIL %s %s" % [path.name, cannot])
+		return {"step": "camera_path", "ok": false, "path": String(path.name), "reason": cannot}
+	# Clearance: a 0.25 m sphere at the camera must touch no collision shape, or the frame looks through a wall.
+	var probe := PhysicsShapeQueryParameters3D.new()
+	var ball := SphereShape3D.new()
+	ball.radius = CAMERA_CLEARANCE
+	probe.shape = ball
+	var players: Array[RID] = []
+	for body in get_tree().get_nodes_in_group(&"aaa_player"):
+		if body is CollisionObject3D:
+			players.append(body.get_rid())
+	probe.exclude = players  # the player standing at the start is not a wall
+	var frames: Array = []
+	var blocked: Array = []
+	var keys: Array = []
+	var played: Array = []
+	var clock := 0.0  # sequence time at the start of the shot being played
+	var length := 0.0
+	var camera_before := get_viewport().get_camera_3d()  # made current again after: later steps are the player's
+	var preroll := maxi(int(_args.get("camera-preroll", "0")), 0)
+	# Accumulation (--aaa-camera-samples, see recording.py): the run draws several frames per frame of the clip and
+	# those are averaged. AaaMotionBlur then smears each over its whole step, so the samples meet (at its
+	# 180 degrees a fast move shows as a row of copies), up to its `max_blur`. One that is off (0) stays off.
+	# With --aaa-camera-fstop, in a shot with `focus` keys, each sample also looks from its own point on the lens
+	# (accumulated depth of field). AaaMotionBlur and TAA would take those hops for motion and smear them, and
+	# AaaDepthOfField would blur a second time: all three are off in such a shot.
+	var samples := int(_args.get("camera-samples", "0"))
+	var f_stop := float(_args.get("camera-fstop", "0")) if samples > 0 else 0.0
+	var through_lens := func(shot: Node3D) -> bool: return f_stop > 0.0 and shot.call(&"lens_at", &"focus", 0.0) > 0.0
+	if f_stop > 0.0:
+		var lens_shots := shots.filter(through_lens)
+		var why := "" if not lens_shots.is_empty() else "--camera-fstop needs a shot with `focus` keys"
+		for shot: Node3D in lens_shots:
+			if (shot.call(&"camera") as Camera3D).projection != Camera3D.PROJECTION_PERSPECTIVE:
+				why = "shot %s: --camera-fstop needs a perspective camera" % shot.name
+		if not why.is_empty():
+			print("CAMERA PATH FAIL %s %s" % [path.name, why])
+			return {"step": "camera_path", "ok": false, "path": String(path.name), "reason": why}
+	var taa_before := get_viewport().use_taa
+	var shutters := {}
+	var real_time_lenses: Array[CompositorEffect] = []
+	# Each path frame's number and shot, written as it is drawn: recording.py averages the samples while the run goes on.
+	var noted: FileAccess = null
+	if samples > 0:
+		noted = FileAccess.open(artifacts_dir.path_join("camera_frames.txt"), FileAccess.WRITE)
+		for effect in _effects_where(func(e: CompositorEffect) -> bool: return e.get(&"shutter_angle") != null):
+			if effect.get(&"shutter_angle") > 0.0:
+				shutters[effect] = effect.get(&"shutter_angle")
+	if f_stop > 0.0:
+		real_time_lenses = _effects_where(func(e: CompositorEffect) -> bool:
+				return e.enabled and e.get(&"f_stop") != null and e.get(&"focus_distance") != null)
+	for shot: Node3D in shots:
+		var total: float = shot.call(&"duration")
+		var camera: Camera3D = shot.call(&"camera")
+		# A take played as part of its sequence goes by its shot's name; played alone it is a path like any other.
+		var as_take := shot != path and shot.has_meta(&"take_of")
+		var shot_name := str(shot.get_meta(&"take_of")) if as_take else String(shot.name)
+		var seconds := 0.0
+		var drawn := 0  # this shot's frames so far
+		var by_lens: bool = through_lens.call(shot)
+		for effect: CompositorEffect in shutters:
+			effect.set(&"shutter_angle", 0.0 if by_lens else 360.0)
+		for effect in real_time_lenses:
+			effect.enabled = not by_lens
+		get_viewport().use_taa = taa_before and not by_lens
+		var at_start := true
+		while at_start or seconds < total:
+			# Before this frame's nodes process and render: the pose shows this frame. Also before the very first
+			# pose: a step before this one may have handed over after its frame was drawn.
+			await get_tree().process_frame
+			if at_start:
+				camera.make_current()  # the cut, when this is not the first shot
+			else:
+				seconds = minf(seconds + get_process_delta_time(), total)
+				if total - seconds < 1e-9:
+					seconds = total  # summed steps end a rounding error short: no extra frame for it
+			shot.call(&"pose_camera", seconds)
+			if at_start:
+				# Pre-roll: the first pose drawn some frames before the shot begins, so exposure, fog and other
+				# history settle on the new view. A recording's clip leaves these frames out (see "clip").
+				for frame in preroll:
+					await get_tree().process_frame
+					shot.call(&"pose_camera", seconds)
+			at_start = false
+			var pose := camera.global_transform
+			probe.transform = Transform3D(Basis(), pose.origin)
+			var hits := camera.get_world_3d().direct_space_state.intersect_shape(probe, 1)
+			if not hits.is_empty():
+				blocked.append({"time": snappedf(clock + seconds, 0.001), "shot": shot_name,
+						"collider": String((hits[0]["collider"] as Node).get_path())})
+			# What the camera really has on: the distances its depth of field keeps sharp between ([] when off).
+			var lens := camera.attributes as CameraAttributesPractical
+			var sharp: Array = []
+			if lens != null and lens.dof_blur_near_enabled and lens.dof_blur_far_enabled:
+				sharp = [lens.dof_blur_near_distance, lens.dof_blur_far_distance]
+			frames.append({"time": clock + seconds, "shot": shot_name, "position": [pose.origin.x,
+					pose.origin.y, pose.origin.z], "forward": [-pose.basis.z.x, -pose.basis.z.y, -pose.basis.z.z],
+					"fov": camera.fov, "focus": shot.call(&"lens_at", &"focus", seconds), "sharp": sharp,
+					# The number of the frame that shows this pose, which is its file in a recording: Godot's count of
+					# process frames (not of frames drawn, which stops while a window is minimized). Measured: the
+					# file with this number is the first to show a shot's first pose, with and without steps before.
+					"drawn": Engine.get_process_frames()})
+			if noted != null:
+				noted.store_line("%d %s" % [frames[-1]["drawn"], shot_name])
+				noted.flush()
+			if shot.get(&"shake") > 0.0:  # handheld: what the hand added (degrees: pitch, yaw, roll) and the aim without it
+				var wander: Vector3 = shot.call(&"shake_at", seconds)
+				var aim: Vector3 = -(shot.call(&"steady", seconds) as Transform3D).basis.z
+				frames[-1]["wander"] = [wander.x, wander.y, wander.z]
+				frames[-1]["steady_forward"] = [aim.x, aim.y, aim.z]
+			if shot.call(&"aim_target") != null:  # a shot that follows a target: the point it aimed at this frame
+				var point: Vector3 = shot.call(&"aim_point")
+				frames[-1]["aim_target"] = [point.x, point.y, point.z]
+			if by_lens:
+				frames[-1]["sharp"] = []  # the real-time blur goes off
+				var point: Vector2 = shot.call(&"aim_through_lens", seconds, drawn % samples, f_stop)
+				frames[-1]["lens_point"] = [point.x, point.y]
+			if samples > 0:
+				frames[-1]["shutter_angle"] = shutters.keys()[0].get(&"shutter_angle") if not shutters.is_empty() else 0.0
+			drawn += 1
+		var index := 0
+		for key: Node3D in shot.call(&"keys"):
+			var at: float = shot.call(&"key_time", index)
+			var reached: Transform3D = shot.call(&"steady", at)  # where the path is and aims (at its target, if it follows one), whatever a handheld shot adds
+			index += 1
+			keys.append({"name": String(key.name), "shot": shot_name, "time": clock + at,
+					"pose_position": [reached.origin.x, reached.origin.y, reached.origin.z],
+					"pose_forward": [-reached.basis.z.x, -reached.basis.z.y, -reached.basis.z.z],
+					"position": [key.global_position.x, key.global_position.y, key.global_position.z],
+					"forward": [-key.global_basis.z.x, -key.global_basis.z.y, -key.global_basis.z.z],
+					"fov": shot.call(&"lens_at", &"fov", at) if shot.call(&"lens_at", &"fov", at) > 0.0 else camera.fov,
+					"focus": shot.call(&"lens_at", &"focus", at), "hold": maxf(float(key.get_meta(&"hold", 0.0)), 0.0)})
+		played.append({"path": shot_name, "take": String(shot.name) if as_take else "",
+				"start": clock, "seconds": total, "length_m": shot.call(&"length"),
+				"speed": shot.call(&"cruise_speed"), "ease_seconds": shot.get(&"ease_seconds"),
+				"shake": shot.get(&"shake"),
+				"aim_frame": [shot.get(&"aim_frame").x, shot.get(&"aim_frame").y],
+				"aim_at": String((shot.call(&"aim_target") as Node).get_path()) if shot.call(&"aim_target") != null else ""})
+		clock += total
+		length += shot.call(&"length")
+	await get_tree().process_frame  # the last pose is drawn before the camera goes back
+	for shot: Node3D in shots:
+		shot.call(&"release_camera")  # depth of field from focus keys does not outlive the step
+	if camera_before != null and is_instance_valid(camera_before):
+		camera_before.make_current()
+	for effect: CompositorEffect in shutters:
+		effect.set(&"shutter_angle", shutters[effect])
+	for effect in real_time_lenses:
+		effect.enabled = true
+	get_viewport().use_taa = taa_before
+	# speed and ease_seconds are the first shot's: one path has no other. A frame's time is path time: each shot's
+	# last frame is a partial step, so after a cut the clip runs up to one frame behind per shot (the list index
+	# is the clip frame).
+	write_json("camera_path.json", {"path": String(path.name), "seconds": clock, "length_m": length,
+			"speed": shots[0].call(&"cruise_speed"), "ease_seconds": shots[0].get(&"ease_seconds"), "shots": played,
+			"keys": keys, "frames": frames, "blocked": blocked, "preroll_frames": preroll,
+			"full_shutters": shutters.size(), "after": {"projection": shots[0].call(&"camera").projection,
+			"shutters_restored": shutters.keys().all(func(e: CompositorEffect) -> bool:
+					return e.get(&"shutter_angle") == shutters[e]), "taa_restored": get_viewport().use_taa == taa_before}})
+	var ok := blocked.is_empty()
+	print("CAMERA PATH %s %s %d shots %.2fs %.2fm %d frames, %d inside geometry" % ["OK" if ok else "FAIL", path.name,
+			shots.size(), clock, length, frames.size(), blocked.size()])
+	return {"step": "camera_path", "ok": ok, "path": String(path.name), "shots": shots.size(),
+			"seconds": snappedf(clock, 0.001), "length_m": snappedf(length, 0.001), "frames": frames.size(),
+			"file": "camera_path.json", "blocked_frames": blocked.size(), "first_blocked": blocked[0] if not ok else {},
+			"reason": "" if ok else "the camera is within %s m of collision geometry in %d frames, from %ss (%s)" % [
+				CAMERA_CLEARANCE, blocked.size(), blocked[0]["time"] if not ok else 0, blocked[0]["collider"] if not ok else ""]}
 
 
 func _step_route_and_perf() -> Array[Dictionary]:
@@ -844,6 +1054,11 @@ func _update_exposure_hud() -> void:
 
 ## Every AaaAutoExposure in use: on WorldEnvironment and Camera3D compositors (the effect has no node of its own).
 func exposure_effects() -> Array[CompositorEffect]:
+	return _effects_where(func(effect: CompositorEffect) -> bool: return effect.has_method(&"request_readout"))
+
+
+## The compositor effects of the world and of every camera that `wanted` accepts, each once.
+func _effects_where(wanted: Callable) -> Array[CompositorEffect]:
 	var effects: Array[CompositorEffect] = []
 	for node in get_tree().root.find_children("*", "", true, false):
 		var compositor: Compositor = null
@@ -854,7 +1069,7 @@ func exposure_effects() -> Array[CompositorEffect]:
 		if compositor == null:
 			continue
 		for effect in compositor.compositor_effects:
-			if effect != null and effect.has_method(&"request_readout") and effect not in effects:
+			if effect != null and effect not in effects and wanted.call(effect):
 				effects.append(effect)
 	return effects
 
@@ -975,6 +1190,9 @@ func set_value(kind: String, target: String, key: String, value_text: String) ->
 	var node := scene.get_node_or_null(target) if scene != null else null
 	if node == null:
 		return "no node at %s" % target
+	if key.begins_with("metadata/"):  # metadata need not exist yet: a test may add a key's fov or focus
+		node.set(key, value)
+		return ""
 	if not key.get_slice(":", 0) in node:
 		return "%s has no property %s" % [target, key]
 	var converted := Values.coerce(value, node.get_indexed(key))

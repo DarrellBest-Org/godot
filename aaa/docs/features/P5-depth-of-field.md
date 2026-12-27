@@ -1,8 +1,8 @@
 # P5 Depth of field
 
-**Rating: 62 / 100.** Goal: 100. Focus blur.
+**Rating: 65 / 100.** Goal: 100. Focus blur.
 
-**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool, no G18 focus key yet.
+**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool. 62 to 65 (2026-12-26): accumulated depth of field for recordings (`playtest --camera-samples N --camera-fstop F`), focused by the camera path's `focus` keys. On the pool's focus pull the picture moves per metre across the lens as a thin lens says, within the measurement's 20 px or so: 14 and 45 px for the duck's beak just in front of the focus (32), 217 to 219 px for the wall behind (216 at 3 m).
 
 ## What 100 looks like
 
@@ -39,8 +39,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   Godot's has 0.03 to 0.12, no halo beside an object in focus. Numbers in [COMMANDS.md](../COMMANDS.md). Not on in the pool.
 - **Gap to 100:** PASS-MS is not measured (no GPU here). The edge test is against the accumulation, not Cycles. Rims of
   small discs are soft; true sprites for the brightest lights would sharpen them. Under MSAA up to a fifth of a small
-  lamp's light is lost at its rim. Accumulation runs only in the test scene, not for recordings. Transparent surfaces
-  blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe). Camera paths have no focus key.
+  lamp's light is lost at its rim. Accumulated recordings use a round, full-frame lens only (no blades or cat's eye). Transparent surfaces
+  blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe).
 
 ## How it gets built
 
@@ -51,5 +51,5 @@ Next steps, in order:
 
 1. Measure the passes on Thor or the RTX 3080
 2. A focus key per camera-path key (G18) that sets `focus_distance`
-3. Accumulation DOF for `playtest --record` (dof_check.gd's sheared cameras are the method)
+3. Accumulation DOF for `playtest --record` (done: `--camera-fstop`; open: blades, cat's eye, sensor size)
 4. Scatter the brightest lights as sprites

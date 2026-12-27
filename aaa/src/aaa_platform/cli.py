@@ -70,6 +70,8 @@ USAGE_CODES = {
     "missing_extra",
     "no_display",
     "bad_json",
+    "no_scene",
+    "bad_scene",
     "bad_budget",
     "unknown_pass",
     "perf_mismatch",
@@ -139,6 +141,14 @@ def build_parser() -> argparse.ArgumentParser:
     tree = scene.add_parser("tree", help="print a scene's node tree")
     tree.add_argument("scene")
     tree.add_argument("--depth", type=int, default=3)
+    sdiff = scene.add_parser("diff", help="human-readable semantic diff of two .tscn files (no Godot needed)")
+    sdiff.add_argument("a", help="before .tscn (res:// or file path)")
+    sdiff.add_argument("b", help="after .tscn (res:// or file path)")
+    smerge = scene.add_parser("merge", help="three-way semantic merge of .tscn files (no Godot needed)")
+    smerge.add_argument("base", help="common ancestor .tscn")
+    smerge.add_argument("ours", help="our .tscn")
+    smerge.add_argument("theirs", help="their .tscn")
+    smerge.add_argument("--out", help="write the merged .tscn here when there are no conflicts")
 
     bake = commands.add_parser("bake", help="bake a scene's LightmapGI in the editor (needs a GPU or xvfb)")
     bake.add_argument("scene")
@@ -193,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
     glass.add_argument("--out", help="PNG path (default: artifacts/decals/stained_glass_<seed>.png)")
     glass.add_argument("--size", type=int, nargs=2, default=(512, 1024), metavar=("W", "H"))
 
-    ies = commands.add_parser("ies", help="IESNA LM-63 Type C profile to a Godot light projector PNG and JSON")
+    ies = commands.add_parser("ies", help="IESNA LM-63 profile (Types A, B, C) to a Godot light projector PNG and JSON")
     ies.add_argument("source", help="IESNA LM-63 .ies file")
     ies.add_argument("--kind", choices=("spot", "omni"), default="spot", help="projector layout: spot or omni")
     ies.add_argument("--out", help="PNG path (default: artifacts/ies/<name>_<kind>.png); writes .json beside it")
@@ -302,6 +312,10 @@ def build_parser() -> argparse.ArgumentParser:
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
     lod_pop.add_argument("--out", help="folder for the frames (default: artifacts/lod_pop/<model>)")
+    lod_gate = commands.add_parser("lod-gate", help="lod-pop for every model with LODs under folders; fail over budget")
+    lod_gate.add_argument("paths", nargs="+", help="res:// folders or models")
+    lod_gate.add_argument("--max-drop", type=float, default=0.02, help="worst switch_drop allowed (G1's POP budget)")
+    lod_gate.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
 
     world = commands.add_parser(
         "world-stream", help="hitches, pop-in, thrash and memory of a camera flown through a streamed world (G6)"
@@ -377,6 +391,16 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
     validate.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
 
+    ui_audit_cmd = commands.add_parser(
+        "ui-audit",
+        help="walk pad focus, test popup focus restore, pseudo-localize for clipped labels, check screen-reader names",
+    )
+    ui_audit_cmd.add_argument("scene", help="res:// UI scene to audit")
+    ui_audit_cmd.add_argument(
+        "--expansion", type=float, default=0.4, help="pseudo-localization length expansion (0.0 to 2.0, default 0.4)"
+    )
+    ui_audit_cmd.add_argument("--rendered", action="store_true", help="render the menu and overlay the focus map on it")
+    ui_audit_cmd.add_argument("--out", help="folder for ui_audit.json and focus_map.png (default: artifacts/ui_audit)")
     audit = commands.add_parser(
         "audit",
         help="find what wastes disk space, VRAM and frame time (extends validate, Godot-free with incremental cache)",
@@ -399,6 +423,37 @@ def build_parser() -> argparse.ArgumentParser:
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
     play.add_argument("--route", nargs="?", const="", default=None, help="walk a route (default: the first)")
+    play.add_argument(
+        "--camera-path",
+        nargs="?",
+        const="",
+        default=None,
+        help="play a camera path or sequence after the shots (default: the first)",
+    )
+    play.add_argument(
+        "--camera-preroll",
+        type=int,
+        metavar="FRAMES",
+        help="with --camera-path: draw each shot's first pose this many frames before it starts, and cut a "
+        "recording's clip to the path's own frames (a trailer)",
+    )
+    play.add_argument(
+        "--camera-samples",
+        type=int,
+        default=1,
+        metavar="N",
+        help="with --camera-path and --record: draw N frames per clip frame and average those inside the shutter "
+        "(true motion blur; 16 is a good start)",
+    )
+    play.add_argument(
+        "--camera-shutter", type=float, default=180.0, metavar="DEGREES", help="shutter of --camera-samples (180)"
+    )
+    play.add_argument(
+        "--camera-fstop",
+        type=float,
+        metavar="F",
+        help="with --camera-samples: true depth of field at this f-stop, focused by the path's focus keys",
+    )
     play.add_argument("--perf", type=float, metavar="SECONDS", help="record frame times (during the route if any)")
     play.add_argument("--smoke", type=float, metavar="SECONDS")
     play.add_argument("--quality", default="medium")
@@ -475,7 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--threshold",
         type=float,
-        help="passing score: lowest for ssim (default 0.97) and dinov2 (0.99), highest for flip and lpips (required)",
+        help="passing score: lowest for ssim (0.97) and dinov2 (0.99), highest for flip (0.05) and lpips (0.013)",
     )
     check.add_argument("--scene", help="res:// scene to run instead of the main scene")
     check.add_argument("--quality", default="medium")
@@ -557,6 +612,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
+        "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
         "world-stream": lambda: platform.world_stream(
             Flight(
                 speed=args.speed,
@@ -596,6 +652,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
+        "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
         "audit": lambda: platform.audit(
             args.folders or None,
             max_texture=args.max_texture,
@@ -607,6 +664,11 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
+            camera_path=args.camera_path,
+            camera_preroll=args.camera_preroll,
+            camera_samples=args.camera_samples,
+            camera_shutter=args.camera_shutter,
+            camera_fstop=args.camera_fstop,
             perf_seconds=args.perf,
             smoke_seconds=args.smoke,
             quality=args.quality,
@@ -639,6 +701,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
+        if args.scene_command == "diff":
+            return platform.scene_diff(args.a, args.b)
+        if args.scene_command == "merge":
+            return platform.scene_merge(args.base, args.ours, args.theirs, out=args.out)
         return platform.edit_scene(
             args.scene,
             _json_file(args.ops),
