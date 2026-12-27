@@ -70,8 +70,6 @@ namespace respv {
         case SpvOpAccessChain:
         case SpvOpDecorate:
         case SpvOpMemberDecorate:
-        case SpvOpVectorExtractDynamic:
-        case SpvOpVectorInsertDynamic:
         case SpvOpVectorShuffle:
         case SpvOpCompositeConstruct:
         case SpvOpCompositeExtract:
@@ -381,7 +379,6 @@ namespace respv {
             rOperandWordSkip = UINT32_MAX;
             rOperandWordSkipString = false;
             return true;
-        case SpvOpVectorExtractDynamic:
         case SpvOpVectorShuffle:
         case SpvOpCompositeInsert:
         case SpvOpSampledImage:
@@ -459,7 +456,6 @@ namespace respv {
             rOperandWordSkipString = false;
             return true;
         case SpvOpImageTexelPointer:
-        case SpvOpVectorInsertDynamic:
         case SpvOpSelect:
         case SpvOpBitFieldSExtract:
         case SpvOpBitFieldUExtract:

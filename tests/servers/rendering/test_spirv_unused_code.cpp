@@ -59,10 +59,11 @@ struct Code {
 	uint32_t has(uint32_t p_op) const { return count(after, p_op); }
 };
 
-Code clean(const String &p_functions, const String &p_main) {
+Code clean(const String &p_functions, const String &p_main, uint32_t p_constant = 0) {
 	const String source = "#version 450\n"
 						  "layout(location = 0) in vec2 uv;\n"
 						  "layout(location = 0) out vec4 color;\n"
+						  "layout(constant_id = 3) const uint bits = 0;\n"
 						  "layout(set = 0, binding = 0) uniform sampler2D picture;\n" +
 			p_functions + "\nvoid main() {\n" + p_main + "\n}\n";
 	String error;
@@ -71,7 +72,8 @@ Code clean(const String &p_functions, const String &p_main) {
 	Code code;
 	code.before.resize(spirv.size() / sizeof(uint32_t));
 	memcpy(code.before.ptr(), spirv.ptr(), spirv.size());
-	REQUIRE(SpirvUnusedCode::remove(code.before.ptr(), code.before.size(), code.after));
+	const SpirvUnusedCode::Constant constant = { 3, p_constant };
+	REQUIRE(SpirvUnusedCode::remove(code.before.ptr(), code.before.size(), &constant, 1, code.after));
 	return code;
 }
 
@@ -137,12 +139,31 @@ TEST_CASE("[SpirvUnusedCode] What a function hands back through a parameter, or 
 	CHECK(unread.has(SpvOpFunction) == 1);
 }
 
+TEST_CASE("[SpirvUnusedCode] A known constant settles a branch, and what led to the other side goes") {
+	const String functions = "uint get_bits() { return bits; }\nbool plain() { return ((get_bits() >> 2) & 1U) != 0; }";
+	const String main = "vec4 rich = texture(picture, uv);\n"
+						"vec4 result;\n"
+						"if (plain()) { result = vec4(uv, 0.0, 1.0); } else { result = rich; }\n"
+						"color = vec4(result.rgb, plain() ? 1.0 : result.a);";
+	const Code plain = clean(functions, main, 4);
+	CHECK(plain.has(SpvOpImageSampleImplicitLod) == 0);
+	CHECK(plain.has(SpvOpBranchConditional) == 0);
+	CHECK(plain.has(SpvOpSelectionMerge) == 0);
+	CHECK(plain.has(SpvOpFunction) == 1);
+	const Code rich = clean(functions, main, 2);
+	CHECK(rich.has(SpvOpImageSampleImplicitLod) == 1);
+	CHECK(rich.has(SpvOpBranchConditional) == 0);
+	const Code kills = clean(functions, "if (plain()) { discard; }\ncolor = texture(picture, uv);", 4);
+	CHECK(kills.has(SpvOpKill) == 1);
+	CHECK(kills.has(SpvOpImageSampleImplicitLod) == 0);
+}
+
 TEST_CASE("[SpirvUnusedCode] What is not known is left alone") {
 	LocalVector<uint32_t> result;
 	const uint32_t nothing[] = { SpvMagicNumber, 0x10300, 0, 8, 0 };
-	CHECK_FALSE(SpirvUnusedCode::remove(nothing, 5, result));
+	CHECK_FALSE(SpirvUnusedCode::remove(nothing, 5, nullptr, 0, result));
 	const uint32_t cut_short[] = { SpvMagicNumber, 0x10300, 0, 8, 0, (9 << 16) | SpvOpFunction };
-	CHECK_FALSE(SpirvUnusedCode::remove(cut_short, 6, result));
+	CHECK_FALSE(SpirvUnusedCode::remove(cut_short, 6, nullptr, 0, result));
 	CHECK(result.is_empty());
 }
 

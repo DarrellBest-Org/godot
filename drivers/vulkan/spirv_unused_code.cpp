@@ -62,6 +62,7 @@ struct Instruction {
 	uint32_t block = 0;
 	Kind kind = Kind::UNKNOWN;
 	bool live = false;
+	uint32_t picked = 0; // For a selection between two values by a known constant: the one it is.
 };
 
 // A selection or a loop: the blocks from its header up to, and without, its merge block.
@@ -71,7 +72,8 @@ struct Construct {
 	uint32_t continue_target = NONE;
 	uint32_t parent = NONE;
 	bool loop = false;
-	bool repeats = false; // Its blocks don't run in the order they are written in. A function put in place of its call is a loop that doesn't.
+	bool folded = false; // A known constant decides, so it is no choice.
+	bool any_order = false; // Its blocks don't run in the order they are written in.
 	bool live = false;
 	LocalVector<uint32_t> exits; // Blocks inside whose branch decides what else of the construct runs.
 };
@@ -83,6 +85,7 @@ struct Block {
 	uint32_t merge = NONE; // The merge instruction.
 	uint32_t own = NONE; // The construct it is the header of.
 	uint32_t inside = NONE; // The innermost construct it is in, not counting its own.
+	uint32_t taken = 0; // The label its branch goes to, when a known constant decides.
 	bool reachable = false;
 };
 
@@ -102,6 +105,7 @@ struct Function {
 	LocalVector<uint32_t> calls; // The calls of this function.
 	LocalVector<uint32_t> returns; // Those that decide what else runs, or give a value.
 	bool live = false;
+	bool called = false; // From the start of the shader, by whatever way.
 	bool has_effect = false; // It can't be left out wherever it is called.
 };
 
@@ -253,6 +257,8 @@ void for_each_use(const uint32_t *p_words, uint32_t p_op, uint32_t p_count, F &&
 
 class Remover {
 	const uint32_t *code = nullptr;
+	const SpirvUnusedCode::Constant *constants = nullptr;
+	uint32_t constant_count = 0;
 	uint32_t word_count = 0;
 	uint32_t glsl_ext = 0;
 	uint32_t entry = 0; // The id of the function the shader starts with.
@@ -267,11 +273,20 @@ class Remover {
 	LocalVector<uint32_t> block_of_label; // By id.
 	LocalVector<uint32_t> function_of; // By id: the function with this id, or the one a parameter is of.
 	LocalVector<uint32_t> variable_of; // By id.
+	LocalVector<uint32_t> constant_ids; // Of the constants we were given: the id each one has here.
+	LocalVector<uint32_t> constant_of; // By id: where a constant is declared.
 	LocalVector<uint32_t> work;
 
 	const uint32_t *words(const Instruction &p_instruction) const { return code + p_instruction.offset; }
 
+	template <typename F>
+	void for_each_need(const Instruction &p_instruction, F &&p_use) const;
 	bool parse();
+	void fold();
+	bool evaluate(uint32_t p_id, uint32_t &r_value, uint32_t p_depth = 0) const;
+	bool evaluate(uint32_t p_op, const uint32_t *p_operands, uint32_t p_count, uint32_t &r_value, uint32_t p_depth) const;
+	bool is_edge(uint32_t p_from, uint32_t p_to) const;
+	void mark_called(uint32_t p_function);
 	bool build_constructs();
 	bool add_edge(uint32_t p_from, uint32_t p_to);
 	bool build_variables();
@@ -294,13 +309,12 @@ class Remover {
 	void need_calls(uint32_t p_function);
 	void need_function(uint32_t p_function);
 	void need_construct(uint32_t p_construct);
-	bool is_plain(uint32_t p_construct) const;
 	void need_block(uint32_t p_block);
 	void spread();
 	void write(LocalVector<uint32_t> &r_code) const;
 
 public:
-	bool run(const uint32_t *p_code, uint32_t p_word_count, LocalVector<uint32_t> &r_code);
+	bool run(const uint32_t *p_code, uint32_t p_word_count, const SpirvUnusedCode::Constant *p_constants, uint32_t p_constant_count, LocalVector<uint32_t> &r_code);
 };
 
 void Remover::add_variable(uint32_t p_id, bool p_global) {
@@ -315,12 +329,13 @@ bool Remover::parse() {
 		return false;
 	}
 	const uint32_t bound = code[3];
-	for (LocalVector<uint32_t> *by_id : { &definition, &block_of_label, &function_of, &variable_of }) {
+	for (LocalVector<uint32_t> *by_id : { &definition, &block_of_label, &function_of, &variable_of, &constant_of }) {
 		by_id->resize(bound);
 		for (uint32_t &entry_of_id : *by_id) {
 			entry_of_id = NONE;
 		}
 	}
+	constant_ids.resize_initialized(constant_count);
 	LocalVector<bool> own_pointer_type; // By id: a pointer to what only this shader sees.
 	own_pointer_type.resize_initialized(bound);
 
@@ -365,8 +380,16 @@ bool Remover::parse() {
 				glsl_ext = w[1];
 			} else if (op == SpvOpTypePointer) {
 				own_pointer_type[w[1]] = w[2] == SpvStorageClassFunction || w[2] == SpvStorageClassPrivate;
+			} else if ((op >= SpvOpConstantTrue && op <= SpvOpConstant) || (op >= SpvOpSpecConstantTrue && op <= SpvOpSpecConstantOp)) {
+				constant_of[w[2]] = offset;
 			} else if (op == SpvOpVariable && w[3] == SpvStorageClassPrivate) {
 				add_variable(w[2], true);
+			} else if (op == SpvOpDecorate && w[2] == SpvDecorationSpecId) {
+				for (uint32_t i = 0; i < constant_count; i++) {
+					if (constants[i].id == w[3]) {
+						constant_ids[i] = w[1];
+					}
+				}
 			} else if (op == SpvOpGroupDecorate || op == SpvOpGroupMemberDecorate) {
 				return false;
 			}
@@ -446,6 +469,129 @@ bool Remover::parse() {
 	return !in_function && entry != 0 && function_of[entry] != NONE;
 }
 
+bool Remover::evaluate(uint32_t p_op, const uint32_t *p_operands, uint32_t p_count, uint32_t &r_value, uint32_t p_depth) const {
+	uint32_t v[2] = {};
+	for (uint32_t i = 0; i < p_count; i++) {
+		if (i >= 2 || !evaluate(p_operands[i], v[i], p_depth + 1)) {
+			return false;
+		}
+	}
+	switch (p_op) {
+		case SpvOpShiftRightLogical:
+			r_value = v[1] < 32 ? v[0] >> v[1] : 0;
+			return v[1] < 32;
+		case SpvOpBitwiseAnd:
+			r_value = v[0] & v[1];
+			return true;
+		case SpvOpBitwiseOr:
+			r_value = v[0] | v[1];
+			return true;
+		case SpvOpIEqual:
+		case SpvOpLogicalEqual:
+			r_value = v[0] == v[1];
+			return true;
+		case SpvOpINotEqual:
+		case SpvOpLogicalNotEqual:
+			r_value = v[0] != v[1];
+			return true;
+		case SpvOpLogicalNot:
+			r_value = v[0] == 0;
+			return true;
+		case SpvOpLogicalAnd:
+			r_value = v[0] && v[1];
+			return true;
+		case SpvOpLogicalOr:
+			r_value = v[0] || v[1];
+			return true;
+		default:
+			return false;
+	}
+}
+
+// What the renderer asks of its specialization constants: whether bits of them are set. Whole numbers of 32 bits and booleans.
+bool Remover::evaluate(uint32_t p_id, uint32_t &r_value, uint32_t p_depth) const {
+	if (p_depth > 16) {
+		return false;
+	}
+	if (constant_of[p_id] != NONE) {
+		const uint32_t *w = &code[constant_of[p_id]];
+		switch (w[0] & 0xFFFF) {
+			case SpvOpConstantTrue:
+			case SpvOpConstantFalse:
+				r_value = (w[0] & 0xFFFF) == SpvOpConstantTrue;
+				return true;
+			case SpvOpConstant:
+				r_value = w[3];
+				return (w[0] >> 16) == 4;
+			case SpvOpSpecConstant:
+			case SpvOpSpecConstantTrue:
+			case SpvOpSpecConstantFalse:
+				for (uint32_t i = 0; i < constant_count; i++) {
+					if (constant_ids[i] == p_id) {
+						r_value = constants[i].value;
+						return true;
+					}
+				}
+				return false;
+			case SpvOpSpecConstantOp:
+				return evaluate(w[3], w + 4, (w[0] >> 16) - 4, r_value, p_depth);
+			default:
+				return false;
+		}
+	}
+	if (definition[p_id] == NONE) {
+		return false;
+	}
+	const Instruction &instruction = instructions[definition[p_id]];
+	const uint32_t *w = words(instruction);
+	if (instruction.kind == Kind::CALL) {
+		// Each constant has a function that asks for it: one block, no parameters.
+		const uint32_t called = function_of[w[3]];
+		if (called == NONE || instruction.words != 4 || functions[called].end_block != functions[called].first_block + 1) {
+			return false;
+		}
+		const Instruction &end = instructions[blocks[functions[called].first_block].terminator];
+		return end.op == SpvOpReturnValue && evaluate(words(end)[1], r_value, p_depth + 1);
+	}
+	return instruction.kind == Kind::VALUE && evaluate(instruction.op, w + 3, instruction.words - 3, r_value, p_depth);
+}
+
+void Remover::fold() {
+	for (Instruction &instruction : instructions) {
+		const uint32_t *w = words(instruction);
+		uint32_t value = 0;
+		if (instruction.op == SpvOpSelect && evaluate(w[3], value)) {
+			instruction.picked = w[value ? 4 : 5];
+		} else if (instruction.op == SpvOpBranchConditional) {
+			Block &block = blocks[instruction.block];
+			if (block.merge != NONE && instructions[block.merge].op == SpvOpSelectionMerge && evaluate(w[1], value)) {
+				block.taken = w[value ? 2 : 3];
+			}
+		}
+	}
+}
+
+bool Remover::is_edge(uint32_t p_from, uint32_t p_to) const {
+	return blocks[p_from].reachable && (blocks[p_from].taken == 0 || blocks[p_from].taken == blocks[p_to].label);
+}
+
+// The ids an instruction needs, now that some choices are known.
+template <typename F>
+void Remover::for_each_need(const Instruction &p_instruction, F &&p_use) const {
+	const uint32_t *w = words(p_instruction);
+	if (p_instruction.picked != 0) {
+		p_use(p_instruction.picked);
+	} else if (p_instruction.kind == Kind::PHI) {
+		for (uint32_t i = 3; i + 1 < p_instruction.words; i += 2) {
+			if (is_edge(block_of_label[w[i + 1]], p_instruction.block)) {
+				p_use(w[i]);
+			}
+		}
+	} else if (p_instruction.kind != Kind::TERMINATOR || blocks[p_instruction.block].taken == 0) {
+		for_each_use(w, p_instruction.op, p_instruction.words, p_use);
+	}
+}
+
 uint32_t Remover::function_of_block(uint32_t p_block) const {
 	uint32_t function = 0;
 	while (p_block >= functions[function].end_block) {
@@ -487,6 +633,7 @@ bool Remover::build_constructs() {
 		if (construct.loop && (construct.continue_target == NONE || construct.continue_target < b || construct.continue_target >= construct.merge)) {
 			return false;
 		}
+		construct.folded = blocks[b].taken != 0;
 		blocks[b].own = constructs.size();
 		open.push_back(constructs.size());
 		constructs.push_back(construct);
@@ -496,6 +643,9 @@ bool Remover::build_constructs() {
 		blocks[f.first_block].reachable = true;
 	}
 	for (uint32_t b = 0; b < blocks.size(); b++) {
+		if (!blocks[b].reachable) {
+			continue; // Its code goes.
+		}
 		const Instruction &terminator = instructions[blocks[b].terminator];
 		const uint32_t *w = words(terminator);
 		switch (terminator.op) {
@@ -506,7 +656,11 @@ bool Remover::build_constructs() {
 				break;
 			case SpvOpBranchConditional:
 			case SpvOpSwitch: {
-				if (terminator.op == SpvOpBranchConditional) {
+				if (blocks[b].taken != 0) {
+					if (!add_edge(b, block_of_label[blocks[b].taken])) {
+						return false;
+					}
+				} else if (terminator.op == SpvOpBranchConditional) {
 					if (!add_edge(b, block_of_label[w[2]]) || !add_edge(b, block_of_label[w[3]])) {
 						return false;
 					}
@@ -544,7 +698,7 @@ bool Remover::add_edge(uint32_t p_from, uint32_t p_to) {
 	if (p_to <= p_from) {
 		const uint32_t loop = blocks[p_to].own;
 		if (loop != NONE && constructs[loop].loop && is_inside(p_from, loop)) {
-			constructs[loop].repeats = constructs[loop].repeats || blocks[p_from].reachable;
+			constructs[loop].any_order = true;
 			return true;
 		}
 		// The default case is written before the others, also when the last of them runs on into it.
@@ -552,10 +706,10 @@ bool Remover::add_edge(uint32_t p_from, uint32_t p_to) {
 		if (choice == NONE || blocks[p_from].own != NONE || blocks[p_from].inside != choice || instructions[blocks[constructs[choice].header].terminator].op != SpvOpSwitch) {
 			return false;
 		}
-		constructs[choice].repeats = true;
+		constructs[choice].any_order = true;
 		return true;
 	}
-	blocks[p_to].reachable = blocks[p_to].reachable || blocks[p_from].reachable;
+	blocks[p_to].reachable = true;
 
 	// The innermost construct whose choice this block follows.
 	const uint32_t innermost = blocks[p_from].own != NONE ? blocks[p_from].own : blocks[p_from].inside;
@@ -588,6 +742,9 @@ uint32_t Remover::base_of(uint32_t p_pointer) const {
 bool Remover::build_variables() {
 	for (uint32_t i = 0; i < instructions.size(); i++) {
 		const Instruction &instruction = instructions[i];
+		if (!blocks[instruction.block].reachable) {
+			continue;
+		}
 		const uint32_t *w = words(instruction);
 		if (instruction.kind == Kind::LOAD || instruction.kind == Kind::STORE) {
 			const uint32_t base = base_of(w[instruction.kind == Kind::LOAD ? 3 : 1]);
@@ -603,7 +760,7 @@ bool Remover::build_variables() {
 		// A pointer to one of our variables may go into a call, and nowhere else.
 		const bool chain = instruction.op == SpvOpAccessChain || instruction.op == SpvOpInBoundsAccessChain || instruction.op == SpvOpCopyObject;
 		bool known = true;
-		for_each_use(w, instruction.op, instruction.words, [&](uint32_t p_id) {
+		for_each_need(instruction, [&](uint32_t p_id) {
 			const uint32_t at = definition[p_id];
 			const bool pointer = variable_of[p_id] != NONE || (at != NONE && (instructions[at].op == SpvOpAccessChain || instructions[at].op == SpvOpInBoundsAccessChain));
 			if (!pointer || (chain && p_id == w[3])) {
@@ -633,9 +790,13 @@ bool Remover::build_variables() {
 	}
 
 	// What can be seen from outside, wherever it is.
+	mark_called(function_of[entry]);
 	need_function(function_of[entry]);
 	for (uint32_t i = 0; i < instructions.size(); i++) {
 		const Instruction &instruction = instructions[i];
+		if (!blocks[instruction.block].reachable || !functions[function_of_block(instruction.block)].called) {
+			continue;
+		}
 		const bool outside_store = instruction.kind == Kind::STORE && variable_of[base_of(words(instruction)[1])] == NONE;
 		if (outside_store || instruction.kind == Kind::EFFECT || instruction.op == SpvOpKill || instruction.op == SpvOpTerminateInvocation) {
 			need(i);
@@ -645,7 +806,22 @@ bool Remover::build_variables() {
 	return true;
 }
 
-// Whether a load can see what a store wrote: it comes later, or both are in one loop that repeats.
+void Remover::mark_called(uint32_t p_function) {
+	Function &function = functions[p_function];
+	if (function.called) {
+		return;
+	}
+	function.called = true;
+	for (uint32_t b = function.first_block; b < function.end_block; b++) {
+		for (uint32_t i = blocks[b].first; blocks[b].reachable && i < blocks[b].terminator; i++) {
+			if (instructions[i].kind == Kind::CALL) {
+				mark_called(function_of[words(instructions[i])[3]]);
+			}
+		}
+	}
+}
+
+// Whether a load can see what a store wrote: it comes later, or both are in one loop.
 bool Remover::runs_after(uint32_t p_store, uint32_t p_load) const {
 	if (p_load > p_store) {
 		return true;
@@ -653,7 +829,7 @@ bool Remover::runs_after(uint32_t p_store, uint32_t p_load) const {
 	const uint32_t load_block = instructions[p_load].block;
 	const uint32_t store_block = instructions[p_store].block;
 	for (uint32_t c = blocks[load_block].own != NONE ? blocks[load_block].own : blocks[load_block].inside; c != NONE; c = constructs[c].parent) {
-		if (constructs[c].repeats && is_inside(store_block, c)) {
+		if (constructs[c].any_order && is_inside(store_block, c)) {
 			return true;
 		}
 	}
@@ -739,7 +915,7 @@ void Remover::spread() {
 		const Instruction instruction = instructions[index];
 		const uint32_t *w = words(instruction);
 
-		for_each_use(w, instruction.op, instruction.words, [&](uint32_t p_id) {
+		for_each_need(instruction, [&](uint32_t p_id) {
 			if (definition[p_id] != NONE) {
 				need(definition[p_id]);
 			}
@@ -756,7 +932,7 @@ void Remover::spread() {
 			// Which way the program came is what it asks.
 			for (uint32_t i = 4; i < instruction.words; i += 2) {
 				const uint32_t from = block_of_label[w[i]];
-				if (from != NONE) {
+				if (is_edge(from, instruction.block)) {
 					need(blocks[from].terminator);
 				}
 			}
@@ -781,23 +957,6 @@ void Remover::spread() {
 	}
 }
 
-// A loop that is none: it runs once, straight from its header to its merge block. Drivers do find that out, but only after they have been
-// through it as a loop, and there is one for every function re-spirv put in place of its call.
-bool Remover::is_plain(uint32_t p_construct) const {
-	const Construct &construct = constructs[p_construct];
-	if (!construct.loop || construct.repeats || construct.exits.size() != 1) {
-		return false;
-	}
-	const Block &header = blocks[construct.header];
-	const Block &last = blocks[construct.exits[0]];
-	const Block &back = blocks[construct.continue_target];
-	const Instruction &leave = instructions[last.terminator];
-	const Instruction &repeat = instructions[back.terminator];
-	return instructions[header.terminator].op == SpvOpBranch && instructions[header.first].kind != Kind::PHI && (last.inside == p_construct || construct.exits[0] == construct.header) &&
-			leave.op == SpvOpBranch && block_of_label[words(leave)[1]] == construct.merge &&
-			!back.reachable && back.inside == p_construct && repeat.op == SpvOpBranch && block_of_label[words(repeat)[1]] == construct.header;
-}
-
 void Remover::write(LocalVector<uint32_t> &r_code) const {
 	auto copy = [&](uint32_t p_offset, uint32_t p_count) {
 		const uint32_t at = r_code.size();
@@ -805,21 +964,31 @@ void Remover::write(LocalVector<uint32_t> &r_code) const {
 		memcpy(&r_code[at], &code[p_offset], p_count * sizeof(uint32_t));
 	};
 
+	// A block that never runs can still be named by a merge instruction. It stays as an empty one.
+	LocalVector<uint32_t> stub; // The instruction it then ends with.
+	stub.resize_initialized(blocks.size());
 	LocalVector<bool> kept_block;
 	kept_block.resize_initialized(blocks.size());
 	for (uint32_t b = 0; b < blocks.size();) {
-		kept_block[b] = true;
-		const uint32_t own = blocks[b].own;
-		b = own != NONE && !constructs[own].live ? constructs[own].merge : b + 1;
-	}
-
-	LocalVector<bool> plain;
-	plain.resize_initialized(constructs.size());
-	for (uint32_t c = 0; c < constructs.size(); c++) {
-		plain[c] = constructs[c].live && is_plain(c);
-		if (plain[c]) {
-			kept_block[constructs[c].continue_target] = false;
+		const Block &block = blocks[b];
+		if (!block.reachable) {
+			kept_block[b] = stub[b] != 0;
+			b++;
+			continue;
 		}
+		kept_block[b] = true;
+		if (block.own == NONE) {
+			b++;
+			continue;
+		}
+		const Construct &construct = constructs[block.own];
+		if (!construct.live || !construct.folded) {
+			stub[construct.merge] = SpvOpUnreachable;
+		}
+		if (construct.live && construct.loop) {
+			stub[construct.continue_target] = SpvOpBranch;
+		}
+		b = construct.live ? b + 1 : construct.merge;
 	}
 
 	r_code.clear();
@@ -851,9 +1020,40 @@ void Remover::write(LocalVector<uint32_t> &r_code) const {
 			const Block &block = blocks[b];
 			r_code.push_back((2 << 16) | SpvOpLabel);
 			r_code.push_back(block.label);
+			if (!block.reachable) {
+				if (stub[b] == SpvOpBranch) {
+					uint32_t loop = block.inside;
+					while (constructs[loop].continue_target != b) {
+						loop = constructs[loop].parent;
+					}
+					r_code.push_back((2 << 16) | SpvOpBranch);
+					r_code.push_back(blocks[constructs[loop].header].label);
+				} else {
+					r_code.push_back((1 << 16) | SpvOpUnreachable);
+				}
+				continue;
+			}
 			for (uint32_t i = block.first; i < block.terminator; i++) {
-				if (instructions[i].live && instructions[i].kind != Kind::MERGE) {
-					copy(instructions[i].offset, instructions[i].words);
+				const Instruction &instruction = instructions[i];
+				const uint32_t *w = words(instruction);
+				if (!instruction.live || instruction.kind == Kind::MERGE) {
+					continue;
+				}
+				if (instruction.picked != 0) {
+					for (uint32_t word : { uint32_t(4 << 16) | SpvOpCopyObject, w[1], w[2], instruction.picked }) {
+						r_code.push_back(word);
+					}
+				} else if (instruction.kind == Kind::PHI) {
+					const uint32_t at = r_code.size();
+					copy(instruction.offset, 3);
+					for (uint32_t k = 3; k + 1 < instruction.words; k += 2) {
+						if (is_edge(block_of_label[w[k + 1]], b)) {
+							copy(instruction.offset + k, 2);
+						}
+					}
+					r_code[at] = ((r_code.size() - at) << 16) | SpvOpPhi;
+				} else {
+					copy(instruction.offset, instruction.words);
 				}
 			}
 			if (block.own != NONE && !constructs[block.own].live) {
@@ -861,7 +1061,12 @@ void Remover::write(LocalVector<uint32_t> &r_code) const {
 				r_code.push_back(blocks[constructs[block.own].merge].label);
 				continue;
 			}
-			if (block.merge != NONE && !plain[block.own]) {
+			if (block.taken != 0) {
+				r_code.push_back((2 << 16) | SpvOpBranch);
+				r_code.push_back(block.taken);
+				continue;
+			}
+			if (block.merge != NONE) {
 				copy(instructions[block.merge].offset, instructions[block.merge].words);
 			}
 			copy(instructions[block.terminator].offset, instructions[block.terminator].words);
@@ -870,10 +1075,16 @@ void Remover::write(LocalVector<uint32_t> &r_code) const {
 	}
 }
 
-bool Remover::run(const uint32_t *p_code, uint32_t p_word_count, LocalVector<uint32_t> &r_code) {
+bool Remover::run(const uint32_t *p_code, uint32_t p_word_count, const SpirvUnusedCode::Constant *p_constants, uint32_t p_constant_count, LocalVector<uint32_t> &r_code) {
 	code = p_code;
 	word_count = p_word_count;
-	if (!parse() || !build_constructs() || !build_variables()) {
+	constants = p_constants;
+	constant_count = p_constant_count;
+	if (!parse()) {
+		return false;
+	}
+	fold();
+	if (!build_constructs() || !build_variables()) {
 		return false;
 	}
 	spread();
@@ -883,6 +1094,6 @@ bool Remover::run(const uint32_t *p_code, uint32_t p_word_count, LocalVector<uin
 
 } // namespace
 
-bool SpirvUnusedCode::remove(const uint32_t *p_code, uint32_t p_word_count, LocalVector<uint32_t> &r_code) {
-	return Remover().run(p_code, p_word_count, r_code);
+bool SpirvUnusedCode::remove(const uint32_t *p_code, uint32_t p_word_count, const Constant *p_constants, uint32_t p_constant_count, LocalVector<uint32_t> &r_code) {
+	return Remover().run(p_code, p_word_count, p_constants, p_constant_count, r_code);
 }

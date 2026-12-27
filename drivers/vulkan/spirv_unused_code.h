@@ -40,8 +40,16 @@
 //
 // The rules are those of any dead code elimination: what writes an output, a buffer or an image, or discards the pixel stays; so does
 // everything those need, and every branch and loop that decides about them. The rest goes.
+//
+// The specialization constants of the pipeline are needed too: they say which of the material's results a pass takes. They stay in the
+// module, for the driver to fill in as always.
 class SpirvUnusedCode {
 public:
+	struct Constant {
+		uint32_t id = 0;
+		uint32_t value = 0;
+	};
+
 	// Returns false, with r_code left alone, when the module has anything in it that this does not know. It can then be used as it is.
-	static bool remove(const uint32_t *p_code, uint32_t p_word_count, LocalVector<uint32_t> &r_code);
+	static bool remove(const uint32_t *p_code, uint32_t p_word_count, const Constant *p_constants, uint32_t p_constant_count, LocalVector<uint32_t> &r_code);
 };

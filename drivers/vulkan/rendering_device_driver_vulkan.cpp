@@ -6232,6 +6232,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	thread_local std::vector<uint8_t> respv_optimized_data;
 	thread_local LocalVector<uint32_t> used_code;
+	thread_local LocalVector<SpirvUnusedCode::Constant> used_constants;
 	thread_local LocalVector<respv::SpecConstant> respv_spec_constants;
 	thread_local LocalVector<VkShaderModule> pipeline_shader_modules;
 	thread_local LocalVector<VkSpecializationMapEntry> specialization_entries;
@@ -6280,7 +6281,19 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		}
 
 		bool use_pipeline_spec_constants = p_specialization_constants.size() > 0;
-		if (!spirv.is_empty() && p_specialization_constants.size()) {
+		if (!spirv.is_empty() && remove_unused_shader_code && vk_pipeline_stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
+			// Where most of the code is for something this pass doesn't take, the driver gets the rest. A pass that needs most of it gains nothing.
+			const uint32_t code_size = spirv.size() / sizeof(uint32_t);
+			used_constants.resize(p_specialization_constants.size());
+			for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
+				used_constants[j] = { p_specialization_constants[j].constant_id, p_specialization_constants[j].int_value };
+			}
+			if (SpirvUnusedCode::remove((const uint32_t *)spirv.ptr(), code_size, used_constants.ptr(), used_constants.size(), used_code) && used_code.size() < code_size / 2) {
+				create_module(used_code.ptr(), used_code.size() * sizeof(uint32_t), vk_pipeline_stages[i].module);
+			}
+		}
+
+		if (!spirv.is_empty() && p_specialization_constants.size() && vk_pipeline_stages[i].module == VK_NULL_HANDLE) {
 #if RECORD_PIPELINE_STATISTICS
 			uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -6310,20 +6323,13 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 				print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", spirv.size(), respv_optimized_data.size(), spec_constants, p_shader.id));
 #endif
 
-				const void *optimized_code = respv_optimized_data.data();
-				size_t optimized_size = respv_optimized_data.size();
-				if (remove_unused_shader_code && vk_pipeline_stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT && SpirvUnusedCode::remove((const uint32_t *)respv_optimized_data.data(), respv_optimized_data.size() / sizeof(uint32_t), used_code)) {
-					optimized_code = used_code.ptr();
-					optimized_size = used_code.size() * sizeof(uint32_t);
-				}
-
-				if (create_module(optimized_code, optimized_size, vk_pipeline_stages[i].module)) {
+				if (create_module(respv_optimized_data.data(), respv_optimized_data.size(), vk_pipeline_stages[i].module)) {
 					use_pipeline_spec_constants = false;
 				}
 
 #if RECORD_PIPELINE_STATISTICS
 				respv_run_time[i] = OS::get_singleton()->get_ticks_usec() - respv_start_time;
-				respv_size[i] = optimized_size;
+				respv_size[i] = respv_optimized_data.size();
 #endif
 			} else {
 #if RESPV_VERBOSE
