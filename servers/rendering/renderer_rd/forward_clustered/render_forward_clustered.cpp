@@ -124,6 +124,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	sun_shadow_data = SunShadowData();
 	gather_data = GatherData();
 	many_lights_data = ManyLightsData();
+	streaming_feedback.next_part = 0; // The images are gone.
 
 	if (cluster_builder) {
 		memdelete(cluster_builder);
@@ -2288,11 +2289,33 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
+void RenderForwardClustered::_pick_streaming_feedback_draws(RenderListType p_list, const RendererRD::TextureStreaming::FeedbackParts &p_parts) {
+	const RenderList &rl = render_list[p_list];
+	// Transparent surfaces share pixels with what is behind them, so they all come after the opaque ones.
+	const bool all_parts = p_list == RENDER_LIST_ALPHA;
+	streaming_feedback_draws.clear();
+	for (uint32_t i = 0; i < rl.elements.size(); i += rl.element_info[i].repeat) {
+		const GeometryInstanceSurfaceDataCache *surf = rl.elements[i];
+		// Things that are drawn at once share both, and neither changes from one part to the next.
+		const uint32_t mesh_surface = hash_murmur3_one_32(surf->sort.surface_index, surf->sort.geometry_id);
+		const uint32_t hash = hash_fmix32(hash_murmur3_one_32(surf->sort.material_id_lo | uint32_t(surf->sort.material_id_hi) << 24, mesh_surface));
+		if ((all_parts || p_parts.has(hash)) && surf->material->get_streaming_feedback_slots() != 0) {
+			streaming_feedback_draws.push_back(i);
+		}
+	}
+}
+
 void RenderForwardClustered::_render_streaming_feedback(RenderDataRD *p_render_data, bool p_reverse_cull, const RendererRD::MaterialStorage::Samplers &p_samplers) {
 	using RendererRD::TextureStreaming;
 	TextureStreaming *texture_streaming = RendererRD::TextureStorage::get_singleton()->get_texture_streaming();
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
 	RenderSceneDataRD *scene_data = p_render_data->scene_data;
+
+	const TextureStreaming::FeedbackParts parts = texture_streaming->begin_feedback(rb_data->streaming_feedback);
+	if (parts.count == 0) {
+		return;
+	}
 
 	RENDER_TIMESTAMP("Render Texture Streaming Feedback");
 	RD::get_singleton()->draw_command_begin_label("Render Texture Streaming Feedback");
@@ -2303,28 +2326,44 @@ void RenderForwardClustered::_render_streaming_feedback(RenderDataRD *p_render_d
 	const RID depth = rb->create_texture(RB_SCOPE_FORWARD_CLUSTERED, SNAME("streaming_feedback_depth"), RD::DATA_FORMAT_D32_SFLOAT, RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, size, 1);
 	const RID framebuffer = FramebufferCacheRD::get_singleton()->get_cache(color, depth);
 
-	texture_streaming->begin_feedback();
-
 	// Look through another point of the large pixels each time.
-	const Vector2 taa_jitter = scene_data->taa_jitter;
 	const uint32_t phase = texture_streaming->get_feedback_pass() % 16;
 	const Vector2 offset((phase * 5 % 16 + 0.5f) / 16.0f - 0.5f, (phase * 3 % 16 + 0.5f) / 16.0f - 0.5f);
+
+	const bool use_msaa = rb->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
+	streaming_feedback_depth->draw(use_msaa ? rb->get_depth_msaa(0) : rb->get_depth_texture(0), use_msaa, FramebufferCacheRD::get_singleton()->get_cache(depth), screen_size, size, offset);
+
+	const Vector2 taa_jitter = scene_data->taa_jitter;
 	scene_data->taa_jitter = offset * 2.0f / Vector2(size);
 	const uint32_t uniform_buffer_index = _setup_environment(p_render_data, true, size, size, Color());
 	scene_data->taa_jitter = taa_jitter;
 
 	const Vector<Color> clear_color = { Color(0, 0, 0, 0) };
 	for (const RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_ALPHA }) {
+		const bool clear = parts.first == 0 && list == RENDER_LIST_OPAQUE;
+		if (list == RENDER_LIST_ALPHA && !parts.has_last()) {
+			continue;
+		}
+		_pick_streaming_feedback_draws(list, parts);
+		if (streaming_feedback_draws.is_empty() && !clear) {
+			continue;
+		}
 		RID uniform_set = _setup_render_pass_uniform_set(list, nullptr, RID(), p_samplers, uniform_buffer_index);
 		RenderListParameters params(render_list[list].elements.ptr(), render_list[list].element_info.ptr(), render_list[list].elements.size(), p_reverse_cull, PASS_MODE_STREAMING_FEEDBACK, 0, true, false, uniform_set);
 		params.base_specialization = scene_shader.default_specialization;
 		params.streaming_feedback_params = texture_streaming->get_feedback_params(p_samplers.anisotropic_filtering_level, list == RENDER_LIST_ALPHA);
-		_render_list_with_draw_list(&params, framebuffer, list == RENDER_LIST_OPAQUE ? RD::DRAW_CLEAR_ALL : RD::DRAW_DEFAULT_ALL, clear_color, 0.0f);
+		if (!streaming_feedback_draws.is_empty()) {
+			params.draw_order = streaming_feedback_draws.ptr();
+			params.draw_count = streaming_feedback_draws.size();
+		} else {
+			params.element_count = 0;
+		}
+		_render_list_with_draw_list(&params, framebuffer, clear ? RD::DRAW_CLEAR_COLOR_0 : RD::DRAW_DEFAULT_ALL, clear_color);
 	}
 
 	// Upscalers sample finer mips than the internal resolution calls for.
 	const float scale = MAX(float(screen_size.x) / size.x, float(screen_size.y) / size.y) * Math::pow(2.0f, MAX(-p_samplers.mipmap_bias, 0.0f));
-	texture_streaming->read_feedback(color, scale);
+	texture_streaming->end_feedback(parts, color, scale);
 
 	RD::get_singleton()->draw_command_end_label();
 }
@@ -2563,7 +2602,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RendererRD::TextureStreaming *texture_streaming = RendererRD::TextureStorage::get_singleton()->get_texture_streaming();
 	const bool can_use_streaming_feedback = rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 1 && !p_render_data->render_region.has_area();
-	using_streaming_feedback = can_use_streaming_feedback && texture_streaming->is_feedback_recent(rb_data->streaming_feedback_frame);
+	using_streaming_feedback = can_use_streaming_feedback && texture_streaming->is_feedback_recent(rb_data->streaming_feedback);
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_probe_gi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -3145,9 +3184,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RD::get_singleton()->draw_command_end_label();
 
-	if (can_use_streaming_feedback && texture_streaming->is_feedback_due(rb_data->streaming_feedback_frame)) {
+	if (can_use_streaming_feedback) {
 		_render_streaming_feedback(p_render_data, reverse_cull, samplers);
-		rb_data->streaming_feedback_frame = texture_streaming->get_frame();
 	}
 
 	RENDER_TIMESTAMP("Resolve");
@@ -6100,6 +6138,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	ss_effects = memnew(RendererRD::SSEffects);
+	streaming_feedback_depth = memnew(RendererRD::StreamingFeedbackDepth);
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
@@ -6110,6 +6149,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;
+	}
+
+	if (streaming_feedback_depth != nullptr) {
+		memdelete(streaming_feedback_depth);
+		streaming_feedback_depth = nullptr;
 	}
 
 	if (taa != nullptr) {

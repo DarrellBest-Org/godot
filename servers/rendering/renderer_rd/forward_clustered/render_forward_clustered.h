@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/effects/fsr2.h"
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
+#include "servers/rendering/renderer_rd/effects/streaming_feedback_depth.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -158,7 +159,7 @@ public:
 		};
 
 		RID render_sdfgi_uniform_set;
-		uint64_t streaming_feedback_frame = 0; // When the feedback pass was last drawn.
+		RendererRD::TextureStreaming::FeedbackView streaming_feedback;
 
 		void ensure_specular();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -318,6 +319,9 @@ private:
 
 	// Whether the feedback pass of texture streaming covers the current view.
 	bool using_streaming_feedback = false;
+	RendererRD::StreamingFeedbackDepth *streaming_feedback_depth = nullptr;
+	LocalVector<uint32_t> streaming_feedback_draws; // Where each draw of the pass starts in the render list.
+	void _pick_streaming_feedback_draws(RenderListType p_list, const RendererRD::TextureStreaming::FeedbackParts &p_parts);
 	void _render_streaming_feedback(RenderDataRD *p_render_data, bool p_reverse_cull, const RendererRD::MaterialStorage::Samplers &p_samplers);
 
 	struct LightmapData {

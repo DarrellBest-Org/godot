@@ -264,14 +264,36 @@ bool TextureStreaming::_is_visible(const Entry &p_entry) const {
 	return p_entry.last_used_frame > 0 && p_entry.last_used_frame + VISIBLE_FRAMES >= frame;
 }
 
-void TextureStreaming::begin_feedback() {
-	feedback_pass = FeedbackReadback();
-	feedback_pass.id = ++last_feedback_id;
+TextureStreaming::FeedbackParts TextureStreaming::begin_feedback(FeedbackView &r_view) {
+	FeedbackParts parts;
+	if (!feedback_enabled) {
+		return parts;
+	}
+	const uint64_t elapsed = frame - r_view.last_part_frame;
+	if (elapsed == 0) {
+		return parts; // Drawn more than once in this frame.
+	}
+	if (elapsed > FEEDBACK_PARTS) {
+		r_view.next_part = 0; // What the first parts saw is too old.
+	}
+	if (r_view.next_part == 0) {
+		if (feedback_readbacks.size() >= MAX_FEEDBACK_READBACKS) {
+			return parts;
+		}
+		r_view.pass = FeedbackPass();
+		r_view.pass.id = ++last_feedback_id;
+	}
+	parts.first = r_view.next_part;
+	parts.count = MIN(elapsed, uint64_t(FEEDBACK_PARTS - r_view.next_part));
+	r_view.last_part_frame = frame;
+	feedback_view = &r_view;
+	return parts;
 }
 
 static_assert(TextureStreamingFeedback::SLOT_COUNT == ShaderCompiler::MAX_STREAMING_SLOTS);
 
 uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
+	FeedbackPass &feedback_pass = feedback_view->pass;
 	if (feedback_pass.material_count >= TextureStreamingFeedback::MAX_MATERIALS) {
 		return TextureStreamingFeedback::IGNORED_MATERIAL;
 	}
@@ -282,10 +304,19 @@ uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
 }
 
 uint32_t TextureStreaming::get_feedback_params(int p_anisotropy_level, bool p_transparent) const {
-	return uint32_t(feedback_pass.id & 0xFF) << 16 | uint32_t(CLAMP(p_anisotropy_level, 0, 7)) << 24 | uint32_t(p_transparent) << 31;
+	return uint32_t(feedback_view->pass.id & 0xFF) << 16 | uint32_t(CLAMP(p_anisotropy_level, 0, 7)) << 24 | uint32_t(p_transparent) << 31;
 }
 
-void TextureStreaming::read_feedback(RID p_rd_texture, float p_scale) {
+void TextureStreaming::end_feedback(const FeedbackParts &p_parts, RID p_rd_texture, float p_scale) {
+	FeedbackView &view = *feedback_view;
+	feedback_view = nullptr;
+	view.next_part = (p_parts.first + p_parts.count) % FEEDBACK_PARTS;
+	if (view.next_part != 0) {
+		return;
+	}
+	view.finished_frame = frame;
+
+	FeedbackPass &feedback_pass = view.pass;
 	if (feedback_pass.material_count == 0) {
 		return;
 	}
@@ -310,7 +341,7 @@ void TextureStreaming::_feedback_arrived(const Vector<uint8_t> &p_data, uint64_t
 		return; // Shutting down.
 	}
 	for (uint32_t i = 0; i < self->feedback_readbacks.size(); i++) {
-		const FeedbackReadback &readback = self->feedback_readbacks[i];
+		const FeedbackPass &readback = self->feedback_readbacks[i];
 		if (readback.id != p_id) {
 			continue;
 		}

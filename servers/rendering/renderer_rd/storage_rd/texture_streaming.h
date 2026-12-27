@@ -62,6 +62,30 @@ public:
 	using Handle = uint64_t;
 	static constexpr Handle INVALID_HANDLE = 0;
 
+	// What the pixels of a feedback image refer to.
+	struct FeedbackPass {
+		uint64_t id = 0;
+		float scale = 1.0f; // Size of its pixels in screen pixels.
+		uint32_t material_count = 0;
+		LocalVector<Handle> handles; // Indexed like the result of TextureStreamingFeedback::reduce().
+	};
+
+	// The feedback pass of one view. It is drawn in parts, one in each frame, so that no frame has to pay for all of it.
+	struct FeedbackView {
+		FeedbackPass pass; // Being drawn.
+		uint32_t next_part = 0;
+		uint64_t last_part_frame = 0; // 0 if there was none.
+		uint64_t finished_frame = 0; // When the last whole pass was done, 0 if none was.
+	};
+
+	// Which parts of the pass to draw now.
+	struct FeedbackParts {
+		uint32_t first = 0;
+		uint32_t count = 0;
+		bool has(uint32_t p_hash) const { return p_hash % FEEDBACK_PARTS - first < count; }
+		bool has_last() const { return first + count == FEEDBACK_PARTS; }
+	};
+
 private:
 	struct Job;
 
@@ -106,18 +130,10 @@ private:
 		RID loaded; // Temporary TextureStorage texture, null if loading failed.
 	};
 
-	// What the pixels of a feedback image that is on its way from the GPU refer to.
-	struct FeedbackReadback {
-		uint64_t id = 0;
-		float scale = 1.0f; // Size of its pixels in screen pixels.
-		uint32_t material_count = 0;
-		LocalVector<Handle> handles; // Indexed like the result of TextureStreamingFeedback::reduce().
-	};
-
 	bool enabled = false;
 	bool feedback_enabled = false;
-	FeedbackReadback feedback_pass; // Being drawn.
-	LocalVector<FeedbackReadback> feedback_readbacks;
+	FeedbackView *feedback_view = nullptr; // Between begin_feedback() and end_feedback().
+	LocalVector<FeedbackPass> feedback_readbacks; // On their way from the GPU.
 	uint64_t last_feedback_id = 0;
 	uint64_t budget = 0;
 	VirtualTextures virtual_textures;
@@ -189,11 +205,8 @@ public:
 	bool is_feedback_enabled() const { return feedback_enabled; }
 	// Whether games run with this project draw the feedback pass. Also true in the editor, so that it can bake their shaders.
 	static bool is_feedback_in_project();
-	// The pass isn't drawn in every frame. Each view keeps the frame in which it last did, 0 if never.
-	bool is_feedback_due(uint64_t p_last_frame) const { return feedback_enabled && frame >= p_last_frame + FEEDBACK_INTERVAL && feedback_readbacks.size() < MAX_FEEDBACK_READBACKS; }
 	// A view that rarely draws the pass, for example because it isn't updated in every frame, can't rely on it.
-	bool is_feedback_recent(uint64_t p_last_frame) const { return feedback_enabled && p_last_frame > 0 && frame <= p_last_frame + 2 * FEEDBACK_INTERVAL; }
-	uint64_t get_frame() const { return frame; }
+	bool is_feedback_recent(const FeedbackView &p_view) const { return feedback_enabled && p_view.finished_frame > 0 && frame <= p_view.finished_frame + 2 * FEEDBACK_PARTS; }
 
 	// Whether the shaders of this project can fade mips. Also true in the editor, like is_feedback_in_project().
 	static bool is_fade_in_project();
@@ -214,18 +227,20 @@ public:
 	uint32_t get_virtual_texture_info(Handle p_handle) const { return is_virtual(p_handle) ? virtual_textures.get_shader_info(_get(p_handle)->virtual_texture) : 0; }
 
 	static constexpr int FEEDBACK_DOWNSCALE = 8; // virtual_textures_inc.glsl has it too.
-	static constexpr uint64_t FEEDBACK_INTERVAL = 4;
+	static constexpr uint32_t FEEDBACK_PARTS = 4;
 	static constexpr uint32_t MAX_FEEDBACK_READBACKS = 16;
 
-	void begin_feedback();
-	uint64_t get_feedback_pass() const { return feedback_pass.id; }
+	// Returns the parts of the pass that this view has to draw in this frame. Usually one, but a view that wasn't updated
+	// in every frame catches up. If there are any, the calls below belong to this view until end_feedback().
+	FeedbackParts begin_feedback(FeedbackView &r_view);
+	uint64_t get_feedback_pass() const { return feedback_view->pass.id; }
 	// Returns the number of the material in this pass, whose pixels are ignored if there are too many of them.
 	// p_handles has one entry for each slot.
 	uint32_t add_feedback_material(const Handle *p_handles);
 	// What the draw calls pass to streaming_feedback_inc.glsl, together with the number of the material.
 	uint32_t get_feedback_params(int p_anisotropy_level, bool p_transparent) const;
-	// Ends the pass and reads the image back once the GPU is done. p_scale is the size of its pixels in screen pixels.
-	void read_feedback(RID p_rd_texture, float p_scale);
+	// After the last part, the image is read back once the GPU is done. p_scale is the size of its pixels in screen pixels.
+	void end_feedback(const FeedbackParts &p_parts, RID p_rd_texture, float p_scale);
 
 	// Always keep the full resolution, for uses that can't report what they need (UI, decals, sky, code that reads it back).
 	void set_pinned(Handle p_handle, bool p_pinned);
