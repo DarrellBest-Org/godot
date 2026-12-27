@@ -50,7 +50,7 @@ layout(push_constant, std430) uniform Params {
 	uint blend_shape_count;
 	bool normalized_blend_shapes;
 	uint normal_tangent_stride;
-	uint pad1;
+	uint blend_shape_storage;
 
 	vec2 skeleton_transform_x;
 	vec2 skeleton_transform_y;
@@ -60,8 +60,16 @@ layout(push_constant, std430) uniform Params {
 
 	vec2 inverse_transform_y;
 	vec2 inverse_transform_offset;
+
+	float blend_total; // Of all blend shapes in use.
+	uint pad[3];
 }
 params;
+
+// Must match BlendShapePacker, which describes how packed blend shapes are laid out.
+#define BLEND_SHAPE_STORAGE_FULL 0
+#define BLEND_SHAPE_STORAGE_REST_LEFT_OUT 1
+#define BLEND_SHAPE_STORAGE_RECORD_LEFT_OUT 2
 
 vec2 uint_to_vec2(uint base) {
 	uvec2 decode = (uvec2(base) >> uvec2(0, 16)) & uvec2(0xFFFF, 0xFFFF);
@@ -135,17 +143,38 @@ void main() {
 		float blend_total = 0.0;
 		vec2 blend_vertex = vec2(0.0);
 
-		for (uint i = 0; i < params.blend_shape_count; i++) {
-			float w = blend_shape_weights.data[i];
-			if (abs(w) > 0.0001) {
-				uint base_offset = (params.vertex_count * i + index) * params.vertex_stride;
+		if (params.blend_shape_storage == BLEND_SHAPE_STORAGE_FULL) {
+			for (uint i = 0; i < params.blend_shape_count; i++) {
+				float w = blend_shape_weights.data[i];
+				if (abs(w) > 0.0001) {
+					uint base_offset = (params.vertex_count * i + index) * params.vertex_stride;
 
-				blend_vertex += uintBitsToFloat(uvec2(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1])) * w;
+					blend_vertex += uintBitsToFloat(uvec2(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1])) * w;
 
-				base_offset += 2;
-
-				blend_total += w;
+					blend_total += w;
+				}
 			}
+		} else {
+			// The record is the position and, although not used in 2D, the normal and tangent.
+			uint record_size = params.vertex_stride + params.normal_tangent_stride;
+			uint shapes_offset = record_size + params.vertex_count + 1;
+			uint records_offset = shapes_offset + src_blend_shapes.data[record_size + params.vertex_count];
+			uint entry_end = src_blend_shapes.data[record_size + index + 1];
+
+			for (uint entry = src_blend_shapes.data[record_size + index]; entry < entry_end; entry++) {
+				float w = blend_shape_weights.data[src_blend_shapes.data[shapes_offset + entry]];
+				if (abs(w) > 0.0001) {
+					uint base_offset = records_offset + entry * record_size;
+
+					blend_vertex += uintBitsToFloat(uvec2(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1])) * w;
+
+					blend_total += w;
+				}
+			}
+
+			vec2 left_out = params.blend_shape_storage == BLEND_SHAPE_STORAGE_REST_LEFT_OUT ? vertex : uintBitsToFloat(uvec2(src_blend_shapes.data[0], src_blend_shapes.data[1]));
+			blend_vertex += left_out * (params.blend_total - blend_total);
+			blend_total = params.blend_total;
 		}
 
 		if (params.normalized_blend_shapes) {
@@ -212,26 +241,80 @@ void main() {
 		vec3 blend_normal = vec3(0.0);
 		vec3 blend_tangent = vec3(0.0);
 
-		for (uint i = 0; i < params.blend_shape_count; i++) {
-			float w = blend_shape_weights.data[i];
-			if (abs(w) > 0.0001) {
-				uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
+		if (params.blend_shape_storage == BLEND_SHAPE_STORAGE_FULL) {
+			for (uint i = 0; i < params.blend_shape_count; i++) {
+				float w = blend_shape_weights.data[i];
+				if (abs(w) > 0.0001) {
+					uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
 
-				blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
+					blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
 
-				uint base_normal = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+					uint base_normal = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
 
-				if (params.has_normal) {
-					blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
-					base_normal++;
+					if (params.has_normal) {
+						blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
+						base_normal++;
+					}
+
+					if (params.has_tangent) {
+						blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[base_normal]).rgb * w;
+					}
+
+					blend_total += w;
 				}
-
-				if (params.has_tangent) {
-					blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[base_normal]).rgb * w;
-				}
-
-				blend_total += w;
 			}
+		} else {
+			uint record_size = params.vertex_stride + params.normal_tangent_stride;
+			uint shapes_offset = record_size + params.vertex_count + 1;
+			uint records_offset = shapes_offset + src_blend_shapes.data[record_size + params.vertex_count];
+			uint entry_end = src_blend_shapes.data[record_size + index + 1];
+
+			for (uint entry = src_blend_shapes.data[record_size + index]; entry < entry_end; entry++) {
+				float w = blend_shape_weights.data[src_blend_shapes.data[shapes_offset + entry]];
+				if (abs(w) > 0.0001) {
+					uint base_offset = records_offset + entry * record_size;
+
+					blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[base_offset + 0], src_blend_shapes.data[base_offset + 1], src_blend_shapes.data[base_offset + 2])) * w;
+
+					uint base_normal = base_offset + params.vertex_stride;
+
+					if (params.has_normal) {
+						blend_normal += decode_uint_oct_to_norm(src_blend_shapes.data[base_normal]) * w;
+						base_normal++;
+					}
+
+					if (params.has_tangent) {
+						blend_tangent += decode_uint_oct_to_tang(src_blend_shapes.data[base_normal]).rgb * w;
+					}
+
+					blend_total += w;
+				}
+			}
+
+			// All other blend shapes in use hold the same for this vertex.
+			vec3 left_out_vertex = vertex;
+			vec3 left_out_normal = normal;
+			vec3 left_out_tangent = tangent.rgb;
+			if (params.blend_shape_storage == BLEND_SHAPE_STORAGE_RECORD_LEFT_OUT) {
+				left_out_vertex = uintBitsToFloat(uvec3(src_blend_shapes.data[0], src_blend_shapes.data[1], src_blend_shapes.data[2]));
+				uint record_normal = params.vertex_stride;
+				if (params.has_normal) {
+					left_out_normal = decode_uint_oct_to_norm(src_blend_shapes.data[record_normal]);
+					record_normal++;
+				}
+				if (params.has_tangent) {
+					left_out_tangent = decode_uint_oct_to_tang(src_blend_shapes.data[record_normal]).rgb;
+				}
+			}
+			float left_out_total = params.blend_total - blend_total;
+			blend_vertex += left_out_vertex * left_out_total;
+			if (params.has_normal) {
+				blend_normal += left_out_normal * left_out_total;
+			}
+			if (params.has_tangent) {
+				blend_tangent += left_out_tangent * left_out_total;
+			}
+			blend_total = params.blend_total;
 		}
 
 		if (params.normalized_blend_shapes) {

@@ -173,3 +173,9 @@ A whole thing with `INSTANCE_FLAG_PLAIN_DEPTH` looks as it does without it, and 
     godot --path tests/checks/rendering res://plain_depth.tscn
 
 It draws boxes that share one mesh and a material that can cut a hole, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+Blend shapes that move little are stored packed, and deform every vertex as they do in full:
+
+    godot --path tests/checks/rendering res://packed_blend_shapes.tscn
+
+It reads each deformed vertex back bit for bit, normalized and relative, in 2D and 3D, with and without bones, and prints OK when packed and full differ by rounding only and the mesh takes less than half the memory. Run it with `--rendering-method mobile` too. Compatibility has its own storage and does not pack. `DUMP=<folder>` keeps the vertices, to compare two builds.

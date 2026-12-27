@@ -558,47 +558,14 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 
 	if (mesh->blend_shape_count > 0) {
-		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
-		s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
+		Vector<uint8_t> blend_shapes = new_surface.blend_shape_data;
+		s->blend_shape_storage = BlendShapePacker::pack(_mesh_surface_get_blend_shape_layout(s->format, s->vertex_count, mesh->blend_shape_count), new_surface.vertex_data, new_surface.blend_shape_data, blend_shapes);
+		s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(blend_shapes.size(), blend_shapes);
+		s->blend_shape_buffer_size = blend_shapes.size();
 	}
 
 	if (use_as_storage) {
-		Vector<RD::Uniform> uniforms;
-		{
-			RD::Uniform u;
-			u.binding = 0;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->vertex_buffer.is_valid()) {
-				u.append_id(s->vertex_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.binding = 1;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->skin_buffer.is_valid()) {
-				u.append_id(s->skin_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
-		{
-			RD::Uniform u;
-			u.binding = 2;
-			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-			if (s->blend_shape_buffer.is_valid()) {
-				u.append_id(s->blend_shape_buffer);
-			} else {
-				u.append_id(default_rd_storage_buffer);
-			}
-			uniforms.push_back(u);
-		}
-
-		s->uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SURFACE);
+		_mesh_surface_create_uniform_set(s);
 	}
 
 	if (mesh->surface_count == 0) {
@@ -631,6 +598,79 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 
 	mesh->material_cache.clear();
+}
+
+void MeshStorage::_mesh_surface_create_uniform_set(Mesh::Surface *p_surface) {
+	Vector<RD::Uniform> uniforms;
+	{
+		RD::Uniform u;
+		u.binding = 0;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		if (p_surface->vertex_buffer.is_valid()) {
+			u.append_id(p_surface->vertex_buffer);
+		} else {
+			u.append_id(default_rd_storage_buffer);
+		}
+		uniforms.push_back(u);
+	}
+	{
+		RD::Uniform u;
+		u.binding = 1;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		if (p_surface->skin_buffer.is_valid()) {
+			u.append_id(p_surface->skin_buffer);
+		} else {
+			u.append_id(default_rd_storage_buffer);
+		}
+		uniforms.push_back(u);
+	}
+	{
+		RD::Uniform u;
+		u.binding = 2;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		if (p_surface->blend_shape_buffer.is_valid()) {
+			u.append_id(p_surface->blend_shape_buffer);
+		} else {
+			u.append_id(default_rd_storage_buffer);
+		}
+		uniforms.push_back(u);
+	}
+
+	p_surface->uniform_set = RD::get_singleton()->uniform_set_create(uniforms, skeleton_shader.version_shader[0], SkeletonShader::UNIFORM_SET_SURFACE);
+}
+
+BlendShapePacker::Layout MeshStorage::_mesh_surface_get_blend_shape_layout(uint64_t p_format, uint32_t p_vertex_count, uint32_t p_shape_count) {
+	BlendShapePacker::Layout layout;
+	// The skeleton shader does not decode compressed surfaces, so theirs are not worth packing.
+	if ((p_format & RSE::ARRAY_FORMAT_VERTEX) && !(p_format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES)) {
+		layout.vertex_count = p_vertex_count;
+		layout.shape_count = p_shape_count;
+		layout.position_words = (p_format & RSE::ARRAY_FLAG_USE_2D_VERTICES) ? 2 : 3;
+		layout.normal_words = ((p_format & RSE::ARRAY_FORMAT_NORMAL) ? 1 : 0) + ((p_format & RSE::ARRAY_FORMAT_TANGENT) ? 1 : 0);
+	}
+	return layout;
+}
+
+// The blend shapes as they were added.
+Vector<uint8_t> MeshStorage::_mesh_surface_get_blend_shapes(const Mesh *p_mesh, const Mesh::Surface *p_surface) const {
+	const Vector<uint8_t> data = RD::get_singleton()->buffer_get_data(p_surface->blend_shape_buffer);
+	if (p_surface->blend_shape_storage == BlendShapePacker::STORAGE_FULL) {
+		return data;
+	}
+	const Vector<uint8_t> vertices = RD::get_singleton()->buffer_get_data(p_surface->vertex_buffer);
+	const BlendShapePacker::Layout layout = _mesh_surface_get_blend_shape_layout(p_surface->format, p_surface->vertex_count, p_mesh->blend_shape_count);
+	return BlendShapePacker::unpack(layout, p_surface->blend_shape_storage, vertices, data);
+}
+
+// Stores every vertex of every blend shape again.
+void MeshStorage::_mesh_surface_unpack_blend_shapes(const Mesh *p_mesh, Mesh::Surface *p_surface) {
+	const Vector<uint8_t> data = _mesh_surface_get_blend_shapes(p_mesh, p_surface);
+	ERR_FAIL_COND(data.is_empty());
+	RD::get_singleton()->free_rid(p_surface->blend_shape_buffer); // Frees the uniform set too.
+	p_surface->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(data.size(), data);
+	p_surface->blend_shape_buffer_size = data.size();
+	p_surface->blend_shape_storage = BlendShapePacker::STORAGE_FULL;
+	_mesh_surface_create_uniform_set(p_surface);
 }
 
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
@@ -701,6 +741,11 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	// Measuring again on every edit is too slow.
 	mesh->surfaces[p_surface]->uv_size = UV_SIZE_DYNAMIC;
 	mesh->surfaces[p_surface]->uv2_size = UV_SIZE_DYNAMIC;
+
+	// What was left out of the blend shapes is taken from the vertices, and must not change with them.
+	if (mesh->surfaces[p_surface]->blend_shape_storage == BlendShapePacker::STORAGE_REST_LEFT_OUT) {
+		_mesh_surface_unpack_blend_shapes(mesh, mesh->surfaces[p_surface]);
+	}
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
@@ -980,7 +1025,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 
 	if (s.blend_shape_buffer.is_valid()) {
-		sd.blend_shape_data = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
+		sd.blend_shape_data = _mesh_surface_get_blend_shapes(mesh, &s);
 	}
 
 	return sd;
@@ -1504,6 +1549,14 @@ void MeshStorage::update_mesh_instances() {
 
 		Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
 
+		// Summed as in the skeleton shader, for the blend shapes it does not go through.
+		float blend_total = 0.0f;
+		for (const float weight : mi->blend_weights) {
+			if (Math::abs(weight) > 0.0001f) {
+				blend_total += weight;
+			}
+		}
+
 		for (uint32_t i = 0; i < mi->surfaces.size(); i++) {
 			if (mi->surfaces[i].uniform_set[0].is_null() || mi->mesh->surfaces[i]->uniform_set.is_null()) {
 				// Skip over mesh instances that don't require their own uniform buffers.
@@ -1579,7 +1632,11 @@ void MeshStorage::update_mesh_instances() {
 
 			push_constant.blend_shape_count = mi->mesh->blend_shape_count;
 			push_constant.normalized_blend_shapes = mi->mesh->blend_shape_mode == RSE::BLEND_SHAPE_MODE_NORMALIZED;
-			push_constant.pad1 = 0;
+			push_constant.blend_shape_storage = mi->mesh->surfaces[i]->blend_shape_storage;
+			push_constant.blend_total = blend_total;
+			push_constant.pad[0] = 0;
+			push_constant.pad[1] = 0;
+			push_constant.pad[2] = 0;
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SkeletonShader::PushConstant));
 
