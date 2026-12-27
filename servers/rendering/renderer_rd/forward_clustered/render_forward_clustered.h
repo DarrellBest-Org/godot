@@ -604,6 +604,9 @@ private:
 		uint32_t color_pass_inclusion_mask = 0;
 		bool uses_motion_pipelines = false; // Its motion vector pipelines have been asked for.
 		bool motion_pipelines_ready = false;
+		bool uses_fade_pipelines = false; // The pipelines to fade it with the distance have been asked for.
+		bool fade_pipelines_ready = false;
+		uint64_t fade_pipelines_retry_frame = 0;
 
 		void *surface = nullptr;
 		RID material_uniform_set;
@@ -773,6 +776,7 @@ private:
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	SurfacePipelineData _get_surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const;
 	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	bool _request_fade_pipelines(GeometryInstanceForwardClustered *p_instance, uint64_t p_frame);
 	bool _request_motion_pipelines(GeometryInstanceSurfaceDataCache *p_surface_cache);
 	void _update_dirty_geometry_instances();
 	void _update_dirty_geometry_pipelines();
