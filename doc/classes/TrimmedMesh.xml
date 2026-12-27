@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <class name="TrimmedMesh" inherits="Mesh" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
-		Another mesh without some of its triangles, which shares everything else with it.
+		Another mesh without some of its triangles or with other materials, which shares everything else with it.
 	</brief_description>
 	<description>
 		Leaves out parts of a [member source] mesh that can't be seen, such as the skin that a character's clothes cover. This saves drawing them, and keeps them from showing through the clothes when the character moves.
-		In the Forward+ and Mobile renderers, only the triangles take video memory of their own. Vertices, bones and blend shapes are those of the source, so any number of characters can wear different clothes over one body. The Compatibility renderer copies the whole mesh.
+		In the Forward+ and Mobile renderers, only the triangles of a trimmed surface take video memory of their own. Vertices, bones and blend shapes are those of the source, so any number of characters can wear different clothes over one body. The Compatibility renderer copies the whole mesh.
 		[codeblock]
 		# One byte for each vertex of the surface. A triangle is left out if its three corners are hidden.
 		var hidden = PackedByteArray()
@@ -18,7 +18,13 @@
 		trimmed.hidden_vertices = [hidden]
 		$Body.mesh = trimmed
 		[/codeblock]
-		Everything else is taken from the source and follows its changes, blend shapes, materials and levels of detail included. To give one character another material, use [method MeshInstance3D.set_surface_override_material].
+		With nothing hidden, it is a copy of the mesh that costs no video memory and can have materials of its own. Unlike [method Resource.duplicate], which reads the mesh back from the GPU and waits for it, making one is fast enough to do while the game runs, except in the Compatibility renderer:
+		[codeblock]
+		var painted = TrimmedMesh.new()
+		painted.source = chair
+		painted.surface_set_material(0, paint)
+		[/codeblock]
+		Everything else is taken from the source and follows its changes, blend shapes and levels of detail included. So do the materials, except on surfaces given one with [method Mesh.surface_set_material]. Set [code]null[/code] to go back to that of the source.
 		[b]Note:[/b] Skinning and blend shapes are still computed for hidden vertices.
 		[b]Note:[/b] If [member ProjectSettings.rendering/ray_tracing/enabled] is active, ray tracing keeps a copy of the geometry of each mesh, trimmed ones included.
 	</description>

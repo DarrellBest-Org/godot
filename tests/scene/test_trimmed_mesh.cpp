@@ -165,11 +165,49 @@ TEST_CASE("[SceneTree][TrimmedMesh] Everything else is that of the source") {
 	CHECK(trimmed->surface_get_material(0) == material);
 	CHECK(RenderingServer::get_singleton()->mesh_surface_get_material(trimmed->get_rid(), 0) == material->get_rid());
 	CHECK(trimmed->get_aabb() == source->get_aabb());
+}
+
+TEST_CASE("[SceneTree][TrimmedMesh] Can have materials of its own") {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Ref<ArrayMesh> source = make_source();
+	Ref<StandardMaterial3D> first;
+	first.instantiate();
+	Ref<StandardMaterial3D> second;
+	second.instantiate();
+	Ref<StandardMaterial3D> own;
+	own.instantiate();
+	source->surface_set_material(0, first);
+	Ref<TrimmedMesh> trimmed;
+	trimmed.instantiate();
+	trimmed->set_source(source);
+	const RID rid = trimmed->get_rid();
+
+	trimmed->surface_set_material(0, own);
+	CHECK(trimmed->surface_get_material(0) == own);
+	CHECK(rs->mesh_surface_get_material(rid, 0) == own->get_rid());
+	CHECK_MESSAGE(source->surface_get_material(0) == first, "The material that others use as well is not replaced.");
+
+	source->surface_set_material(0, second);
+	CHECK_MESSAGE(rs->mesh_surface_get_material(rid, 0) == own->get_rid(), "It stays when the source changes.");
+
+	const Ref<TrimmedMesh> copy = trimmed->duplicate();
+	CHECK(copy->surface_get_material(0) == own);
+
+	trimmed->surface_set_material(0, Ref<Material>());
+	CHECK(trimmed->surface_get_material(0) == second);
+	CHECK(rs->mesh_surface_get_material(rid, 0) == second->get_rid());
+
+	// A file may name the material before the source.
+	Ref<TrimmedMesh> loaded;
+	loaded.instantiate();
+	loaded->set("surface_0/material", own);
+	loaded->set_source(source);
+	CHECK(rs->mesh_surface_get_material(loaded->get_rid(), 0) == own->get_rid());
 
 	ERR_PRINT_OFF;
-	trimmed->surface_set_material(0, Ref<Material>());
+	trimmed->surface_set_material(1, own);
 	ERR_PRINT_ON;
-	CHECK_MESSAGE(source->surface_get_material(0) == material, "The material that others use as well is not replaced.");
+	CHECK(trimmed->surface_get_material(0) == second);
 }
 
 TEST_CASE("[SceneTree][TrimmedMesh] Follows changes") {
