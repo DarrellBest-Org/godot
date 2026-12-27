@@ -226,7 +226,7 @@ def summarize(
     """Assembles the public JSON report for ``aaa explore``."""
     faults = list(explore_data.get("faults") or [])
     cov = explore_data.get("coverage") or {}
-    passed = len(faults) == 0 and run_report.get("status") == "pass"
+    passed = not faults and run_report.get("status") == "pass" and explore_data.get("ok") is not False
     return {
         "ok": True,
         "status": "pass" if passed else "fail",

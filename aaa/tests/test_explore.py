@@ -216,6 +216,18 @@ def test_degenerate_coverage_and_explore_request_timeout(tmp_path: Path) -> None
 # --- Godot headless integration check -------------------------------------------------------------------------------
 
 
+def test_an_interrupted_exploration_cannot_pass_with_no_faults(tmp_path: Path) -> None:
+    report = explore.summarize(
+        {"status": "pass"},
+        {"ok": False, "stop_reason": "player_freed", "faults": []},
+        scene=None,
+        minutes=1.0,
+        coverage_map=tmp_path / "coverage.png",
+        explore_json=tmp_path / "explore.json",
+    )
+    assert report["status"] == "fail" and report["stop_reason"] == "player_freed"
+
+
 def _run_explorer_check(settings: Settings, work_dir: Path) -> dict[str, Any]:
     lines = Platform(settings).build("res://addons/aaa_harness/explorer_check.gd", [str(work_dir)])["lines"]
     line = next(entry for entry in lines if entry.startswith("BUILD EXPLORER "))
@@ -280,6 +292,7 @@ def test_explorer_20_seeded_faults_clean_repro_determinism_and_budget(tmp_path: 
     assert reg["error_overflow"]["fault_count"] == 1, reg["error_overflow"]
     assert reg["error_overflow"]["stale_seen"] is False and reg["error_overflow"]["overflow_seen"] is True, reg
     assert reg["player_freed"]["emitted"] is True and reg["player_freed"]["reason"] == "player_freed", reg
+    assert reg["player_freed"]["ok"] is False and "player" in reg["player_freed"]["detail"], reg
     assert reg["exhausted_patrol"]["stop_reason"] == "time_limit", reg["exhausted_patrol"]
     assert reg["exhausted_patrol"]["cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]
     assert reg["exhausted_patrol"]["isolated_cpu_ms"] <= 2.0 * explore.BOT_CPU_LIMIT_MS, reg["exhausted_patrol"]

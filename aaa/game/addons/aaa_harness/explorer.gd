@@ -1172,8 +1172,11 @@ func _finish(stop_reason: String) -> void:
 	if not coverage_map_path.is_empty():
 		if save_coverage_map(coverage_map_path) == OK:
 			map_written = coverage_map_path
+	var reason := "" if _faults.is_empty() else "%d fault(s) found during exploration" % _faults.size()
+	if stop_reason == "player_freed":
+		reason = "The player disappeared before exploration finished."
 	var report := {
-		"ok": _faults.is_empty(),
+		"ok": reason.is_empty(),
 		"stop_reason": stop_reason,
 		"seed": explore_seed,
 		"game_seconds": snappedf(_elapsed, 0.01),
@@ -1194,7 +1197,7 @@ func _finish(stop_reason: String) -> void:
 		"cpu_ms": float(cpu["p95"]),
 		"cpu_ms_stats": cpu,
 		"memory_bytes": mem_delta,
-		"reason": "" if _faults.is_empty() else "%d fault(s) found during exploration" % _faults.size(),
+		"reason": reason,
 	}
 	finished.emit(report)
 	if is_instance_valid(self) and not is_queued_for_deletion():

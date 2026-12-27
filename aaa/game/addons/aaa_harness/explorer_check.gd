@@ -765,6 +765,8 @@ func _check_player_freed() -> Dictionary:
 	var done := {"emitted": false, "reason": ""}
 	bot.finished.connect(func(r: Dictionary) -> void:
 		done["emitted"] = true
+		done["ok"] = r.get("ok", true)
+		done["detail"] = String(r.get("reason", ""))
 		done["reason"] = String(r.get("stop_reason", "")))
 	bot.begin(null, player, ErrorLog.new())
 	for _i in 6:
