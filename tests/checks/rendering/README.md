@@ -173,3 +173,9 @@ A whole thing with `INSTANCE_FLAG_PLAIN_DEPTH` looks as it does without it, and 
     godot --path tests/checks/rendering res://plain_depth.tscn
 
 It draws boxes that share one mesh and a material that can cut a hole, and prints OK. `SHOTS=<folder>` keeps the pictures. Forward+ only.
+
+With `depth_prepass/near_to_far` the depth prepass draws near things first, and the picture stays the same:
+
+    godot --path tests/checks/rendering res://near_to_far.tscn
+
+It prints OK when nothing in the picture changes and 20 walls behind each other take the graphics card far less time than in the usual order. `SHOTS=<folder>` keeps the pictures. Forward+ only.

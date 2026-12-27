@@ -276,6 +276,8 @@ private:
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
 		RenderElementInfo *element_info = nullptr;
 		int element_count = 0;
+		const uint32_t *draw_order = nullptr; // Where each draw starts in elements, in the order to draw them. Without it, as they lie in the list.
+		uint32_t draw_count = 0;
 		bool reverse_cull = false;
 		PassMode pass_mode = PASS_MODE_COLOR;
 		uint32_t color_pass_flags = 0;
@@ -784,6 +786,11 @@ private:
 	} global_surface_data;
 
 	/* Render List */
+
+	// The draws of the opaque list from near to far, for the depth prepass.
+	LocalVector<uint32_t> prepass_draw_order;
+	LocalVector<uint64_t> prepass_draw_keys;
+	void _sort_prepass_draws(const RenderDataRD *p_render_data);
 
 	struct RenderList {
 		LocalVector<GeometryInstanceSurfaceDataCache *> elements;

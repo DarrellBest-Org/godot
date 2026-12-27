@@ -444,8 +444,21 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 	bool should_request_redraw = false;
 
-	for (uint32_t i = p_from_element; i < p_to_element; i++) {
-		_prefetch_elements(p_params->elements, i, p_to_element, true);
+	const uint32_t *draw_order = p_params->draw_order;
+	if (draw_order) {
+		p_to_element = p_params->draw_count;
+	}
+
+	for (uint32_t draw = p_from_element; draw < p_to_element; draw++) {
+		uint32_t i = draw;
+		if (draw_order) {
+			i = draw_order[draw];
+			if (draw + 5 < p_to_element) {
+				prefetch_memory(p_params->elements[draw_order[draw + 5]]);
+			}
+		} else {
+			_prefetch_elements(p_params->elements, i, p_to_element, true);
+		}
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
 
@@ -758,12 +771,38 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
-		i += element_info.repeat - 1; //skip equal elements
+		if (!draw_order) {
+			draw += element_info.repeat - 1; //skip equal elements
+		}
 	}
 
 	// Make the actual redraw request
 	if (should_request_redraw) {
 		RenderingServerDefault::redraw_request();
+	}
+}
+
+void RenderForwardClustered::_sort_prepass_draws(const RenderDataRD *p_render_data) {
+	const RenderList &rl = render_list[RENDER_LIST_OPAQUE];
+	const Vector3 eye = p_render_data->scene_data->cam_transform.origin;
+
+	prepass_draw_keys.clear();
+	for (uint32_t i = 0; i < rl.elements.size(); i += rl.element_info[i].repeat) {
+		float distance = Math::INF;
+		for (uint32_t j = i; j < i + rl.element_info[i].repeat; j++) {
+			const AABB &box = rl.elements[j]->owner->transformed_aabb;
+			// The near side, but large things count as farther: most of a city block or of the ground lies behind where its box begins.
+			const Vector3 nearest = eye.clamp(box.position, box.get_end());
+			distance = MIN(distance, MAX(float(eye.distance_to(nearest)), float(box.get_longest_axis_size()) * 0.25f));
+		}
+		// Two steps for each doubling of the distance. Within a step the list's own order is kept, which binds the least.
+		prepass_draw_keys.push_back(uint64_t(Math::log2(1.0f + distance) * 2.0f) << 32 | i);
+	}
+	prepass_draw_keys.sort();
+
+	prepass_draw_order.resize(prepass_draw_keys.size());
+	for (uint32_t i = 0; i < prepass_draw_keys.size(); i++) {
+		prepass_draw_order[i] = uint32_t(prepass_draw_keys[i]);
 	}
 }
 
@@ -2781,6 +2820,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		prepass_specialization.normal_buffer_without_roughness = !prepass_roughness;
 		prepass_specialization.normal_buffer_from_mesh = prepass_normals == PREPASS_NORMALS_MESH;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, prepass_specialization);
+		if (GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/near_to_far")) {
+			_sort_prepass_draws(p_render_data);
+			render_list_params.draw_order = prepass_draw_order.ptr();
+			render_list_params.draw_count = prepass_draw_order.size();
+		}
 		render_list_params.indirect_view = indirect_view;
 		render_list_params.indirect_view.pass = RendererRD::MeshStorage::INDIRECT_PASS_EARLY;
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
