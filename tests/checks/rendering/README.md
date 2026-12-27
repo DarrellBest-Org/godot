@@ -84,6 +84,12 @@ What an occluder that is hidden when it leaves the scene keeps in memory (it nee
 
     godot --path tests/checks/rendering res://hidden_occluders.tscn
 
+In a streamed world with thousands of occluders, one that comes or goes must not hold up the thread that draws while the occlusion scene is made anew:
+
+    godot --path tests/checks/rendering res://occluder_rebuild.tscn
+
+It compares a frame in which one of 6,000 occluders comes with one in which nothing does, and allows 2.5 ms more. Run it on a machine that does nothing else.
+
 A game that closes while its pipelines are still built in the background must end by itself:
 
     godot --path tests/checks/rendering res://quit_while_building.tscn
@@ -191,3 +197,15 @@ A `TrimmedMesh` looks like a mesh made anew without the hidden triangles, and sh
     godot --path tests/checks/rendering res://trimmed_mesh.tscn
 
 It compares both, still, skinned and from afar, changes the hidden part and the source while they are drawn, and frees the source first. Run it with `--rendering-method mobile` and `--rendering-method gl_compatibility` too: Compatibility copies the mesh, so its memory is only reported. `SHOTS=<folder>` keeps the pictures.
+
+The same things are in the picture whether one thread looks through the scene or several do, and the drawing thread does not wait for the others:
+
+    godot --path tests/checks/rendering res://shared_culling.tscn
+
+It draws things that show, cast a shadow, do both or neither, then the same with 40,000 more out of sight, and prints OK when the pictures are the same. Then it prints how long the processor takes to prepare the frame, alone and with every processor busy, to compare two builds on one machine.
+
+Other threads may make and free things while the drawing thread looks through the scene:
+
+    godot --path tests/checks/rendering --render-thread safe res://culling_while_freeing.tscn
+
+It prints OK after 10 seconds, or crashes. Run it with `--render-thread separate` too.

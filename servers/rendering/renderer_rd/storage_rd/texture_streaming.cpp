@@ -257,6 +257,7 @@ bool TextureStreaming::_evict(Entry &p_entry) {
 	resident_bytes -= p_entry.chain_bytes[p_entry.resident_mip];
 	resident_bytes += p_entry.chain_bytes[p_entry.target_mip];
 	p_entry.resident_mip = p_entry.target_mip;
+	faded.push_back(_get_handle(p_entry)); // What shaders may show is counted from it.
 	return true;
 }
 
@@ -264,14 +265,38 @@ bool TextureStreaming::_is_visible(const Entry &p_entry) const {
 	return p_entry.last_used_frame > 0 && p_entry.last_used_frame + VISIBLE_FRAMES >= frame;
 }
 
-void TextureStreaming::begin_feedback() {
-	feedback_pass = FeedbackReadback();
-	feedback_pass.id = ++last_feedback_id;
+TextureStreaming::FeedbackParts TextureStreaming::begin_feedback(FeedbackView &r_view) {
+	FeedbackParts parts;
+	if (!feedback_enabled) {
+		return parts;
+	}
+	const uint64_t elapsed = frame - r_view.last_part_frame;
+	if (elapsed == 0) {
+		return parts; // Drawn more than once in this frame.
+	}
+	if (elapsed > FEEDBACK_PARTS) {
+		r_view.next_part = 0; // What the first parts saw is too old.
+	}
+	if (r_view.next_part == 0) {
+		if (feedback_readbacks.size() >= MAX_FEEDBACK_READBACKS) {
+			return parts;
+		}
+		r_view.pass = FeedbackPass();
+		r_view.pass.id = ++last_feedback_id;
+		r_view.pass_number++;
+	}
+	parts.first = r_view.next_part;
+	parts.turn = r_view.pass_number + r_view.pass_number / 16; // Not in step with the point that the pass looks at, which comes round after 16.
+	parts.count = MIN(elapsed, uint64_t(FEEDBACK_PARTS - r_view.next_part));
+	r_view.last_part_frame = frame;
+	feedback_view = &r_view;
+	return parts;
 }
 
 static_assert(TextureStreamingFeedback::SLOT_COUNT == ShaderCompiler::MAX_STREAMING_SLOTS);
 
 uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
+	FeedbackPass &feedback_pass = feedback_view->pass;
 	if (feedback_pass.material_count >= TextureStreamingFeedback::MAX_MATERIALS) {
 		return TextureStreamingFeedback::IGNORED_MATERIAL;
 	}
@@ -282,10 +307,19 @@ uint32_t TextureStreaming::add_feedback_material(const Handle *p_handles) {
 }
 
 uint32_t TextureStreaming::get_feedback_params(int p_anisotropy_level, bool p_transparent) const {
-	return uint32_t(feedback_pass.id & 0xFF) << 16 | uint32_t(CLAMP(p_anisotropy_level, 0, 7)) << 24 | uint32_t(p_transparent) << 31;
+	return uint32_t(feedback_view->pass.id & 0xFF) << 16 | uint32_t(CLAMP(p_anisotropy_level, 0, 7)) << 24 | uint32_t(p_transparent) << 31;
 }
 
-void TextureStreaming::read_feedback(RID p_rd_texture, float p_scale) {
+void TextureStreaming::end_feedback(const FeedbackParts &p_parts, RID p_rd_texture, float p_scale) {
+	FeedbackView &view = *feedback_view;
+	feedback_view = nullptr;
+	view.next_part = (p_parts.first + p_parts.count) % FEEDBACK_PARTS;
+	if (view.next_part != 0) {
+		return;
+	}
+	view.finished_frame = frame;
+
+	FeedbackPass &feedback_pass = view.pass;
 	if (feedback_pass.material_count == 0) {
 		return;
 	}
@@ -310,7 +344,7 @@ void TextureStreaming::_feedback_arrived(const Vector<uint8_t> &p_data, uint64_t
 		return; // Shutting down.
 	}
 	for (uint32_t i = 0; i < self->feedback_readbacks.size(); i++) {
-		const FeedbackReadback &readback = self->feedback_readbacks[i];
+		const FeedbackPass &readback = self->feedback_readbacks[i];
 		if (readback.id != p_id) {
 			continue;
 		}
@@ -398,6 +432,8 @@ void TextureStreaming::_update_wanted() {
 void TextureStreaming::_update_targets() {
 	LocalVector<TextureStreamingSolver::Item> items;
 	LocalVector<uint32_t> indices;
+	items.reserve(entries.size());
+	indices.reserve(entries.size());
 	for (uint32_t i = 0; i < entries.size(); i++) {
 		const Entry &entry = entries[i];
 		if (!entry.used) {
@@ -520,7 +556,6 @@ void TextureStreaming::_start_jobs() {
 
 void TextureStreaming::_update_fades(float p_step) {
 	fading_in = 0;
-	bool changed = false;
 	for (Entry &entry : entries) {
 		if (!entry.used) {
 			continue;
@@ -536,7 +571,7 @@ void TextureStreaming::_update_fades(float p_step) {
 			continue;
 		}
 
-		changed = true;
+		faded.push_back(_get_handle(entry));
 		if (fade_time <= 0.0f || !_is_visible(entry)) {
 			entry.shown_mip = goal;
 		} else {
@@ -548,9 +583,10 @@ void TextureStreaming::_update_fades(float p_step) {
 			dirty = true; // Nobody sees the mips anymore, so they can go.
 		}
 	}
-	if (changed && fade_time > 0.0f) {
-		MaterialStorage::get_singleton()->update_streaming_min_lods();
+	if (!faded.is_empty() && fade_time > 0.0f) {
+		MaterialStorage::get_singleton()->update_streaming_min_lods(faded.span());
 	}
+	faded.clear();
 }
 
 void TextureStreaming::begin_frame(float p_step) {

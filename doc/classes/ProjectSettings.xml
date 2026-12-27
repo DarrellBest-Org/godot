@@ -3594,7 +3594,7 @@
 			[b]Note:[/b] Only supported in the Forward+ renderer.
 		</member>
 		<member name="rendering/textures/streaming/gpu_feedback" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the scene is also drawn at an eighth of the resolution in about every fourth frame, to find out which mipmaps the materials really sample. This makes texture streaming exact for custom shaders, [MultiMesh] and particles, and surfaces that are hidden behind others lose their detail first when memory is short. The result arrives a few frames later. Until then, and for surfaces too small to show up in it, the detail is estimated from the distance and the texture coordinates of the mesh.
+			If [code]true[/code], the scene is also drawn at an eighth of the resolution, a quarter of it in each frame, to find out which mipmaps the materials really sample. This makes texture streaming exact for custom shaders, [MultiMesh] and particles, and surfaces that are hidden behind others lose their detail first when memory is short. The result arrives a few frames later. Until then, and for surfaces too small to show up in it, the detail is estimated from the distance and the texture coordinates of the mesh.
 			If [code]false[/code], only the estimate is used, which saves the cost of the additional pass.
 			[b]Note:[/b] Only supported in the Forward+ renderer. Stereo rendering and reflection probes always use the estimate.
 		</member>

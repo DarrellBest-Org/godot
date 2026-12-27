@@ -126,7 +126,18 @@ private:
 			float *write = nullptr;
 		};
 
+		// What the commit thread needs of an instance. The buffers belong to the instance, and only update() changes
+		// or frees them, once the commit thread has finished.
+		struct CommitGeometry {
+			const float *vertices = nullptr;
+			const uint32_t *indices = nullptr;
+			uint32_t vertex_count = 0;
+			uint32_t triangle_count = 0;
+		};
+
 		Thread *commit_thread = nullptr;
+		LocalVector<CommitGeometry> commit_geometries;
+		RTCBuildQuality commit_quality = RTC_BUILD_QUALITY_LOW;
 		bool commit_done = true;
 		bool dirty = false;
 

@@ -860,6 +860,11 @@ MaterialStorage::MaterialData::~MaterialData() {
 		material_storage->global_shader_uniforms.materials_using_texture.erase(global_texture_E);
 	}
 
+	if (!fading_handles.is_empty()) {
+		feedback_slots = 0;
+		_update_fading_handles();
+	}
+
 	for (int i = 0; i < 2; i++) {
 		if (uniform_buffer[i].is_valid()) {
 			RD::get_singleton()->free_rid(uniform_buffer[i]);
@@ -1293,6 +1298,26 @@ void MaterialStorage::MaterialData::update_streaming_min_lods() {
 	}
 }
 
+void MaterialStorage::MaterialData::_update_fading_handles() {
+	HashMap<TextureStreaming::Handle, HashSet<MaterialData *>> &materials = MaterialStorage::get_singleton()->streaming_fade_materials;
+	for (const TextureStreaming::Handle handle : fading_handles) {
+		HashSet<MaterialData *> &users = materials[handle];
+		users.erase(this);
+		if (users.is_empty()) {
+			materials.erase(handle);
+		}
+	}
+	fading_handles.clear();
+
+	for (int slot = 0; slot < ShaderCompiler::MAX_STREAMING_SLOTS; slot++) {
+		// Several slots can have the same texture.
+		if (streaming_min_lods_offset >= 0 && (feedback_slots & (1U << slot)) && !fading_handles.has(feedback_handles[slot])) {
+			fading_handles.push_back(feedback_handles[slot]);
+			materials[feedback_handles[slot]].insert(this);
+		}
+	}
+}
+
 void MaterialStorage::MaterialData::_update_virtual_texture_infos() {
 	Vector<uint8_t> &data = ubo_data[1];
 	if (virtual_textures_offset < 0 || data.size() <= virtual_textures_offset || uniform_buffer[1].is_null()) {
@@ -1325,9 +1350,14 @@ void MaterialStorage::update_materials_with_virtual_texture(TextureStreaming::Ha
 	}
 }
 
-void MaterialStorage::update_streaming_min_lods() {
-	for (SelfList<MaterialData> *E = streaming_fade_materials.first(); E; E = E->next()) {
-		E->self()->update_streaming_min_lods();
+void MaterialStorage::update_streaming_min_lods(Span<TextureStreaming::Handle> p_handles) {
+	for (const TextureStreaming::Handle handle : p_handles) {
+		const HashSet<MaterialData *> *users = streaming_fade_materials.getptr(handle);
+		if (users) {
+			for (MaterialData *data : *users) {
+				data->update_streaming_min_lods();
+			}
+		}
 	}
 }
 
@@ -1424,12 +1454,7 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 	}
 
 	if (p_textures_dirty) {
-		const bool fades = streaming_min_lods_offset >= 0 && feedback_slots != 0;
-		if (fades && !streaming_fade_element.in_list()) {
-			MaterialStorage::get_singleton()->streaming_fade_materials.add(&streaming_fade_element);
-		} else if (!fades && streaming_fade_element.in_list()) {
-			streaming_fade_element.remove_from_list();
-		}
+		_update_fading_handles();
 		update_streaming_min_lods();
 
 		if (virtual_slots != 0 && !virtual_textures_element.in_list()) {

@@ -103,6 +103,7 @@ void RaycastOcclusionCull::RaycastHZBuffer::update_camera_rays(const Transform3D
 	debug_tex_range = td.z_far;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RaycastHZBuffer::_camera_rays_threaded, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCullUpdateCamera"));
+	WorkerThreadPool::get_singleton()->help_group_task(group_task);
 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 }
 
@@ -351,6 +352,7 @@ void RaycastOcclusionCull::Scenario::_update_dirty_instance(int p_idx, RID *p_in
 		td.vertex_count = vertices_size;
 		td.thread_count = WorkerThreadPool::get_singleton()->get_thread_count();
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_transform_vertices_thread, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCull"));
+		WorkerThreadPool::get_singleton()->help_group_task(group_task);
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
 	} else {
@@ -399,8 +401,28 @@ void RaycastOcclusionCull::Scenario::free() {
 
 void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	Scenario *scenario = (Scenario *)p_ud;
-	int commit_idx = 1 - (scenario->current_scene_idx);
-	rtcCommitScene(scenario->ebr_scene[commit_idx]);
+	RTCDevice device = raycast_singleton->ebr_device;
+	RTCScene &scene = scenario->ebr_scene[1 - scenario->current_scene_idx];
+
+	// With thousands of occluders, taking the old scene apart and filling the new one takes several milliseconds,
+	// so it's done here rather than by the thread that draws.
+	if (scene) {
+		rtcReleaseScene(scene);
+	}
+
+	scene = rtcNewScene(device);
+	rtcSetSceneBuildQuality(scene, scenario->commit_quality);
+
+	for (const CommitGeometry &source : scenario->commit_geometries) {
+		RTCGeometry geom = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, source.vertices, 0, sizeof(float) * 3, source.vertex_count);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, source.indices, 0, sizeof(uint32_t) * 3, source.triangle_count);
+		rtcCommitGeometry(geom);
+		rtcAttachGeometry(scene, geom);
+		rtcReleaseGeometry(geom);
+	}
+
+	rtcCommitScene(scene);
 	scenario->commit_done = true;
 }
 
@@ -431,6 +453,7 @@ void RaycastOcclusionCull::Scenario::update() {
 	if (dirty_instances_array.size() / WorkerThreadPool::get_singleton()->get_thread_count() > 128) {
 		// Lots of instances, use per-instance threading
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_update_dirty_instance_thread, dirty_instances_array.ptr(), dirty_instances_array.size(), -1, true, SNAME("RaycastOcclusionCullUpdate"));
+		WorkerThreadPool::get_singleton()->help_group_task(group_task);
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
 	} else {
@@ -448,15 +471,8 @@ void RaycastOcclusionCull::Scenario::update() {
 		raycast_singleton->_init_embree();
 	}
 
-	int next_scene_idx = 1 - current_scene_idx;
-	RTCScene &next_scene = ebr_scene[next_scene_idx];
-
-	if (next_scene) {
-		rtcReleaseScene(next_scene);
-	}
-
-	next_scene = rtcNewScene(raycast_singleton->ebr_device);
-	rtcSetSceneBuildQuality(next_scene, RTCBuildQuality(raycast_singleton->build_quality));
+	commit_quality = RTCBuildQuality(raycast_singleton->build_quality);
+	commit_geometries.clear();
 
 	for (const KeyValue<RID, OccluderInstance> &E : instances) {
 		const OccluderInstance *occ_inst = &E.value;
@@ -466,14 +482,12 @@ void RaycastOcclusionCull::Scenario::update() {
 			continue;
 		}
 
-		RTCGeometry geom = rtcNewGeometry(raycast_singleton->ebr_device, RTC_GEOMETRY_TYPE_TRIANGLE);
-		// The last element is the padding, not a vertex.
-		const uint32_t vertex_count = MAX(occ_inst->xformed_vertices.size() / 3, 1u) - 1;
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, occ_inst->xformed_vertices.ptr(), 0, sizeof(float) * 3, vertex_count);
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, occ_inst->indices.ptr(), 0, sizeof(uint32_t) * 3, occ_inst->indices.size() / 3);
-		rtcCommitGeometry(geom);
-		rtcAttachGeometry(next_scene, geom);
-		rtcReleaseGeometry(geom);
+		CommitGeometry geometry;
+		geometry.vertices = occ_inst->xformed_vertices.ptr();
+		geometry.indices = occ_inst->indices.ptr();
+		geometry.vertex_count = MAX(occ_inst->xformed_vertices.size() / 3, 1u) - 1; // The last element is the padding, not a vertex.
+		geometry.triangle_count = occ_inst->indices.size() / 3;
+		commit_geometries.push_back(geometry);
 	}
 
 	dirty = false;
@@ -506,6 +520,7 @@ void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32
 	td.masks = p_valid_masks;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_raycast, &td, p_tile_count, -1, true, SNAME("RaycastOcclusionCullRaycast"));
+	WorkerThreadPool::get_singleton()->help_group_task(group_task);
 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 }
 
