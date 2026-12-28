@@ -165,6 +165,14 @@ def test_the_hollow_behind_a_half_bent_knee_becomes_a_corner(name: str) -> None:
     assert hollow(bending.bent(knee, at, points, near)) < 0.4 * before
 
 
+def test_a_string_pulled_over_a_curve_has_no_dents() -> None:
+    x = np.linspace(-1.0, 1.0, 41)
+    y = 1.0 - x**2 - 0.3 * np.exp(-((x / 0.2) ** 2))
+    taut = bending._taut(x, y)
+    assert (taut >= y - 1e-12).all() and np.diff(taut, 2).max() < 1e-9
+    assert np.allclose(taut[[0, -1]], y[[0, -1]]) and np.allclose(bending._taut(x, 1.0 - x**2), 1.0 - x**2)
+
+
 def test_a_shin_runs_straight_to_the_corner_of_a_closed_knee() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)

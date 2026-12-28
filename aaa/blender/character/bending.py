@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator
+from scipy.ndimage import gaussian_filter1d
 from scipy.sparse import coo_matrix, csr_matrix
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
@@ -146,24 +148,54 @@ def crease(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + inside[:, None] * (straight(points, at) - posed)
 
 
-def corner(points: np.ndarray, at: Joint) -> np.ndarray:
+def _taut(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """The lowest curve over ``y`` without a dent, as a string pulled over it."""
+    kept: list[int] = []
+    for i in range(len(x)):
+        while len(kept) > 1:
+            a, b = kept[-2:]
+            if (y[b] - y[a]) * (x[i] - x[a]) > (y[i] - y[a]) * (x[b] - x[a]):
+                break
+            kept.pop()
+        kept.append(i)
+    return np.interp(x, x[kept], y[kept])
+
+
+def corner(rest: np.ndarray, points: np.ndarray, at: Joint, lift: bool = True) -> np.ndarray:
     """The inside of a bend that is still open: the backs of both parts run on straight until they meet in one corner,
-    where skinning leaves a round pocket."""
+    where skinning leaves a round pocket. Between the corner and the curve of either part there is no dent, over the
+    whole width of the limb. ``rest`` tells the back from the front; without ``lift`` it only takes dents away."""
     axis, out, across = _directions(at)
     off = points - at.centre
-    up, deep, beside = off @ across, -(off @ out), np.abs(off @ axis)
-    steps = np.arange(-0.16, 0.1605, 0.002)
-    middle = (beside < 0.02) & (deep > 0.0) & (np.abs(up) < 0.17) & (deep < 0.2)
-    apart = np.abs(steps[:, None] - up[middle])
-    behind = np.where(apart < 0.01, deep[middle], 0.0).max(1)
-    near = np.exp(-0.5 * (apart / 0.002) ** 2) * (deep[middle] > behind[:, None] - 0.02) + 1e-12  # not the front's skin
-    back = (near * deep[middle]).sum(1) / near.sum(1)
-    lines = []
-    for part in ((steps > 0.03) & (steps < 0.08), (steps < -0.03) & (steps > -0.08)):
-        lines.append(np.polyval(np.polyfit(steps[part], back[part], 1), steps))
-    more = np.clip(np.maximum(*lines) - back, 0.0, None) * (1.0 - _step(0.03, 0.08, np.abs(steps)))
-    facing = _step(0.0, 1.0, deep / np.maximum(np.interp(up, steps, back), 0.01)) * (deep < 0.2)
-    return points - (np.interp(up, steps, more, left=0.0, right=0.0) * facing)[:, None] * out
+    up, deep, beside = off @ across, -(off @ out), off @ axis
+    ahead = (rest - at.centre) @ Rotation.from_rotvec(-0.5 * at.turn).apply(out)
+    back = np.flatnonzero((np.abs(up) < 0.17) & (ahead < 0.0) & (deep > 0.0) & (deep < 0.2) & (np.abs(beside) < 0.09))
+    steps, rows = np.arange(-0.12, 0.1205, 0.002), np.arange(-0.07, 0.0705, 0.0035)
+    high = LinearNDInterpolator(np.c_[up, beside][back], deep[back])(*np.meshgrid(steps, rows, indexing="ij"))
+    whole = np.flatnonzero(~np.isnan(high).any(axis=0))
+    middle = high[:, whole[np.abs(rows[whole]) < 0.02]].mean(1)
+    thigh, calf = (
+        np.polyfit(steps[p], middle[p], 1) for p in ((steps > 0.03) & (steps < 0.08), (steps < -0.03) & (steps > -0.08))
+    )
+    meets = int(
+        np.argmin(np.abs(steps - (calf[1] - thigh[1]) / (thigh[0] - calf[0])))
+    )  # one crease over the whole width
+    rise = max(0.0, np.polyval(thigh, steps[meets]) - middle[meets]) if lift else 0.0
+    if not lift:
+        meets = int(np.argmin(np.where(np.abs(steps) < 0.04, middle, np.inf)))
+    more = np.zeros_like(high)
+    for k in whole:
+        taut = high[:, k].copy()
+        taut[meets] += rise
+        for side in (slice(None, meets + 1), slice(meets, None)):
+            taut[side] = _taut(steps[side], taut[side])
+        more[:, k] = taut - high[:, k]
+    more = gaussian_filter1d(more, 1.5, axis=1, mode="nearest") * (1.0 - _step(0.05, 0.07, np.abs(rows)))
+    adds = np.zeros(len(points))
+    adds[back] = RegularGridInterpolator((steps, rows), more, bounds_error=False, fill_value=0.0)(
+        np.c_[up, beside][back]
+    )
+    return points - adds[:, None] * out
 
 
 def soft(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
@@ -201,7 +233,7 @@ def filled(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.nd
         return np.zeros_like(points)
     open_ = replace(at, turn=at.turn * min(1.0, np.radians(OPEN) / angle))
     posed = crease(points, bent(replace(bend, shin=False), open_, points, near), open_)
-    adds = spread(corner(posed, open_) - posed, near, points, 0.006)
+    adds = spread(corner(points, posed, open_) - posed, near, points, 0.004)
     return much * _forth(at, _back(open_, adds))
 
 
@@ -229,6 +261,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out = crease(points, out, at)
     if bend.shin:
         out += filled(bend, at, points, near)
+        if np.radians(OPEN + 5.0) < np.linalg.norm(at.turn) < np.radians(70.0):  # the calf has turned on, and dents
+            out += spread(corner(points, out, at, False) - out, near, points, 0.004)
     if bend.reach:
         out += spread(meet(out, at, bend) - out, near, points, 0.003)
     return out
