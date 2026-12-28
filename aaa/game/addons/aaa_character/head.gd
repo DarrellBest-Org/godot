@@ -192,7 +192,8 @@ func rebuild() -> bool:
 			"root_pigment": measures.get("root_pigment", 0.0) if groom == "scalp" else 0.0,
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
 			"scatter": passed,
-			"sky_scatter": 0.9 * passed,
+			"sky_scatter": 0.9 * minf(passed, 1.0),
+			"forward": measures.get("forward", 0.0) if groom == "scalp" else 0.0,
 			# Short hairs lie bent every way, so they never line up into one bright streak.
 			"specular": 1.0 if groom == "scalp" else 0.45,
 		})

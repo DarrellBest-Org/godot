@@ -115,27 +115,55 @@ def test_hair_inside_a_mass_of_it_gets_little_light() -> None:
     assert groom.openness(along, 0.0001, (9.0 * held, held))[..., 0].min() > 0.3
 
 
-@pytest.mark.godot
-@pytest.mark.render
-def test_hair_is_darker_and_redder_at_the_roots(settings: Settings, tmp_path: Path) -> None:
-    colour = [0.40, 0.22, 0.10]
-    root = np.stack([np.linspace(-2.0, 2.0, 60), np.zeros(60), np.zeros(60)], 1)
-    points = root[:, None] + np.linspace(0.0, 10.0, 12)[None, :, None] * [0.0, 1.0, 0.0]
-    normals = np.tile([0.0, 0.0, 1.0], (60, 1))
-    groom.write(tmp_path / "a.hair", groom.Strands(points, normals, np.tile(colour, (60, 1))), np.zeros(60, int))
+def _hair_frames(settings: Settings, folder: Path, hair: groom.Strands, width: float = 0.0) -> dict[str, np.ndarray]:
+    """hair_check.gd's frames, each as the colour at every height of its left and its right patch: (2, height, 3)."""
+    groom.write(folder / "a.hair", hair, np.zeros(len(hair.points), int), width)
     lines = Platform(settings).build(
-        "res://addons/aaa_character/hair_check.gd", [str(tmp_path / "a.hair"), str(tmp_path)], rendered=True
+        "res://addons/aaa_character/hair_check.gd", [str(folder / "a.hair"), str(folder)], rendered=True
     )["lines"]
     report = json.loads(next(line for line in lines if line.startswith("BUILD HAIR "))[len("BUILD HAIR ") :])
-    width, height = report["size"]
-    frame = np.fromfile(tmp_path / "roots", np.float32).reshape(height, width, 4)[..., :3]
-    middle = width // 4
-    plain, grown = (frame[:, at - 20 : at + 20].mean(1) for at in (middle, 3 * middle))
+    across, height = report["size"]
+    frames = {}
+    for name in ("roots", "before", "behind"):
+        frame = np.fromfile(folder / name, np.float32).reshape(height, across, 4)[..., :3]
+        frames[name] = np.stack([frame[:, at - 20 : at + 20].mean(1) for at in (across // 4, 3 * across // 4)])
+    return frames
+
+
+def _upright(layers: int, skin: list[float]) -> groom.Strands:
+    """A sheet of blond hair 4 cm wide and 10 cm high, its front at z = 0 and its layers 2.5 mm apart."""
+    x, z = (at.ravel() for at in np.meshgrid(np.linspace(-2.0, 2.0, 60), -0.25 * np.arange(layers)))
+    root = np.stack([x, np.zeros(x.size), z], 1)
+    points = root[:, None] + np.linspace(0.0, 10.0, 12)[None, :, None] * [0.0, 1.0, 0.0]
+    return groom.Strands(points, np.tile(skin, (x.size, 1)), np.tile([0.40, 0.22, 0.10], (x.size, 1)))
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_is_darker_and_redder_at_the_roots_and_glows_with_a_lamp_behind(
+    settings: Settings, tmp_path: Path
+) -> None:
+    frames = _hair_frames(settings, tmp_path, _upright(1, [0.0, 1.0, 0.0]))
+    plain, grown = frames["roots"]
+    height = len(plain)
     low, high = int(0.97 * height), int(0.1 * height)
     assert plain[low] == pytest.approx(plain[high], rel=0.03), "one colour, unless asked for"
     assert grown[high] == pytest.approx(plain[high], rel=0.03), "the ends keep theirs"
     assert grown[low].sum() < 0.6 * plain[low].sum(), "darker at the root"
-    assert grown[low, 0] / grown[low, 2] > 1.5 * plain[low, 0] / plain[low, 2], "and redder"
+    assert grown[low, 0] / grown[low, 2] > 1.25 * plain[low, 0] / plain[low, 2], "and redder"
+    even, forward = frames["behind"][:, height // 2].sum(1) / frames["before"][:, height // 2].sum(1)
+    assert even < 1.3, "to all sides alike, unless asked for"
+    assert forward > 4.0, "light goes on through the hair more than back"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_combed_over_the_head_is_lit_where_it_lies(settings: Settings, tmp_path: Path) -> None:
+    # Rooted on the far side of the head, as the hair of a bun is, and lit from this side.
+    lit = _hair_frames(settings, tmp_path, _upright(5, [0.0, 0.0, -1.0]), 3e-4)["before"][0].sum(1)
+    height = len(lit)
+    assert lit[int(0.2 * height)] > 0.02, "far from its root it lies over skin that the lamp reaches"
+    assert lit[int(0.97 * height)] < 0.1 * lit[int(0.2 * height)], "the head hides the lamp from its root"
 
 
 @pytest.fixture(scope="module")

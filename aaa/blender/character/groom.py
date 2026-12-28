@@ -351,7 +351,8 @@ def widths(who: Person) -> dict[str, float]:
 
 def scatter(who: Person) -> dict[str, float]:
     """Share of the light each groom's strands pass on to each other, where it is not the usual one."""
-    return {"beard": round(float(np.interp(who.beard_length, [0.4, 1.5], [0.3, 1.0])), 3)}
+    # Twice as much on the scalp, where it goes forward (`forward` in head.json) and little of it comes back.
+    return {"scalp": 2.0, "beard": round(float(np.interp(who.beard_length, [0.4, 1.5], [0.3, 1.0])), 3)}
 
 
 def dull_scalp(surface: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: float, who: Person) -> np.ndarray:

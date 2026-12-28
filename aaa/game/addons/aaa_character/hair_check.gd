@@ -5,6 +5,8 @@ extends SceneTree
 ##
 ## Two patches of the groom under light from all round, seen from +Z: on the left as the shader comes, on the right with
 ## root_pigment 1. The groom stands upright, 10 cm high from y = 0. The frame "roots" is raw RGBA 32-bit floats, linear.
+## "before" and "behind" have one lamp instead, half way up the sky on the camera's side and on the far side, and only the
+## light that strands pass on: forward 0 on the left and 1 on the right.
 ## Prints "BUILD HAIR {json}" with its size.
 
 const SIZE := Vector2i(256, 256)
@@ -39,6 +41,10 @@ func _run() -> void:
 	camera.position = Vector3(0.0, 0.05, 1.0)
 	viewport.add_child(camera)
 	root.add_child(viewport)
+	var lamp := DirectionalLight3D.new()
+	lamp.visible = false
+	viewport.add_child(lamp)
+	var patches: Array[ShaderMaterial] = []
 	for side: int in [-1, 1]:
 		var hair := AaaHair.new()
 		hair.groom = args[0]
@@ -48,15 +54,28 @@ func _run() -> void:
 		material.set_shader_parameter("width", 0.002)
 		material.set_shader_parameter("taper", 1.0)
 		material.set_shader_parameter("root_shade", 0.0)
-		if side > 0:
-			material.set_shader_parameter("root_pigment", 1.0)
+		patches.append(material)
+	patches[1].set_shader_parameter("root_pigment", 1.0)
+	await _store(viewport, args[1].path_join("roots"))
+	patches[1].set_shader_parameter("root_pigment", 0.0)
+	patches[1].set_shader_parameter("forward", 1.0)
+	for material in patches:
+		material.set_shader_parameter("specular", 0.0)
+	world.environment.ambient_light_color = Color.BLACK
+	lamp.visible = true
+	for from: Array in [["before", 1.0], ["behind", -1.0]]:
+		lamp.look_at_from_position(Vector3(0.0, 1.0, from[1]), Vector3.ZERO)
+		await _store(viewport, args[1].path_join(from[0]))
+	print("BUILD HAIR ", JSON.stringify({"size": [SIZE.x, SIZE.y]}))
+	quit(0)
+
+
+func _store(viewport: SubViewport, path: String) -> void:
 	for i in 3:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var image := viewport.get_texture().get_image()
 	image.convert(Image.FORMAT_RGBAF)
-	var file := FileAccess.open(args[1].path_join("roots"), FileAccess.WRITE)
+	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_buffer(image.get_data())
 	file.close()
-	print("BUILD HAIR ", JSON.stringify({"size": [SIZE.x, SIZE.y]}))
-	quit(0)

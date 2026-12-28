@@ -28,6 +28,9 @@ uniform float specular : hint_range(0.0, 2.0) = 1.0;
 uniform float backlight : hint_range(0.0, 2.0) = 1.0;
 /** Light passed between strands: high for thick pale hair. */
 uniform float scatter : hint_range(0.0, 2.0) = 1.0;
+/** How much of that light goes on the way it came: 0 to all sides alike, 1 mostly forward, so that hair glows in its own
+ * colour with a lamp behind it and is darker with the lamp behind the viewer. */
+uniform float forward : hint_range(0.0, 1.0) = 0.0;
 /** Darkens the roots, where the hair shades itself. */
 uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
 /** Melanin that sun and washing have not yet taken from hair that has just grown: darker, redder roots. */
@@ -52,7 +55,9 @@ varying vec4 open;  // the light that reaches here through the hair about it: fr
 varying flat float strand;
 varying flat float stands_for;  // how many strands this one is drawn for, 1 or more
 varying flat vec3 pigment;
-varying vec3 skin;  // view-space normal of the skin under the strand
+varying vec3 skin;  // view-space normal of the skin under the root
+varying vec3 outward;  // view space, off the head: the skin's near the root, the way to the open further on
+varying float led;  // 0 at the root, 1 where the strand is so far from it that the skin there says nothing of this place
 
 void vertex() {
 	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand,
@@ -86,14 +91,16 @@ void vertex() {
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	skin = NORMAL;
 	open = vec4(COLOR.a, mat3(MODELVIEW_MATRIX) * CUSTOM1.xyz / length(MODEL_MATRIX[0].xyz));
+	led = smoothstep(0.02, 0.06, away) * smoothstep(0.0, 0.02, length(open.yzw));
+	outward = normalize(mix(skin, open.yzw / max(length(open.yzw), 1e-4), led) + 1e-4 * skin);
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
 /** The strand's colour here. */
 vec3 grown(float up, float from_root) {
 	float bleached = max(smoothstep(0.0, 0.5, up), smoothstep(0.0, root_reach, from_root));
-	// What it takes of red, green and blue, set by eye beside path-traced hair. Melanin's own (0.4, 0.7, 1.4) turns blond orange.
-	const vec3 MELANIN = vec3(1.0, 1.2, 1.45);
+	// What it takes of red, green and blue, set by eye beside path-traced hair. Melanin's own (0.4, 0.7, 1.4) turns blond copper.
+	const vec3 MELANIN = vec3(1.0, 1.13, 1.3);
 	vec3 colour = pigment * exp(-root_pigment * (1.0 - bleached) * MELANIN);
 	return colour * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, up));
 }
@@ -118,10 +125,10 @@ void fragment() {
 	vec3 colour = grown(rise, away);
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
 	ALBEDO = mix(colour, passed_on(colour), sky_scatter) * through_hair(open.x, clamp(colour, vec3(0.002), vec3(0.98)));
-	NORMAL = normalize(mix(round, NORMAL, 0.6));
+	NORMAL = normalize(mix(round, outward, 0.6));
 	// What the hair itself hides is known already. Shadow maps are asked from outside it, or single strands would draw
 	// hard lines on their neighbours.
-	LIGHT_VERTEX = VERTEX + normalize(open.yzw + skin) * shadow_lift;
+	LIGHT_VERTEX = VERTEX + normalize(open.yzw + outward) * shadow_lift;
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.2;
 }
@@ -171,10 +178,13 @@ void light() {
 	// Hair to hair.
 	vec3 facing = normalize(VIEW - t * sin_v);
 	float wrapped = clamp((dot(normalize(mix(facing, NORMAL, 0.5)), LIGHT) + 1.0) * 0.25, 0.0, 1.0);
+	// Henyey and Greenstein's share for g = 0.5: 6 straight on, 0.2 straight back, 1 on average.
+	float ahead = 0.75 * pow(1.25 + vl, -1.5) * clamp((dot(normalize(outward), LIGHT) + 1.0) * 0.25, 0.0, 1.0);
 	float grey = max(dot(colour, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
-	fibre += scatter * passed_on(colour) * wrapped / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
+	fibre += scatter * passed_on(colour) * mix(wrapped, ahead, forward) / PI * pow(colour / grey, vec3(1.0 - clamp(ATTENUATION, 0.0, 1.0)));
 
-	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
-	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));
+	// The body hides a light behind it; so close to the skin the shadow map cannot tell. Hair combed far from its root
+	// lies over other skin: there the light that reaches it through the hair knows of the head.
+	float risen = mix(smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT)), 1.0, led);
 	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * through_hair(open.x + dot(open.yzw, LIGHT), colour) * ATTENUATION * LIGHT_COLOR;
 }

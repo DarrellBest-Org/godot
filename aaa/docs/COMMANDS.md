@@ -1460,8 +1460,9 @@ The parts also work alone, on any mesh:
   The file says for every point of a strand how much light reaches it through the hair about it and from which side, so hair
   is dark inside and lit where the light comes from; `depth_shade` sets how much, `pass_through` how much goes on from strand
   to strand and takes their colour. Files from before this (`AHR2`) still load, evenly lit.
-  `root_pigment` makes hair darker and redder where it has just grown (0 is one colour; heads made up from a file get 0.9,
-  less with grey hair), and `root_reach` says how far from the skin that goes.
+  `root_pigment` makes hair darker and redder where it has just grown (0 is one colour; heads made up from a file get 1.1,
+  less with grey hair), and `root_reach` says how far from the skin that goes. `forward` sends the light that strands pass on
+  the way it came (0 to all sides alike; such heads get 1): a gold edge on blond hair with a lamp behind it, deeper colour in front.
   `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
