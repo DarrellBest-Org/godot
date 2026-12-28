@@ -191,6 +191,11 @@ def test_5000_objects_200_queries_cost_limit_and_debug_mesh(smart_object_report:
     assert sc["objects"] == 5000 and sc["queries"] == 200
     assert sc["brute_mismatches"] == 0
     assert sc["total_hits"] > 0 and sc["into_hits"] == sc["total_hits"] and sc["near_hits"] > 0
+    for metric in ("cpu_ms", "cpu_into_ms", "cpu_nearest_ms"):
+        passes = sc["passes_ms"][metric]
+        assert len(passes) == 5 and all(ms >= 0 for ms in passes)
+        assert sc[metric] == pytest.approx(min(passes), abs=0.0005)
+        print(f"{metric} passes (ms): {passes}")
     assert smart_object_report["cpu_ms"] <= QUERY_200_TEST_ALLOWANCE_MS, sc
     assert smart_object_report["cpu_into_ms"] <= QUERY_200_TEST_ALLOWANCE_MS, sc
     assert smart_object_report["cpu_nearest_ms"] <= QUERY_200_TEST_ALLOWANCE_MS, sc
