@@ -1641,7 +1641,7 @@ body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
 Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they bend, and the shirt and shorts with them:
-`bending.py` works out 32 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
+`bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
 an engine without that class the joints bend as before.
 
 Before those, three modifiers change what an animation left undone. `AaaBody` has one of each; `active = false` turns it off:

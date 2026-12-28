@@ -241,6 +241,35 @@ def test_a_bent_knee_has_a_flat_front_and_not_a_ball() -> None:
     assert ratio(bending.bent(knee, at, points, near)) < 0.95
 
 
+@pytest.mark.parametrize("name", ["wrist_45", "wrist_70", "wrist_90"])
+def test_a_folded_wrist_has_corners_and_does_not_swell(name: str) -> None:
+    points, faces, share = _tube(1.0)
+    points *= [1.0, 0.5, 0.5]  # 5 cm thick
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    wrist = next(bend for bend in bending.BENDS if bend.name == name)
+    near = bending.links(points, faces)
+    at = bending.joint(wrist, points, share, rest, near)
+    back = Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    outside = np.clip(points @ back / 0.025, 0.0, 1.0)
+    points -= (0.005 * bending._step(-0.015, 0.015, points[:, 0]) * outside)[:, None] * back  # the step to the hand
+    round_ = replace(wrist, tight=1.0, face=0.0, level=False, crease=False)
+    line, middle = np.linalg.norm(at.turn), outside > 0.99
+    swells, flat = [], []
+    for bend in (round_, wrist):
+        now = bending.joint(bend, points, share, rest, near)
+        posed = bending.bent(bend, now, points, near)
+        swells.append(float((posed @ back)[middle & (posed[:, 0] < 0.0)].max()) - 0.025)
+        _, out, across = bending._directions(now)
+        angle, far = np.arctan2(posed @ across, posed @ out), np.hypot(posed @ across, posed @ out)
+        order = np.argsort(angle[middle])
+        far = np.interp([0.0, 0.5 * line], angle[middle][order], far[middle][order])
+        flat.append(far[0] / far[1])
+    assert swells[0] > 0.0004 and swells[1] < 0.5 * swells[0], "the forearm does not lift with the hand"
+    if name != "wrist_45":  # so little bent, an arc is nearly as flat
+        assert flat[1] < flat[0] - 0.02, "flat between two corners, not a ball"
+
+
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)

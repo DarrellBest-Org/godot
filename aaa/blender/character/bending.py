@@ -28,6 +28,7 @@ class Bend:
     angle: float
     hinge: bool = False  # turn around a line across the bone, the nearest one to ``axis``
     wide: float = 0.0  # over how many centimetres the skin shares the turn, more than the bones' weights say
+    tight: float = 1.0  # how many times shorter the stretch of skin is that shares the turn
     broad: float = 5.0  # cm to each side
     # How far out a flat front lies, in limb thicknesses; less than 1, as the kneecap sinks in. 0 for none.
     face: float = 0.0
@@ -35,6 +36,8 @@ class Bend:
     taut: bool = False  # the skin on the outside is stretched straight between both parts, as under a raised arm
     eased: float = 0.0  # over how many centimetres loose skin inside the bend rounds the notch there
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
+    level: bool = False  # both parts run on straight to the corner on the outside, without the step a straight limb has
+    thin: float = 1.0  # how thick the limb is against a knee, for how far around it the crease reaches
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
 
@@ -90,6 +93,8 @@ def joint(bend: Bend, points: np.ndarray, share: np.ndarray, rest: np.ndarray, n
         axis -= rest[:3, 1] * (rest[:3, 1] @ axis)
     turn = np.radians(bend.angle) * axis / np.linalg.norm(axis)
     even = np.clip(spread(share, near, points, 0.01 * bend.wide), 0.0, 1.0)
+    if bend.tight > 1.0:
+        even = _step(0.5 - 0.5 / bend.tight, 0.5 + 0.5 / bend.tight, even)
     return Joint(rest[:3, 3], turn, share, even, rest[:3, 1])
 
 
@@ -142,11 +147,38 @@ def shin(points: np.ndarray, at: Joint) -> np.ndarray:
     return points - (less * np.clip(high, 0.0, None) * (np.linalg.norm(off, axis=1) < 0.3))[:, None] * ahead
 
 
-def crease(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
+def levelled(points: np.ndarray, at: Joint) -> np.ndarray:
+    """The straight limb with the outside of both parts drawn on straight to the joint. A wrist has a step there, which
+    fills as it bends."""
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])
+    axis = at.turn / np.linalg.norm(at.turn)
+    down = np.cross(ahead, axis)
+    down *= np.sign(down @ at.down)
+    off = points - at.centre
+    along, high, beside = off @ down, off @ ahead, off @ axis
+    back = np.flatnonzero((high > 0.0) & (np.abs(along) < 0.10) & (np.abs(beside) < 0.045))
+    steps, rows = np.arange(-0.08, 0.0705, 0.0025), np.arange(-0.03, 0.0305, 0.003)
+    now = LinearNDInterpolator(np.c_[along, beside][back], high[back])(*np.meshgrid(steps, rows, indexing="ij"))
+    more = np.zeros_like(now)
+    for k in np.flatnonzero(~np.isnan(now).any(axis=0)):
+        upper, lower = (
+            np.polyval(np.polyfit(steps[part], now[part, k], 1), steps) for part in (steps < -0.034, steps > 0.029)
+        )
+        more[:, k] = upper + _step(-0.01, 0.01, steps) * (lower - upper) - now[:, k]
+    more *= (1.0 - _step(0.03, 0.06, np.abs(steps)))[:, None] * (1.0 - _step(0.018, 0.03, np.abs(rows)))
+    more = gaussian_filter1d(more, 1.5, axis=1, mode="nearest") * _step(0.0, np.radians(45.0), np.linalg.norm(at.turn))
+    adds = np.zeros(len(points))
+    adds[back] = RegularGridInterpolator((steps, rows), more, bounds_error=False, fill_value=0.0)(
+        np.c_[along, beside][back]
+    )
+    return points + adds[:, None] * ahead
+
+
+def crease(points: np.ndarray, posed: np.ndarray, at: Joint, thin: float = 1.0) -> np.ndarray:
     """The inside of the bend where skinning puts it. An arc digs a round pit there, and flesh pressed flat opens a slit
     beside the line along which the parts touch."""
     ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # the outside, while the limb is straight
-    inside = _step(-0.08, 0.02, -(points - at.centre) @ ahead)
+    inside = _step(-0.08 * thin, 0.02 * thin, -(points - at.centre) @ ahead)
     return posed + inside[:, None] * (straight(points, at) - posed)
 
 
@@ -223,7 +255,7 @@ def corner(rest: np.ndarray, points: np.ndarray, at: Joint, lift: bool = True) -
     return points - adds[:, None] * out
 
 
-def soft(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
+def soft(points: np.ndarray, posed: np.ndarray, at: Joint, thin: float = 1.0) -> np.ndarray:
     """Where a crease keeps the lighting that skinning gives it, 1 for all of it: inside the bend, and where the crease
     ends. All the skin beside the joint comes together there in one spot, and its true normals would show a kink."""
     axis, out, _ = _directions(at)
@@ -231,7 +263,7 @@ def soft(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     off = posed - at.centre
     away = np.linalg.norm(off - (off @ axis)[:, None] * axis, axis=1)
     closed = _step(np.radians(65.0), np.radians(90.0), np.linalg.norm(at.turn))  # an open bend has no pinch to hide
-    return closed * np.maximum(_step(-0.02, 0.01, -ahead), 1.0 - _step(0.02, 0.06, away))
+    return closed * np.maximum(_step(-0.02 * thin, 0.01 * thin, -ahead), 1.0 - _step(0.02 * thin, 0.06 * thin, away))
 
 
 def meet(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
@@ -277,7 +309,7 @@ def _back(at: Joint, vectors: np.ndarray) -> np.ndarray:
 
 def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndarray:
     """Where the skin is when the joint is bent."""
-    out = arc(points, at, at.even)
+    out = arc(levelled(points, at) if bend.level else points, at, at.even)
     if bend.face:
         out += spread(front(out, at, bend) - out, near, points, 0.004)
     if bend.shin:
@@ -285,7 +317,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     if bend.taut:
         out = stretched(points, out, at)
     if bend.crease:
-        out = crease(points, out, at)
+        out = crease(points, out, at, bend.thin)
     if bend.eased:
         out = eased(points, out, at, near, 0.01 * bend.eased)
     if bend.shin:
@@ -301,6 +333,7 @@ OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
 HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
+WRIST = {"hinge": True, "wide": 1.0, "tight": 2.0, "face": 0.75, "level": True, "crease": True, "thin": 0.2}
 BENDS = [
     # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.
     Bend("elbow_45", "LowerArm", (0, 1, 0), -45.0, **ELBOW),
@@ -319,7 +352,9 @@ BENDS = [
     Bend("hip_front", "UpperLeg", (1, 0, 0), -100.0, **HIP),
     Bend("hip_side", "UpperLeg", (0, 0, 1), 50.0, wide=4.0, taut=True),
     Bend("foot_down", "Foot", (1, 0, 0), 45.0, hinge=True, wide=2.5, eased=4.0),
-    Bend("wrist_in", "Hand", (0, 0, 1), -75.0, hinge=True, wide=1.0),
+    Bend("wrist_45", "Hand", (0, 0, 1), -45.0, **WRIST),
+    Bend("wrist_70", "Hand", (0, 0, 1), -70.0, **WRIST),
+    Bend("wrist_90", "Hand", (0, 0, 1), -90.0, **WRIST),
 ]
 
 
@@ -402,7 +437,7 @@ def shapes(
             pull[skin] = off
             pull[rest_of] = (off[which] * close[..., None]).sum(1)
             if bend.crease:
-                shape.soft[skin] = soft(own, goal, at)
+                shape.soft[skin] = soft(own, goal, at, bend.thin)
                 shape.soft[rest_of] = (shape.soft[skin][which] * close).sum(1)
             moves = shape.back(pull, share) * (1.0 - still)[:, None]
             moves[np.abs(moves).max(1) < 5e-5] = 0.0
