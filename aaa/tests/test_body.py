@@ -231,6 +231,16 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert report["joints"]["drivers"] == 10 and report["joints"]["poses"] == 30
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"
         assert report["joints"]["least"] > 0.99 and report["joints"]["left"] < 0.01
+    moved = report["collarbones"]
+    for side in ("Left", "Right"):
+        up, back = zip(*(moved[f"side {angle} {side}"][:2] for angle in (60, 90, 120, 150)), strict=True)
+        assert list(up) == sorted(up) and up[3] == pytest.approx(10, abs=1), "about 10 degrees over the whole way"
+        assert 5 < up[2] < 9 and 13 < back[2] < 21, "people: 6 up and 16 back at 120, over three directions of the arm"
+        assert back[1] - moved[f"front 90 {side}"][1] == pytest.approx(15, abs=2), "less far for an arm to the front"
+        assert moved[f"little 120 {side}"][0] == pytest.approx(up[2] - 2.9, abs=0.3), "only what the animation leaves"
+        assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
+        assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
+    assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
     assert max(report["level"]) < 0.5, "Godot's humanoid pose holds the arms level and the legs upright"
     for name, (height, low) in report["sizes"].items():
         assert abs(low) < 1e-3, f"{name}: it stands on the ground"

@@ -56,6 +56,7 @@ func _run() -> void:
 			await _shoot(body, arguments[0].path_join("%s_%s.png" % [name, view]), view)
 		await _close(body, arguments[0].path_join(name), "rest")
 		report.joints = await _joints(body)
+		report.collarbones = await _collarbones(body)
 		report.level = _spread(body.skeleton)
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
 		_bend(body.skeleton)
@@ -101,6 +102,7 @@ func _joints(body: AaaBody) -> Dictionary:
 	var out := {"drivers": body.joints.size(), "meshes": driven.size(), "poses": 0, "least": 1.0, "left": 0.0}
 	var shapes := []
 	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
+	body.collarbones.active = false  # it turns the arms in the shoulders
 	for bone: String in body.info.bends:
 		for pose: Dictionary in body.info.bends[bone]:
 			var r: Array = pose.rotation
@@ -118,6 +120,40 @@ func _joints(body: AaaBody) -> Dictionary:
 		for shape: String in shapes:
 			out.left = maxf(out.left, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(shape)))
 	RenderingServer.render_loop_enabled = true
+	body.collarbones.active = true
+	return out
+
+
+## Raises both arms, so many degrees from hanging down, and says how far (degrees) each collarbone went up and back, and
+## how far the arm then is from where the pose points it.
+func _collarbones(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	for pose: Array in [["side", 60.0], ["side", 90.0], ["side", 120.0], ["side", 150.0], ["front", 90.0], ["front", 150.0], ["little", 120.0], ["own", 120.0]]:
+		for side: String in ["Left", "Right"]:
+			var bone := rig.find_bone(side + "Shoulder")
+			var arm := rig.find_bone(side + "UpperArm")
+			var outward := 1.0 if side == "Left" else -1.0
+			if pose[0] in ["little", "own"]:  # an animation that lifts the collarbone itself, by 3 or 11 degrees
+				rig.set_bone_pose_rotation(bone, rig.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, 0.2 if pose[0] == "own" else 0.05))
+			var aim := Vector3(0, -1, 0).rotated(Vector3.LEFT if pose[0] == "front" else Vector3.BACK * outward, deg_to_rad(pose[1]))
+			var parent := rig.get_bone_global_pose(bone).basis.get_rotation_quaternion()
+			var built := rig.get_bone_global_rest(arm).basis.get_rotation_quaternion()
+			rig.set_bone_pose_rotation(arm, parent.inverse() * Quaternion(built * Vector3.UP, aim) * built)
+			var seen := {}
+			var look := func() -> void:
+				seen.line = rig.get_bone_global_pose(bone).basis.get_rotation_quaternion() * Vector3.UP
+				seen.arm = rig.get_bone_global_pose(arm).basis.get_rotation_quaternion() * Vector3.UP
+			rig.skeleton_updated.connect(look)
+			for i in 2:
+				await process_frame
+			rig.skeleton_updated.disconnect(look)
+			var was := parent * Vector3.UP
+			var line: Vector3 = seen.line
+			var up := rad_to_deg(asin(line.y) - asin(was.y))
+			var back := rad_to_deg(atan2(-line.z, line.x * outward) - atan2(-was.z, was.x * outward))
+			out["%s %d %s" % [pose[0], int(pose[1]), side]] = [snappedf(up, 0.1), snappedf(back, 0.1), snappedf(rad_to_deg(seen.arm.angle_to(aim)), 0.01)]
+		rig.reset_bone_poses()
 	return out
 
 

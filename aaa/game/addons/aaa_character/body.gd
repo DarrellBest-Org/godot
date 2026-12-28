@@ -9,6 +9,8 @@ var skeleton: Skeleton3D
 var skin: MeshInstance3D
 var wardrobe: AaaWardrobe
 var sliders: AaaBodySliders
+## Moves the shoulders along with raised arms. `active = false` turns it off.
+var collarbones: AaaCollarbones
 ## A `PoseDriver3D` for each joint that keeps its shape when it bends. Empty in an engine without that class.
 var joints: Array[SkeletonModifier3D] = []
 ## All that `body.json` says: what the body measures, its sliders, the ring for a head.
@@ -62,6 +64,9 @@ static func from(folder: String) -> AaaBody:
 		out.skin.set_surface_override_material(surface, material)
 	out.add_child(out.wardrobe)
 	out.add_child(out.sliders)
+	out.collarbones = AaaCollarbones.new()
+	out.collarbones.name = "Collarbones"
+	out.skeleton.add_child(out.collarbones)  # before the joints, which look at where it leaves the arms
 	out._add_joints(about.get("bends", {}))
 	return out
 

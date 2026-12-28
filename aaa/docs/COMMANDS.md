@@ -1644,6 +1644,11 @@ Shoulders, elbows, wrists, hips and knees keep their thickness when they bend, a
 `bending.py` works out 30 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In an
 engine without that class the joints bend as before.
 
+`AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the
+whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the
+collarbones by itself. `AaaBody` has one; `body.collarbones.active = false` turns it off. On another character, add it to the skeleton before
+its `PoseDriver3D` nodes.
+
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
 (`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,
 `feet`) keep the neck's ring as it is, so any head goes on staying put. `height` and `weight` go from the 5th to the 95th
