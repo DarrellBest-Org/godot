@@ -1251,8 +1251,10 @@ private:
 
 	RID_Owner<RenderPipeline, true> render_pipeline_owner;
 
+	static constexpr uint64_t PIPELINE_CACHE_CHECK_INTERVAL_MSEC = 1000;
 	bool pipeline_cache_enabled = false;
-	size_t pipeline_cache_size = 0;
+	size_t pipeline_cache_size = 0; // When it was last saved.
+	uint64_t pipeline_cache_checked_msec = 0;
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 	SafeFlag pipelines_stopped;
