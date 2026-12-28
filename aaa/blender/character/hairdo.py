@@ -333,6 +333,46 @@ def curl(
     return points + wide[..., None] * (swing - 0.25 * start)
 
 
+def ringlet(
+    points: np.ndarray,
+    under: np.ndarray,
+    lock: np.ndarray,
+    radius: np.ndarray,
+    pitch: np.ndarray,
+    start: float,
+    ribbon: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Winds every lock into a tube: a flat band of its hairs that covers ``ribbon`` of each turn, so that a groove runs
+    between the turns. ``under``: the hairs left out of it, which hang beneath.
+    ``radius`` and ``pitch`` in centimetres for each lock, ``start`` how far from the root it begins."""
+    step = np.linalg.norm(np.diff(points, axis=1), axis=-1)
+    along = np.concatenate([np.zeros((len(points), 1)), np.cumsum(step, 1)], 1)
+    # The hairs of a lock turn together, however far each has come from its root.
+    held = 1.0 - 0.999 * under
+    many = np.maximum(np.bincount(lock, held, len(radius)), 1e-6)
+    of = np.stack([np.bincount(lock, at * held, len(radius)) / many for at in along.T], 1)
+    middle = np.stack(
+        [np.stack([np.bincount(lock, at * held, len(radius)) / many for at in points[..., k].T], 1) for k in range(3)],
+        -1,
+    )
+    way = unit(np.gradient(middle, axis=1))
+    side = unit(np.cross(way, np.array([0.31, 0.23, 0.92])))
+    other = np.cross(way, side)
+    start = start * rng.uniform(0.5, 1.7, len(radius))[:, None]
+    grown = smooth(start, start + 2.0 * pitch[:, None], of)
+    across = rng.uniform(-1.0, 1.0, len(points))
+    turn = rng.choice([-1.0, 1.0], len(radius))[:, None] * 2.0 * np.pi * np.maximum(of - start, 0.0) / pitch[:, None]
+    angle = (rng.uniform(0.0, 2.0 * np.pi, len(radius))[:, None] + turn)[lock] + np.pi * ribbon * across[:, None]
+    # The band bulges: its edges lie deeper, and it is a few hairs thick.
+    deep = 1.0 - 0.15 * across**2 - 0.2 * rng.random(len(points)) ** 2
+    swing = np.cos(angle)[..., None] * side[lock] + np.sin(angle)[..., None] * other[lock]
+    wound = middle[lock] + (radius[:, None] * grown)[lock][..., None] * deep[:, None, None] * swing
+    keeps = np.where(under, 0.0, 1.0 - 0.3 * rng.random(len(points)) ** 3)  # not all hairs keep to it
+    share = keeps[:, None, None] * grown[lock][..., None]
+    return points + (wound - points) * share
+
+
 def turn_about(offsets: np.ndarray, axis: np.ndarray, angle: np.ndarray) -> np.ndarray:
     """Turns each strand's ``offsets`` (n, points, 3) by its angle (radians) about its own unit axis."""
     axis, sin, cos = axis[:, None], np.sin(angle)[:, None, None], np.cos(angle)[:, None, None]
@@ -360,6 +400,22 @@ def resample(points: np.ndarray, count: int, root_bias: float = 0.0) -> np.ndarr
     low = np.minimum(at.astype(int), points.shape[1] - 2)
     share = (at - low)[None, :, None]
     return points[:, low] * (1.0 - share) + points[:, low + 1] * share
+
+
+def even_steps(points: np.ndarray, count: int) -> np.ndarray:
+    """The same strands with ``count`` points equally far apart along them: turns get more than straight hair."""
+    step = np.linalg.norm(np.diff(points, axis=1), axis=2)
+    along = np.concatenate([np.zeros((len(points), 1)), np.cumsum(step, 1)], 1)
+    along /= np.maximum(along[:, -1:], 1e-9)
+    # One rising line through all strands, a strand to each whole number, finds the place in every one at once.
+    each = np.arange(len(points))[:, None] * 2.0
+    to = np.linspace(0.0, 1.0, count)[None] + each
+    at = np.searchsorted((along + each).ravel(), to.ravel(), "right").reshape(to.shape) - 1
+    low = np.clip(at - np.arange(len(points))[:, None] * points.shape[1], 0, points.shape[1] - 2)
+    start, end = np.take_along_axis(along, low, 1), np.take_along_axis(along, low + 1, 1)
+    share = np.clip((to - each - start) / np.maximum(end - start, 1e-9), 0.0, 1.0)[..., None]
+    pick = np.arange(len(points))[:, None]
+    return points[pick, low] * (1.0 - share) + points[pick, low + 1] * share
 
 
 @dataclass
@@ -681,8 +737,15 @@ def _loose(
         draw = rng(f"locks{index}")
         some, pull = points[mine], tight[mine] * alone[mine]
         # Wide locks must not yank strands right beside a parting away from the seam.
-        some, big = gather(some, texture.lock * 1.8, pull * 0.6 * (1.0 - 0.65 * near_part[mine]), 0.1, draw)
+        some, big = gather(
+            some,
+            texture.lock * 1.8,
+            pull * (0.2 if texture.ribbon else 0.6) * (1.0 - 0.65 * near_part[mine]),
+            0.1,
+            draw,
+        )
         each = draw.uniform(0.7, 1.3, len(some))
+        loose = some
         size = texture.lock * (0.8 if texture.whole else 0.45)
         some, small = gather(
             some,
@@ -694,7 +757,19 @@ def _loose(
         )
         if cut.over_edge and texture.curl is None:  # locks part again into wisps of a few hairs
             some, _ = gather(some, 0.22, 0.2 * draw.random(len(some)), 0.1, draw)
-        if texture.curl:
+        if texture.curl and texture.ribbon:
+            many = small.max() + 1
+            radius = texture.curl[0] * draw.lognormal(0.0, 0.2, many)
+            pitch = texture.curl[1] * draw.lognormal(0.0, 0.16, many)
+            # The quarter of each lock nearest the head hangs loose beneath and fills the gaps between the tubes.
+            tall = surface.above(loose[:, loose.shape[1] // 4 :: 8])[0].mean(1)
+            order = np.lexsort((tall, small))
+            first_of = np.searchsorted(small[order], small[order])
+            under = np.empty(len(some), bool)
+            under[order] = np.arange(len(some)) - first_of < 0.25 * np.bincount(small)[small[order]]
+            some = np.where(under[:, None, None], loose, some)
+            points[mine] = ringlet(some, under, small, radius, pitch, texture.start, texture.ribbon, draw)
+        elif texture.curl:
             some = resample(some, cut.points)
             of = small if texture.whole else big
             # Curls turn as one where a whole lock curls; else every few hairs have a turn of their own.
@@ -710,7 +785,11 @@ def _loose(
             points[mine] = some
         locks[mine] = big + locks.max() + 1
 
-    points = resample(points, cut.points, root_bias=0.30 if cut.over_edge and cut.points > 12 else 0.0)
+    wound = any(texture.ribbon for texture in sizes)
+    if wound:
+        points = even_steps(points, cut.points)
+    else:
+        points = resample(points, cut.points, root_bias=0.30 if cut.over_edge and cut.points > 12 else 0.0)
     # Every head has hairs that will not lie.
     stray = rng("stray")
     astray = stray.random(len(root)) < (0.04 if cut.over_edge else 0.05)

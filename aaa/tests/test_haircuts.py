@@ -198,3 +198,41 @@ def test_hair_tied_low_reaches_its_band() -> None:
     last = np.linalg.norm(np.diff(points[front], axis=1), axis=2)
     assert front.sum() > 1000 and np.quantile(away, 0.98) < 2.0
     assert np.quantile(last.max(1) / np.median(last, axis=1), 0.98) < 2.0, "nor is its end dragged there"
+
+
+def test_a_ringlet_is_a_hollow_band_with_a_groove_between_its_turns() -> None:
+    rng = np.random.default_rng(3)
+    lock = np.repeat([0, 1], 300)
+    root = np.stack([4.0 * lock, np.zeros(600), np.zeros(600)], 1) + rng.normal(0.0, 0.05, (600, 3)) * [1, 0, 1]
+    straight = root[:, None] - np.linspace(0.0, 25.0, 200)[None, :, None] * [0.0, 1.0, 0.0]
+    under = np.arange(600) % 10 == 0
+    wound = hairdo.ringlet(straight, under, lock, np.array([0.9, 0.9]), np.array([2.5, 2.5]), 4.0, 0.6, rng)
+    assert np.array_equal(wound[under], straight[under]), "hair beneath hangs as it did"
+    assert np.abs(wound[:, 0] - straight[:, 0]).max() < 1e-9, "and it starts at the root"
+    end = wound[(lock == 0) & ~under][:, -1][:, [0, 2]] - straight[lock == 0][:, -1][:, [0, 2]].mean(0)
+    away = np.linalg.norm(end, axis=1)
+    assert np.quantile(away, 0.1) > 0.4 and away.max() < 1.0, "a tube, open in the middle"
+    angle = np.sort(np.arctan2(end[:, 1], end[:, 0]))
+    gap = np.diff(np.append(angle, angle[0] + 2.0 * np.pi)).max() / (2.0 * np.pi)
+    assert 0.25 < gap < 0.5, "0.6 of the turn has hair, the rest is the groove"
+
+
+def test_even_steps_give_turns_the_points_they_need() -> None:
+    t = np.linspace(0.0, 1.0, 400)
+    straight = np.stack([np.zeros(400), -30.0 * t, np.zeros(400)], 1)
+    turns = 2.0 * np.pi * 8.0 * np.maximum(t - 0.5, 0.0) * 2.0
+    wide = np.where(t > 0.5, 1.0, 0.0)[:, None]
+    curled = straight + wide * np.stack([np.cos(turns) - 1.0, np.zeros(400), np.sin(turns)], 1)
+    out = hairdo.even_steps(np.stack([curled, straight]), 64)
+    step = np.linalg.norm(np.diff(out, axis=1), axis=2)
+    assert step[1] == pytest.approx(30.0 / 63.0) and step[0].max() < 1.1 * np.median(step[0])
+    assert np.allclose(out[:, [0, -1]], np.stack([curled, straight])[:, [0, -1]])
+    assert (out[0, :, 1] < -15.0).mean() > 0.7, "most of them lie where it turns"
+
+
+def test_ringlets_turn_many_times() -> None:
+    points = _scalp("ringlets")
+    long = points[_length(points) > 25.0]
+    down = np.abs(long[:, -1, 1] - long[:, len(long[0]) // 3, 1])
+    way = np.linalg.norm(np.diff(long[:, len(long[0]) // 3 :], axis=1), axis=2).sum(1)
+    assert np.median(way / down) > 1.6, "waves would hardly be longer than they hang"

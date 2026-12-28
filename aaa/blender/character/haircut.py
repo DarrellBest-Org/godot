@@ -32,7 +32,9 @@ AREAS: dict[str, dict[str, Any]] = {
 }
 
 # lock: centimetres across; pull: how tightly its hairs hold together at the tips; fray: centimetres each hair strays;
-# curl: radius and pitch in centimetres; whole: curls run through whole locks; ends: 0 cut blunt, 1 every hair its own
+# curl: radius and pitch in centimetres; whole: curls run through whole locks; ribbon: how much of each turn a whole
+# lock covers, 0 a cord, 0.6 a ringlet with a groove between its turns; start: centimetres from the root to the first
+# turn; ends: 0 cut blunt, 1 every hair its own
 # length.
 TEXTURES: dict[str, dict[str, Any]] = {
     "sleek": {"lock": 0.9, "pull": 0.3, "fray": 0.05, "ends": 0.1},
@@ -56,6 +58,8 @@ class Texture:
     ends: float = 0.28
     curl: tuple[float, float] | None = None
     whole: bool = False
+    ribbon: float = 0.0
+    start: float = 0.0
 
 
 @dataclass(frozen=True)

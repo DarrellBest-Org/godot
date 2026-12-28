@@ -1633,7 +1633,7 @@ Lengths are in centimetres. A setting that does not exist stops the build and is
 | `comb`, `then` | ways and how strongly each counts: `crown` (round the whorl), `parting`, `down`, `up`, `forward`, `back`, `left`, `right`, `middle` (to the middle line), `out` (off the head), `tie`. `then` is the way the tips go |
 | `lift`, `stand`, `volume` | how upright it leaves the skin; how far it keeps its way clear of the head (1 for a mohawk); how far off the skin the outer hair lies |
 | `stiff`, `weight`, `taper` | keeps its direction; hangs; `false` leaves out the clipping towards ears and nape |
-| `texture` | `sleek`, `soft`, `choppy`, `wavy`, `curly`, `coily`, or `{"like": one of them, ...}` with `lock` (size), `pull`, `fray`, `ends` (0 blunt), `curl` [radius, pitch] and `whole` (curls run through whole locks) |
+| `texture` | `sleek`, `soft`, `choppy`, `wavy`, `curly`, `coily`, or `{"like": one of them, ...}` with `lock` (size), `pull`, `fray`, `ends` (0 blunt), `curl` [radius, pitch] `whole` (curls run through whole locks), `ribbon` (0.6 winds each lock into a hollow ringlet that covers 0.6 of every turn) and `start` (centimetres from the root to the first turn). Ringlets need about seven `points` a turn |
 | `plait` | `kind` "plait", "twist" or "loc", `across` (the patch each takes), `thick`, `turn`; `rows` true for plaits along the scalp |
 | `bare` | `true`: nothing grows |
 
