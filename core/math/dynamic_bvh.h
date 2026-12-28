@@ -248,6 +248,7 @@ private:
 	_FORCE_INLINE_ void _update(Node *leaf, int lookahead = -1);
 
 	void _extract_leaves(Node *p_node, List<ID> *r_elements);
+	static void _translate(Node *p_node, const Vector3 &p_offset);
 
 	_FORCE_INLINE_ bool _ray_aabb(const Vector3 &rayFrom, const Vector3 &rayInvDirection, const unsigned int raySign[3], const Vector3 bounds[2], real_t &tmin, real_t lambda_min, real_t lambda_max) {
 		real_t tmax, tymin, tymax, tzmin, tzmax;
@@ -293,6 +294,7 @@ public:
 	ID insert(const AABB &p_box, void *p_userdata);
 	bool update(const ID &p_id, const AABB &p_box);
 	void remove(const ID &p_id);
+	void translate(const Vector3 &p_offset);
 	void get_elements(List<ID> *r_elements);
 
 	int get_leaf_count() const;

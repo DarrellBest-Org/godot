@@ -1089,6 +1089,13 @@ public:
 	_FORCE_INLINE_ void _update_instance(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_instance_aabb(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_dirty_instance(Instance *p_instance) const;
+
+	// A large world is moved back near zero now and then, to keep its coordinates precise. Then nearly everything in a
+	// scenario moves by the same offset in one frame, and so can the trees that hold it.
+	static const uint32_t WORLD_MOVE_MIN_INSTANCES = 1024;
+	static const uint32_t WORLD_MOVE_SAMPLES = 4;
+	void _move_indexers_with_world() const;
+
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
