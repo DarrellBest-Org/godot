@@ -31,6 +31,7 @@ func _run() -> void:
 		"determinism": [await _run_determinism(), await _run_determinism()],
 		"debug_and_example": await _check_debug_and_example(),
 		"regressions": await _check_regressions(),
+		"fairness": await _check_fairness(),
 	}
 	await process_frame
 	print("BUILD PERCEPTION " + JSON.stringify(report))
@@ -590,3 +591,59 @@ func _reg_budget_exhaustion() -> Dictionary:
 		"p1_heard_through_2walls": not p1_heard.is_empty(), "hear_peak_rays": hear_peak,
 		"all_3_noticed": all_noticed, "false_lost": lost_count[0], "sight_peak_rays": sight_peak,
 	}
+
+
+func _check_fairness() -> Dictionary:
+	var am := _arena(1)
+	var arena: Node3D = am[0]
+	var m: Manager = am[1]
+	var p := _perceiver(arena, "P", Vector3(0.0, 1.0, 0.0))
+	var t := _target(arena, "Target", Vector3(0.0, 1.0, -8.0), PackedVector3Array([Vector3.ZERO, Vector3.UP * 2.0]))
+	_box(arena, "Cover", Vector3(0.0, 0.75, -4.0), Vector3(2.0, 1.5, 0.2))
+	await physics_frame
+	await physics_frame
+	m.step(0.05)
+	var age := m.oldest_look_late_frames
+	for _i in 80:
+		m.step(0.05)
+	var seen := p.is_noticed(t)
+	var peak := m.peak_rays_used
+	await _drop(arena)
+
+	var pair := _arena(1)
+	var room: Node3D = pair[0]
+	var manager: Manager = pair[1]
+	var b := _perceiver(room, "B", Vector3.ZERO)
+	var c := _perceiver(room, "C", Vector3.RIGHT)
+	var hits := [0, 0]
+	b.heard.connect(func(_pos: Vector3, _db: float, _tag: StringName, _src: Node3D) -> void:
+		hits[0] += 1
+		if hits[0] == 1:
+			_perceiver(room, "A", Vector3.LEFT)
+			manager.step(0.01))
+	c.heard.connect(func(_pos: Vector3, _db: float, _tag: StringName, _src: Node3D) -> void:
+		hits[1] += 1)
+	await physics_frame
+	await physics_frame
+	manager.emit_noise(Vector3(0.0, 0.0, -3.0), 100.0)
+	for _i in 5:
+		manager.step(0.05)
+	var ticks := manager.tick_count
+	await _drop(room)
+
+	var mixed := _arena(6)
+	var field: Node3D = mixed[0]
+	var both: Manager = mixed[1]
+	var guard := _perceiver(field, "Guard", Vector3(0.0, 1.0, 0.0))
+	var left := _target(field, "L", Vector3(-1.0, 1.0, -8.0), _pt5)
+	var right := _target(field, "R", Vector3(1.0, 1.0, -8.0), _pt5)
+	await physics_frame
+	await physics_frame
+	for _i in 60:
+		both.emit_noise(Vector3(0.0, 1.0, -2.0), 100.0)
+		both.step(0.05)
+	var progress := guard.is_noticed(left) and guard.is_noticed(right)
+	var mixed_peak := both.peak_rays_used
+	await _drop(field)
+	return {"seen": seen, "peak": peak, "age": age, "hits": hits, "ticks": ticks,
+			"progress": progress, "mixed_peak": mixed_peak}

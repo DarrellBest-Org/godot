@@ -1,7 +1,7 @@
 class_name AaaPerceptionManager
 extends Node
 ## Schedules `AaaPerceiver` sight looks and budgeted `AaaStimulus` noise events across frames within a hard per-frame
-## ray budget (`max_rays_per_frame`), in deterministic node-path order, with zero per-frame allocations. Reports how
+## ray budget (`max_rays_per_frame`), in deterministic node-path order, with reused event buffers. Reports how
 ## late the oldest enabled perceiver's last sight look is (`oldest_look_age_seconds`, `oldest_look_late_frames`).
 ## Signals (`noticed`, `lost`, `heard`) are buffered in pre-allocated arrays and flushed after each step finishes so
 ## callbacks may freely add or remove perceivers and targets without mutating active loops.
@@ -46,6 +46,11 @@ var _order_dirty := false
 var _warned_nav_not_ready := false
 var _sight_cursor := 0
 var _sight_target_cursor := 0
+var _sight_sample_cursor := 0
+var _sight_visible_samples := 0
+var _look_started := false
+var _stepping := false
+var incomplete_hearing_checks := 0
 var _sight_look_dt := 0.0
 var _noise_pool: Array[Stimulus] = []
 var _noise_head := 0
@@ -53,7 +58,7 @@ var _noise_count := 0
 var _noise_perceiver_cursor := 0
 var _ray_query := PhysicsRayQueryParameters3D.new()
 
-# Pre-allocated deferred event buffer flushed after all step loops complete (zero steady-state allocations).
+# Pre-allocated deferred event buffer flushed after all step loops complete.
 var _ev_kind := PackedByteArray()
 var _ev_perceiver: Array[Perceiver] = []
 var _ev_target: Array[Node3D] = []
@@ -82,6 +87,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	_reset_look()
 	for s in _noise_pool:
 		if s != null:
 			s.source = null
@@ -111,6 +117,13 @@ func register_perceiver(p: Perceiver) -> void:
 	_order_dirty = true
 
 
+func _reset_look() -> void:
+	_sight_target_cursor = 0
+	_sight_sample_cursor = 0
+	_sight_visible_samples = 0
+	_look_started = false
+
+
 func unregister_perceiver(p: Perceiver) -> void:
 	var idx := _perceivers.find(p)
 	if idx < 0:
@@ -118,11 +131,11 @@ func unregister_perceiver(p: Perceiver) -> void:
 	_perceivers.remove_at(idx)
 	if _perceivers.is_empty():
 		_sight_cursor = 0
-		_sight_target_cursor = 0
+		_reset_look()
 		_noise_perceiver_cursor = 0
 		return
 	if idx == _sight_cursor:
-		_sight_target_cursor = 0
+		_reset_look()
 	elif idx < _sight_cursor:
 		_sight_cursor -= 1
 	_sight_cursor = _sight_cursor % _perceivers.size()
@@ -144,6 +157,9 @@ func unregister_target(t: Target) -> void:
 	if idx < 0:
 		return
 	_targets.remove_at(idx)
+	if idx == _sight_target_cursor:
+		_sight_sample_cursor = 0
+		_sight_visible_samples = 0
 	if idx < _sight_target_cursor:
 		_sight_target_cursor -= 1
 	_sight_target_cursor = mini(_sight_target_cursor, _targets.size())
@@ -175,14 +191,17 @@ func emit_noise(position: Vector3, loudness_db: float, tag: StringName = &"noise
 
 ## Advances perception by `delta` seconds while keeping total ray casts strictly within `max_rays_per_frame`.
 func step(delta: float) -> void:
-	if delta <= 0.0:
+	# Callbacks may enqueue work but must not overwrite the current event buffer.
+	if _stepping or delta <= 0.0 or not is_finite(delta):
 		return
+	_stepping = true
 	var t0 := Time.get_ticks_usec()
 	_ensure_noise_pool()
 	sim_time += delta
 	tick_count += 1
 	last_rays_used = 0
-	if _order_dirty and _sight_target_cursor == 0:
+	# Keep both traversal orders stable during a partially delivered event or look.
+	if _order_dirty and not _look_started and _noise_perceiver_cursor == 0:
 		_sort_registered()
 	var space := _space_state()
 	if space != null:
@@ -209,10 +228,13 @@ func step(delta: float) -> void:
 	oldest_look_late_frames = maxi(0, tick_count - oldest_tick)
 	peak_rays_used = maxi(peak_rays_used, last_rays_used)
 	_flush_events()
-	last_step_usec = Time.get_ticks_usec() - t0
+	if is_instance_valid(self):
+		_stepping = false
+		last_step_usec = Time.get_ticks_usec() - t0
 
 
 func reset_stats() -> void:
+	incomplete_hearing_checks = 0
 	peak_rays_used = 0
 	max_look_age_seconds = 0.0
 	dropped_noises = 0
@@ -224,6 +246,7 @@ func aaa_get_state() -> Dictionary:
 	return {
 		"perception.perceivers": _perceivers.size(), "perception.targets": _targets.size(),
 		"perception.rays": last_rays_used,
+		"perception.incomplete_hearing_checks": incomplete_hearing_checks,
 		"perception.oldest_look_age_s": snappedf(oldest_look_age_seconds, 0.0001),
 		"perception.oldest_look_late_frames": oldest_look_late_frames,
 		"perception.nav_not_ready_fallbacks": nav_not_ready_fallbacks,
@@ -303,6 +326,8 @@ func _evaluate_hearing(space: PhysicsDirectSpaceState3D, p: Perceiver, noise: St
 		if straight_walls < 0:
 			if rays_at_start > 0:
 				return false
+			# A whole frame was insufficient. Never infer clear sound through unknown walls.
+			incomplete_hearing_checks += 1
 		else:
 			var straight_db := straight_open_db - float(straight_walls) * p.wall_loss_db
 			if straight_db >= p.hearing_threshold_db and straight_db > best_db:
@@ -328,7 +353,7 @@ func _process_sight(space: PhysicsDirectSpaceState3D) -> void:
 	while checked < n:
 		var p := _perceivers[_sight_cursor]
 		if not is_instance_valid(p) or not p.enabled or not p.is_inside_tree():
-			_sight_target_cursor = 0
+			_reset_look()
 			_sight_cursor = (_sight_cursor + 1) % n
 			checked += 1
 			continue
@@ -348,17 +373,10 @@ func _look_perceiver(space: PhysicsDirectSpaceState3D, p: Perceiver) -> bool:
 	var half_fov := deg_to_rad(clampf(p.fov_degrees * 0.5, 0.5, 180.0))
 	var cos_half := cos(half_fov)
 
-	if _sight_target_cursor == 0:
-		var needed := 0
-		for ti in _targets.size():
-			var t := _targets[ti]
-			if not _target_visible_candidate(p, t, eye, range_m):
-				continue
-			for si in t.sample_count():
-				if _in_sight(eye, fwd, t.sample_world_position(si), range2, near_r2, cos_half):
-					needed += 1
-		if needed > max_rays_per_frame - last_rays_used and last_rays_used > 0:
+	if not _look_started:
+		if last_rays_used >= max_rays_per_frame and not _targets.is_empty():
 			return false
+		_look_started = true
 		_sight_look_dt = maxf(sim_time - p._last_look_time, 0.0)
 		p._sweep_start_time = sim_time
 		p._begin_sight_look()
@@ -367,21 +385,19 @@ func _look_perceiver(space: PhysicsDirectSpaceState3D, p: Perceiver) -> bool:
 	var dbg := p._debug
 	for ti in range(_sight_target_cursor, _targets.size()):
 		var t := _targets[ti]
+		# Carry partial visibility forward. A budget smaller than a single target
+		# must still reach its last sample before the look is marked complete.
+		var first_sample := _sight_sample_cursor
+		var vis := _sight_visible_samples
+		_sight_sample_cursor = 0
+		_sight_visible_samples = 0
 		if not _target_visible_candidate(p, t, eye, range_m):
 			continue
 		var sc := t.sample_count()
-		var in_cone := 0
-		for si in sc:
-			if _in_sight(eye, fwd, t.sample_world_position(si), range2, near_r2, cos_half):
-				in_cone += 1
-		if in_cone == 0:
-			continue
-		if in_cone > max_rays_per_frame - last_rays_used and last_rays_used > 0:
-			_sight_target_cursor = ti
-			return false
-		var vis := 0
-		var skipped_budget := 0
-		for si in sc:
+		if first_sample >= sc:
+			first_sample = 0
+			vis = 0
+		for si in range(first_sample, sc):
 			var pt := t.sample_world_position(si)
 			if not _in_sight(eye, fwd, pt, range2, near_r2, cos_half):
 				continue
@@ -389,8 +405,10 @@ func _look_perceiver(space: PhysicsDirectSpaceState3D, p: Perceiver) -> bool:
 				vis += 1
 				continue
 			if last_rays_used >= max_rays_per_frame:
-				skipped_budget += 1
-				continue
+				_sight_target_cursor = ti
+				_sight_sample_cursor = si
+				_sight_visible_samples = vis
+				return false
 			var hit := _cast_ray(space, eye, pt, p.sight_mask, p._exclude_rids)
 			var clear := hit.is_empty() or t.owns_collider(hit["collider"])
 			if clear:
@@ -408,7 +426,7 @@ func _look_perceiver(space: PhysicsDirectSpaceState3D, p: Perceiver) -> bool:
 		if dist > near_r and dist > 1e-5:
 			var ang := acos(clampf(fwd.dot(to_c / dist), -1.0, 1.0))
 			ang_f = lerpf(1.0, p.peripheral_factor, clampf(ang / half_fov, 0.0, 1.0))
-		var denom := float(maxi(sc - skipped_budget, 1))
+		var denom := float(maxi(sc, 1))
 		var rate := inv_base * (float(vis) / denom) * dist_f * ang_f * t.get_illumination()
 		if rate > 0.0 and p._record_sight(t, center, rate, _sight_look_dt, sim_time):
 			_queue_event(_EV_NOTICED, p, t, center, 0.0, &"sight")
@@ -416,7 +434,7 @@ func _look_perceiver(space: PhysicsDirectSpaceState3D, p: Perceiver) -> bool:
 	p._finish_sight_look()
 	p._last_look_time = p._sweep_start_time
 	p._last_look_tick = tick_count
-	_sight_target_cursor = 0
+	_reset_look()
 	return true
 
 
@@ -526,22 +544,25 @@ func _flush_events() -> void:
 		var tgt := _ev_target[i]
 		_ev_perceiver[i] = null
 		_ev_target[i] = null
-		if not is_instance_valid(p):
+		if not is_instance_valid(p) or not p.is_inside_tree() or p._manager != self or p.is_queued_for_deletion():
 			continue
-		var valid_tgt: Node3D = tgt if is_instance_valid(tgt) else null
+		var valid_tgt: Node3D = tgt if is_instance_valid(tgt) and tgt.is_inside_tree() and not tgt.is_queued_for_deletion() else null
 		var pos := _ev_pos[i]
+		# Observers can remove the sender or target. Do not access either after emission.
 		match _ev_kind[i]:
 			_EV_NOTICED:
 				if valid_tgt != null:
-					p.noticed.emit(valid_tgt, pos)
 					p._record_harness_event("perception_noticed", valid_tgt, pos, 0.0, &"sight")
+					p.noticed.emit(valid_tgt, pos)
 			_EV_LOST:
 				if valid_tgt != null:
-					p.lost.emit(valid_tgt, pos)
 					p._record_harness_event("perception_lost", valid_tgt, pos, 0.0, &"sight")
+					p.lost.emit(valid_tgt, pos)
 			_EV_HEARD:
-				p.heard.emit(pos, _ev_db[i], _ev_tag[i], valid_tgt)
 				p._record_harness_event("perception_heard", valid_tgt, pos, _ev_db[i], _ev_tag[i])
+				p.heard.emit(pos, _ev_db[i], _ev_tag[i], valid_tgt)
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
 
 
 func _ensure_event_capacity(cap: int) -> void:

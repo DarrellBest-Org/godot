@@ -2292,7 +2292,9 @@ Game-agnostic creature sight, hearing, memory and lazy debug drawing (G15 step 1
 
 - `AaaPerceptionManager` (`perception_manager.gd`, a `Node`): schedules all `AaaPerceiver` sight looks and budgeted
   `AaaStimulus` (`perception_stimulus.gd`) noise events in deterministic node-path order within a hard per-frame ray
-  budget (`max_rays_per_frame`, default 64) with zero steady-state allocations. Reports `last_rays_used`,
+  budget (`max_rays_per_frame`, default 64). The test checks net object growth. Ray queries and paths can allocate.
+  Sight resumes at the next sample after exhausting the budget. If a full frame cannot resolve the direct sound path,
+  `incomplete_hearing_checks` counts it. An unresolved path does not establish audibility. Reports `last_rays_used`,
   `peak_rays_used`, `oldest_look_age_seconds`, `oldest_look_late_frames`, and `last_step_usec`; joins `aaa_state`.
   Buffers `noticed`, `lost`, and `heard` signals and flushes them after each `step(delta)` so callbacks may add or
   remove perceivers and targets safely.

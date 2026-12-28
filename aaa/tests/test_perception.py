@@ -201,3 +201,11 @@ def test_edge_case_regressions(perception_report: dict[str, Any]) -> None:
     be = reg["budget_exhaustion"]
     assert be["p1_heard_through_2walls"] is False and be["hear_peak_rays"] <= 4
     assert be["all_3_noticed"] is True and be["false_lost"] == 0 and be["sight_peak_rays"] <= 10
+
+
+@pytest.mark.godot
+def test_partial_sight_and_callbacks(perception_report: dict[str, Any]) -> None:
+    fair = perception_report["fairness"]
+    assert fair["seen"] and fair["peak"] == 1 and fair["age"] == 1
+    assert fair["hits"] == [1, 1] and fair["ticks"] == 5
+    assert fair["progress"] and fair["mixed_peak"] <= 6
