@@ -22,6 +22,7 @@ class Finer:
         self.before, self.places = points, places
         self.edges, self.faces = self._split(quads, points)
         self.quads = quads
+        self.count = points + len(self.edges) + len(quads)
         self._uv_edges, self._uv_faces = self._split(uvs, places)
         self._uv_quads = uvs
 

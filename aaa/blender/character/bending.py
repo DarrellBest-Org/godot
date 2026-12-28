@@ -33,6 +33,7 @@ class Bend:
     face: float = 0.0
     shin: bool = False  # the front of the lower part runs on straight to the end of the bend, where it makes a corner
     taut: bool = False  # the skin on the outside is stretched straight between both parts, as under a raised arm
+    eased: float = 0.0  # over how many centimetres loose skin inside the bend rounds the notch there
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
@@ -156,6 +157,22 @@ def stretched(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + outside[:, None] * (straight(points, at) - posed)
 
 
+def eased(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, wide: float) -> np.ndarray:
+    """Loose skin, as above the heel, gathers in the notch inside the bend and fills it. Nothing is taken away."""
+    axis, out, across = _directions(at)
+    inside = _step(0.0, 0.03, -(points - at.centre) @ Rotation.from_rotvec(-0.5 * at.turn).apply(out))
+    off = posed - at.centre
+    here = (
+        inside
+        * (1.0 - _step(0.04, 0.09, np.abs(off @ across)))
+        * (1.0 - _step(0.08, 0.12, np.linalg.norm(off, axis=1)))
+    )
+    away = off - (off @ axis)[:, None] * axis
+    away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
+    adds = np.maximum(((spread(posed, near, points, wide) - posed) * away).sum(1), 0.0)
+    return posed + spread(here * adds, near, points, 0.004)[:, None] * away
+
+
 def _taut(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """The lowest curve over ``y`` without a dent, as a string pulled over it."""
     kept: list[int] = []
@@ -269,6 +286,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out = stretched(points, out, at)
     if bend.crease:
         out = crease(points, out, at)
+    if bend.eased:
+        out = eased(points, out, at, near, 0.01 * bend.eased)
     if bend.shin:
         out += filled(bend, at, points, near)
         if np.radians(OPEN + 5.0) < np.linalg.norm(at.turn) < np.radians(70.0):  # the calf has turned on, and dents
@@ -299,6 +318,7 @@ BENDS = [
     Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),
     Bend("hip_front", "UpperLeg", (1, 0, 0), -100.0, **HIP),
     Bend("hip_side", "UpperLeg", (0, 0, 1), 50.0, wide=4.0, taut=True),
+    Bend("foot_down", "Foot", (1, 0, 0), 45.0, hinge=True, wide=2.5, eased=4.0),
     Bend("wrist_in", "Hand", (0, 0, 1), -75.0, hinge=True, wide=1.0),
 ]
 
@@ -312,6 +332,10 @@ class Shape:
     moves: np.ndarray
     share: np.ndarray
     soft: np.ndarray  # how much of the lighting stays as skinning makes it
+
+    def first(self, count: int) -> Shape:
+        """The same for the first vertices alone."""
+        return replace(self, moves=self.moves[:count], share=self.share[:count], soft=self.soft[:count])
 
     def back(self, vectors: np.ndarray, share: np.ndarray) -> np.ndarray:
         """Undoes on directions what skinning will do to them."""

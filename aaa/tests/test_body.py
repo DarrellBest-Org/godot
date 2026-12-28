@@ -193,6 +193,43 @@ def test_its_skin_is_plain_where_a_head_goes_on(tools: None) -> None:
     assert np.array_equal(skin.colour[away], spotted[away]), "and stays as it was farther down"
 
 
+def test_a_forearms_skin_is_shared_out_over_its_twist_bones(tools: None) -> None:
+    import make_human
+
+    names = ["LeftUpperArm", "RightUpperArm"]
+    for side in ("Left", "Right"):
+        names += [side + "LowerArm", *(f"{side}LowerArmTwist{i}" for i in range(1, 4)), side + "Hand"]
+    joint = {"LeftLowerArm": [0.3, 0, 0], "LeftHand": [0.6, 0, 0], "RightLowerArm": [-0.3, 0, 0]}
+    joint = {name: np.array(at, float) for name, at in (joint | {"RightHand": [-0.6, 0, 0]}).items()}
+    points = np.stack([np.linspace(0.2, 0.65, 40), np.zeros(40), np.zeros(40)], 1)
+    weights = np.zeros((40, len(names)))
+    weights[:, names.index("LeftLowerArm")], weights[:, names.index("LeftUpperArm")] = 0.7, 0.3
+    out = make_human.twisting(names, weights, points, joint)
+    assert np.allclose(out.sum(1), 1.0) and np.allclose(out[:, names.index("LeftUpperArm")], 0.3)
+    turn = sum(out[:, names.index(f"LeftLowerArmTwist{i}")] * i / 3 for i in range(1, 4)) / 0.7
+    assert (np.diff(turn) >= -1e-9).all(), "more towards the hand"
+    assert np.allclose(turn[points[:, 0] < 0.32], 0.0) and np.allclose(turn[points[:, 0] > 0.6], 1.0)
+
+
+def test_a_tube_is_as_wide_as_the_skin_and_grows_with_it(tools: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    import solids
+
+    monkeypatch.setattr(solids, "TUBES", {"Spine": ("Chest", False)})
+    names, rests = ["Spine", "Chest"], np.tile(np.eye(4), (2, 1, 1))
+    rests[1, 1, 3] = 0.3
+    angle, height = (x.ravel() for x in np.meshgrid(np.arange(96) * np.pi / 48, np.linspace(-0.1, 0.4, 101)))
+    points = np.stack([0.15 * np.sin(angle), height, 0.10 * np.cos(angle)], 1)  # wider than deep, Z to the front
+    weights = np.tile([1.0, 0.0], (len(points), 1))
+    wider = (points * [0.2, 0.0, 0.2], np.zeros((2, 3)))
+    longer = (points * [0.0, 0.1, 0.0], np.array([[0.0, 0.0, 0.0], [0.0, 0.03, 0.0]]))
+    tube = solids.tubes(points, weights, rests, names, {"wider": wider, "longer": longer})["Spine"]
+    far = np.array(tube["far"])
+    assert (tube["low"], tube["high"]) == (0.0, 0.3)
+    assert np.allclose(far[:, 0], 0.10, atol=0.002) and np.allclose(far[:, solids.AROUND // 4], 0.15, atol=0.002)
+    assert np.allclose(np.array(tube["shapes"]["wider"]["far"]), 0.2 * far, atol=0.002)
+    assert tube["shapes"]["longer"]["longer"] == pytest.approx(0.03)
+
+
 def test_its_neck_ends_where_a_head_begins(body: Path) -> None:
     neck = json.loads((body / "neck.json").read_text())
     ring, facing, up = (np.array(neck[name]) for name in ("ring", "normals", "neck_up"))
@@ -228,7 +265,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"
     if report["joints"]:  # an engine with PoseDriver3D
-        assert report["joints"]["drivers"] == 10 and report["joints"]["poses"] == 30
+        assert report["joints"]["drivers"] == 12 and report["joints"]["poses"] == 32
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"
         assert report["joints"]["least"] > 0.99 and report["joints"]["left"] < 0.01
     moved = report["collarbones"]
@@ -241,6 +278,15 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
     assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
+    for bone, found in report["forearms"].items():
+        assert found["turns"] == pytest.approx([0.0, 80 / 3, 160 / 3, 80.0, 80.0], abs=3.0), f"{bone}: shared out"
+        assert found["off"] < 0.1 and found["beside"] < 1e-4, "the hand stays where the pose has it"
+    pushed = report["pushed"]
+    assert pushed["clear"] == [0.0, 0.0, 0.0], "an arm that touches nothing stays"
+    for name in ("belly", "heavy belly", "thigh"):
+        assert pushed[name][0] > 0.04 and pushed[name][1] < 0.005, f"{name}: the arm comes out"
+    assert pushed["heavy belly"][0] > pushed["belly"][0] + 0.01, "the outline grows with the body"
+    assert report["apart"] > 0.0, "the shorts' legs do not cut through each other"
     assert max(report["level"]) < 0.5, "Godot's humanoid pose holds the arms level and the legs upright"
     for name, (height, low) in report["sizes"].items():
         assert abs(low) < 1e-3, f"{name}: it stands on the ground"

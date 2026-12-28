@@ -6,6 +6,9 @@ extends Node
 ## down, so each shape says how far it moves the bones. A part without a slider's shapes keeps its form, and goes with the
 ## bones.
 
+## After the shape of the body has changed.
+signal changed
+
 ## Whose bones move, and whose meshes change: all those below it.
 @export var skeleton: Skeleton3D
 ## What is put on later gets the same shape, and is given back without it.
@@ -54,10 +57,10 @@ func apply() -> void:
 	if skeleton == null:
 		push_error("AaaBodySliders: needs a skeleton")
 		return
-	var strengths := _strengths()
-	var active := strengths.keys().filter(func(shape: String) -> bool: return strengths[shape] > 0.0)
+	var shown := strengths()
+	var active := shown.keys().filter(func(shape: String) -> bool: return shown[shape] > 0.0)
 	var built := _built(skeleton)
-	var now := _moved(built, active, strengths)
+	var now := _moved(built, active, shown)
 	for bone in skeleton.get_bone_count():
 		var parent := skeleton.get_bone_parent(bone)
 		var rest := now[bone] if parent < 0 else now[parent].affine_inverse() * now[bone]
@@ -67,13 +70,15 @@ func apply() -> void:
 			skeleton.set_bone_rest(bone, rest)
 	var skins := {}
 	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
-		_shape(mesh, strengths, active, built, skins)
+		_shape(mesh, shown, active, built, skins)
 	for id: int in _seen.keys():
 		if not is_instance_id_valid(id):
 			_seen.erase(id)
+	changed.emit()
 
 
-func _strengths() -> Dictionary:
+## How much of each blend shape the sliders show, from 0 to 1.
+func strengths() -> Dictionary:
 	var out := {}
 	for slider: String in sliders:
 		var value := get_slider(slider)

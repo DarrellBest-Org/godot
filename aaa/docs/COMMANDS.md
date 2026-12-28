@@ -1640,14 +1640,20 @@ body.put_on_head("res://people/anna/head")           # it bends with the neck by
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
-Shoulders, elbows, wrists, hips and knees keep their thickness when they bend, and the shirt and shorts with them:
-`bending.py` works out 30 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In an
-engine without that class the joints bend as before.
+Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they bend, and the shirt and shorts with them:
+`bending.py` works out 32 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
+an engine without that class the joints bend as before.
 
-`AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the
-whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the
-collarbones by itself. `AaaBody` has one; `body.collarbones.active = false` turns it off. On another character, add it to the skeleton before
-its `PoseDriver3D` nodes.
+Before those, three modifiers change what an animation left undone. `AaaBody` has one of each; `active = false` turns it off:
+
+| | What it does |
+|---|---|
+| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
+| `body.solid_body` | `AaaSolidBody` keeps forearms and hands out of the trunk, the head and the legs, and moves them no more than that takes. The outline is measured on the skin and follows the sliders; `gap` leaves room for thick clothes. A hand that is led right through a leg changes sides at `quickest` (1.5 m/s) and is inside for that moment. It does not know the other arm, other people or things |
+| `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
+
+On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaCollarbones` needs only the
+humanoid bones, `AaaForearms` the twist bones, `AaaSolidBody` the `tubes` and `forearm` of a `body.json` (`solids.py`).
 
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
 (`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,

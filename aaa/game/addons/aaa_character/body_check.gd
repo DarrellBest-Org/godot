@@ -57,6 +57,9 @@ func _run() -> void:
 		await _close(body, arguments[0].path_join(name), "rest")
 		report.joints = await _joints(body)
 		report.collarbones = await _collarbones(body)
+		report.forearms = await _forearms(body)
+		report.pushed = await _pushed(body)
+		report.apart = _apart(body)
 		report.level = _spread(body.skeleton)
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
 		_bend(body.skeleton)
@@ -103,6 +106,7 @@ func _joints(body: AaaBody) -> Dictionary:
 	var shapes := []
 	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
 	body.collarbones.active = false  # it turns the arms in the shoulders
+	body.solid_body.active = false
 	for bone: String in body.info.bends:
 		for pose: Dictionary in body.info.bends[bone]:
 			var r: Array = pose.rotation
@@ -121,7 +125,88 @@ func _joints(body: AaaBody) -> Dictionary:
 			out.left = maxf(out.left, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(shape)))
 	RenderingServer.render_loop_enabled = true
 	body.collarbones.active = true
+	body.solid_body.active = true
 	return out
+
+
+## Turns the left hand, and then the left forearm, 80 degrees along the arm: how far (degrees) the forearm's skin turns with
+## it from the elbow to the wrist, and how far the hand is from where the pose has it, in degrees and in metres.
+func _forearms(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	var names := ["LeftLowerArm", "LeftLowerArmTwist1", "LeftLowerArmTwist2", "LeftLowerArmTwist3", "LeftHand"]
+	body.solid_body.active = false
+	for bone: String in ["LeftHand", "LeftLowerArm"]:
+		var at := rig.find_bone(bone)
+		var along := rig.get_bone_global_rest(rig.find_bone("LeftLowerArm")).basis.y.normalized()
+		var above := rig.get_bone_global_rest(rig.get_bone_parent(at)).basis.get_rotation_quaternion()
+		rig.set_bone_pose_rotation(at, above.inverse() * Quaternion(along, deg_to_rad(80.0)) * rig.get_bone_global_rest(at).basis.get_rotation_quaternion())
+		var there := rig.get_bone_global_pose(rig.find_bone("LeftHand"))
+		var posed := there.basis.get_rotation_quaternion()
+		var seen := {}
+		var look := func() -> void:
+			seen.turns = names.map(func(n: String) -> float:
+				var i := rig.find_bone(n)
+				return snappedf(rad_to_deg(rig.get_bone_global_pose(i).basis.get_rotation_quaternion().angle_to(rig.get_bone_global_rest(i).basis.get_rotation_quaternion())), 0.1))
+			seen.off = rad_to_deg(rig.get_bone_global_pose(rig.find_bone("LeftHand")).basis.get_rotation_quaternion().angle_to(posed))
+			seen.beside = rig.get_bone_global_pose(rig.find_bone("LeftHand")).origin.distance_to(there.origin)
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		out[bone] = {"turns": seen.turns, "off": snappedf(seen.off, 0.01), "beside": snappedf(seen.beside, 0.00001)}
+		rig.reset_bone_poses()
+	body.solid_body.active = true
+	return out
+
+
+## How deep (metres) an arm is in the body as a pose has it and after `AaaSolidBody`, as built and heavier, and how far the
+## hand of an arm that is clear of the body moves.
+func _pushed(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	var hand := rig.find_bone("LeftHand")
+	body.collarbones.active = false
+	body.solid_body.quickest = 0.0
+	for pose: Array in [["clear", 0.0, 0.0, 0.0], ["belly", -45.0, -100.0, 0.0], ["heavy belly", -45.0, -100.0, 1.0], ["thigh", -50.0, 0.0, 0.0]]:
+		body.sliders.set_sliders({"weight": pose[3]})
+		for turn: Array in [["LeftUpperArm", Vector3.BACK, pose[1]], ["LeftLowerArm", Vector3.UP, pose[2]], ["LeftUpperLeg", Vector3.LEFT, 80.0 if pose[0] == "thigh" else 0.0]]:
+			var at := rig.find_bone(turn[0])
+			var above := rig.get_bone_global_rest(rig.get_bone_parent(at)).basis.get_rotation_quaternion()
+			rig.set_bone_pose_rotation(at, above.inverse() * Quaternion(turn[1], deg_to_rad(turn[2])) * rig.get_bone_global_rest(at).basis.get_rotation_quaternion())
+		var before := [body.solid_body.deepest(0), rig.get_bone_global_pose(hand).origin]
+		var seen := {}
+		var look := func() -> void:
+			seen.deep = body.solid_body.deepest(0)
+			seen.hand = rig.get_bone_global_pose(hand).origin
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		out[pose[0]] = [snappedf(before[0], 0.0001), snappedf(seen.deep, 0.0001), snappedf(before[1].distance_to(seen.hand), 0.0001)]
+		rig.reset_bone_poses()
+	body.sliders.set_sliders({"weight": 0.0})
+	body.collarbones.active = true
+	return out
+
+
+## How far (metres) the cloth of each leg of the suit stays from the middle, below 0 if it crosses it.
+func _apart(body: AaaBody) -> float:
+	var least := 1.0
+	for mesh: MeshInstance3D in AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"):
+		var arrays := mesh.mesh.surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var each: int = arrays[Mesh.ARRAY_BONES].size() / points.size()
+		for i in points.size() * each:
+			if arrays[Mesh.ARRAY_WEIGHTS][i] < 0.6:
+				continue
+			var bone: int = arrays[Mesh.ARRAY_BONES][i]
+			var name := String(mesh.skin.get_bind_name(bone))
+			if name == "":
+				name = body.skeleton.get_bone_name(mesh.skin.get_bind_bone(bone))
+			if name.ends_with("UpperLeg"):
+				least = minf(least, points[i / each].x * (1.0 if name.begins_with("Left") else -1.0))
+	return snappedf(least, 0.0001)
 
 
 ## Raises both arms, so many degrees from hanging down, and says how far (degrees) each collarbone went up and back, and
@@ -129,6 +214,7 @@ func _joints(body: AaaBody) -> Dictionary:
 func _collarbones(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
 	var out := {}
+	body.solid_body.active = false
 	for pose: Array in [["side", 60.0], ["side", 90.0], ["side", 120.0], ["side", 150.0], ["front", 90.0], ["front", 150.0], ["little", 120.0], ["own", 120.0]]:
 		for side: String in ["Left", "Right"]:
 			var bone := rig.find_bone(side + "Shoulder")
@@ -154,6 +240,7 @@ func _collarbones(body: AaaBody) -> Dictionary:
 			var back := rad_to_deg(atan2(-line.z, line.x * outward) - atan2(-was.z, was.x * outward))
 			out["%s %d %s" % [pose[0], int(pose[1]), side]] = [snappedf(up, 0.1), snappedf(back, 0.1), snappedf(rad_to_deg(seen.arm.angle_to(aim)), 0.01)]
 		rig.reset_bone_poses()
+	body.solid_body.active = true
 	return out
 
 

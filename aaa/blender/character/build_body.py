@@ -37,6 +37,7 @@ import make_human
 import numpy as np
 import person
 import person_skin
+import solids
 import tape
 from PIL import Image
 from scipy.optimize import least_squares
@@ -87,6 +88,7 @@ STILL = 0.035  # metres around the ring over which it stops changing shape, so t
 # How far down the arm the sleeve goes (0 shoulder, 1 elbow), and how wide the collar is (metres).
 SUITS = {"shirt": (0.45, 0.095), "vest": (0.02, 0.125)}
 CLOTH = 0.003  # metres that the suit stands off the skin
+APART = 0.001  # metres that the cloth of each leg stays away from the middle
 # The size of a head against the face kit's, which is the mean of women and men (head length and breadth of the survey).
 HEAD = {"female": 0.975, "male": 1.025}
 ROUGH = 0.6
@@ -143,6 +145,7 @@ class Maker:
         self.fine_triangles = self.fine.points[self.fine.triangles]
         self.weights = self.finer.spread(self.rig.weights)
         self.cloth = base.group("helper-tights")
+        self.finer_cloth = anatomy.Finer(base.faces["helper-tights"], len(base.vertices), len(base.uvs))
         sides = self.finer.edges
         self.links = np.concatenate([sides, sides[:, ::-1]])
 
@@ -168,6 +171,11 @@ class Maker:
         out[self.cloth] += lifted[:, None] * normals(plain, self.tights)[self.cloth]
         out[skin] += raised[:, None] * facing[skin]
         return out
+
+    def dressed(self, whole: np.ndarray) -> np.ndarray:
+        """``whole`` and behind it the tights' new vertices, which make them as fine as the skin."""
+        plain = whole[: self.finer.before]
+        return np.concatenate([whole, self.finer_cloth.rounded(plain, normals(plain, self.tights))[len(plain) :]])
 
     def measure(self, whole: np.ndarray) -> dict[str, float]:
         return self.tape(whole[: self.finer.before], self.survey)
@@ -271,7 +279,7 @@ def bones(plain: np.ndarray) -> np.ndarray:
     heads, tails = rig.heads @ plain, rig.tails @ plain
     profile = json.loads(Path(__file__).with_name("humanoid.json").read_text(encoding="utf-8"))
     for i, name in enumerate(rig.names):
-        axes = np.array(profile[name], float)
+        axes = np.array(profile[name.split("Twist")[0]], float)
         place = np.eye(4)
         limb = name.startswith(("Left", "Right")) and not name.endswith(("Foot", "Toes", "Shoulder"))
         place[:3, :3] = _turn(axes[:, 1], tails[i] - heads[i]) @ axes if limb else axes
@@ -538,7 +546,15 @@ def build(
     weights *= (1.0 - near)[:, None]
     weights[:, rig.names.index("Neck")] += near
 
-    weights = bending.saved(weights)
+    weights = bending.saved(make_human.twisting(rig.names, weights, vertices, joint))
+    # What is worn has vertices of its own, behind the others.
+    worn_points = maker.dressed(vertices)
+    worn_weights = np.concatenate(
+        [weights, maker.finer_cloth.spread(weights[: maker.finer.before])[maker.finer.before :]]
+    )
+    web = between_legs(maker, worn_points, measured["crotch_height"])
+    worn_weights = web(worn_weights)
+    worn_weights = bending.saved(worn_weights)
 
     out.mkdir(parents=True, exist_ok=True)
     plain = normals(vertices, maker.fine_triangles)
@@ -549,7 +565,14 @@ def build(
         flat[name] = np.where(flat[name].any(1, keepdims=True), flat[name], plain)
     around_neck = np.clip(((vertices - middle) @ up + 3.0 * STILL) / STILL, 0.0, 1.0)
     around_neck *= np.clip(3.0 * weights[:, [rig.names.index("Neck"), rig.names.index("Head")]].sum(1), 0.0, 1.0)
-    bends = bending.shapes(vertices, maker.fine_triangles, weights, rests, (rig.names, rig.parents), around_neck)
+    still = np.concatenate(
+        [around_neck, maker.finer_cloth.spread(around_neck[: maker.finer.before])[maker.finer.before :]]
+    )
+    worn_bends = bending.shapes(worn_points, maker.fine_triangles, worn_weights, rests, (rig.names, rig.parents), still)
+    bends = {name: bend.first(len(vertices)) for name, bend in worn_bends.items()}
+    for bend in worn_bends.values():
+        if "UpperLeg" in bend.bone:
+            bend.moves = web(bend.moves)
     moved_by, turned_by = dict(shapes), {name: flat[name] - plain for name in shapes}
     for name, bend in bends.items():
         centre = rests[rig.names.index(bend.bone)][:3, 3]
@@ -595,11 +618,20 @@ def build(
     save(out / "body.glb", "Body", rests, vertex, moves, [("skin", tone, below), ("skin_head", tone, above)])
 
     worn, covered = suit(
-        maker, vertices, before - [0.0, ground, 0.0], weights, shapes, bends, measured["crotch_height"], joint, kind
+        maker,
+        vertices,
+        before - [0.0, ground, 0.0],
+        worn_weights,
+        shapes,
+        worn_bends,
+        measured["crotch_height"],
+        joint,
+        kind,
     )
     save(out / "suit.glb", "Suit", rests, *worn)
     hidden = np.flatnonzero(covered(vertex["points"][np.unique(below)]))
 
+    skin_points = np.unique(maker.fine_triangles)
     bone = rests[rig.names.index("Head")]
     eyes = (vertices[base.group("helper-l-eye")].mean(0) + vertices[base.group("helper-r-eye")].mean(0)) / 2.0
     (ring, facing), (under, _) = (
@@ -635,6 +667,14 @@ def build(
             for name, moved in shapes.items()
         },
         "bends": bent_poses(rests, bends),
+        "tubes": solids.tubes(
+            vertices[skin_points],
+            weights[skin_points],
+            rests,
+            rig.names,
+            {name: (moved[skin_points], rig.heads @ moved[: maker.finer.before]) for name, moved in shapes.items()},
+        ),
+        "forearm": solids.forearm(vertices[skin_points], weights[skin_points], rests, rig.names),
         "covered": {"suit": hidden.tolist()},
         "tone": list(tone),
         "roughness": ROUGH,
@@ -643,6 +683,27 @@ def build(
     (out / "body.json").write_text(json.dumps(info) + "\n", encoding="utf-8")
     godot_import.write(out)
     return info
+
+
+def between_legs(maker: Maker, points: np.ndarray, crotch: float) -> Callable[[np.ndarray], np.ndarray]:
+    """What smooths values of the cloth between the legs. It goes over from one leg to the other in a web, not from one
+    vertex to the next, where it would tear into points when both legs are up."""
+    faces = np.array(maker.finer_cloth.faces)
+    faces = np.where(faces < maker.finer.before, faces, faces + len(points) - maker.finer_cloth.count)
+    used, index = np.unique(faces, return_inverse=True)
+    index = index.reshape(-1, 4)
+    own = points[used]
+    near = bending.links(own, np.concatenate([index[:, [0, 1, 2]], index[:, [0, 2, 3]]]))
+    here = np.clip(2.0 - np.abs(own[:, 0]) / 0.035, 0.0, 1.0) * np.clip(
+        2.0 - np.abs(own[:, 1] - crotch) / 0.08, 0.0, 1.0
+    )
+
+    def smooth(values: np.ndarray) -> np.ndarray:
+        out = values.copy()
+        out[used] += here[:, None] * (bending.spread(values[used], near, own, 0.045) - values[used])
+        return out
+
+    return smooth
 
 
 def suit(
@@ -660,20 +721,36 @@ def suit(
     ``before``, the body without its bones, or it would dip between the collarbones. Returns what ``save`` takes, and
     which points of the skin are well inside."""
     base = make_human.base()
-    names, tights = maker.rig.names, mesh(base.faces["helper-tights"], base.uvs)
-    welded = np.array(
-        [[c[0], c[i], c[i + 1]] for c, _ in make_human.base().faces["helper-tights"] for i in range(1, len(c) - 1)]
-    )
+    names, finer = maker.rig.names, maker.finer_cloth
+    tights = mesh(finer.polygons(), finer.uvs(base.uvs))
+    behind = np.where(tights.points < finer.before, 0, len(vertices) - finer.before)  # as `dressed` puts them
+    tights = Mesh(tights.points + behind, tights.uvs, tights.triangles)
+    welded = tights.points[tights.triangles]
+    bare, vertices, before = vertices, maker.dressed(vertices), maker.dressed(before)
     plain, p = normals(vertices, welded), tights.points
-    values = [(vertices + CLOTH * plain)[p], plain[p], tights.uvs, weights[p]]
-    for moved in shapes.values():
+    legs = weights[p][:, names.index("LeftUpperLeg")] - weights[p][:, names.index("RightUpperLeg")]
+    side, room = np.sign(legs), np.clip(np.abs(legs) * 2.0, 0.0, 1.0) * APART
+
+    def apart(points: np.ndarray) -> np.ndarray:
+        """Each leg's cloth on its own side of the middle, or the two cut through each other when the legs move."""
+        out = points.copy()
+        out[:, 0] = np.where((side * points[:, 0] < room) & (room > 0.0), side * room, points[:, 0])
+        return out
+
+    rest = apart((vertices + CLOTH * plain)[p])
+    values = [rest, plain[p], tights.uvs, weights[p]]
+    for change in shapes.values():
+        moved = maker.dressed(bare + change) - vertices
         turned = normals(vertices + moved, welded) - plain
-        values += [(moved + CLOTH * turned)[p], turned[p]]
+        values += [apart((vertices + moved + CLOTH * (plain + turned))[p]) - rest, turned[p]]
     for bend in bends.values():
         centre = joint[bend.bone]
         posed = normals(bend.posed(vertices + bend.moves, bend.share, centre), welded)
         turned = bend.turned_normals(plain, posed, bend.share)
-        values += [(bend.moves + CLOTH * turned)[p], turned[p]]
+        moves = (bend.moves + CLOTH * turned)[p]
+        if "UpperLeg" in bend.bone and abs(bend.turn[0]) > 0.99 * np.linalg.norm(bend.turn):  # stays on its side
+            moves = apart(rest + moves) - rest
+        values += [moves, turned[p]]
     values.append(before[p])
 
     def sleeve(points: np.ndarray, held: np.ndarray, side: str) -> np.ndarray:

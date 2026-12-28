@@ -15,7 +15,7 @@ const TOP := 150.0  # degrees between arm and trunk at which the collarbone has 
 @export_range(0.0, 20.0, 0.1, "degrees") var side_and_front := 7.5
 
 
-func _process_modification() -> void:
+func _process_modification_with_delta(_delta: float) -> void:
 	var rig := get_skeleton()
 	if rig == null:
 		return

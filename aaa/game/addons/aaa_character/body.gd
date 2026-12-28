@@ -11,6 +11,10 @@ var wardrobe: AaaWardrobe
 var sliders: AaaBodySliders
 ## Moves the shoulders along with raised arms. `active = false` turns it off.
 var collarbones: AaaCollarbones
+## Keeps the arms out of the body. `active = false` turns it off.
+var solid_body: AaaSolidBody
+## Shares out the turn of the hands along the forearms.
+var forearms: AaaForearms
 ## A `PoseDriver3D` for each joint that keeps its shape when it bends. Empty in an engine without that class.
 var joints: Array[SkeletonModifier3D] = []
 ## All that `body.json` says: what the body measures, its sliders, the ring for a head.
@@ -66,7 +70,16 @@ static func from(folder: String) -> AaaBody:
 	out.add_child(out.sliders)
 	out.collarbones = AaaCollarbones.new()
 	out.collarbones.name = "Collarbones"
-	out.skeleton.add_child(out.collarbones)  # before the joints, which look at where it leaves the arms
+	out.skeleton.add_child(out.collarbones)  # each works on what the ones before it leave, the joints last
+	out.solid_body = AaaSolidBody.new()
+	out.solid_body.name = "SolidBody"
+	out.solid_body.tubes = about.get("tubes", {})
+	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
+	out.skeleton.add_child(out.solid_body)
+	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
+	out.forearms = AaaForearms.new()
+	out.forearms.name = "Forearms"
+	out.skeleton.add_child(out.forearms)
 	out._add_joints(about.get("bends", {}))
 	return out
 

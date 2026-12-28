@@ -143,6 +143,9 @@ def person(sex: str, muscle: float, weight: float, height: float, pairs: dict[st
     return out
 
 
+TWISTS = 3  # bones along each forearm
+
+
 @dataclass(frozen=True)
 class Rig:
     names: list[str]
@@ -177,4 +180,27 @@ def rig() -> Rig:
             weights[vertex, i] = weight
     parents = [order.index(bones[name]["parent"]) if bones[name]["parent"] else -1 for name in order]
     weights /= np.maximum(weights.sum(1, keepdims=True), 1e-9)
-    return Rig([BONES[name] for name in order], parents, heads, tails, weights)
+    names = [BONES[name] for name in order]
+    for side in ("Left", "Right"):  # ours, for a forearm that turns along its length; `twisting` gives them skin
+        elbow, wrist = names.index(side + "LowerArm"), names.index(side + "Hand")
+        along = heads[wrist] - heads[elbow]
+        for i in range(1, TWISTS + 1):
+            names.append(f"{side}LowerArmTwist{i}")
+            parents.append(elbow)
+            heads = np.vstack([heads, heads[elbow] + along * i / TWISTS])
+            tails = np.vstack([tails, heads[-1] + along])
+    return Rig(names, parents, heads, tails, np.pad(weights, ((0, 0), (0, len(names) - len(order)))))
+
+
+def twisting(names: list[str], weights: np.ndarray, points: np.ndarray, joint: dict[str, np.ndarray]) -> np.ndarray:
+    """The weights with the forearms' skin shared out over their twist bones: more of the turn the nearer it is to the
+    hand, all of it at the wrist and none at the elbow."""
+    out = weights.copy()
+    for side in ("Left", "Right"):
+        elbow, along = joint[side + "LowerArm"], joint[side + "Hand"] - joint[side + "LowerArm"]
+        turn = np.clip((points - elbow) @ along / (along @ along) * 1.1 - 0.1, 0.0, 1.0) * TWISTS
+        own = weights[:, names.index(side + "LowerArm")]
+        for i in range(TWISTS + 1):
+            bone = side + "LowerArm" + (f"Twist{i}" if i else "")
+            out[:, names.index(bone)] = own * np.clip(1.0 - np.abs(turn - i), 0.0, 1.0)
+    return out
