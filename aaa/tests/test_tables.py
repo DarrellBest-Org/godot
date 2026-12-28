@@ -352,6 +352,26 @@ def test_determinism_and_godot_djb2_hash_vectors(tmp_path: Path) -> None:
     assert r1["ok"] and r2["ok"] and r1["sha256"] == r2["sha256"] and out1.read_bytes() == out2.read_bytes()
 
 
+@pytest.mark.parametrize("column", ["id", "label"])
+@pytest.mark.parametrize("value", ["a\x00b", "\ufeffleading"])
+def test_reject_strings_that_change_in_godot(tmp_path: Path, column: str, value: str) -> None:
+    cols = [{"name": name, "type": "string"} for name in ("id", "label")]
+    manifest = _write_manifest(tmp_path, [{"name": "items", "source": "items.json", "key": "id", "columns": cols}])
+    row = {"id": "key", "label": "inside\ufeffallowed"}
+    source = tmp_path / "items.json"
+    source.write_text(json.dumps([row]), encoding="utf-8")
+    out = tmp_path / "items.aaatab"
+    assert tables.build_tables(manifest, out)["ok"]
+    original = out.read_bytes()
+    row[column] = value
+    source.write_text(json.dumps([row]), encoding="utf-8")
+    checked = tables.check_tables(manifest)
+    assert not checked["ok"]
+    assert [(e["column"], e["row"]) for e in checked["errors"]] == [(column, 1)]
+    assert not tables.build_tables(manifest, out)["ok"]
+    assert out.read_bytes() == original
+
+
 def test_publish_preserves_siblings_and_cleans_up_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_csv(tmp_path / "items.csv", ["id"], [["sword"]])
     cols = [{"name": "id", "type": "string"}]

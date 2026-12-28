@@ -493,6 +493,8 @@ checksum.
   Column types: `int` (signed 64-bit, optional `min`/`max`), `float` (finite IEEE-754 float64, optional `min`/`max`),
   `bool`, `string` (optional `min_length`/`max_length`), `enum` (`values: [...]`), and `ref` (`target: "<table_name>"`,
   pre-resolved to target row indices at build time). Keys are `string` or `int`.
+  String cells must contain no NUL and must not start with U+FEFF. The reader would truncate the
+  value or remove the first character. Validation reports the offending row and column before publishing.
 - **Validation (`aaa data check MANIFEST.json`)**: reports every error with `file`, `table`, `row` (CSV header = 1,
   first data row = 2; JSON 1-based), `column`, `code` (`wrong_type`, `non_finite`, `out_of_range`, `missing_value`,
   `empty_key`, `duplicate_key`, `invalid_enum`, `missing_ref`, `missing_column`, `unknown_column`, `empty_file`), and

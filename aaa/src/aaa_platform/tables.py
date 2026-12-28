@@ -832,6 +832,16 @@ def _parse_string(
             ),
         )
         return False, ""
+    # Godot decodes a packed string with get_string_from_utf8(). It stops at NUL and
+    # consumes an initial BOM. Reject lossy cells before writing values or hashing keys.
+    if "\x00" in raw_val or raw_val.startswith("\ufeff"):
+        _add_error(
+            errors,
+            TableError(
+                label, table_name, row_num, col.name, "lossy_string", "String contains NUL or starts with U+FEFF"
+            ),
+        )
+        return False, ""
     if col.min_length is not None and len(raw_val) < col.min_length:
         _add_error(
             errors,
