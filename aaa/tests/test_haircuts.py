@@ -236,3 +236,17 @@ def test_ringlets_turn_many_times() -> None:
     down = np.abs(long[:, -1, 1] - long[:, len(long[0]) // 3, 1])
     way = np.linalg.norm(np.diff(long[:, len(long[0]) // 3 :], axis=1), axis=2).sum(1)
     assert np.median(way / down) > 1.6, "waves would hardly be longer than they hang"
+
+
+@pytest.mark.parametrize("style", ["twists", "locs", "box_braids"])
+def test_no_bare_crown_shows_between_plaits(style: str) -> None:
+    points = _scalp(style)
+    cell = 0.06  # looked at from straight above, on squares of 0.6 mm
+    fine = np.concatenate([points[:, :-1] + (points[:, 1:] - points[:, :-1]) * k / 8.0 for k in range(8)], 1)
+    top = SKULL.middle[[0, 2]]
+    at = np.floor((fine.reshape(-1, 3)[:, [0, 2]] - top + 4.0) / cell).astype(int)
+    size = int(8.0 / cell)
+    at = at[((at >= 0) & (at < size)).all(1)]
+    seen = np.zeros((size, size), bool)
+    seen[at[:, 0], at[:, 1]] = True
+    assert seen.mean() > 0.975, "the scalp shows through"

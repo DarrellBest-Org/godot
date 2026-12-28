@@ -206,7 +206,7 @@ def cover(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
         if area.bare:
             hides.append(np.zeros(len(p)))
         elif area.plait:
-            hides.append(np.full(len(p), 0.8))
+            hides.append(np.full(len(p), 0.8 if area.plait.rows else 0.95))  # the scalp between rows is meant to show
         elif isinstance(area.length, dict) and "to" in area.length:
             hides.append(np.full(len(p), 0.97))
         else:
@@ -994,7 +994,14 @@ def _plaited(
             length = haircut.lengths(area, at)[chosen]
         length = length * rng.uniform(0.94, 1.0, len(chosen))
         hold = area.volume * (0.25 + 0.75 * rng.random(len(chosen))) + 0.5 * plait.thick
-        comb = _comb(cut, share, parting_line(root[chosen], skull, who), skull, None, who)
+        combed = _comb(cut, share, parting_line(root[chosen], skull, who), skull, None, who)
+        # Combed away from the crown they would leave it bare: about it, each falls its own way, less if it lies flat.
+        sway = unit(np.cross(normal[chosen], rng.normal(size=(len(chosen), 3))))
+        sway *= (0.3 + 1.3 * area.lift) * smooth(60.0, 78.0, at["up"][chosen])[:, None]
+
+        def comb(p: np.ndarray, n: np.ndarray, t: float) -> np.ndarray:
+            return combed(p, n, t) + sway * (1.0 - t)
+
         lines = walk(
             root[chosen], normal[chosen], length, hold, surface, comb, 48, lift=area.lift, stiff=area.stiff,
             weight=area.weight, stand=area.stand,
@@ -1047,14 +1054,30 @@ def _plaited(
     some = np.flatnonzero(patch >= 0)
     some = np.sort(rng.permutation(some)[: min(len(some), flat)])
     line = patch[some]
-    s = (feed[some] * length[line])[:, None] + np.linspace(0.0, 1.0, per)[None] * min(2.4, 1.4 * plait.across)
+    # Each ends somewhere else inside the plait, or together they would end like a brush.
+    reach = 1.4 * plait.across
+    reach = np.minimum(reach * rng.uniform(0.7, 2.4, len(some)), 4.5) if not plait.rows else np.full(1, min(2.4, reach))
+    s = (feed[some] * length[line])[:, None] + np.linspace(0.0, 1.0, per)[None] * reach[:, None]
     s = np.minimum(s, length[line][:, None])
     middle, side, up = _frame(lines, length, line, s, surface)
     t = np.linspace(0.0, 1.0, per)[None, :, None]
     spin = rng.uniform(0.0, 2.0 * np.pi, len(some))[:, None, None]
-    target = middle + 0.33 * plait.thick * (side * np.cos(spin) + up * np.sin(spin))
+    if plait.rows:
+        round_it, wide = spin, 0.33 * plait.thick
+    else:  # winding into it as it turns, deeper towards the end
+        round_it = spin + (0.7 * 2.0 * np.pi * s / plait.turn)[..., None]
+        wide = plait.thick * (0.42 - 0.22 * t)
+    target = middle + wide * (side * np.cos(round_it) + up * np.sin(round_it))
     points = root[some][:, None] * (1.0 - smooth(0.0, 0.75, t)) + target * smooth(0.0, 0.75, t)
-    points = lay_out(fray(points, 0.04, 0.8, rng), surface, 0.05)
+    points = fray(points, 0.04, 0.8, rng)
+    if not plait.rows:  # hair that has grown since they were made is short, lies every way and covers the partings
+        new = np.flatnonzero(rng.random(len(some)) < 0.4)
+        out = normal[some[new]]
+        way = unit(np.cross(out, rng.normal(size=(len(new), 3))))
+        long = rng.uniform(0.6, 1.6, (len(new), 1, 1)) * t
+        points[new] = root[some[new]][:, None] + way[:, None] * long + out[:, None] * 0.12 * np.sin(np.pi * t)
+        points[new] = fray(points[new], 0.18, 1.5, rng)
+    points = lay_out(points, surface, 0.05)
     drawn = Locks(points, normal[some], root[some], line)
     parts = ("points", "normals", "roots", "lock")
     return Locks(*(np.concatenate([getattr(pieces, name), getattr(drawn, name)]) for name in parts))
