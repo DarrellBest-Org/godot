@@ -7,7 +7,7 @@ extends RefCounted
 const MAX_HOLD_SECONDS := 10.0
 const MAX_LINE := 65536
 const OPS: PackedStringArray = [
-	"status", "state", "views", "capture", "input", "look", "place", "route", "perf", "pause", "resume",
+	"status", "state", "views", "capture", "input", "look", "place", "route", "explore", "perf", "pause", "resume",
 	"reset", "tree", "get", "set", "set_shader", "quality", "log", "quit", "spot", "report", "capture_at", "seams",
 	"events", "device", "bindings", "lighting", "exposure", "frames",
 ]
@@ -138,6 +138,14 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return _harness.collect_state()
 		"route":
 			return await _harness.run_route(str(r.get("name", "")))
+		"explore":
+			return await _harness.run_explore(
+				float(r.get("minutes", 1.0)),
+				int(r.get("seed", 0)),
+				float(r.get("cell_size", 1.5)),
+				float(r.get("fall_depth", 6.0)),
+				bool(r.get("stop_when_explored", false)),
+			)
 		"perf":
 			var recorder := _harness.PerfRecorder.new() as RefCounted
 			await recorder.call(&"record", tree, _harness.get_viewport(), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))

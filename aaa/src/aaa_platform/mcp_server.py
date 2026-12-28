@@ -543,6 +543,33 @@ async def ui_audit(
     return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
 
 
+@server.tool()
+async def audit_assets(
+    folders: list[str] | None = None,
+    max_texture: int = 4096,
+    max_materials: int = 8,
+    max_texels_per_meter: float = 2048.0,
+    use_cache: bool = True,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Audits the project (or the given res:// folders) for wasted disk space, VRAM and frame time without
+    starting Godot (cached by mtime+size): unused assets (with computed-path matches listed separately as
+    unsure, never unused), duplicate files, textures larger than they can show, missing mipmaps or VRAM
+    compression, meshes without LODs, too many materials per model/node, and scripts with empty _process or
+    _physics_process callbacks. Each finding carries its size in bytes, savings and fix."""
+    return await _call(
+        lambda: platform().audit(
+            folders,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        ),
+        _project_lock,
+    )
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
@@ -599,6 +626,35 @@ async def playtest(
             camera_samples=camera_samples,
             camera_shutter=camera_shutter,
             camera_fstop=camera_fstop,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def explore(
+    scene: str | None = None,
+    minutes: float = 10.0,
+    seed: int = 0,
+    cell_size: float = 1.5,
+    fall_depth: float = 6.0,
+    stop_when_explored: bool = False,
+    headless: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Runs the exploratory QA bot (addons/aaa_harness/explorer.gd) on a scene for up to `minutes` of game time
+    using real inputs, going where it has not been and reporting falls out of the world, stuck spots, floor holes
+    and errors, each with a reproducible `--spot`, plus a coverage map PNG with the faults marked."""
+    return await _call(
+        lambda: platform().explore(
+            scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            headless=headless,
+            out=out,
         ),
         _project_lock,
     )
