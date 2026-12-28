@@ -103,10 +103,16 @@ def test_hair_inside_a_mass_of_it_gets_little_light() -> None:
     assert lit[edge][:, 4, 1].mean() > 0.15 and abs(lit[edge][:, 4, 2].mean()) < 0.05, "it comes in from the open side"
     few = groom.openness(points[:20], 0.0001)
     assert few[..., 0].min() > 0.95, "single hairs hide nothing"
-    skin = np.concatenate([rng.uniform(-3.0, 3.0, (2_000, 2)), np.zeros((2_000, 1))], 1)
-    over = groom.openness(points[:20], 0.0001, (skin, np.tile([0.0, 0.0, 1.0], (2_000, 1))))
-    assert 0.4 < over[:, 2, 0].mean() < 0.75, "the head under it hides about half of all there is to see"
-    assert over[:, 2, 3].mean() > 0.4, "so light comes from outside"
+    skin = np.concatenate([rng.uniform(-3.0, 3.0, (20_000, 2)), np.zeros((20_000, 1))], 1)
+    over = groom.openness(points[:20], 0.0001, (skin, np.tile([0.0, 0.0, 1.0], (20_000, 1))))
+    assert 0.6 < over[:, 1, 0].mean() < 0.85, "the head hides what lies below: 9 of the 26 ways, fewer near its edge"
+    assert over[:, 1, 3].mean() > 0.4, "so light comes from outside"
+    # Hair that runs along a round head from a few places on it is not taken for the inside of the head.
+    turn = np.linspace(0.0, 1.6, 40)
+    way = np.stack([np.sin(turn), np.zeros(40), np.cos(turn)], 1)
+    along = np.stack([(9.0 + off) * way for off in np.linspace(0.05, 0.4, 12)])
+    held = way[::8]
+    assert groom.openness(along, 0.0001, (9.0 * held, held))[..., 0].min() > 0.3
 
 
 @pytest.mark.godot

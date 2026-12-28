@@ -99,8 +99,9 @@ def test_rows_lie_on_the_scalp() -> None:
 @pytest.mark.parametrize("style", PLAITED)
 def test_fibres_of_a_plait_belong_to_its_root(style: str) -> None:
     hair = _grow(hair_style=style, beard=1.0, beard_length=2.0)["scalp"]
-    assert hair.stands is not None
-    tall, _ = groom._surface(SKINS).above(hair.held)
+    assert hair.stands is not None and hair.skin is not None
+    tall, up = groom._surface(SKINS).above(hair.held)
+    assert np.einsum("nx,nx->n", up, hair.skin).min() > 0.9, "and knows which way the skin faces there"
     assert np.abs(tall).max() < 1.0, "on the scalp, wherever along the plait a fibre starts"
 
 

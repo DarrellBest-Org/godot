@@ -531,7 +531,8 @@ def main(argv: list[str]) -> None:
     for name, hair in strands.items():
         if join is not None:
             stays = join.keeps(hair.held)
-            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays])
+            skin = None if hair.skin is None else hair.skin[stays]
+            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays], skin)
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
         groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts), groom.widths(who).get(name, 0.0))
     rig.write(out / "head.rig")

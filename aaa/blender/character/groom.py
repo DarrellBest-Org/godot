@@ -39,6 +39,7 @@ class Strands:
     colours: np.ndarray  # linear
     # Where on the head each strand belongs, if not where it starts: hair in a plait goes with the plait's root.
     stands: np.ndarray | None = None
+    skin: np.ndarray | None = None  # the skin's normals there, if not ``normals``: a plait's hair has the plait's own
 
     @property
     def held(self) -> np.ndarray:
@@ -119,7 +120,9 @@ def openness(
         away, root = cKDTree(on).query(centres, distance_upper_bound=2.5, workers=-1)
         near = np.isfinite(away)
         under = np.einsum("nx,nx->n", centres[near] - on[root[near]], normals[root[near]])
-        thick[tuple(middles[near][under < -0.5 * cell].T)] = 100.0
+        # The head curves away from the plane at each place: what lies under that plane further off may be hair on it.
+        curve = away[near] ** 2 / (2.0 * 6.0)
+        thick[tuple(middles[near][under < -0.5 * cell - curve].T)] = 100.0
     through = np.zeros((4, *size))
     ways = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]
     for way in ways:
@@ -152,7 +155,7 @@ def write(path: Path, strands: Strands, ties: np.ndarray, width: float = 0.0) ->
     head[:, 4:7] = (strands.normals * 127).round().astype(np.int8).view(np.uint8)
     body = ((points - low) / size * 65535 + 0.5).astype("<u2")
     light = (
-        openness(strands.points, width, (strands.held, strands.normals))
+        openness(strands.points, width, (strands.held, strands.normals if strands.skin is None else strands.skin))
         if width
         else np.tile([1.0, 0.0, 0.0, 0.0], (*points.shape[:2], 1))
     )
@@ -285,7 +288,7 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
         temple = smooth(95.0, 55.0, round_) * smooth(45.0, 20.0, up)
         colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.12)
         colour *= rng.lognormal(0.0, 0.14 if cut.over_edge else 0.08, made.lock.max() + 1)[made.lock, None]
-        out["scalp"] = Strands(made.points, made.normals, colour, made.roots)
+        out["scalp"] = Strands(made.points, made.normals, colour, made.roots, surface.above(made.roots)[1])
 
     if who.beard > 0.0:
         rng = streams["beard"]
