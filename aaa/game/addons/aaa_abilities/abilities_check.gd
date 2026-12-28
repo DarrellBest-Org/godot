@@ -597,6 +597,7 @@ func _check_clocks_and_chronology() -> Dictionary:
 	o_rs.free()
 	return {
 		"fps_30": _run_clock_sim(90, 3.0),
+		"fps_60": _run_clock_sim(180, 3.0),
 		"fps_144": _run_clock_sim(432, 3.0),
 		"jump_1s": _run_clock_sim(1, 1.0),
 		"fps_60_1s": _run_clock_sim(60, 1.0),
@@ -975,6 +976,23 @@ func _register_coop_catalog(owner: AbilityOwner) -> void:
 
 
 func _check_coop_save_load_replay() -> Dictionary:
+	var baseline := _coop_at_rate(0)
+	var rates := {}
+	for fps in [30, 60, 144]:
+		rates[str(fps)] = _coop_at_rate(fps)
+	baseline["rates"] = rates
+	return baseline
+
+
+func _step_pair(hero: AbilityOwner, boss: AbilityOwner, seconds: float, fps: int) -> void:
+	var frames := maxi(1, roundi(seconds * fps))
+	var delta := seconds / frames
+	for _frame in frames:
+		hero.step(delta)
+		boss.step(delta)
+
+
+func _coop_at_rate(fps: int) -> Dictionary:
 	var shared_events: Array = []
 	var hero := _make_owner(&"hero")
 	var boss := _make_owner(&"boss")
@@ -992,14 +1010,11 @@ func _check_coop_save_load_replay() -> Dictionary:
 	hero.add_tag(&"party_leader")
 	hero.apply_effect(hero._effect_catalog[&"fortify_max_hp"] as Effect)  # max_health -> 150
 	hero.set_attribute_base(&"health", 140.0)  # healed above unbuffed 100!
-	hero.step(1.0)
-	boss.step(1.0)  # t=1.0: boss burn tick 1 -> hp 94
+	_step_pair(hero, boss, 1.0, fps)  # t=1.0: boss burn tick 1 -> hp 94
 	hero.cancel_abilities_with_tags([&"defensive"])
-	hero.step(0.5)
-	boss.step(0.5)  # t=1.5: fireball off cooldown
+	_step_pair(hero, boss, 0.5, fps)  # t=1.5: fireball off cooldown
 	hero.activate_ability(&"fireball", boss)  # t=1.5: mana 45, boss burn x2
-	hero.step(1.0)
-	boss.step(1.0)  # t=2.5: boss burn tick 2 at x2 stacks (-12 -> 82 hp)
+	_step_pair(hero, boss, 1.0, fps)  # t=2.5: boss burn tick 2 at x2 stacks (-12 -> 82 hp)
 
 	var live_hero_json := JSON.stringify(hero.aaa_save_state())
 	var live_boss_json := JSON.stringify(boss.aaa_save_state())

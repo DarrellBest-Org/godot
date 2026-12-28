@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 41, tools 44).
+Current catalog: **82 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 41, tools 44).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 

@@ -191,9 +191,9 @@ def test_stacking_rules_and_abilities_cost_cooldown_tags(abilities_report: dict[
 @pytest.mark.godot
 def test_clocks_freed_owner_lifecycle_reentrancy_invalid_and_debug(abilities_report: dict[str, Any]) -> None:
     clocks = abilities_report["clocks"]
-    # 30 fps vs 144 fps over 3.0s: hand-computed final health = 86.5.
+    # 30, 60 and 144 fps over 3.0s: hand-computed final health = 86.5.
     c30, c144 = clocks["fps_30"], clocks["fps_144"]
-    for c in (c30, c144):
+    for c in (c30, clocks["fps_60"], c144):
         assert c["poison_ticks"] == 6 and c["regen_ticks"] == 8
         assert c["health"] == pytest.approx(86.5, abs=1e-9)
         assert c["speed"] == 10.0 and c["active_effects"] == 0 and c["processing"] is False
@@ -267,6 +267,13 @@ def test_coop_save_load_replay_and_1000_owner_budget(abilities_report: dict[str,
         "cancel_abilities_by_tags",
         "activate_ability",
     ]
+
+    assert set(coop["rates"]) == {"30", "60", "144"}
+    for result in coop["rates"].values():
+        assert result["save_load_exact"] and result["replay_exact"] and result["replay_ok"]
+        for key in ("hero_mana", "hero_health", "hero_speed", "boss_health", "boss_armor", "boss_tags"):
+            assert result[key] == coop[key]
+        assert [e["kind"] for e in result["event_list"]] == [e["kind"] for e in coop["event_list"]]
 
     perf = abilities_report["perf"]
     assert perf["owners"] == 1000 and perf["effects_per_owner"] == 5 and perf["active_after_bench"] == 4
