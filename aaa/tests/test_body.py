@@ -222,12 +222,34 @@ def test_a_tube_is_as_wide_as_the_skin_and_grows_with_it(tools: None, monkeypatc
     weights = np.tile([1.0, 0.0], (len(points), 1))
     wider = (points * [0.2, 0.0, 0.2], np.zeros((2, 3)))
     longer = (points * [0.0, 0.1, 0.0], np.array([[0.0, 0.0, 0.0], [0.0, 0.03, 0.0]]))
-    tube = solids.tubes(points, weights, rests, names, {"wider": wider, "longer": longer})["Spine"]
+    coat = {"coat": (points * [1.2, 1.0, 1.2], weights)}
+    knees = {"Spine": points * [1.1, 1.0, 1.1]}
+    shapes = {"wider": wider, "longer": longer}
+    tube = solids.tubes(points, weights, rests, names, shapes, coat, knees)["Spine"]
     far = np.array(tube["far"])
     assert (tube["low"], tube["high"]) == (0.0, 0.3)
     assert np.allclose(far[:, 0], 0.10, atol=0.002) and np.allclose(far[:, solids.AROUND // 4], 0.15, atol=0.002)
     assert np.allclose(np.array(tube["shapes"]["wider"]["far"]), 0.2 * far, atol=0.002)
     assert tube["shapes"]["longer"]["longer"] == pytest.approx(0.03)
+    assert np.allclose(np.array(tube["worn"]["coat"]), 0.2 * far, atol=0.004), "clothes stand out"
+    bent = np.array(tube["bent"])
+    half = solids.ALONG // 2
+    assert np.allclose(bent[half:], 0.1 * far[half:], atol=0.004) and not bent[:half].any(), "and a bent knee does"
+
+
+def test_balls_fill_a_hand_to_the_fingertip(tools: None) -> None:
+    import solids
+
+    names, rests = ["LeftHand", "LeftIndexDistal", "RightHand"], np.tile(np.eye(4), (3, 1, 1))
+    rests[1, 1, 3] = 0.1
+    grid = np.stack(np.meshgrid(*[np.linspace(-1.0, 1.0, 9)] * 3), -1).reshape(-1, 3)
+    palm, finger = grid * [0.04, 0.05, 0.012] + [0.0, 0.05, 0.0], grid * [0.007, 0.012, 0.007] + [0.0, 0.112, 0.0]
+    weights = np.repeat(np.eye(3)[:2], len(grid), 0)
+    balls = solids.hand(np.concatenate([palm, finger]), weights, rests, names, "Left")
+    assert [ball[0] for ball in balls] == ["LeftHand"] * 4 + ["LeftIndexDistal"]
+    assert all(ball[4] == pytest.approx(0.012, abs=0.002) for ball in balls[:4]), "as thick as the palm"
+    assert balls[4][2] + balls[4][4] == pytest.approx(0.024, abs=0.001), "the finger's end"
+    assert solids.hand(palm, weights[: len(palm)], rests, names, "Right") == []
 
 
 def test_its_neck_ends_where_a_head_begins(body: Path) -> None:
@@ -286,6 +308,9 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     for name in ("belly", "heavy belly", "thigh"):
         assert pushed[name][0] > 0.04 and pushed[name][1] < 0.005, f"{name}: the arm comes out"
     assert pushed["heavy belly"][0] > pushed["belly"][0] + 0.01, "the outline grows with the body"
+    led = report["led"]  # a thigh rises through a hand
+    assert led["with"][0] < 0.003, "the hand slides over the leg"
+    assert led["with"][1] < 0.1 and led["with"][1] < 0.6 * led["without"][1], "and nothing throws it"
     assert report["apart"] > 0.0, "the shorts' legs do not cut through each other"
     assert max(report["level"]) < 0.5, "Godot's humanoid pose holds the arms level and the legs upright"
     for name, (height, low) in report["sizes"].items():

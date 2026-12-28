@@ -59,6 +59,7 @@ func _run() -> void:
 		report.collarbones = await _collarbones(body)
 		report.forearms = await _forearms(body)
 		report.pushed = await _pushed(body)
+		report.led = await _led(body)
 		report.apart = _apart(body)
 		report.level = _spread(body.skeleton)
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
@@ -167,6 +168,7 @@ func _pushed(body: AaaBody) -> Dictionary:
 	var out := {}
 	var hand := rig.find_bone("LeftHand")
 	body.collarbones.active = false
+	var usual := body.solid_body.quickest
 	body.solid_body.quickest = 0.0
 	for pose: Array in [["clear", 0.0, 0.0, 0.0], ["belly", -45.0, -100.0, 0.0], ["heavy belly", -45.0, -100.0, 1.0], ["thigh", -50.0, 0.0, 0.0]]:
 		body.sliders.set_sliders({"weight": pose[3]})
@@ -186,6 +188,50 @@ func _pushed(body: AaaBody) -> Dictionary:
 		out[pose[0]] = [snappedf(before[0], 0.0001), snappedf(seen.deep, 0.0001), snappedf(before[1].distance_to(seen.hand), 0.0001)]
 		rig.reset_bone_poses()
 	body.sliders.set_sliders({"weight": 0.0})
+	body.solid_body.quickest = usual
+	body.collarbones.active = true
+	return out
+
+
+## A thigh rises through the hand beside it and sinks again, in the suit. With the memory of `AaaSolidBody` and without: how
+## deep the arm gets, and the most that the hand's speed changes from one frame to the next (metres, metres a second).
+func _led(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	var arm := rig.find_bone("LeftUpperArm")
+	var leg := rig.find_bone("LeftUpperLeg")
+	var hand := rig.find_bone("LeftHand")
+	var usual := body.solid_body.quickest
+	var mode := rig.modifier_callback_mode_process
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
+	body.collarbones.active = false
+	for way: String in ["with", "without"]:
+		body.solid_body.settle()
+		body.solid_body.quickest = usual if way == "with" else 0.0
+		var seen := {"deep": 0.0, "at": []}
+		var look := func() -> void:
+			seen.deep = maxf(seen.deep, body.solid_body.deepest(0))
+			seen.last = rig.get_bone_global_pose(hand).origin
+		rig.skeleton_updated.connect(look)
+		for frame in 121:
+			var up := 80.0 * (0.5 - 0.5 * cos(TAU * frame / 120.0))
+			for turn: Array in [[arm, Vector3.BACK, -50.0], [leg, Vector3.LEFT, up]]:
+				var above := rig.get_bone_global_rest(rig.get_bone_parent(turn[0])).basis.get_rotation_quaternion()
+				rig.set_bone_pose_rotation(turn[0], above.inverse() * Quaternion(turn[1], deg_to_rad(turn[2])) * rig.get_bone_global_rest(turn[0]).basis.get_rotation_quaternion())
+			rig.advance(1.0 / 60.0)
+			await process_frame
+			seen.at.append(seen.last)
+		rig.skeleton_updated.disconnect(look)
+		var most := 0.0
+		for i in range(2, seen.at.size()):
+			most = maxf(most, (seen.at[i] - 2.0 * seen.at[i - 1] + seen.at[i - 2]).length() * 60.0)
+		out[way] = [snappedf(seen.deep, 0.0001), snappedf(most, 0.001)]
+		rig.reset_bone_poses()
+	RenderingServer.render_loop_enabled = true
+	rig.modifier_callback_mode_process = mode
+	body.solid_body.quickest = usual
+	body.solid_body.settle()
 	body.collarbones.active = true
 	return out
 

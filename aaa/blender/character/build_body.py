@@ -673,8 +673,20 @@ def build(
             rests,
             rig.names,
             {name: (moved[skin_points], rig.heads @ moved[: maker.finer.before]) for name, moved in shapes.items()},
+            {"suit": (worn[0]["points"][np.unique(worn[2][0][2])], worn[0]["weights"][np.unique(worn[2][0][2])])},
+            {
+                bend.bone.replace("Lower", "Upper"): bend.posed(
+                    vertices + bend.moves, bend.share, rests[rig.names.index(bend.bone)][:3, 3]
+                )[skin_points]
+                for name, bend in bends.items()
+                if "knee_90" in name
+            },
         ),
         "forearm": solids.forearm(vertices[skin_points], weights[skin_points], rests, rig.names),
+        "hands": [
+            solids.hand(vertices[skin_points], weights[skin_points], rests, rig.names, side)
+            for side in ("Left", "Right")
+        ],
         "covered": {"suit": hidden.tolist()},
         "tone": list(tone),
         "roughness": ROUGH,

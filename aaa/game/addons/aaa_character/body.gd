@@ -22,6 +22,7 @@ var info := {}
 ## One that build_head.py made for this body's neck, or null for the plain one.
 var head: AaaHead
 
+var _parts := {}  # what it wears of its own clothes, by slot
 var _folder := ""
 var _numbers: PackedVector2Array  # of the skin's vertices, as build_body.py counted them
 
@@ -75,7 +76,11 @@ static func from(folder: String) -> AaaBody:
 	out.solid_body.name = "SolidBody"
 	out.solid_body.tubes = about.get("tubes", {})
 	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
+	out.solid_body.hands = about.get("hands", [[], []])
 	out.skeleton.add_child(out.solid_body)
+	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+		if out._parts.erase(slot):
+			out.solid_body.worn = out._parts.values())
 	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
 	out.forearms = AaaForearms.new()
 	out.forearms.name = "Forearms"
@@ -119,6 +124,8 @@ func wear(part: String, slot := &"suit") -> bool:
 		push_error("AaaBody: no %s in %s" % [part, _folder])
 		return false
 	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
+		_parts[slot] = part
+		solid_body.worn = _parts.values()
 		return true
 	model.free()
 	return false

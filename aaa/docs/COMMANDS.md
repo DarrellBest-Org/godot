@@ -1649,7 +1649,7 @@ Before those, three modifiers change what an animation left undone. `AaaBody` ha
 | | What it does |
 |---|---|
 | `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
-| `body.solid_body` | `AaaSolidBody` keeps forearms and hands out of the trunk, the head and the legs, and moves them no more than that takes. The outline is measured on the skin and follows the sliders; `gap` leaves room for thick clothes. A hand that is led right through a leg changes sides at `quickest` (1.5 m/s) and is inside for that moment. It does not know the other arm, other people or things |
+| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 
 On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaCollarbones` needs only the
