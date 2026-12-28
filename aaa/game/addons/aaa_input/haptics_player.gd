@@ -208,13 +208,11 @@ func _start_voice(
 	if not is_finite(dur) or dur <= 0.0:
 		return -1
 	var prio := pattern.priority if priority_override == UNSET_PRIORITY else priority_override
+	var replacing := _active_count >= max_voices
 	var slot := _allocate_slot(prio)
 	if slot < 0:
 		return -1
-	if pattern.left_trigger_mode != HapticPattern.TriggerMode.OFF:
-		set_trigger_effect(dev, HapticPattern.TriggerSide.LEFT, pattern.left_trigger_mode, pattern.left_trigger_params)
-	if pattern.right_trigger_mode != HapticPattern.TriggerMode.OFF:
-		set_trigger_effect(dev, HapticPattern.TriggerSide.RIGHT, pattern.right_trigger_mode, pattern.right_trigger_params)
+	var previous_device := _v_device[slot] if replacing else -1
 	var voice_id := _next_voice_id
 	_next_voice_id += 1
 	_v_id[slot] = voice_id
@@ -233,7 +231,28 @@ func _start_voice(
 	_max_used_device = maxi(_max_used_device, dev)
 	if not _paused:
 		set_process(true)
+	# Finish the replacement before calling any backend or signal listener. A listener
+	# may stop, move or replace this voice before play() returns.
+	if previous_device >= 0 and previous_device != dev and not _device_has_voices(previous_device):
+		_send_stop(previous_device)
+		if not is_instance_valid(self) or not _has_voice(voice_id):
+			return -1
+	if pattern.left_trigger_mode != HapticPattern.TriggerMode.OFF:
+		set_trigger_effect(dev, HapticPattern.TriggerSide.LEFT, pattern.left_trigger_mode, pattern.left_trigger_params)
+		if not is_instance_valid(self) or not _has_voice(voice_id):
+			return -1
+	if pattern.right_trigger_mode != HapticPattern.TriggerMode.OFF:
+		set_trigger_effect(dev, HapticPattern.TriggerSide.RIGHT, pattern.right_trigger_mode, pattern.right_trigger_params)
+		if not is_instance_valid(self) or not _has_voice(voice_id):
+			return -1
 	return voice_id
+
+
+func _has_voice(voice_id: int) -> bool:
+	for i in _active_count:
+		if _v_id[i] == voice_id:
+			return true
+	return false
 
 
 func _allocate_slot(priority: int) -> int:

@@ -294,6 +294,14 @@ def test_pattern_plays_the_same_at_30_and_144_fps(haptics_report: dict[str, Any]
 
 
 @pytest.mark.godot
+def test_voice_steal_and_reentrant_trigger_stop(haptics_report: dict[str, Any]) -> None:
+    reuse = haptics_report["slot_reuse"]
+    assert reuse["started"] and reuse["replaced"]
+    assert reuse["stopped"] and reuse["idle"] and reuse["survivor"]
+    assert reuse["cancelled"] == -1 and reuse["cancelled_idle"]
+
+
+@pytest.mark.godot
 def test_adaptive_triggers_reported_unsupported(haptics_report: dict[str, Any]) -> None:
     at = haptics_report["adaptive_triggers"]
     assert at["static_supported"] is False

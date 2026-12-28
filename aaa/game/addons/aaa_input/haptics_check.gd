@@ -75,6 +75,7 @@ func _run() -> void:
 		"mixing": _check_mixing_layers_priority(), "falloff": _check_falloff(),
 		"strength_setting": _check_strength_setting(), "lifecycle": _check_lifecycle(),
 		"fps_parity": _check_fps_parity(), "adaptive_triggers": _check_adaptive_triggers(),
+		"slot_reuse": _check_slot_reuse(),
 		"proof_patterns": _check_proof_patterns(), "perf": perf,
 	}
 	print("BUILD HAPTICS " + JSON.stringify(report))
@@ -441,6 +442,40 @@ func _record_at_fps(pat: HapticPattern, fps: float, total_s: float) -> Dictionar
 		"weak_peak": snappedf(weak_peak, 0.0001), "strong_peak": snappedf(strong_peak, 0.0001),
 		"active_duration_s": snappedf(float(active_frames) * dt, 0.0001), "stopped_cleanly": stopped,
 	}
+
+
+func _check_slot_reuse() -> Dictionary:
+	var fake := FakeDevice.new()
+	var p := _make_player(fake)
+	p.max_voices = 1
+	var pat := _const_pattern(0.6, 0.4)
+	pat.loop = true
+	p.play(pat, 1.0, 0)
+	p.step(0.01)
+	var first_running := p.is_motor_running(0) and fake.motor_weak[0] > 0.0
+	var replacement := p.play(pat, 1.0, 1)
+	# No subsequent mixer step to clean up the previous pad.
+	p.on_joy_connection_changed(1, false)
+	var stopped := not p.is_motor_running(0) and fake.motor_weak[0] == 0.0 and fake.motor_strong[0] == 0.0
+	var idle := p.active_voice_count() == 0 and not p.is_processing()
+
+	# Keep a second voice alive on the original pad when only one slot is stolen.
+	p.max_voices = 2
+	p.play(pat, 1.0, 0)
+	p.play(pat, 1.0, 0)
+	p.step(0.01)
+	p.play(pat, 1.0, 1)
+	var survivor := p.is_motor_running(0) and fake.motor_weak[0] > 0.0
+	p.stop_all()
+
+	pat.left_trigger_mode = HapticPattern.TriggerMode.FEEDBACK
+	p.adaptive_trigger_unsupported.connect(func(_dev: int, _side: int, _mode: int, _reason: String) -> void:
+		p.stop_all(), CONNECT_ONE_SHOT)
+	var cancelled := p.play(pat)
+	var cancelled_idle := p.active_voice_count() == 0 and not p.is_processing()
+	_free_player(p)
+	return {"started": first_running, "replaced": replacement > 0, "stopped": stopped,
+		"idle": idle, "survivor": survivor, "cancelled": cancelled, "cancelled_idle": cancelled_idle}
 
 
 func _check_adaptive_triggers() -> Dictionary:
