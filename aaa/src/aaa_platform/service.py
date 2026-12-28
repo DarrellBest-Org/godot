@@ -33,12 +33,14 @@ from aaa_platform import (
     world,
 )
 from aaa_platform import compare as image_compare
+from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import reference as lighting_reference
 from aaa_platform import scene_diff as scene_diff_mod
 from aaa_platform import survey as reality
 from aaa_platform import ui_audit as ui_auditor
+from aaa_platform.audit import DEFAULT_MAX_MATERIALS, DEFAULT_MAX_TEXELS_PER_METER, AssetAuditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -121,6 +123,7 @@ class Platform:
         self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
+        self.auditor = AssetAuditor(self.settings)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -188,6 +191,27 @@ class Platform:
             else self.settings.artifacts / "ui_audit" / Path(scene.removeprefix("res://")).stem
         )
         return ui_auditor.audit_scene(self.godot, scene, folder, expansion=expansion, rendered=rendered)
+
+    def audit(
+        self,
+        under: list[str] | None = None,
+        *,
+        max_texture: int = DEFAULT_MAX_TEXTURE,
+        max_materials: int = DEFAULT_MAX_MATERIALS,
+        max_texels_per_meter: float = DEFAULT_MAX_TEXELS_PER_METER,
+        use_cache: bool = True,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Space- and time-waste audit extending validate: unused/unsure assets, duplicates, oversized or
+        uncompressed/unmipmapped textures, meshes without LODs, too many materials, and empty _process scripts."""
+        return self.auditor.audit(
+            under,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        )
 
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
@@ -277,6 +301,63 @@ class Platform:
             spot=spot,
             record_fps=record_fps,
             keep_frames=keep_frames,
+        )
+
+    def explore(
+        self,
+        scene: str | None = None,
+        *,
+        minutes: float = 10.0,
+        seed: int = 0,
+        cell_size: float = 1.5,
+        fall_depth: float = 6.0,
+        stop_when_explored: bool = False,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        out: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) on `scene` for up to `minutes` of game
+        time, renders the annotated coverage map PNG with marked faults, and returns the report."""
+        qa_explore.check_args(minutes, cell_size, fall_depth)
+        if scene is not None:
+            self.settings.inside_project(scene)
+        out_dir = self._path(out, write=True) if out else None
+        run_report = self.godot.explore(
+            scene=scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            quality=quality,
+            resolution=resolution,
+            headless=headless,
+            timeout=timeout,
+        )
+        artifacts = Path(run_report["artifacts"])
+        explore_json = artifacts / "explore.json"
+        if not explore_json.is_file():
+            raise AaaError("explore_failed", "The explore run wrote no explore.json.", artifacts=str(artifacts))
+        explore_data: dict[str, Any] = json.loads(explore_json.read_text(encoding="utf-8"))
+        destination = out_dir if out_dir is not None else artifacts
+        destination.mkdir(parents=True, exist_ok=True)
+        coverage_map = qa_explore.render_coverage_map(
+            explore_data,
+            destination / "coverage_map.png",
+            title=f"Explore: {scene or 'main'} (seed {seed})",
+        )
+        if out_dir is not None and out_dir != artifacts:
+            shutil.copy2(explore_json, out_dir / "explore.json")
+            explore_json = out_dir / "explore.json"
+        return qa_explore.summarize(
+            run_report,
+            explore_data,
+            scene=scene,
+            minutes=minutes,
+            coverage_map=coverage_map,
+            explore_json=explore_json,
         )
 
     def session(
