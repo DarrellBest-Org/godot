@@ -598,7 +598,11 @@ def _loose(
     length *= 1.0 + np.where(falls_, 0.0, 0.08 if cut.over_edge else 0.2) * Noise(who.seed + 18)(root, 1.4)
     tied = mixed([area.comb.get("tie", 0.0) > 0.0 for area in areas]) > 0.5
     if knot is not None:
-        length = np.where(tied, cut.tie.tail + 1.12 * np.linalg.norm(root - knot, axis=1) + 0.8, length)
+        # The way to the band goes round the head, over the hair beneath.
+        bend = 0.5 * np.arccos(np.clip((unit(root - skull.middle) * unit(knot - skull.middle)).sum(1), -1.0, 1.0))
+        bulk = 1.0 + 0.07 * mixed([area.volume for area in areas])
+        far = np.linalg.norm(root - knot, axis=1) * bend / np.maximum(np.sin(bend), 1e-6) * bulk
+        length = np.where(tied, cut.tie.tail + 1.05 * far + 0.8, length)
 
     taper = mixed([float(area.taper) for area in areas]) * ~falls_ * ~tied
     # Clippered shorter towards the ears and the nape, the last centimetres to nothing.

@@ -83,8 +83,9 @@ def test_a_fade_goes_from_skin_to_hair() -> None:
 def test_long_hair_does_not_follow_the_guides_of_a_shaved_side() -> None:
     points = _scalp("undercut")
     length = _length(points)
-    _, up = SKULL.angles(points[:, 0])
-    assert length[up < 0.0].max() < 1.0, "stubble stays stubble"
+    round_, up = SKULL.angles(points[:, 0])
+    shaved = (points[:, 0, 0] < -3.0) & (up < 10.0) & (round_ > 50.0) & (round_ < 112.0)
+    assert shaved.sum() > 1000 and length[shaved].max() < 1.0, "stubble stays stubble"
     assert np.median(length[up > 60.0]) > 8.0
 
 
@@ -182,3 +183,17 @@ def test_hair_beside_a_clipped_area_is_clipped_or_long(monkeypatch: pytest.Monke
     assert (length < 0.6).sum() > 1000 and (length > 13.0).sum() > 1000
     # Down at the front hairline is up to 1.3 cm long.
     assert ((length > 1.35) & (length < 9.0)).sum() == 0
+
+
+def test_hair_tied_low_reaches_its_band() -> None:
+    """From the forehead the way to the nape goes round the head: hair as long as the straight line ends short of it."""
+    cut = haircut.load("bun")
+    assert cut.tie is not None
+    knot = hairdo._knot(cut.tie, SKULL, groom._surface(SKINS))
+    points = _scalp("bun")
+    at = hairdo.places(points[:, 0], SKULL, WHO)
+    front = (at["round"] < 60.0) & (at["edge"] > 2.0)  # behind the short hairs of the hairline
+    away = np.linalg.norm(points[front, -1] - knot, axis=1)
+    last = np.linalg.norm(np.diff(points[front], axis=1), axis=2)
+    assert front.sum() > 1000 and np.quantile(away, 0.98) < 2.0
+    assert np.quantile(last.max(1) / np.median(last, axis=1), 0.98) < 2.0, "nor is its end dragged there"
