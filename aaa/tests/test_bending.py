@@ -270,6 +270,57 @@ def test_a_folded_wrist_has_corners_and_does_not_swell(name: str) -> None:
         assert flat[1] < flat[0] - 0.02, "flat between two corners, not a ball"
 
 
+def _folded_hand(name: str) -> dict:
+    """A flat wrist whose hand has a thick heel to the palm's side, folded, as skinning and as the bend leave it."""
+    points, faces, share = _tube(1.0)
+    points *= [1.0, 0.6, 0.6]
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    wrist = next(bend for bend in bending.BENDS if bend.name == name)
+    near = bending.links(points, faces)
+    at = bending.joint(wrist, points, share, rest, near)
+    palm = -Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    inside = np.clip(points @ palm / 0.03, 0.0, 1.0)
+    points += (0.022 * inside * np.exp(-(((points[:, 0] - 0.04) / 0.018) ** 2)))[:, None] * palm
+    at = bending.joint(wrist, points, share, rest, near)
+    axis = at.turn / np.linalg.norm(at.turn)
+    line = np.flatnonzero((inside > 0.99) & (np.abs(points @ axis) < 0.004) & (np.abs(points[:, 0]) < 0.08))
+    return {
+        "line": line[np.argsort(points[line, 0])],
+        "points": points,
+        "palm": palm,
+        "at": at,
+        "bend": wrist,
+        "near": near,
+    }
+
+
+@pytest.mark.parametrize("name", ["wrist_45", "wrist_70", "wrist_90"])
+def test_the_palm_of_a_folded_hand_stays_clear_of_the_forearm(name: str) -> None:
+    hand = _folded_hand(name)
+    points, line, at, palm = (hand[key] for key in ("points", "line", "at", "palm"))
+
+    def room(posed: np.ndarray) -> float:
+        """The least gap between the forearm and the heel of the hand, metres, a little way out from the crease."""
+        arm, heel = posed[line[points[line, 0] < 0.0]], posed[line[np.abs(points[line, 0] - 0.035) < 0.01]]
+        along = np.argsort(arm[:, 0])
+        return float(np.min(heel @ palm - np.interp(heel[:, 0], arm[along, 0], (arm @ palm)[along])))
+
+    assert room(bending.bent(hand["bend"], at, points, hand["near"])) > 0.01
+    if name == "wrist_90":
+        assert room(bending.bent(replace(hand["bend"], heel=0.0), at, points, hand["near"])) < 0.006
+
+
+def test_folding_a_hand_leaves_the_rest_of_the_body_alone() -> None:
+    hand = _folded_hand("wrist_90")
+    at, far = hand["at"], np.random.default_rng(0).uniform(-1.0, 1.0, (4000, 3))
+    far = far[np.linalg.norm(far, axis=1) > 0.13]
+    points = np.vstack([hand["points"], far])
+    share = np.r_[at.share, np.zeros(len(far))]
+    still = replace(at, share=share, even=np.r_[at.even, np.zeros(len(far))])
+    np.testing.assert_allclose(bending.folded(points, still, hand["bend"].heel)[-len(far) :], far, atol=1e-9)
+
+
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)
