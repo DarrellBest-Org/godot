@@ -69,6 +69,19 @@ def test_skin_scatters_by_its_profile(settings: Settings, tmp_path: Path) -> Non
     redness = lit[..., 0] / lit[..., 1]
     assert redness.max() / redness.min() > 1.9, "nor are its blotches: 2.0 in the paint"
 
+    # A cone with the sun behind it, from 1 mm at the top to 6 cm: light comes through where it is thin, nowhere else.
+    size = report["cone"]
+    red = {
+        name: np.fromfile(tmp_path / f"{name}.f32", np.float32).reshape(size, size, 4)[:, size // 2, 0]
+        for name in ("stray", "fitted")
+    }
+    thick = np.linspace(1.0, 60.0, size) > 12.0  # millimetres
+    print(json.dumps({name: [float(row[thick].max()), float(row[~thick].max())] for name, row in red.items()}))
+    assert red["stray"][thick].max() > 0.1, "Godot's own setting draws a red line across thick flesh"
+    assert red["fitted"][thick].max() < 0.005
+    assert red["fitted"][~thick].max() > 0.05, "a thin part still glows"
+    assert report["fitted"] == 1, "a light is changed once"
+
 
 def _strands(count: int = 40) -> groom.Strands:
     rng = np.random.default_rng(1)

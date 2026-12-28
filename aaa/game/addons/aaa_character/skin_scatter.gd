@@ -15,6 +15,7 @@ const COPY_SHADER := "res://addons/aaa_character/shaders/skin_copy.glsl"
 const CONTEXT := &"aaa_skin"
 const GROUP := 8
 const PROFILES := 4
+const GODOTS_BIAS := 0.05  # what a light has for shadow_transmittance_bias when nobody set it
 
 ## How far light spreads under the surface per channel, in millimetres, for each profile number a material can name.
 ## This is Burley's d: a quarter of the light leaves within about one d, half within two. Defaults: 0 light skin (from the
@@ -82,6 +83,22 @@ func _compile(path: String) -> RID:
 		push_error("AaaSkinScatter: %s: %s" % [path, spirv.compile_error_compute])
 		return RID()
 	return _rd.shader_create_from_spirv(spirv)
+
+
+## Makes the lights in and below a node fit for skin, and returns how many it changed. To see how thin a part is, Godot
+## first moves 5 cm into it (shadow_transmittance_bias), which comes out on the other side of a finger or an ear: red
+## lines glow on hands with a light behind them. Only lights that still have Godot's own value are changed, to 0. Call it
+## again for lights that are added later.
+static func fit_lights(under: Node) -> int:
+	var changed := 0
+	var lights := under.find_children("*", "Light3D", true, false)
+	if under is Light3D:
+		lights.append(under)
+	for light: Light3D in lights:
+		if is_equal_approx(light.shadow_transmittance_bias, GODOTS_BIAS):
+			light.shadow_transmittance_bias = 0.0
+			changed += 1
+	return changed
 
 
 ## The profiles as the shader reads them: d per channel, in metres, four of them (missing ones repeat the first).
