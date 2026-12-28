@@ -352,6 +352,32 @@ def test_determinism_and_godot_djb2_hash_vectors(tmp_path: Path) -> None:
     assert r1["ok"] and r2["ok"] and r1["sha256"] == r2["sha256"] and out1.read_bytes() == out2.read_bytes()
 
 
+def test_publish_preserves_siblings_and_cleans_up_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write_csv(tmp_path / "items.csv", ["id"], [["sword"]])
+    cols = [{"name": "id", "type": "string"}]
+    manifest = _write_manifest(tmp_path, [{"name": "items", "source": "items.csv", "key": "id", "columns": cols}])
+    out = tmp_path / "items.aaatab"
+    sibling = tmp_path / "items.aaatab.tmp"
+    sibling.write_bytes(b"another writer")
+    assert tables.build_tables(manifest, out)["ok"]
+    assert sibling.read_bytes() == b"another writer"
+    original = out.read_bytes()
+    before = set(tmp_path.iterdir())
+    _write_csv(tmp_path / "items.csv", ["id"], [["shield"]])
+
+    def refuse_replace(src: Path, dst: Path) -> None:
+        assert src.parent == out.parent and src != sibling and dst == out
+        assert src.read_bytes() != original
+        raise PermissionError("destination locked")
+
+    monkeypatch.setattr(Path, "replace", refuse_replace)
+    with pytest.raises(PermissionError, match="destination locked"):
+        tables.build_tables(manifest, out)
+    assert out.read_bytes() == original
+    assert sibling.read_bytes() == b"another writer"
+    assert set(tmp_path.iterdir()) == before
+
+
 def test_cli_data_check_and_build_and_scope(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _write_csv(tmp_path / "items.csv", ["id", "damage"], [["sword", "50"]])
     manifest = _write_manifest(

@@ -36,6 +36,7 @@ import hashlib
 import json
 import math
 import struct
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1126,9 +1127,16 @@ def build_tables(manifest_path: Path, out_path: Path, readable: Callable[[Path],
 
     payload = _pack_binary(parsed)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_name(out_path.name + ".tmp")
-    tmp_path.write_bytes(payload)
-    tmp_path.replace(out_path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=out_path.parent, suffix=".tmp", delete=False) as staging:
+            tmp_path = Path(staging.name)
+            staging.write(payload)
+        tmp_path.replace(out_path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
     content_sha256 = payload[-SHA256_SIZE:].hex()
     file_sha256 = hashlib.sha256(payload).hexdigest()
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
