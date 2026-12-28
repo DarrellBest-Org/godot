@@ -302,7 +302,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) | 47 | Add-on and tools |
 | G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) | 57 | Add-on and tools |
-| G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 45 | GDExtension |
+| G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 50 | Add-on and GDExtension |
 | G25 | [Facial animation and performance capture](aaa/docs/features/G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
 | G26 | [Procedural content generation in the engine](aaa/docs/features/G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
