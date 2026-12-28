@@ -38,6 +38,7 @@ class Bend:
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     level: bool = False  # both parts run on straight to the corner on the outside, without the step a straight limb has
     thin: float = 1.0  # how thick the limb is against a knee, for how far around it the crease reaches
+    settles: float = 0.0  # so many cm below the joint the outside of the lower part has its own shape again
     # The parts run on straight to one crease inside the bend, and from there the palm rises no steeper than this: the
     # heel of the hand gives way, or it would lie on the forearm. 0 for no such thing.
     heel: float = 0.0
@@ -218,6 +219,18 @@ def stretched(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + outside[:, None] * (straight(points, at) - posed)
 
 
+def settled(points: np.ndarray, posed: np.ndarray, at: Joint, reach: float) -> np.ndarray:
+    """The outside of the lower part in its own shape again ``reach`` metres below the joint. An arc rounds the buttock
+    as it should, but goes on down the thigh, whose back would hang."""
+    axis = at.turn / np.linalg.norm(at.turn)
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # the outside, while the limb is straight
+    down = np.cross(ahead, axis)
+    down *= np.sign(down @ at.down)
+    off = points - at.centre
+    much = _step(0.2 * reach, reach, off @ down) * _step(-0.02, 0.05, off @ ahead) * (at.share > 0.0)
+    return posed + much[:, None] * (straight(points, at) - posed)
+
+
 def eased(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, wide: float) -> np.ndarray:
     """Loose skin, as above the heel, gathers in the notch inside the bend and fills it. Nothing is taken away."""
     axis, out, across = _directions(at)
@@ -345,6 +358,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out += spread(shin(out, at) - out, near, points, 0.004)
     if bend.taut:
         out = stretched(points, out, at)
+    if bend.settles:
+        out = settled(points, out, at, 0.01 * bend.settles)
     if bend.crease:
         out = crease(points, out, at, bend.thin, bend.heel)
     if bend.eased:
@@ -361,7 +376,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
 OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
-HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
+HIP = {"wide": 4.0, "settles": 18.0, "reach": 16.0, "gives": 1.2}
 WRIST = {
     "hinge": True,
     "wide": 1.0,

@@ -321,6 +321,30 @@ def test_folding_a_hand_leaves_the_rest_of_the_body_alone() -> None:
     np.testing.assert_allclose(bending.folded(points, still, hand["bend"].heel)[-len(far) :], far, atol=1e-9)
 
 
+def test_the_back_of_a_raised_thigh_keeps_its_shape() -> None:
+    points, faces, share = _tube(1.0)
+    points *= [1.0, 1.6, 1.6]
+    # Some of the pull of a hip reaches far down the thigh, as in a real body's weights.
+    share = np.clip(0.5 + points[:, 0] / 0.2, 0.0, 1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    hip = replace(bending.BENDS[0], bone="UpperLeg", axis=(0, 1, 0), angle=-80.0, hinge=False, **bending.HIP)
+    hip = replace(hip, face=0.0, crease=False, reach=0.0)
+    near = bending.links(points, faces)
+    at = bending.joint(hip, points, share, rest, near)
+    back = Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    behind = points @ back > 0.07
+    low, high = (behind & (points[:, 0] > a) & (points[:, 0] < b) for a, b in ((0.185, 0.27), (0.0, 0.03)))
+
+    def swells(bend: bending.Bend) -> tuple[float, float]:
+        off = np.linalg.norm(bending.bent(bend, at, points, near) - bending.straight(points, at), axis=1)
+        return float(off[low].max()), float(off[high].min())
+
+    without, now = swells(replace(hip, settles=0.0)), swells(hip)
+    assert now[0] < 1e-6, "below the buttock the thigh is as it was"
+    assert now[1] > 0.9 * without[1] > 0.003, "the buttock stays round"
+
+
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)
