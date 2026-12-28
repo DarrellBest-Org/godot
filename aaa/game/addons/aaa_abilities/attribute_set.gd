@@ -511,9 +511,11 @@ func _clamp_base(attr: _Attr, value: float) -> float:
 func _would_cycle(from_attr: StringName, max_attr: StringName) -> bool:
 	var cursor := max_attr
 	var steps := 0
-	while cursor != &"" and _attrs.has(cursor) and steps <= _attrs.size() + 1:
+	while cursor != &"" and steps <= _attrs.size() + 1:
 		if cursor == from_attr:
 			return true
+		if not _attrs.has(cursor):
+			break
 		cursor = (_attrs[cursor] as _Attr).max_attribute
 		steps += 1
 	return false

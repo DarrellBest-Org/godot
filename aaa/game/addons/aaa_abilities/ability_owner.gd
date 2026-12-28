@@ -22,7 +22,8 @@ const INVALID_HANDLE := 0
 const INSTANT_HANDLE := -1
 const STATE_SCHEMA := 1
 const TIME_EPS := 1.0e-9
-const MAX_TICKS_PER_STEP := 1024
+# Limit work per call without dropping the rest of a long frame.
+const MAX_TICKS_PER_STEP := 4096
 
 signal effect_applied(handle: int, effect_id: StringName, stacks: int)
 signal effect_stacked(handle: int, effect_id: StringName, old_stacks: int, new_stacks: int)
@@ -44,6 +45,7 @@ var attributes: AttributeSet = AttributeSet.new()
 
 var _sim_time: float = 0.0
 var _next_wake_time: float = INF
+var _pending_delta := 0.0
 var _next_handle: int = 1
 var _next_seq: int = 1
 var _suppress_record_depth: int = 0
@@ -336,12 +338,12 @@ func apply_effect(effect: Effect, source: Variant = null, source_id: StringName 
 	_effects.append(inst)
 	_effect_by_handle[inst.handle] = inst
 	_attach_effect_modifiers(inst)
-	if not is_instance_valid(self):
+	if not is_instance_valid(self) or _effect_by_handle.get(inst.handle) != inst:
 		return inst.handle
 	for g_tag: StringName in effect.granted_tags:
 		inst.granted_tags.append(g_tag)
 		_inc_tag(g_tag)
-		if not is_instance_valid(self):
+		if not is_instance_valid(self) or _effect_by_handle.get(inst.handle) != inst:
 			return inst.handle
 	var inst_wake := minf(inst.expire_at, inst.next_tick_at)
 	if inst_wake < _next_wake_time:
@@ -350,10 +352,10 @@ func apply_effect(effect: Effect, source: Variant = null, source_id: StringName 
 	_record("apply_effect", {"effect_id": String(effect.effect_id), "source_id": String(resolved_source_id)})
 	if effect.period > 0.0 and effect.execute_periodic_on_apply and not effect.periodic_modifiers.is_empty():
 		_apply_instant_modifiers(effect.periodic_modifiers, inst.stacks)
-		if not is_instance_valid(self):
+		if not is_instance_valid(self) or _effect_by_handle.get(inst.handle) != inst:
 			return inst.handle
 		effect_ticked.emit(inst.handle, inst.effect_id, 0)
-		if not is_instance_valid(self):
+		if not is_instance_valid(self) or _effect_by_handle.get(inst.handle) != inst:
 			return inst.handle
 	effect_applied.emit(inst.handle, inst.effect_id, inst.stacks)
 	if is_instance_valid(self):
@@ -532,15 +534,17 @@ func activate_ability(ability_id: StringName, target: Variant = null) -> Diction
 		var act := _ActiveAbility.new()
 		act.ability_id = ability_id
 		act.end_at = _sim_time + ab.active_duration
-		for a_tag: StringName in ab.ability_tags:
-			act.granted_tags.append(a_tag)
 		for b_tag: StringName in ab.block_abilities_with_tags:
 			act.blocked_tags.append(b_tag)
 			_blocked_ability_tag_counts[b_tag] = int(_blocked_ability_tag_counts.get(b_tag, 0)) + 1
 		_active_abilities[ability_id] = act
-		for g_tag: StringName in act.granted_tags:
+		for g_tag: StringName in ab.ability_tags:
+			# Cancellation may run synchronously. Only undo tags granted so far.
+			act.granted_tags.append(g_tag)
 			_inc_tag(g_tag)
-			if not is_instance_valid(self):
+			if not is_instance_valid(self) or _active_abilities.get(ability_id) != act:
+				if is_instance_valid(self):
+					_suppress_record_depth -= 1
 				if target_suppressed and is_instance_valid(target_node):
 					target_node.call(&"_pop_suppress_record")
 				return {"ok": true, "applied_handles": []}
@@ -700,7 +704,10 @@ func clear_all() -> void:
 func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0.0:
 		return
-	var target_time := _sim_time + delta
+	var target_time := _sim_time + delta + _pending_delta
+	if not is_finite(target_time):
+		return
+	_pending_delta = 0.0
 	if target_time + TIME_EPS < _next_wake_time:
 		_sim_time = target_time
 		return
@@ -788,7 +795,9 @@ func step(delta: float) -> void:
 					_end_cooldown(best_id)
 	if not is_instance_valid(self):
 		return
-	if target_time > _sim_time:
+	if events_processed == MAX_TICKS_PER_STEP:
+		_pending_delta = maxf(0.0, target_time - _sim_time)
+	elif target_time > _sim_time:
 		_sim_time = target_time
 	_recompute_next_wake()
 	if changed:
@@ -837,6 +846,7 @@ func save_state() -> Dictionary:
 		"schema": STATE_SCHEMA,
 		"owner_id": String(owner_id),
 		"sim_time": _sim_time,
+		"pending_delta": _pending_delta,
 		"next_handle": _next_handle,
 		"next_seq": _next_seq,
 		"attributes": attributes.save_state(),
@@ -855,6 +865,9 @@ func load_state(data: Dictionary) -> Dictionary:
 	var raw_oid: Variant = data.get("owner_id", String(owner_id))
 	if typeof(raw_oid) != TYPE_STRING:
 		return {"ok": false, "error": "owner_id must be String"}
+	var pending: Variant = data.get("pending_delta", 0.0)
+	if not _is_finite_num(pending) or float(pending) < 0.0:
+		return {"ok": false, "error": "invalid pending time"}
 	var raw_time: Variant = data.get("sim_time", null)
 	if not _is_finite_num(raw_time) or float(raw_time) < 0.0:
 		return {"ok": false, "error": "sim_time must be finite and >= 0"}
@@ -961,6 +974,7 @@ func load_state(data: Dictionary) -> Dictionary:
 	_blocked_ability_tag_counts.clear()
 	owner_id = StringName(String(raw_oid))
 	_sim_time = float(raw_time)
+	_pending_delta = float(pending)
 	_next_handle = int(raw_nh)
 	_next_seq = int(raw_ns)
 	for lt_k2: Variant in (raw_loose as Dictionary):
@@ -996,8 +1010,8 @@ func load_state(data: Dictionary) -> Dictionary:
 			inst.granted_tags.append(g_tag)
 			_tag_counts[g_tag] = int(_tag_counts.get(g_tag, 0)) + 1
 	attributes.end_batch()
-	# Finalize dependent `max_attribute` clamps AFTER active effect modifiers are attached.
-	attributes.finalize_clamps(true)
+	# Clamp derived values only. A temporary cap must not destroy a saved, recoverable base.
+	attributes.finalize_clamps(false)
 	for cd_k2: Variant in (raw_cds as Dictionary):
 		var cd_name := StringName(String(cd_k2))
 		var cd_entry := _CooldownEntry.new()
@@ -1068,6 +1082,8 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 		var ev_time := float(raw_t)
 		if prev_time >= 0.0 and ev_time + TIME_EPS < prev_time:
 			return {"ok": false, "error": "event timestamps must be non-decreasing"}
+		if end_time >= 0.0 and ev_time > end_time + TIME_EPS:
+			break
 		prev_time = ev_time
 		var raw_oid: Variant = ev.get("owner_id", null)
 		if typeof(raw_oid) != TYPE_STRING or not owners.has(String(raw_oid)):
@@ -1081,6 +1097,8 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 			var o_t: float = float(o_node.call(&"get_sim_time"))
 			if ev_time > o_t:
 				o_node.call(&"step", ev_time - o_t)
+				if not is_instance_valid(o_node) or float(o_node.call(&"get_sim_time")) + TIME_EPS < ev_time:
+					return {"ok": false, "error": "owner could not complete replay step"}
 		var actor_v: Variant = owners[oid]
 		if typeof(actor_v) == TYPE_NIL or not is_instance_valid(actor_v):
 			return {"ok": false, "error": "owner '%s' was freed before event" % oid}
@@ -1097,6 +1115,8 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 			var o_t2: float = float(o_node2.call(&"get_sim_time"))
 			if end_time > o_t2:
 				o_node2.call(&"step", end_time - o_t2)
+				if not is_instance_valid(o_node2) or float(o_node2.call(&"get_sim_time")) + TIME_EPS < end_time:
+					return {"ok": false, "error": "owner could not complete replay step"}
 	return {"ok": true, "events_replayed": applied}
 
 
@@ -1266,8 +1286,8 @@ func _attach_effect_modifiers(inst: _ActiveEffect) -> void:
 	var count := inst.effect.modifiers.size()
 	if count == 0:
 		return
-	if count > 1:
-		attributes.begin_batch()
+	# Store every handle before a change listener can remove the effect, even for one modifier.
+	attributes.begin_batch()
 	for entry: Dictionary in inst.effect.modifiers:
 		var attr_name := StringName(entry["attribute"])
 		var op := int(entry["op"])
@@ -1275,8 +1295,7 @@ func _attach_effect_modifiers(inst: _ActiveEffect) -> void:
 		var prio := int(entry.get("priority", 0))
 		var mh := attributes.add_modifier(attr_name, op, val, prio, inst.handle)
 		inst.mod_handles.append(mh)
-	if count > 1:
-		attributes.end_batch()
+	attributes.end_batch()
 
 
 func _update_effect_modifiers(inst: _ActiveEffect) -> void:
@@ -1434,7 +1453,7 @@ func _recompute_next_wake() -> void:
 
 
 func _sync_processing() -> void:
-	var want := is_inside_tree() and is_finite(_next_wake_time)
+	var want := is_inside_tree() and (is_finite(_next_wake_time) or _pending_delta > 0.0)
 	if is_processing() != want:
 		set_process(want)
 

@@ -295,3 +295,14 @@ def test_coop_save_load_replay_and_1000_owner_budget(abilities_report: dict[str,
         f"static memory grew by {perf['steady_mem_delta_bytes']} B over 60 frames"
     )
     print(f"1,000 owners x 5 effects: {diag}, mem={perf['memory_bytes'] / (1024 * 1024):.2f} MB")
+
+
+@pytest.mark.godot
+def test_cancellation_restore_replay_and_long_steps(abilities_report: dict[str, Any]) -> None:
+    edges = abilities_report["edges"]
+    assert edges["after_clear"] == 10.0 and edges["no_boost"] and edges["tags_ok"]
+    assert edges["loaded"] and edges["capped"] == 50.0
+    assert edges["recovered"] == edges["expected"] == 100.0
+    assert edges["cycle_rejected"] and edges["cutoff_ok"]
+    assert edges["ticks"] == 1100 and edges["finished"]
+    assert edges["deferred"] and edges["caught_up"]

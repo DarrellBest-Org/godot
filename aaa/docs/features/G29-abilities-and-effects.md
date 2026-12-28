@@ -34,6 +34,11 @@ after packet loss and a reconnect.
 
 ## Where we are
 
+For shared recordings, disable automatic processing and manually step every owner on the same clock,
+including idle owners. The event sink requires ordered timestamps. A single step processes at most
+4,096 due events and carries any remaining time to the next step. Replay reports an incomplete step
+instead of dispatching an event ahead of its clock.
+
 The [tests](../../tests/test_abilities.py) cover the local simulation and event replay. A cooperative
 simulation in one process does not establish network correctness. Track the remaining work in #379.
 

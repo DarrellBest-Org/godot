@@ -37,6 +37,7 @@ func _run() -> void:
 		"freed_owner": _check_freed_owner_mid_effect(),
 		"lifecycle": await _check_lifecycle_pause_reenter_two_instances(),
 		"reentrancy": _check_reentrancy(),
+		"edges": _check_callback_and_clock_edges(),
 		"invalid_inputs": _check_invalid_inputs(),
 		"idle_and_debug": _check_idle_and_debug_panel(),
 		"coop_save_replay": _check_coop_save_load_replay(),
@@ -1246,3 +1247,102 @@ func _check_performance_1000_owners() -> Dictionary:
 		"health_base_after_bench": health_base_after_bench,
 		"health_cur_after_bench": health_cur_after_bench,
 	}
+
+
+func _check_callback_and_clock_edges() -> Dictionary:
+	var o := _make_owner(&"edges")
+	var buff := Effect.new()
+	buff.effect_id = &"speed_boost"
+	buff.duration_policy = Effect.DurationPolicy.TIMED
+	buff.duration = 2.0
+	buff.add_modifier(&"speed", AttributeSet.ModifierOp.ADD, 10.0)
+	buff.granted_tags.assign([&"boost"])
+	o.attributes.attribute_changed.connect(func(_a: StringName, _old: float, _new: float) -> void:
+		o.clear_all(), CONNECT_ONE_SHOT)
+	o.apply_effect(buff)
+	var after_clear := o.attributes.get_value(&"speed")
+	var no_boost := not o.has_tag(&"boost") and o.active_effect_count() == 0
+	o.free()
+
+	var actor := _make_owner(&"actor")
+	var channel := Ability.new()
+	channel.ability_id = &"channel"
+	channel.active_duration = 1.0
+	channel.ability_tags.assign([&"first", &"shared", &"last"])
+	actor.grant_ability(channel)
+	actor.add_tag(&"shared")
+	actor.tag_changed.connect(func(tag: StringName, count: int) -> void:
+		if tag == &"first" and count == 1:
+			actor.cancel_ability(&"channel"), CONNECT_ONE_SHOT)
+	actor.activate_ability(&"channel")
+	var tags_ok := not actor.is_ability_active(&"channel") and actor.has_tag(&"shared") and not actor.has_tag(&"last")
+	actor.remove_tag(&"shared")
+	tags_ok = tags_ok and not actor.has_tag(&"shared") and not actor.has_tag(&"first")
+	actor.free()
+
+	var live := _make_owner(&"cap")
+	var restored := _make_owner(&"cap")
+	var debuff := Effect.new()
+	debuff.effect_id = &"cap_reduction"
+	debuff.duration_policy = Effect.DurationPolicy.TIMED
+	debuff.duration = 1.0
+	debuff.add_modifier(&"max_health", AttributeSet.ModifierOp.ADD, -50.0)
+	live.register_effect(debuff)
+	restored.register_effect(debuff)
+	live.apply_effect(debuff)
+	var loaded := restored.load_state(live.save_state())
+	var capped := restored.attributes.get_value(&"health")
+	live.step(1.0)
+	restored.step(1.0)
+	var recovered := restored.attributes.get_value(&"health")
+	var expected := live.attributes.get_value(&"health")
+	live.free()
+	restored.free()
+
+	var clock := _make_owner(&"clock")
+	var timeline := [
+		{"time": 1.0, "kind": "add_tag", "owner_id": "clock", "tag": "now"},
+		{"time": 2.0, "kind": "add_tag", "owner_id": "clock", "tag": "later"},
+	]
+	var cut := AbilityOwner.replay_events({"clock": clock}, timeline, 1.0)
+	var cutoff_ok := bool(cut["ok"]) and clock.get_sim_time() == 1.0 and clock.has_tag(&"now") and not clock.has_tag(&"later")
+	clock.free()
+
+	var burst := _make_owner(&"burst")
+	var pulse := Effect.new()
+	pulse.effect_id = &"pulse"
+	pulse.period = 0.001
+	pulse.duration_policy = Effect.DurationPolicy.TIMED
+	pulse.duration = 1.1
+	var ticks := [0]
+	burst.effect_ticked.connect(func(_h: int, _id: StringName, _n: int) -> void:
+		ticks[0] += 1)
+	burst.apply_effect(pulse)
+	burst.step(1.1)
+	var finished := burst.active_effect_count() == 0
+	burst.free()
+
+	var backlog := _make_owner(&"backlog")
+	var resume := _make_owner(&"backlog")
+	pulse.duration = 4.5
+	backlog.register_effect(pulse)
+	resume.register_effect(pulse)
+	var total := [0]
+	var on_tick := func(_h: int, _id: StringName, _n: int) -> void:
+		total[0] += 1
+	backlog.effect_ticked.connect(on_tick)
+	resume.effect_ticked.connect(on_tick)
+	backlog.apply_effect(pulse)
+	backlog.step(4.5)
+	var deferred: bool = total[0] == 4096 and is_equal_approx(backlog.get_sim_time(), 4.096)
+	var resumed := resume.load_state(backlog.save_state())
+	resume.step(0.1)
+	var caught_up: bool = bool(resumed["ok"]) and total[0] == 4500 and is_equal_approx(resume.get_sim_time(), 4.6) and resume.active_effect_count() == 0
+	backlog.free()
+	resume.free()
+	var definitions := AttributeSet.new()
+	var cycle_rejected := definitions.define(&"a", 1.0, 0, INF, &"b") and not definitions.define(&"b", 1.0, 0, INF, &"a")
+	return {"after_clear": after_clear, "no_boost": no_boost, "tags_ok": tags_ok,
+		"loaded": loaded["ok"], "capped": capped, "recovered": recovered, "expected": expected,
+		"cutoff_ok": cutoff_ok, "ticks": ticks[0], "finished": finished, "cycle_rejected": cycle_rejected,
+		"deferred": deferred, "caught_up": caught_up}
