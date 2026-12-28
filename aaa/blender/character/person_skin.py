@@ -350,12 +350,13 @@ def _lip_colour(
     at: Places, who: Person, old: float, mid: np.ndarray, small: np.ndarray, patches: np.ndarray
 ) -> np.ndarray:
     """Linear albedo of the red of the lips. Calibrated to published bare-lip Lab ranges across skin tones and ages,
-    keeping enough green and yellow-red warmth that warm light and skin scattering never desaturate them to grey."""
-    fair = np.array([0.325, 0.140, 0.104], np.float32)
-    tan = np.array([0.235, 0.098, 0.070], np.float32)
-    dark = np.array([0.070, 0.033, 0.022], np.float32)
-    inside_fair = np.array([0.305, 0.122, 0.092], np.float32)
-    inside_dark = np.array([0.125, 0.053, 0.038], np.float32)
+    towards the red end of them: with as much yellow as the skin around them lips look brown. Enough green stays that
+    warm light and skin scattering never desaturate them to grey."""
+    fair = np.array([0.352, 0.143, 0.125], np.float32)
+    tan = np.array([0.246, 0.099, 0.082], np.float32)
+    dark = np.array([0.080, 0.034, 0.028], np.float32)
+    inside_fair = np.array([0.335, 0.124, 0.108], np.float32)
+    inside_dark = np.array([0.146, 0.056, 0.049], np.float32)
     m = float(who.melanin)
     step = min(m / 0.35, 1.0)
     pale = np.exp(np.log(fair) * (1.0 - step) + np.log(tan) * step)

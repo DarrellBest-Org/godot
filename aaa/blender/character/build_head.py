@@ -473,9 +473,10 @@ def main(argv: list[str]) -> None:
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
-    # The opening of a real eye is two and a half irises wide.
-    corners_ = head.landmarks[[36, 39, 42, 45]]
-    iris = 0.2 * float(np.linalg.norm(corners_[[0, 2]] - corners_[[1, 3]], axis=1).mean()) * IRIS_SIZE
+    iris = ict_face.iris(head)
+    if source is not None:  # the opening of a real eye is two and a half irises wide
+        corners_ = head.landmarks[[36, 39, 42, 45]]
+        iris = 0.2 * float(np.linalg.norm(corners_[[0, 2]] - corners_[[1, 3]], axis=1).mean()) * IRIS_SIZE
     for name, (centre, tip) in zip(("EyeL", "EyeR"), eyes, strict=True):
         add_eye(name, centre, tip, iris)
     if source is not None:

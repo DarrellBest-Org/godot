@@ -81,7 +81,7 @@ def rest_pose(who: Person) -> dict[str, float]:
     brow_in_l, brow_in_r = pair(0.0, 0.045, 0.022)
     # Composed mouth: gentle lip press and age-modulated corner weight, never a smile.
     press_l, press_r = pair(0.035, 0.095, 0.025)
-    frown_l, frown_r = pair(0.01 + 0.05 * old, 0.04 + 0.07 * old, 0.025)
+    frown_l, frown_r = pair(0.05 * old, 0.02 + 0.08 * old, 0.015)
     dimple_l, dimple_r = pair(0.01, 0.04, 0.018)
     return {
         "eyeSquint_L": squint_l,
@@ -118,7 +118,7 @@ def rest_lids(kit: Path, head: ict_face.Head, who: Person | None = None) -> None
         travel[side] = _lid_travel(head.vertices, neutral, blink, columns)
         opening = float(np.mean([head.landmarks[up, 1] - head.landmarks[low, 1] for up, low in columns]))
         over = float(np.mean([head.landmarks[up, 1] for up, _ in columns]) - eyes[side][0][1])
-        target = targets[side]
+        target = targets[side] * ict_face.iris(head) / ict_face.IRIS
         if over > target:
             share = float(np.clip((over - target) / max(opening, 0.1), 0.0, 0.22))
             delta = blink * (share * travel[side])[:, None]
@@ -127,7 +127,7 @@ def rest_lids(kit: Path, head: ict_face.Head, who: Person | None = None) -> None
             wide = ict_face._vertices(kit / f"eyeWide_{side}.obj") - neutral
             marks = np.array(ict_face.LANDMARKS)
             lift = float(np.mean([wide[marks[up], 1] for up, _ in columns]))
-            share = float(np.clip((target - over) / max(lift, 0.1), 0.0, 0.22))
+            share = float(np.clip((target - over) / max(lift, 0.1), 0.0, 0.5))
             delta = wide * (share * travel[side])[:, None]
             moved += _clear_of_eye(head.vertices, delta, *eyes[side])
     for name, weight in pose.items():

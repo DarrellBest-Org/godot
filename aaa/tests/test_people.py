@@ -226,6 +226,13 @@ def test_a_mouth_that_starts_lopsided_rests_level() -> None:
     assert abs(corners[0] - corners[1]) < 0.1, "one corner turned up reads as a smirk"
 
 
+def test_the_corners_of_a_resting_mouth_do_not_hang() -> None:
+    marks = _marks()
+    after = marks + bones.set_mouth(marks, marks)
+    under = after[[61, 62, 63, 65, 66, 67], 1].mean() - after[[48, 54], 1]
+    assert (under > 0.0).all() and (under < 0.1).all(), "just under the middle: above it smirks, far below it sulks"
+
+
 def test_brows_are_lower_and_straighter_than_the_marks(regions: Regions) -> None:
     drawn = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=0.0))]
     heavy = [np.asarray(line) for line in groom.brow_lines(regions, replace(WHO, brow_ridge=1.0))]
@@ -387,6 +394,30 @@ def test_lip_colour_in_lab_matches_published_ranges_and_holds_in_warm_light(atla
         c_raw = float(np.hypot(*_linear_to_lab(lit)[1:]))
         c_out = float(np.hypot(*_linear_to_lab(clamped)[1:]))
         assert c_out >= 0.85 * c_raw, (path.stem, c_out, c_raw)
+
+
+@pytest.mark.parametrize("melanin", [0.04, 0.35])
+def test_lips_are_redder_than_the_skin_around_them(atlas: Atlas, regions: Regions, melanin: float) -> None:
+    albedo = _srgb_to_linear(person_skin.paint(atlas, regions, replace(WHO, melanin=melanin, redness=0.4))["albedo"])
+    lips = regions.lips(atlas.position, soft=0.05) > 0.85
+    chin = near(atlas.position, regions.marks[8] + [0.0, 1.2, 0.5], 0.9) > 0.5
+    red, skin = (_linear_to_lab(albedo[where].mean(0)) for where in (lips, chin))
+    turned = np.degrees(np.arctan2(skin[2], skin[1]) - np.arctan2(red[2], red[1]))
+    assert turned > 8.0, "in hue: darker alone they are brown"
+
+
+def test_irises_hardly_differ_between_people() -> None:
+    def head(wide: float) -> SimpleNamespace:
+        marks = _marks()
+        for a, b in ((36, 39), (42, 45)):
+            middle, half = (marks[a] + marks[b]) / 2.0, np.array([wide / 2.0, 0.0, 0.0])
+            marks[a], marks[b] = middle - half, middle + half
+        return SimpleNamespace(landmarks=marks)
+
+    small, usual, large = (ict_face.iris(head(wide)) for wide in (2.5, 2.95, 3.5))
+    assert small < usual < large
+    assert usual == pytest.approx(0.59, abs=0.005)
+    assert small > 0.55 and large < 0.63, "11.8 mm across, give or take one"
 
 
 def test_resting_expression_is_alert_asymmetric_aged_and_never_smiles() -> None:
