@@ -372,6 +372,20 @@ def test_reject_strings_that_change_in_godot(tmp_path: Path, column: str, value:
     assert out.read_bytes() == original
 
 
+def test_build_protects_inputs_and_rejects_unterminated_csv(tmp_path: Path) -> None:
+    cols = [{"name": name, "type": "string"} for name in ("id", "name")]
+    manifest = _write_manifest(tmp_path, [{"name": "items", "source": "items.csv", "key": "id", "columns": cols}])
+    source = tmp_path / "items.csv"
+    source.write_text('id,name\n1,"Alice\n2,Bob\n', encoding="utf-8")
+    assert tables.check_tables(manifest)["errors"][0]["code"] == "invalid_source"
+    _write_csv(source, ["id", "name"], [["1", "Alice"]])
+    for protected in (source, manifest):
+        before = protected.read_bytes()
+        with pytest.raises(AaaError, match="input"):
+            tables.build_tables(manifest, protected)
+        assert protected.read_bytes() == before
+
+
 def test_publish_preserves_siblings_and_cleans_up_on_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_csv(tmp_path / "items.csv", ["id"], [["sword"]])
     cols = [{"name": "id", "type": "string"}]
@@ -842,6 +856,27 @@ def _prepare_godot_fixtures(work_dir: Path) -> dict[str, Any]:
     (bad_dir / "nan_float.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "float", "<d", float("nan")))
     (bad_dir / "bad_enum.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "enum", "<i", 99))
     (bad_dir / "bad_ref.aaatab").write_bytes(_craft_col_patch_atab(live_path, "items", "ref", "<i", 999))
+    # A two-row integer index, integer column and two one-byte strings. Exercise malformed
+    # indexes and interior offsets independently of the trailer and endpoint checks.
+    _write_csv(src_dir / "index.csv", ["id", "name"], [["10", "A"], ["20", "B"]])
+    index_cols = [{"name": "id", "type": "int"}, {"name": "name", "type": "string"}]
+    index_manifest = _write_manifest(
+        src_dir, [{"name": "items", "source": "index.csv", "key": "id", "columns": index_cols}], "index.json"
+    )
+    index_path = work_dir / "index.aaatab"
+    assert tables.build_tables(index_manifest, index_path)["ok"]
+    index_body = index_path.read_bytes()[: -tables.SHA256_SIZE]
+    data = tables.PREAMBLE_SIZE + tables.PREAMBLE_STRUCT.unpack_from(index_body)[4]
+    assert struct.unpack_from("<2q2i2qI3i", index_body, data) == (10, 20, 0, 1, 10, 20, 2, 0, 1, 2)
+    for case, offset, fmt, values in (
+        ("swapped_rows", 16, "<2i", (1, 0)),
+        ("invalid_row", 16, "<i", (2,)),
+        ("unsorted", 0, "<2q2i", (20, 10, 1, 0)),
+        ("bad_offset", 48, "<i", (3,)),
+    ):
+        broken = bytearray(index_body)
+        struct.pack_into(fmt, broken, data + offset, *values)
+        (bad_dir / f"{case}.aaatab").write_bytes(_rehash_atab(bytes(broken)))
     m_missing_tbl = _write_manifest(
         src_dir,
         [{"name": "factions", "source": "live_f_v1.csv", "key": "id", "columns": live_cols_f}],
@@ -959,6 +994,7 @@ def test_godot_roundtrip_quoting_languages_and_refs(godot_data_report: tuple[dic
     rt = report["roundtrip"]
     assert rt["ok"] is True
     assert rt["sha256"] == expected["roundtrip_sha256"]
+    assert rt["enum_isolated"] is True
     assert rt["same_sibling_handle"] is True
     assert rt["tables"] == ["delim_keys", "empty_tbl", "factions", "items", "levels"]
     assert rt["quoted_row"]["name"] == expected["quoted_desc"]
@@ -994,6 +1030,10 @@ def test_godot_live_reload_bad_reload_preservation_and_two_instances(
         "nan_float": "non_finite",
         "bad_enum": "corrupt_column",
         "bad_ref": "corrupt_column",
+        "swapped_rows": "corrupt_column",
+        "invalid_row": "corrupt_column",
+        "unsorted": "corrupt_column",
+        "bad_offset": "corrupt_column",
         "missing_table": "missing_table",
     }
     for case_name, code in expected_bad_codes.items():

@@ -255,6 +255,11 @@ func column_spec(col_idx: int) -> Dictionary:
 
 
 func enum_values(col_idx: int) -> PackedStringArray:
+	return _enum_view(col_idx).duplicate()
+
+
+# Internal read-only access avoids allocating a copy for every cell read.
+func _enum_view(col_idx: int) -> PackedStringArray:
 	if col_idx < 0 or col_idx >= _col_enums.size():
 		return PackedStringArray()
 	return _col_enums[col_idx]

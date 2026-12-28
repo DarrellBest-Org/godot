@@ -360,7 +360,7 @@ func get_string_at(row: int, col_idx: int, default_value: String = "") -> String
 		return _read_blob_string(st, col_idx, row)
 	if ctype == TableSchema.ColumnType.ENUM:
 		var ev_idx: int = st.col_i32s[col_idx][row]
-		var values: PackedStringArray = st.schema.enum_values(col_idx)
+		var values: PackedStringArray = st.schema._enum_view(col_idx)
 		if ev_idx < 0 or ev_idx >= values.size():
 			return default_value
 		return values[ev_idx]
@@ -374,7 +374,7 @@ func get_enum_index_at(row: int, col_idx: int) -> int:
 	if st.col_types[col_idx] != TableSchema.ColumnType.ENUM:
 		return -1
 	var ev_idx: int = st.col_i32s[col_idx][row]
-	var values: PackedStringArray = st.schema.enum_values(col_idx)
+	var values: PackedStringArray = st.schema._enum_view(col_idx)
 	return ev_idx if ev_idx >= 0 and ev_idx < values.size() else -1
 
 
@@ -567,7 +567,7 @@ static func _value_of_store(pack: _TablePack, st: _TableStore, row: int, col_idx
 			return _read_blob_string(st, col_idx, row)
 		TableSchema.ColumnType.ENUM:
 			var ev_idx: int = st.col_i32s[col_idx][row]
-			var values: PackedStringArray = st.schema.enum_values(col_idx)
+			var values: PackedStringArray = st.schema._enum_view(col_idx)
 			return "" if ev_idx < 0 or ev_idx >= values.size() else values[ev_idx]
 		TableSchema.ColumnType.REF:
 			var target_row: int = st.col_i32s[col_idx][row]
@@ -811,9 +811,24 @@ static func _parse_pack_file(path: String) -> Dictionary:
 						pos += off_bytes
 						if offsets.size() != n + 1 or offsets[0] != 0 or offsets[n] != blob_len:
 							return _err("corrupt_column", "table '%s': corrupt string offsets in column #%d" % [sch.table_name, c_idx])
+						for off_idx: int in range(n):
+							if offsets[off_idx] > offsets[off_idx + 1]:
+								return _err("corrupt_column", "table '%s': decreasing offsets in column #%d" % [sch.table_name, c_idx])
 						store.col_str_offsets[c_idx] = offsets
 						store.col_str_blobs[c_idx] = PackedByteArray() if blob_len == 0 else body_bytes.slice(pos, pos + blob_len)
 						pos += blob_len
+
+		# Binary search requires a strictly sorted index pointing at its own key column.
+		if store.is_int_key:
+			var ids: PackedInt64Array = store.col_ints[store.key_index]
+			var keys_by_id: PackedInt64Array = store.sorted_int_keys
+			var rows_by_id: PackedInt32Array = store.sorted_int_rows
+			for key_pos: int in range(n):
+				var key_row: int = rows_by_id[key_pos]
+				if key_row < 0 or key_row >= n or ids[key_row] != keys_by_id[key_pos]:
+					return _err("corrupt_column", "table '%s': mismatched integer index" % sch.table_name)
+				if key_pos > 0 and keys_by_id[key_pos - 1] >= keys_by_id[key_pos]:
+					return _err("corrupt_column", "table '%s': unsorted integer keys" % sch.table_name)
 
 		parsed_tables[sch.table_name] = store
 		order.append(sch.table_name)

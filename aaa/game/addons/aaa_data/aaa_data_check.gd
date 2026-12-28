@@ -79,6 +79,10 @@ func _check_roundtrip(work_dir: String) -> Dictionary:
 	var delim_tbl: Table = db.get_table("delim_keys")
 	var same_handle: bool = (db.get_table("factions") == factions)
 
+	var rarity := db.column_index("rarity")
+	var enum_copy := db.schema().enum_values(rarity)
+	enum_copy[2] = "mutated"
+	var enum_isolated := db.schema().enum_values(rarity)[2] == "epic"
 	var quoted_row: Dictionary = db.get_row("quoted_item")
 	var i18n_row: Dictionary = db.get_row("日本語_key")
 	var faction_ref: Dictionary = db.resolve_ref("quoted_item", "faction")
@@ -121,6 +125,7 @@ func _check_roundtrip(work_dir: String) -> Dictionary:
 		"sha256": db.sha256(),
 		"tables": Array(db.table_names()),
 		"same_sibling_handle": same_handle,
+		"enum_isolated": enum_isolated,
 		"schema_name": sch.table_name,
 		"schema_key": sch.key_column,
 		"schema_cols": Array(sch.column_names()),
@@ -149,12 +154,15 @@ func _check_reload(work_dir: String) -> Dictionary:
 	var factions: Table = db.get_table("factions")
 
 	var ev_log: Dictionary = {"items_gens": [], "factions_gens": [], "reentrant_code": ""}
+	# The signal belongs to db. Capturing db strongly here would keep the pack alive.
+	var db_ref: WeakRef = weakref(db)
 	db.reloaded.connect(func(gen: int) -> void:
+		var current := db_ref.get_ref() as Table
 		(ev_log["items_gens"] as Array).append(gen)
 		# Verify listener sees the swapped new data AND a recursive reload is blocked cleanly.
-		var r_rec: Dictionary = db.reload()
+		var r_rec: Dictionary = current.reload()
 		ev_log["reentrant_code"] = String(r_rec.get("code", ""))
-		ev_log["seen_damage_in_cb"] = db.get_int("sword", "damage")
+		ev_log["seen_damage_in_cb"] = current.get_int("sword", "damage")
 		ev_log["seen_faction_in_cb"] = factions.get_string("guild", "label")
 	)
 	factions.reloaded.connect(func(gen: int) -> void:
@@ -178,6 +186,7 @@ func _check_reload(work_dir: String) -> Dictionary:
 	var bad_cases: PackedStringArray = PackedStringArray([
 		"missing", "empty", "truncated_header", "truncated_body", "flipped",
 		"bad_magic", "bad_version", "trailing", "nan_float", "bad_enum", "bad_ref", "missing_table",
+		"swapped_rows", "invalid_row", "unsorted", "bad_offset",
 	])
 	var bad_results: Dictionary = {}
 	for case_idx: int in range(bad_cases.size()):

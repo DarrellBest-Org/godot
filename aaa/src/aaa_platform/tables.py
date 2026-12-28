@@ -405,7 +405,7 @@ def _load_csv_rows(spec: TableSpec, errors: list[TableError]) -> list[tuple[int,
     label = spec.source_label
     try:
         with spec.source.open("r", encoding="utf-8-sig", newline="") as fh:
-            reader = csv.reader(fh)
+            reader = csv.reader(fh, strict=True)
             try:
                 header = next(reader)
             except StopIteration:
@@ -1122,6 +1122,9 @@ def build_tables(manifest_path: Path, out_path: Path, readable: Callable[[Path],
     """Validates every table in ``manifest_path`` and writes one compact ``.aaatab`` binary atomically."""
     t0 = time.perf_counter()
     specs = _parse_manifest(manifest_path, readable=readable)
+    destination = out_path.resolve()
+    if destination == manifest_path.resolve() or any(destination == spec.source.resolve() for spec in specs):
+        raise AaaError("bad_path", "The table output cannot replace the manifest or an input file.")
     parsed, errors = _validate_all(specs)
     if errors:
         return {
