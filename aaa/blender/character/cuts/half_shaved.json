@@ -2,7 +2,7 @@
   "about": "One side shaved close, the rest long and swept over to the other.", "strands": 75, "points": 15, "width": 0.000125, "over_edge": true,
   "areas": [
     {"where": {"side": "right", "under": [[0, -20], [40, 24], [62, 36], [118, 36], [150, -10], [180, -60]]}, "blend": 0.3, "length": 0.25, "comb": {"down": 1, "back": 0.5}, "lift": 0.45, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}},
-    {"where": {"area": "top", "round": [0, 125]}, "blend": 4, "length": {"to": "shoulder", "plus": -1}, "comb": {"left": 1, "back": 0.6, "up": 0.2}, "then": {"down": 1, "left": 0.25, "back": 0.2}, "lift": 0.5, "volume": 1.8, "weight": 0.7, "texture": {"like": "wavy", "curl": [0.25, 7.0], "fray": 0.1}},
-    {"length": {"to": "shoulder"}, "comb": {"crown": 0.5, "down": 1, "left": 0.3}, "lift": 0.35, "volume": 1.4, "weight": 0.8, "texture": {"like": "wavy", "curl": [0.25, 7.0], "fray": 0.1}}
+    {"where": {"area": "top", "round": [0, 125]}, "blend": 4, "length": {"to": "shoulder", "plus": -1}, "comb": {"left": 1, "back": 0.5, "up": 0.7}, "then": {"left": 0.6, "down": 1, "back": 0.2}, "lift": 0.5, "volume": 1.8, "stiff": 0.75, "weight": 0.3, "texture": {"like": "wavy", "curl": [0.25, 7.0], "fray": 0.1}},
+    {"length": {"to": "shoulder"}, "comb": {"crown": 0.3, "down": 1, "left": 0.3, "back": 0.6}, "lift": 0.35, "volume": 1.4, "weight": 0.8, "texture": {"like": "wavy", "curl": [0.25, 7.0], "fray": 0.1}}
   ]
 }

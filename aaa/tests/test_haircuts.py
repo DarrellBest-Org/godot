@@ -165,3 +165,19 @@ def test_mistakes_in_a_cut_are_named(cut: dict, message: str) -> None:
 def test_a_cut_without_a_length_on_top_refuses_another() -> None:
     with pytest.raises(ValueError, match="hair_length"):
         groom.grow(*SKINS, _Head(), WHO.__class__(hair_style="bob", hair_length=9.0))
+
+
+def test_hair_beside_a_clipped_area_is_clipped_or_long(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Halfway between stubble and long hair, a hair is one or the other: the mean of both is a tangle."""
+    wanted: list[np.ndarray] = []
+    spread = hairdo.spread
+
+    def watch(root: np.ndarray, length: np.ndarray, *rest: object) -> np.ndarray:
+        wanted.append(length)
+        return spread(root, length, *rest)
+
+    monkeypatch.setattr(hairdo, "spread", watch)
+    groom.grow(*SKINS, _Head(), WHO.__class__(hair_style="half_shaved"))
+    length = wanted[0]
+    assert (length < 0.6).sum() > 1000 and (length > 13.0).sum() > 1000
+    assert ((length > 0.6) & (length < 9.0)).sum() == 0

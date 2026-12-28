@@ -571,6 +571,11 @@ def _loose(
     share = share * ~np.array([area.bare or area.plait is not None for area in areas])
     share = share / np.maximum(share.sum(1, keepdims=True), 1e-9)
 
+    # Between clipped hair and hair that hangs to somewhere, each hair is one or the other: a mean of both is a tangle.
+    hangs = np.array([isinstance(area.length, dict) and "to" in area.length for area in areas])
+    share = share * np.where((share @ hangs > 0.5)[:, None], hangs, ~hangs)
+    share = share / np.maximum(share.sum(1, keepdims=True), 1e-9)
+
     def mixed(values: list[float]) -> np.ndarray:
         return share @ np.array(values, float)
 
