@@ -115,6 +115,11 @@ def openness(
         thick += np.bincount(spot.ravel(), (share * hides).ravel(), thick.size).reshape(size)
     if skin is not None:
         on, normals = skin
+        # Over 3 cm, or the skin behind an ear, which faces back, would make the air beside the ear part of the head.
+        some = slice(None, None, len(on) // 4000 + 1)
+        about = cKDTree(on[some])
+        broad = _unit(np.array([normals[some][near].mean(0) for near in about.query_ball_point(on[some], 3.0)]))
+        normals = broad[about.query(on, workers=-1)[1]]
         middles = np.argwhere(np.ones(size, bool))
         centres = low + middles * cell
         away, root = cKDTree(on).query(centres, distance_upper_bound=2.5, workers=-1)
@@ -122,7 +127,10 @@ def openness(
         under = np.einsum("nx,nx->n", centres[near] - on[root[near]], normals[root[near]])
         # The head curves away from the plane at each place: what lies under that plane further off may be hair on it.
         curve = away[near] ** 2 / (2.0 * 6.0)
-        thick[tuple(middles[near][under < -0.5 * cell - curve].T)] = 100.0
+        head = np.zeros(size, bool)
+        head[tuple(middles[near][under < -0.5 * cell - curve].T)] = True
+        head[tuple(np.moveaxis(np.rint(at).astype(int), 2, 0))] = False  # where there is hair is no head
+        thick[head] = 100.0
     through = np.zeros((4, *size))
     ways = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]
     for way in ways:

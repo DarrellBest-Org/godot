@@ -115,6 +115,21 @@ def test_hair_inside_a_mass_of_it_gets_little_light() -> None:
     assert groom.openness(along, 0.0001, (9.0 * held, held))[..., 0].min() > 0.3
 
 
+def test_skin_behind_an_ear_is_not_taken_for_a_head_beside_it() -> None:
+    # A round head with a bare place for the ear, a strip behind it that faces back, and hair hanging over the ear.
+    way = np.random.default_rng(5).normal(size=(20_000, 3))
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    beside = (way[:, 0] > 0.0) & (np.abs(9.0 * way[:, 1]) < 3.0)
+    way = way[~(beside & (np.abs(9.0 * way[:, 2] - 2.0) < 2.0))]
+    strip = (way[:, 0] > 0.0) & (np.abs(9.0 * way[:, 1]) < 3.0) & (np.abs(9.0 * way[:, 2] + 0.5) < 0.5)
+    faces = np.where(strip[:, None], [0.0, 0.0, -1.0], way)
+    root = np.stack([np.full(20, 10.5), np.full(20, -4.0), np.linspace(0.5, 1.5, 20)], 1)
+    hair = root[:, None] + np.linspace(0.0, 8.0, 20)[None, :, None] * [0.0, 1.0, 0.0]
+    round_head = groom.openness(hair, 0.0001, (9.0 * way, way))[..., 0]
+    with_ear = groom.openness(hair, 0.0001, (9.0 * way, faces))[..., 0]
+    assert with_ear.min() > 0.9 * round_head.min()
+
+
 def _hair_frames(settings: Settings, folder: Path, hair: groom.Strands, width: float = 0.0) -> dict[str, np.ndarray]:
     """hair_check.gd's frames, each as the colour at every height of its left and its right patch: (2, height, 3)."""
     groom.write(folder / "a.hair", hair, np.zeros(len(hair.points), int), width)
