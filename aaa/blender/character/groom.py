@@ -15,6 +15,7 @@ from pathlib import Path
 import haircut
 import hairdo
 import ict_face
+import neck
 import numpy as np
 import person_skin
 import skin_maps
@@ -247,21 +248,24 @@ def _pigment(
     return np.clip(colour, 0.002, 0.9)
 
 
-def grow(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> dict[str, Strands]:
-    """``scalp``, ``beard``, ``brows``, ``lashes`` and ``fuzz`` for one head, without those the person has not."""
+def grow(face: Skin, body: Skin, head: ict_face.Head, who: Person, join: neck.Neck | None = None) -> dict[str, Strands]:
+    """``scalp``, ``beard``, ``brows``, ``lashes`` and ``fuzz`` for one head, without those the person has not. Hair
+    lies on the shoulders that ``join`` knows."""
     if face.hair is not None:
         return _grow_scanned(face, body, head, who)
-    return _grow_made_up(face, body, head, who)
+    return _grow_made_up(face, body, head, who, join)
 
 
-def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> dict[str, Strands]:
+def _grow_made_up(
+    face: Skin, body: Skin, head: ict_face.Head, who: Person, join: neck.Neck | None
+) -> dict[str, Strands]:
     """Hair as ``who`` describes it."""
     skull = hairdo.Skull(head.landmarks, head.vertices[:11248, 1].max())
     regions = Regions(head.landmarks)
     m = regions.marks
     base = np.array(who.hair_colour)
     skins = (face, body)
-    surface = _surface(skins)
+    surface = _surface(skins, join)
     streams = dict(
         zip(("scalp", "beard", "brows", "fuzz", "lashes"), np.random.default_rng(who.seed).spawn(5), strict=True)
     )
@@ -405,14 +409,18 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     return np.where(cover > 0.001, skin_maps._srgb(skin + (under - skin) * cover), albedo)
 
 
-def _surface(skins: tuple[Skin, ...]) -> hairdo.Surface:
-    """The skin at about 1.5 mm, whatever the size of the atlases."""
+def _surface(skins: tuple[Skin, ...], join: neck.Neck | None = None) -> hairdo.Surface:
+    """The skin at about 1.5 mm, whatever the size of the atlases, and the body's shoulders for the head's own."""
     points, normals = [], []
     for skin in skins:
         step = max(1, skin.atlas.covered.shape[0] // 256)
         on = skin.atlas.covered[::step, ::step]
         points.append(skin.atlas.position[::step, ::step][on])
         normals.append(skin.atlas.normal[::step, ::step][on])
+    if join is not None and join.shoulders is not None:
+        stays = [join.place(p)[0] > 0.0 for p in points]
+        points = [p[on] for p, on in zip(points, stays, strict=True)] + [join.shoulders[0]]
+        normals = [n[on] for n, on in zip(normals, stays, strict=True)] + [join.shoulders[1]]
     return hairdo.Surface(np.concatenate(points).astype(np.float64), np.concatenate(normals).astype(np.float64))
 
 

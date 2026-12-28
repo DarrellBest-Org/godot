@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -250,3 +251,36 @@ def test_no_bare_crown_shows_between_plaits(style: str) -> None:
     seen = np.zeros((size, size), bool)
     seen[at[:, 0], at[:, 1]] = True
     assert seen.mean() > 0.975, "the scalp shows through"
+
+
+class _Shoulders:
+    """What ``neck.Neck`` knows of a body: here a wide dome under the head, instead of the head's own neck."""
+
+    middle, radii = np.array([0.0, -20.0, 0.0]), np.array([19.0, 9.0, 11.0])
+    _turn, _rise = np.meshgrid(np.linspace(-np.pi, np.pi, 160), np.linspace(1.5, -0.6, 70))
+    _ball = np.stack([np.sin(_turn) * np.cos(_rise), np.sin(_rise), np.cos(_turn) * np.cos(_rise)], -1).reshape(-1, 3)
+    shoulders = middle + _ball * radii, hairdo.unit(_ball / radii)
+
+    def place(self, points: np.ndarray) -> tuple[np.ndarray, ...]:
+        return points[:, 1] + 8.0, np.zeros(len(points)), np.zeros(len(points))
+
+    def under(self, points: np.ndarray) -> float:
+        """Share of the points at their height that are more than 2 mm inside."""
+        off = (points.reshape(-1, 3) - self.middle) / (self.radii - 0.2)
+        low = points.reshape(-1, 3)[:, 1] < -11.0
+        assert low.sum() > 1000, "hair that reaches them"
+        return float((np.linalg.norm(off[low], axis=1) < 1.0).mean())
+
+
+@pytest.mark.parametrize("style", ["long", "locs", "ringlets"])
+def test_long_hair_lies_on_the_shoulders(style: str) -> None:
+    who = replace(WHO, hair_style=style)
+    body = _Shoulders()
+    assert body.under(groom.grow(*SKINS, _Head(), who, body)["scalp"].points) < 0.003
+    assert body.under(_scalp(style)) > 0.05, "without them it goes through"
+
+
+def test_shoulders_change_nothing_of_short_hair() -> None:
+    who = replace(WHO, hair_style="crop")
+    with_, without = (groom.grow(*SKINS, _Head(), who, body)["scalp"].points for body in (_Shoulders(), None))
+    assert np.array_equal(with_, without)

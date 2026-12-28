@@ -1657,7 +1657,9 @@ head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four strippe
 
 `follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
 changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
-the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the file `shoulders` too (`build_body.py` does):
+long hair then lies on them and on the clothes instead of going through. It lies as for a head held straight over hanging
+arms; it does not move when the pose does. Give the skin of both parts `skin.gdshader` and the same
 profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
 The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):

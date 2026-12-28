@@ -527,7 +527,7 @@ def main(argv: list[str]) -> None:
             else:
                 Image.fromarray(image).save(out / f"{name}_{kind}.png")
 
-    strands = groom.grow(skins[0], skins[1], head, who)
+    strands = groom.grow(skins[0], skins[1], head, who, join)
     for name, hair in strands.items():
         if join is not None:
             stays = join.keeps(hair.held)
