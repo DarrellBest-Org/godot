@@ -30,6 +30,10 @@ uniform float backlight : hint_range(0.0, 2.0) = 1.0;
 uniform float scatter : hint_range(0.0, 2.0) = 1.0;
 /** Darkens the roots, where the hair shades itself. */
 uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
+/** Melanin that sun and washing have not yet taken from hair that has just grown: darker, redder roots. */
+uniform float root_pigment : hint_range(0.0, 3.0) = 0.0;
+/** How far from the skin, in metres, that has faded; in shorter hair, over half its length if that is less. */
+uniform float root_reach : hint_range(0.001, 0.3) = 0.1;
 /** How much hair hides the hair under it. Without it all of it is lit alike, and looks thin however much there is. */
 uniform float depth_shade : hint_range(0.0, 1.0) = 1.0;
 /** Light that goes on through the hair in front, each strand giving it more of the hair's colour: warm, not black, inside. */
@@ -43,6 +47,7 @@ uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 varying vec3 along;  // view-space direction root to tip
 varying float rise;  // 0 root, 1 tip
+varying float away;  // metres from the root
 varying vec4 open;  // the light that reaches here through the hair about it: from all round, and the way it comes (view space)
 varying flat float strand;
 varying flat float stands_for;  // how many strands this one is drawn for, 1 or more
@@ -58,6 +63,7 @@ void vertex() {
 	vec3 centre = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	along = normalize((MODELVIEW_MATRIX * vec4(direction, 0.0)).xyz);
 	rise = UV.y;
+	away = length(CUSTOM0.xyz);
 	strand = UV2.x;
 	bool orthogonal = PROJECTION_MATRIX[3][3] > 0.5;
 	vec3 to_eye = orthogonal ? vec3(0.0, 0.0, 1.0) : normalize(-centre);
@@ -83,6 +89,15 @@ void vertex() {
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
+/** The strand's colour here. */
+vec3 grown(float up, float from_root) {
+	float bleached = max(smoothstep(0.0, 0.5, up), smoothstep(0.0, root_reach, from_root));
+	// What it takes of red, green and blue, set by eye beside path-traced hair. Melanin's own (0.4, 0.7, 1.4) turns blond orange.
+	const vec3 MELANIN = vec3(1.0, 1.2, 1.45);
+	vec3 colour = pigment * exp(-root_pigment * (1.0 - bleached) * MELANIN);
+	return colour * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, up));
+}
+
 /** The colour light has once it has gone from hair to hair: paler than one hair's, but nothing comes back out of black. */
 vec3 passed_on(vec3 colour) {
 	return sqrt(colour) * colour / (colour + 0.01);
@@ -100,7 +115,7 @@ vec3 through_hair(float clear, vec3 colour) {
 void fragment() {
 	vec3 t = normalize(along);
 	vec3 round = normalize(VIEW - t * dot(VIEW, t));
-	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
+	vec3 colour = grown(rise, away);
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
 	ALBEDO = mix(colour, passed_on(colour), sky_scatter) * through_hair(open.x, clamp(colour, vec3(0.002), vec3(0.98)));
 	NORMAL = normalize(mix(round, NORMAL, 0.6));
@@ -121,7 +136,7 @@ float schlick(float f0, float c) {
 
 void light() {
 	vec3 t = normalize(along);
-	vec3 colour = clamp(pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise)), vec3(0.002), vec3(0.98));
+	vec3 colour = clamp(grown(rise, away), vec3(0.002), vec3(0.98));
 	float sin_l = clamp(dot(t, LIGHT), -1.0, 1.0);
 	float sin_v = clamp(dot(t, VIEW), -1.0, 1.0);
 	float cos_d = cos(0.5 * abs(asin(sin_v) - asin(sin_l)));

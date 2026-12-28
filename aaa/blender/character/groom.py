@@ -21,6 +21,7 @@ import skin_maps
 from person import Person
 from PIL import Image
 from scipy.interpolate import LinearNDInterpolator
+from scipy.spatial import cKDTree
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
 POINTS = 6
@@ -78,14 +79,17 @@ class Skin:
         return position, self.atlas.normal[at], self.colour[at]
 
 
-def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
+def openness(
+    points: np.ndarray, width: float, skin: tuple[np.ndarray, np.ndarray] | None = None, cell: float = 0.4
+) -> np.ndarray:
     """The light that reaches each point through the hair about it, (n, points, 4).
 
     First its share from all round, 0 to 1, then where it comes from: from a lamp in direction d (glTF axes) about
     ``light[0] + light[1:] @ d`` gets here (the first two bands of spherical harmonics).
 
     ``points`` and ``cell`` in centimetres, ``width`` of a strand in metres. Hair is counted into cells; from each cell
-    the hair on the way out is summed along the 26 ways out of it, and lets through what Beer and Lambert say."""
+    the hair on the way out is summed along the 26 ways out of it, and lets through what Beer and Lambert say.
+    ``skin``: places on the head and their normals; what is under them lets nothing through."""
     low = points.min((0, 1)) - 1.5 * cell
     at = (points - low) / cell
     size = np.ceil(at.max((0, 1))).astype(int) + 3
@@ -108,6 +112,14 @@ def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
 
     for spot, share in shares():
         thick += np.bincount(spot.ravel(), (share * hides).ravel(), thick.size).reshape(size)
+    if skin is not None:
+        on, normals = skin
+        middles = np.argwhere(np.ones(size, bool))
+        centres = low + middles * cell
+        away, root = cKDTree(on).query(centres, distance_upper_bound=2.5, workers=-1)
+        near = np.isfinite(away)
+        under = np.einsum("nx,nx->n", centres[near] - on[root[near]], normals[root[near]])
+        thick[tuple(middles[near][under < -0.5 * cell].T)] = 100.0
     through = np.zeros((4, *size))
     ways = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]
     for way in ways:
@@ -139,7 +151,11 @@ def write(path: Path, strands: Strands, ties: np.ndarray, width: float = 0.0) ->
     head[:, 3], head[:, 7] = ties & 255, ties >> 8
     head[:, 4:7] = (strands.normals * 127).round().astype(np.int8).view(np.uint8)
     body = ((points - low) / size * 65535 + 0.5).astype("<u2")
-    light = openness(strands.points, width) if width else np.tile([1.0, 0.0, 0.0, 0.0], (*points.shape[:2], 1))
+    light = (
+        openness(strands.points, width, (strands.held, strands.normals))
+        if width
+        else np.tile([1.0, 0.0, 0.0, 0.0], (*points.shape[:2], 1))
+    )
     lit = np.empty(light.shape, np.uint8)
     lit[..., 0] = light[..., 0] * 255 + 0.5
     lit[..., 1:] = (np.clip(light[..., 1:], -1.0, 1.0) * 127).round().astype(np.int8).view(np.uint8)

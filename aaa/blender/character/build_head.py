@@ -568,6 +568,8 @@ def main(argv: list[str]) -> None:
     if source is None:
         sidecar["widths"] = groom.widths(who)
         sidecar["taper"] = 0.7  # cut hair is nearly as thick at its ends: thinner, they let the light through
+        # Hair is darker and redder until sun and washing have bleached it. Grey hair has nothing to bleach.
+        sidecar["root_pigment"] = 0.9 * (1.0 - who.grey)
         sidecar["roughness"] = 0.54  # as far as the scales of real hair spread its shine; smoother looks wet
         sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
