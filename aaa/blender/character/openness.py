@@ -10,11 +10,11 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from scipy.spatial import cKDTree
-from skin_maps import Atlas, smooth
+from skin_maps import Atlas, bounced, smooth
 
 RAYS = 48
 REACH = 2.5  # cm; anything farther away is the head's own large shape, which the game's lights do see
-PAINTED = 0.35  # share (as a power) of the lost sky light that the skin's colour carries
+PAINTED = 0.2  # share (as a power) of the lost sky light that the skin's colour carries
 WIDE_REACH = 7.0  # but its sky does not: brow, nose and jaw stand in the way of the light from there
 
 
@@ -45,7 +45,7 @@ def shade(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndar
 def sky(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:
     """Share of the sky's light on ``atlas``, from what is seen within ``WIDE_REACH``: the sockets are in shade, and the
     sides of the nose, and the skin under the lip and the jaw."""
-    return 0.25 + 0.75 * smooth(0.25, 0.95, _on(atlas, vertices, seen, normals))
+    return bounced(0.25 + 0.75 * smooth(0.25, 0.95, _on(atlas, vertices, seen, normals)))
 
 
 def _on(atlas: Atlas, vertices: np.ndarray, seen: np.ndarray, normals: np.ndarray) -> np.ndarray:

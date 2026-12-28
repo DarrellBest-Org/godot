@@ -167,6 +167,17 @@ def test_it_runs_into_the_bodys_plain_skin(tmp_path: Path) -> None:
     assert np.array_equal(matte[0, 2], surface[0, 2]) and np.array_equal(flat[0, 2], normal[0, 2]), "not the face"
 
 
+def test_it_shines_as_little_as_the_body(tmp_path: Path) -> None:
+    head, _ = _head()
+    points = np.array([[0.0, JOIN + up, 5.8] for up in (0.0, 2.0, 8.0)])
+    join = neck.Neck(_file(tmp_path), head)
+    assert not join.dull(points).any(), "a body that says nothing shines the same"
+    dull = neck.Neck(_file(tmp_path, shine=0.6), head).dull(points)
+    assert dull[0] == pytest.approx(0.4) and 0.0 < dull[1] < 0.4 and dull[2] == 0.0
+    with pytest.raises(ValueError, match="shine"):
+        neck.Neck(_file(tmp_path, shine=1.5), head)
+
+
 def test_the_neck_bends_and_the_face_does_not(tmp_path: Path) -> None:
     head, _ = _head()
     join = neck.Neck(_file(tmp_path), head)

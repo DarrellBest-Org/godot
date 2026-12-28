@@ -25,9 +25,9 @@
   ],
   "points": 3400,
   "clumps": 40,
-  "clumped": 0.9,
+  "clumped": 0.6,
   "clump_radius": 0.24,
-  "shell": 0.6,
+  "shell": 0.45,
   "uneven": 0.2
  },
  "branching": {
@@ -42,7 +42,7 @@
  },
  "sprigs": {
   "bearing_radius": 0.0085,
-  "spacing": 0.085,
+  "spacing": 0.05,
   "length": 0.4,
   "aspect": 1.0,
   "angle": [25, 70],
@@ -50,9 +50,10 @@
   "sky": 0.6,
   "droop": 0.15,
   "cup": 0.12,
+  "bends": 1,
   "scatter": 0.5,
   "round": 0.7,
-  "most": 2100,
+  "most": 6000,
   "grid": [2, 2],
   "bunch": 0.45
  },
@@ -75,7 +76,7 @@
    0.115
   ],
   "length": [0.035, 0.06],
-  "spacing": 0.028,
+  "spacing": 0.023,
   "stalk": 0.01,
   "twig_width": 0.003,
   "twig_colour": [

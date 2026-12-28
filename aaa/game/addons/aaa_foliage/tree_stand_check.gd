@@ -127,7 +127,8 @@ func _gloss() -> Dictionary:
 			var kind := "far" if part.mesh is QuadMesh else "near"
 			if material == null or (kind == "near" and material.shader != AaaTreeStand.LEAF_SHADER):
 				continue
-			out[kind] = [material.get_shader_parameter(&"roughness"), material.get_shader_parameter(&"specular")]
+			out[kind] = [&"roughness", &"specular", &"crown_shade", &"least_facing"].map(
+				func(parameter: StringName) -> Variant: return material.get_shader_parameter(parameter))
 	return out
 
 

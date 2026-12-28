@@ -20,7 +20,7 @@ import folds  # noqa: E402
 import groom  # noqa: E402
 import person_skin  # noqa: E402
 from person import Person, load  # noqa: E402
-from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, near  # noqa: E402
+from skin_maps import LUMINANCE, Atlas, Noise, QuickNoise, Regions, bounced, near  # noqa: E402
 
 SIZE = 256
 WHO = Person(seed=3, age=22, melanin=0.1, redness=0.4, freckles=0.0)
@@ -258,6 +258,14 @@ def test_raised_brows_draw_no_crows_feet(regions: Regions) -> None:
     gathers = np.full((2, 2), 0.8)
     folds.spare_temples(gathers, ["browOuterUp_L", "eyeSquint_L"], np.stack([beside_eye, forehead]), regions, 1)
     assert gathers.tolist() == [[0.0, 0.8], [0.8, 0.8]]
+
+
+def test_skin_throws_light_back_into_its_hollows() -> None:
+    seen = np.array([0.0, 0.25, 0.5, 1.0])
+    lit = bounced(seen)
+    assert lit[[0, 3]] == pytest.approx([0.0, 1.0], abs=0.01), "no light from nowhere, and none added in the open"
+    assert np.all(lit[1:3] > 1.1 * seen[1:3])
+    assert bounced(seen, 0.8)[2] > lit[2] > bounced(seen, 0.05)[2], "pale skin throws back more"
 
 
 def test_young_heads_are_left_alone() -> None:

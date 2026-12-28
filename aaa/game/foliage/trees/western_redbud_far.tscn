@@ -12,15 +12,14 @@ shader_parameter/albedo_atlas = ExtResource("2_albedo")
 shader_parameter/normal_atlas = ExtResource("3_normal")
 shader_parameter/leaf_atlas = ExtResource("4_leaf")
 shader_parameter/frames = 8
-shader_parameter/center = Vector3(-0.0877061, 2.3895, -0.0362532)
-shader_parameter/radius = 5.11097
-shader_parameter/roughness = 0.619
-shader_parameter/self_shadow_density = 4.5
+shader_parameter/center = Vector3(0.121561, 2.44305, 0.0845008)
+shader_parameter/radius = 5.33293
+shader_parameter/roughness = 0.612
 
 [sub_resource type="QuadMesh" id="QuadMesh_impostor"]
 material = SubResource("ShaderMaterial_impostor")
 size = Vector2(2, 2)
 
 [node name="western_redbud_far" type="MeshInstance3D"]
-custom_aabb = AABB(-3.18046, -0.35, -3.04492, 6.1855, 5.479, 6.01734)
+custom_aabb = AABB(-3.19896, -0.35, -3.01601, 6.64104, 5.5861, 6.20102)
 mesh = SubResource("QuadMesh_impostor")

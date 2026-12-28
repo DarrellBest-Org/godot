@@ -97,7 +97,7 @@ def hairline(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
     noise = Noise(who.seed + 11)
     round_, up = skull.angles(p)
     # No two foreheads: the edge wanders, and one side is not quite the other's mirror image.
-    wander = 1.6 * noise(p, 0.30) + 1.3 * noise(p, 0.9, 5.0)
+    wander = 2.6 * noise(p, 0.30) + 2.0 * noise(p, 0.9, 5.0)
     inside = _inside(np.stack([np.minimum(round_, 179.99), up], 1), line) + wander
     return inside * 0.16
 
@@ -110,8 +110,9 @@ def growth(p: np.ndarray, skull: Skull, who: Person) -> np.ndarray:
     rough = 0.4 if who.hair_style in ("long", "tied") else 1.0  # combed over its own edge, it hides it
     soft = 0.55 + (0.40 + 0.55 * rough) * smooth(100.0, 60.0, round_)  # the forehead's edge thins out over a centimetre
     nape = smooth(100.0, 122.0, round_)  # clippers leave no line there
-    soft = soft + 1.3 * nape
-    ragged = inside + (rough + 0.8 * nape) * (0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0))
+    front = smooth(85.0, 60.0, round_) * rough
+    soft = soft + 2.2 * nape + 1.5 * front
+    ragged = inside + (rough - 0.4 * nape) * (0.50 * noise(p, 1.3) + 0.35 * noise(p, 2.6) + 0.25 * noise(p, 6.0))
     dense = smooth(-0.15 * soft, soft, ragged) ** 1.3
     # The crown thins with the temples.
     away = np.linalg.norm(p - skull.whorl, axis=-1)
@@ -219,6 +220,13 @@ def curl(
     return points + wide[..., None] * (swing - 0.25 * start)
 
 
+def turn_about(offsets: np.ndarray, axis: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """Turns each strand's ``offsets`` (n, points, 3) by its angle (radians) about its own unit axis."""
+    axis, sin, cos = axis[:, None], np.sin(angle)[:, None, None], np.cos(angle)[:, None, None]
+    along = (offsets * axis).sum(-1, keepdims=True)
+    return offsets * cos + np.cross(axis, offsets) * sin + axis * along * (1.0 - cos)
+
+
 def fray(points: np.ndarray, amount: np.ndarray | float, waves: float, rng: np.random.Generator) -> np.ndarray:
     """Small bends of its own for every strand, growing to ``amount`` centimetres at the tip."""
     count, per = points.shape[:2]
@@ -291,6 +299,8 @@ def comb_scalp(
         # Clippered shorter towards the ears and the nape; young, short hair at the edge.
         low = smooth(8.0, -40.0, up)
         length *= 1.0 - (0.25 if cut.curl else 0.7) * low
+        # The neck's last centimetres are clipped to nothing, so no fringe hangs over the edge.
+        length *= 1.0 - 0.85 * smooth(100.0, 122.0, round_) * smooth(4.5, 0.3, edge)
         length = np.maximum(length, 0.25)
     length *= 0.45 + 0.55 * smooth(-0.1, 1.1 if long else 0.9, edge)
 
@@ -312,11 +322,14 @@ def comb_scalp(
             return unit(knot - p)
         way = round_whorl + down * 0.8 * smooth(0.95, 0.3, n[:, 1])[:, None]
         if who.hair_style == "swept":
-            front = smooth(whorl[2] + 1.5, whorl[2] + 6.0, p[:, 2]) * smooth(0.0, 0.5, n[:, 1] + 0.35 * n[:, 2])
-            brushed = np.stack([0.25 * np.tanh(0.4 * root_side), np.full(len(p), 0.45), np.full(len(p), -1.0)], -1)
+            # Over the whorl too: hair that fans out from it leaves a crater there.
+            front = smooth(whorl[2] - 3.5, whorl[2] + 1.0, p[:, 2]) * smooth(0.0, 0.5, n[:, 1] + 0.35 * n[:, 2])
+            brushed = np.stack([0.10 * np.tanh(0.25 * root_side), np.full(len(p), 0.45), np.full(len(p), -1.0)], -1)
             way = way * (1.0 - front)[:, None] + unit(brushed) * front[:, None]
         if who.hair_style in ("short", "long"):
-            across = np.where(root_side > 0.0, 1.0, -1.0)  # a hair stays on the side it grew on
+            # A hair stays on the side it grew on. Short hair beside the parting stands back rather than lying
+            # flat to both sides, which would lay the scalp bare.
+            across = np.where(root_side > 0.0, 1.0, -1.0) if long else np.tanh(0.8 * root_side)
             ahead = smooth(whorl[2] + 0.5, whorl[2] + 4.0, p[:, 2])
             front = smooth(ears + 2.0, ears + 6.0, p[:, 2])
             back = -0.5 - 0.6 * front if who.hair_style == "long" else 0.25 - 1.1 * front
@@ -349,9 +362,17 @@ def comb_scalp(
     )  # fmt: skip
     if who.hair_style == "tied":
         guides = _tail(guides, knot, rng)
+    # The first hairs over the forehead and the temples are short, each its own length, and lie as they like.
+    young = np.zeros(len(root)) if long else smooth(1.9, 0.1, edge) * smooth(100.0, 80.0, round_)
+    length *= 1.0 - young * rng.uniform(0.15, 0.75, len(root))
+    length = np.minimum(length, 0.5 + 0.9 * rng.random(len(root)) + 60.0 * (1.0 - young) ** 2)
     points = spread(root, length, guides, length[chosen])
-    points, big = gather(points, cut.lock * 1.8, cut.pull * 0.6, 0.1, rng)
-    points, lock = gather(points, cut.lock * 0.45, cut.pull * rng.uniform(0.5, 1.4, len(root)).clip(0, 1), 0.15, rng)
+    points = root[:, None] + turn_about(points - root[:, None], normal, young * rng.normal(0.0, 0.75, len(root)))
+    clipped = np.zeros(len(root)) if long else smooth(3.0, 0.5, edge) * smooth(100.0, 122.0, round_)
+    alone = 1.0 - 0.85 * np.maximum(young, clipped)  # nor do they clump into teeth
+    points, big = gather(points, cut.lock * 1.8, cut.pull * 0.6 * alone, 0.1, rng)
+    pull = cut.pull * rng.uniform(0.5, 1.4, len(root)).clip(0, 1) * alone
+    points, lock = gather(points, cut.lock * 0.45, pull, 0.15, rng)
     if long:  # locks part again into wisps of a few hairs
         points, _ = gather(points, 0.22, 0.45 * rng.uniform(0.0, 1.0, len(root)), 0.1, rng)
     points = resample(points, cut.points)
@@ -427,7 +448,9 @@ def beard_growth(
         mouth + 0.7, mouth + 0.6, mouth + 0.7, mouth + 1.4, nose + 0.9, ear - 0.6, ear + 2.0,
     ])  # fmt: skip
     neck = np.interp(round_, [0, 25, 50, 75, 92], [chin - 1.3, chin - 1.1, chin - 0.5, jaw - 1.4, jaw + 0.8])
-    below = smooth(-0.30, 0.45, cheek - p[:, 1] + ragged)
+    # It thins out up the cheek over two to three centimetres, sideburns less: a line there looks like a mask.
+    soft = smooth(80.0, 64.0, round_) * smooth(8.0, 26.0, round_)
+    below = smooth(-0.30 - 0.9 * soft, 0.45 + 1.35 * soft, cheek - p[:, 1] + (1.0 + 1.6 * soft) * ragged)
     above = smooth(-0.5, 0.9, p[:, 1] - neck + 1.5 * ragged)
     before = smooth(93.0, 86.0, round_ + 6.0 * ragged)
     front = p[:, 2] > skull.middle[2] + 1.0

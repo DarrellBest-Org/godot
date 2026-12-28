@@ -59,6 +59,7 @@
   "sky": 0.7,
   "droop": 0.12,
   "cup": 0.12,
+  "bends": 1,
   "scatter": 0.5,
   "round": 0.72,
   "most": 14500,
