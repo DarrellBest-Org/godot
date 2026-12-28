@@ -328,3 +328,4 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
+| T17 | [Validated data tables](aaa/docs/features/T17-validated-data-tables.md) | 50 | Tools and add-on |
