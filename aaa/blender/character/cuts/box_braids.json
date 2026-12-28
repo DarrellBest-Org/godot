@@ -1,0 +1,6 @@
+{
+  "about": "Long plaits, each from its own square of scalp.", "strands": 90, "points": 12, "width": 0.0004, "kink": 1.0, "over_edge": true,
+  "areas": [
+    {"length": {"to": "chest", "plus": -5}, "comb": {"parting": 0.8, "back": 1.1, "down": 0.3}, "then": {"down": 1, "back": 0.15}, "lift": 0.04, "volume": 0.7, "weight": 0.9, "stiff": 0.6, "plait": {"kind": "plait", "across": 2.5, "thick": 0.95, "turn": 1.9}, "texture": "sleek"}
+  ]
+}

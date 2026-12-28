@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import haircut
 import hairdo
 import ict_face
 import numpy as np
@@ -35,6 +36,12 @@ class Strands:
     points: np.ndarray  # (n, POINTS, 3), centimetres in kit space
     normals: np.ndarray
     colours: np.ndarray  # linear
+    # Where on the head each strand belongs, if not where it starts: hair in a plait goes with the plait's root.
+    stands: np.ndarray | None = None
+
+    @property
+    def held(self) -> np.ndarray:
+        return self.points[:, 0] if self.stands is None else self.stands
 
     def __add__(self, other: Strands) -> Strands:
         return Strands(
@@ -193,18 +200,18 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
         return tuple(np.concatenate(parts) for parts in zip(*found, strict=True))
 
     out: dict[str, Strands] = {}
-    if who.hair_style != "bald":
+    cut = haircut.load(who.hair_style)
+    if cut.areas:
         rng = streams["scalp"]
         root, normal = roots(lambda p: hairdo.scalp_density(p, skull, who), lambda p: hairdo.growth(p, skull, who), rng)
-        long = who.hair_style == "long"
-        points, lock, tall = hairdo.comb_scalp(root, normal, skull, surface, who, rng)
+        made = hairdo.comb_scalp(root, normal, skull, surface, who)
         # Grey starts at the temples. Locks differ a little, as the sun and age leave them.
-        temple = smooth(95.0, 55.0, skull.angles(root)[0]) * smooth(45.0, 20.0, skull.angles(root)[1])
-        colour = _pigment(len(root), base, _share(who.grey, 0.5 * temple), rng, 0.32 if long else 0.22)
-        colour *= rng.lognormal(0.0, 0.20 if long else 0.12, lock.max() + 1)[lock, None]
-        deep = 0.5 if long else 0.55  # little light comes to the hair that lies under a long head of it
-        colour *= (deep + (1.0 - deep) * tall)[:, None]
-        out["scalp"] = Strands(points, normal, colour)
+        round_, up = skull.angles(made.roots)
+        temple = smooth(95.0, 55.0, round_) * smooth(45.0, 20.0, up)
+        colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.32 if cut.over_edge else 0.22)
+        colour *= rng.lognormal(0.0, 0.26 if cut.over_edge else 0.12, made.lock.max() + 1)[made.lock, None]
+        colour *= (0.5 + 0.5 * made.tall)[:, None]  # little light comes to the hair that lies under a head of it
+        out["scalp"] = Strands(made.points, made.normals, colour, made.roots)
 
     if who.beard > 0.0:
         rng = streams["beard"]
@@ -259,7 +266,7 @@ def widths(who: Person) -> dict[str, float]:
     # Fewer strands than on a real head, a little thicker each.
     stubble = who.beard_shape == "stubble"
     return {
-        "scalp": 0.00014 if who.hair_style == "coily" else 0.00012,
+        "scalp": haircut.load(who.hair_style).width,
         "beard": 0.00013 if stubble else 0.00011,
         "brows": 0.00008,
     }
@@ -277,10 +284,8 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     step = max(1, albedo.shape[0] // 1024)
     p = atlas.position[::step, ::step].astype(np.float64)
     cover = np.zeros(p.shape[:2]).ravel()
-    if who.hair_style != "bald":
-        cover = (0.75 if who.hair_style == "buzz" else 0.97) * hairdo.growth(p.reshape(-1, 3), skull, who)
-        if who.hair_style == "long":  # it hangs over its own thin edge
-            cover = 0.95 * np.sqrt(cover / 0.97)
+    if haircut.load(who.hair_style).areas:
+        cover = hairdo.cover(p.reshape(-1, 3), skull, who)
     if who.beard > 0.0:
         beard = hairdo.beard_growth(p.reshape(-1, 3), skull, Regions(landmarks), who, lips=(0.45, 0.10))
         # A beard hides the skin the more the longer it is.
@@ -292,7 +297,9 @@ def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: fl
     cover = np.asarray(cover.resize(albedo.shape[1::-1], Image.Resampling.BILINEAR))[..., None]
     skin = (albedo / 255.0).astype(np.float32) ** 2.2
     grey = _GREY * who.grey + np.array(who.hair_colour) * (1.0 - who.grey)
-    under = skin * (0.55 * (0.35 + 0.65 * np.sqrt(grey))).astype(np.float32)
+    # Out of the sun and with less blood in it, a scalp is greyer than the face.
+    pale = (skin @ np.array([0.2126, 0.7152, 0.0722], np.float32))[..., None] * np.array([1.12, 0.98, 0.86], np.float32)
+    under = (0.45 * skin + 0.55 * pale) * (0.55 * (0.35 + 0.65 * np.sqrt(grey))).astype(np.float32)
     # Bare skin keeps its exact bytes.
     return np.where(cover > 0.001, skin_maps._srgb(skin + (under - skin) * cover), albedo)
 

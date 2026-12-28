@@ -1,0 +1,6 @@
+{
+  "about": "Combed back into a tail at the back of the head.", "top": 16, "strands": 66, "points": 17, "width": 0.00012, "over_edge": true, "tie": {"up": 8, "tail": 16},
+  "areas": [
+    {"length": 16, "comb": {"tie": 1}, "lift": 0.05, "volume": 0.5, "stiff": 0.35, "taper": false, "texture": {"like": "sleek", "pull": 0.3, "fray": 0.24}}
+  ]
+}

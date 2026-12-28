@@ -1,0 +1,167 @@
+"""Haircuts as data (aaa/blender/character/haircut.py, cuts/): files say it all, no cut needs code. No Blender."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from test_hair import SKINS, WHO, _grow, _Head, _no_lashes  # noqa: F401
+
+import groom  # isort: skip
+import haircut  # isort: skip
+import hairdo  # isort: skip
+import person  # isort: skip
+
+CODE = Path(haircut.__file__).parent
+SKULL = hairdo.Skull(_Head.landmarks, 15.2)
+OLD = ("bald", "buzz", "crop", "short", "swept", "long", "tied", "curly", "coily")
+PLAITED = ("box_braids", "cornrows", "locs", "twists")
+
+
+def _scalp(style: str, **settings: object) -> np.ndarray:
+    return _grow(hair_style=style, beard=1.0, beard_length=2.0, **settings)["scalp"].points  # grown for test_hair too
+
+
+def _length(points: np.ndarray) -> np.ndarray:
+    return np.linalg.norm(np.diff(points, axis=1), axis=2).sum(1)
+
+
+def test_there_are_the_old_cuts_and_many_new_ones() -> None:
+    names = set(haircut.names())
+    assert set(OLD) <= names and len(names - set(OLD)) >= 10
+    for name in names:
+        assert haircut.load(name).about, f"{name} says what it is"
+
+
+def test_no_cut_is_named_in_the_code() -> None:
+    for path in CODE.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for name in set(haircut.names()) - {"long", "short", "crop"}:  # words of their own
+            assert not re.search(rf'hair_style (==|in|!=).*"{name}"', text), f"{path.name} has code for {name}"
+        assert "who.hair_style ==" not in text
+
+
+@pytest.mark.parametrize("style", [name for name in haircut.names() if name != "bald"])
+def test_hair_keeps_clear_of_the_eyes_and_the_skin(style: str) -> None:
+    points = _scalp(style)
+    m = _Head.landmarks
+    for eye in (m[36:42], m[42:48]):
+        off = points - eye.mean(0)
+        over = (np.abs(off[..., 0]) < 1.4) & (np.abs(off[..., 1]) < 0.5) & (off[..., 2] > 0.0)
+        assert over.any(1).sum() == 0
+    tall, _ = groom._surface(SKINS).above(points[:, 1:])
+    assert tall.min() > -0.1, "in the head"
+
+
+def test_hair_is_cut_at_a_landmark() -> None:
+    heights = hairdo.landmarks(SKULL)
+    bob = _scalp("bob")
+    long = bob[_length(bob) > 10.0]
+    assert len(long) > 10_000
+    assert abs(np.median(long[:, -1, 1]) - heights["chin"]) < 1.0, "a bob ends at the chin"
+    assert np.quantile(long[:, -1, 1], 0.9) - np.quantile(long[:, -1, 1], 0.1) < 3.0, "in one line"
+    fringe = _scalp("long_fringe")
+    round_, up = SKULL.angles(fringe[:, 0])
+    front = (round_ < 25.0) & (up < 50.0)
+    ends = np.median(fringe[front, -1, 1])
+    assert abs(ends - heights["brow"]) < 1.2, "and a fringe at the brows"
+
+
+def test_a_fade_goes_from_skin_to_hair() -> None:
+    points = _scalp("skin_fade")
+    round_, up = SKULL.angles(points[:, 0])
+    length = _length(points)
+    back = round_ > 115.0
+    low, middle, high = (np.median(length[back & (up > a) & (up < a + 8.0)]) for a in (-25.0, -4.0, 14.0))
+    assert low < 0.12 < middle < 0.8 < high
+
+
+def test_long_hair_does_not_follow_the_guides_of_a_shaved_side() -> None:
+    points = _scalp("undercut")
+    length = _length(points)
+    _, up = SKULL.angles(points[:, 0])
+    assert length[up < 0.0].max() < 1.0, "stubble stays stubble"
+    assert np.median(length[up > 60.0]) > 8.0
+
+
+def test_rows_lie_on_the_scalp() -> None:
+    points = _scalp("cornrows")
+    tall, _ = groom._surface(SKINS).above(points)
+    _, up = SKULL.angles(points[:, 0])
+    assert np.quantile(tall[up > -10.0], 0.99) < 1.3
+
+
+@pytest.mark.parametrize("style", PLAITED)
+def test_fibres_of_a_plait_belong_to_its_root(style: str) -> None:
+    hair = _grow(hair_style=style, beard=1.0, beard_length=2.0)["scalp"]
+    assert hair.stands is not None
+    tall, _ = groom._surface(SKINS).above(hair.held)
+    assert np.abs(tall).max() < 1.0, "on the scalp, wherever along the plait a fibre starts"
+
+
+def test_guides_are_spread_evenly() -> None:
+    rng = np.random.default_rng(1)
+    points = np.concatenate([rng.uniform(0.0, 20.0, (20_000, 2)), np.zeros((20_000, 1))], 1)
+
+    def gaps(chosen: np.ndarray) -> float:
+        from scipy.spatial import cKDTree
+
+        return float(np.quantile(cKDTree(points[chosen]).query(points)[0], 0.99))
+
+    even = gaps(hairdo.evenly(points, 400, hairdo.draws(1, "x")))
+    assert even < 0.7 * gaps(rng.choice(len(points), 400, replace=False))
+
+
+def test_a_hair_through_the_head_is_left_out() -> None:
+    across = np.linspace([-9.0, 4.0, 0.0], [9.0, 4.0, 0.0], 12)
+    over = np.linspace([-9.0, 16.0, 0.0], [9.0, 16.0, 0.0], 12)
+    assert hairdo.outside(np.stack([across, over]), groom._surface(SKINS)).tolist() == [False, True]
+
+
+def test_every_purpose_draws_for_itself() -> None:
+    first = hairdo.draws(5, "scalp/ends").random(4)
+    hairdo.draws(5, "scalp/something new").random(1000)
+    assert np.array_equal(first, hairdo.draws(5, "scalp/ends").random(4))
+    assert not np.array_equal(first, hairdo.draws(6, "scalp/ends").random(4))
+
+
+def test_a_cut_of_ones_own_needs_no_code(tmp_path: Path) -> None:
+    cut = {"about": "Mine.", "areas": [
+        {"where": {"side": "left"}, "length": 6.0, "comb": {"left": 1, "down": 1}, "taper": False},
+        {"length": 1.0},
+    ]}  # fmt: skip
+    (tmp_path / "mine.json").write_text(json.dumps(cut), encoding="utf-8")
+    (tmp_path / "who.json").write_text(json.dumps({"seed": 5, "hair_style": "mine.json"}), encoding="utf-8")
+    who = person.load(tmp_path / "who.json")
+    points = groom.grow(*SKINS, _Head(), who)["scalp"].points
+    length, left = _length(points), points[:, 0, 0] > 1.5
+    assert np.median(length[left]) > 3.0 * np.median(length[points[:, 0, 0] < -1.5])
+
+
+@pytest.mark.parametrize(
+    ("cut", "message"),
+    [
+        ({"colour": 1}, "unknown colour"),
+        ({"areas": [{"legnth": 3}]}, "area 1: unknown legnth"),
+        ({"areas": [{"where": "elbow"}]}, "unknown elbow"),
+        ({"areas": [{"where": "top"}]}, "all that is left"),
+        ({"areas": [{"comb": {"sideways": 1}}]}, "unknown sideways"),
+        ({"areas": [{"comb": {"tie": 1}}]}, "tie the cut does not have"),
+        ({"areas": [{"length": 500}]}, "length must be"),
+        ({"areas": [{"length": {"to": "knee"}}]}, "unknown knee"),
+        ({"areas": [{"texture": "furry"}]}, "unknown furry"),
+        ({"areas": [{"plait": {"kind": "rope"}}]}, "plait kind"),
+    ],
+)
+def test_mistakes_in_a_cut_are_named(cut: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        haircut.parse("mine", cut)
+
+
+def test_a_cut_without_a_length_on_top_refuses_another() -> None:
+    with pytest.raises(ValueError, match="hair_length"):
+        groom.grow(*SKINS, _Head(), WHO.__class__(hair_style="bob", hair_length=9.0))

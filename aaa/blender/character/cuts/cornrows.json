@@ -1,0 +1,6 @@
+{
+  "about": "Plaits lying on the scalp in rows from the forehead to the nape.", "strands": 90, "points": 12, "width": 0.00025, "kink": 1.0, "over_edge": true,
+  "areas": [
+    {"length": 6, "plait": {"kind": "plait", "rows": true, "across": 1.9, "thick": 0.85, "turn": 1.5}, "texture": "sleek"}
+  ]
+}

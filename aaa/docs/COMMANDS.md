@@ -1581,8 +1581,8 @@ eyes and chin), and what the seed drew towards the other sex is mostly taken out
 and `brows`, and women get no beard shadow. Without it the face lies between the two, as before. It moves the face of a seed, so
 draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
-`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
-is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` names
+a haircut, see below. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
 and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
@@ -1591,6 +1591,50 @@ instead of 141,000, hair not counted, for people a few metres away. To look at h
 godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
     /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
+
+#### Haircuts
+
+`hair_style` is a file in `blender/character/cuts/`, or the name of a JSON file of your own next to the person's (ending
+in `.json`). A new cut needs no code. There are:
+
+| | |
+|---|---|
+| Short | `bald`, `buzz`, `crop`, `fringe_crop`, `high_and_tight`, `pixie`, `pompadour`, `short`, `skin_fade`, `spiky`, `swept`, `undercut`, `mohawk` |
+| Long | `bob`, `half_shaved`, `long`, `long_fringe`, `mullet` |
+| Tied | `bun`, `high_tail`, `tied`, `top_knot` |
+| Curls and coils | `afro`, `coily`, `curly`, `ringlets` |
+| Plaited | `box_braids`, `cornrows`, `locs`, `twists` |
+
+```json
+{
+  "about": "Textured crop on top; the sides fade from bare skin over the ear.", "strands": 104, "points": 7,
+  "areas": [
+    {"where": "top", "blend": 1.5, "length": {"top": 3.8, "front": 3.2, "sides": 2.6},
+     "comb": {"crown": 0.8, "forward": 1}, "lift": 0.55, "volume": 1.3, "texture": {"like": "choppy", "lock": 0.9}},
+    {"length": {"up": [[-22, 0.05], [-6, 0.15], [10, 0.5], [24, 1.6]]}, "taper": false, "comb": {"down": 1}}
+  ]
+}
+```
+
+The first area that holds a place on the scalp decides what grows there; the last one has no `where` and takes what is left.
+Lengths are in centimetres. A setting that does not exist stops the build and is named.
+
+| In an area | |
+|---|---|
+| `where` | `all`, `fringe`, `top`, `crown`, `sides`, `back`, `nape`, or limits that all have to hold: `round` [from, to] degrees from the nose (0) to the nape (180), `up` [from, to] degrees over the brows, `over` or `under` a line of [round, up] points, `across` [from, to] centimetres to the wearer's left of the middle, `side` "left" or "right", `edge` [from, to] centimetres inside the hairline. `{"area": "top", "round": [0, 90]}` narrows a named one; a list means any of them. The ear is at 92 to 108 round, -17 to -40 up |
+| `blend` | centimetres over which it mixes with the next areas; 0.3 is a clipped edge |
+| `length` | a number; `top`, `front`, `sides`, `nape` for those places; a table of [place, length] by `up`, `round` or `edge` (a fade); or `to` a landmark (`brow`, `eye`, `nose`, `mouth`, `chin`, `neck`, `shoulder`, `chest`) `plus` some centimetres |
+| `comb`, `then` | ways and how strongly each counts: `crown` (round the whorl), `parting`, `down`, `up`, `forward`, `back`, `left`, `right`, `middle` (to the middle line), `out` (off the head), `tie`. `then` is the way the tips go |
+| `lift`, `stand`, `volume` | how upright it leaves the skin; how far it keeps its way clear of the head (1 for a mohawk); how far off the skin the outer hair lies |
+| `stiff`, `weight`, `taper` | keeps its direction; hangs; `false` leaves out the clipping towards ears and nape |
+| `texture` | `sleek`, `soft`, `choppy`, `wavy`, `curly`, `coily`, or `{"like": one of them, ...}` with `lock` (size), `pull`, `fray`, `ends` (0 blunt), `curl` [radius, pitch] and `whole` (curls run through whole locks) |
+| `plait` | `kind` "plait", "twist" or "loc", `across` (the patch each takes), `thick`, `turn`; `rows` true for plaits along the scalp |
+| `bare` | `true`: nothing grows |
+
+For the whole cut: `strands` a square centimetre, `points` a strand, `width` in metres, `top` (what a person's
+`hair_length` replaces; without it the cut has one length), `parted`, `over_edge` (long enough to hide its own hairline),
+`kink` (how curled a beard grows with it) and `tie` (`round`, `up`, and the length of the `tail` or the radius of a `bun`).
+Curls need five points a turn. A cut is held to 62,000 strands and 4.2 MB; hair never hangs before the eyes.
 
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with

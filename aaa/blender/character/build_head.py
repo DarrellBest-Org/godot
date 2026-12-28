@@ -528,10 +528,10 @@ def main(argv: list[str]) -> None:
     strands = groom.grow(skins[0], skins[1], head, who)
     for name, hair in strands.items():
         if join is not None:
-            stays = join.keeps(hair.points[:, 0])
-            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays])
+            stays = join.keeps(hair.held)
+            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays])
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
-        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.points[:, 0], parts))
+        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts))
     rig.write(out / "head.rig")
 
     bpy.ops.export_scene.gltf(

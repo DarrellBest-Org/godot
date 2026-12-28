@@ -1,0 +1,7 @@
+{
+  "about": "Short curls, longer on top.", "top": 7, "strands": 58, "points": 20, "kink": 0.6, "width": 0.00014,
+  "areas": [
+    {"where": "top", "length": 7, "blend": 4, "comb": {"crown": 1, "forward": 0.3}, "lift": 0.7, "volume": 2.2, "stiff": 0.65, "weight": 0.2, "texture": "curly"},
+    {"length": 4.6, "comb": {"crown": 1, "down": 0.8}, "lift": 0.6, "volume": 1.5, "stiff": 0.65, "weight": 0.2, "texture": {"like": "curly", "lock": 1.0, "curl": [0.36, 2.0]}}
+  ]
+}

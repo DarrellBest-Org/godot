@@ -1,0 +1,7 @@
+{
+  "about": "Long hair on top tied into a knot; the sides faded.", "strands": 74, "points": 14, "width": 0.000125, "tie": {"up": 62, "tail": 3, "bun": 1.9},
+  "areas": [
+    {"where": {"over": [[0, 8], [40, 24], [70, 34], [120, 38], [180, 36]]}, "blend": 0.3, "length": 3, "comb": {"tie": 1}, "lift": 0.05, "volume": 0.6, "stiff": 0.35, "taper": false, "texture": {"like": "sleek", "pull": 0.3, "fray": 0.14}},
+    {"length": {"up": [[-20, 0.05], [-1.1000000000000014, 0.15], [17.799999999999997, 0.5], [34, 0.6]]}, "taper": false, "comb": {"down": 1, "crown": 0.4}, "lift": 0.4, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}}
+  ]
+}

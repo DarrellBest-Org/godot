@@ -1,0 +1,7 @@
+{
+  "about": "Short, worked into spikes with gel.", "strands": 100, "points": 9,
+  "areas": [
+    {"where": "top", "blend": 2.5, "length": {"top": 5, "front": 5.5, "sides": 3.2}, "comb": {"out": 1, "up": 0.5}, "lift": 0.9, "stand": 0.95, "volume": 3, "stiff": 0.8, "texture": {"lock": 2.0, "pull": 1.0, "fray": 0.05, "ends": 0.12}},
+    {"length": {"sides": 2.0, "nape": 0.4}, "comb": {"back": 0.6, "down": 1, "out": 0.5}, "lift": 0.5, "volume": 0.8, "texture": {"like": "choppy", "lock": 0.8}}
+  ]
+}

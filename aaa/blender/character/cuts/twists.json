@@ -1,0 +1,6 @@
+{
+  "about": "Short two-strand twists.", "strands": 90, "points": 12, "width": 0.00026, "kink": 1.0, "over_edge": true,
+  "areas": [
+    {"length": {"top": 9, "sides": 7}, "comb": {"crown": 1, "down": 0.8}, "lift": 0.75, "volume": 2.4, "weight": 0.4, "stiff": 0.7, "plait": {"kind": "twist", "across": 1.7, "thick": 0.85, "turn": 1.6}, "texture": "sleek"}
+  ]
+}

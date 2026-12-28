@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import groom  # noqa: E402
+import haircut  # noqa: E402
 import hairdo  # noqa: E402
 import person  # noqa: E402
 import skin_maps  # noqa: E402
@@ -97,7 +98,7 @@ def test_the_same_person_gives_the_same_files(tmp_path: Path) -> None:
     assert not np.array_equal(_grow()["brows"].points[:50], _grow(seed=6)["brows"].points[:50])
 
 
-@pytest.mark.parametrize("style", person.HAIR_STYLES)
+@pytest.mark.parametrize("style", haircut.names())
 def test_every_style_fits_a_game(style: str) -> None:
     hair = _grow(hair_style=style, beard=1.0, beard_length=2.0)
     if style == "bald":
@@ -269,7 +270,7 @@ def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        {"hair_style": "mullet"},
+        {"hair_style": "no_such_cut"},
         {"hairline_shape": "zigzag"},
         {"beard_shape": "chops"},
         {"hair_length": -1.0},
