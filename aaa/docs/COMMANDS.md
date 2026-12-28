@@ -1453,6 +1453,8 @@ The parts also work alone, on any mesh:
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
   real millimetres. `profiles` holds four (light skin, dark skin, the white of an eye, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
+  Call `AaaSkinScatter.fit_lights(scene)` once your lights are there: with Godot's own `shadow_transmittance_bias`, red
+  lines glow between fingers when a light is behind them. It sets that to 0 on lights that still have Godot's value.
 - `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.

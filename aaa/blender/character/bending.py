@@ -38,6 +38,9 @@ class Bend:
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     level: bool = False  # both parts run on straight to the corner on the outside, without the step a straight limb has
     thin: float = 1.0  # how thick the limb is against a knee, for how far around it the crease reaches
+    # The parts run on straight to one crease inside the bend, and from there the palm rises no steeper than this: the
+    # heel of the hand gives way, or it would lie on the forearm. 0 for no such thing.
+    heel: float = 0.0
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
 
@@ -174,12 +177,38 @@ def levelled(points: np.ndarray, at: Joint) -> np.ndarray:
     return points + adds[:, None] * ahead
 
 
-def crease(points: np.ndarray, posed: np.ndarray, at: Joint, thin: float = 1.0) -> np.ndarray:
+def folded(points: np.ndarray, at: Joint, steep: float) -> np.ndarray:
+    """The inside of a bent wrist: both parts straight up to the crease where they meet, without the pocket that
+    skinning leaves, and the heel of the hand pressed down to a slope of ``steep`` that opens from there."""
+    axis = at.turn / np.linalg.norm(at.turn)
+    inward = -Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # to the palm, while the limb is straight
+    down = np.cross(inward, axis)
+    down *= np.sign(down @ at.down)
+    off = points - at.centre
+    along, high = off @ down, off @ inward
+    middle = (np.abs(along) < 0.008) & (np.abs(off @ axis) < 0.015) & (high < 0.05)
+    thick = high[middle].max()  # of the wrist, to the palm's side
+    half = 0.5 * np.linalg.norm(at.turn)
+    # The skin at the joint slides away from it, onto the plane halfway between the parts, as in a mitred corner.
+    here = 1.0 - _step(0.08, 0.12, np.linalg.norm(off, axis=1))  # the rest of the body is on one side or the other too
+    slid = here * np.minimum(high, thick) * np.tan(half) * np.clip(1.0 - np.abs(along) / 0.055, 0.0, None)
+    lower = along > 0.0
+    now = along + np.where(lower, slid, -slid)
+    most = thick + steep * np.clip(now - thick * np.tan(half), 0.0, None)
+    much = here * _step(0.0, 0.015, along) * _step(np.radians(20.0), np.radians(70.0), 2.0 * half)
+    pressed = high - much * 0.003 * np.logaddexp(0.0, (high - most) / 0.003)
+    moved = points + (now - along)[:, None] * down + (pressed - high)[:, None] * inward
+    turned = Rotation.from_rotvec(at.turn).apply(moved - at.centre) + at.centre
+    cut = (np.abs(along) < 0.055) & (here > 0.0)
+    return np.where(cut[:, None], np.where(lower[:, None], turned, moved), straight(moved, at))
+
+
+def crease(points: np.ndarray, posed: np.ndarray, at: Joint, thin: float = 1.0, steep: float = 0.0) -> np.ndarray:
     """The inside of the bend where skinning puts it. An arc digs a round pit there, and flesh pressed flat opens a slit
     beside the line along which the parts touch."""
     ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # the outside, while the limb is straight
     inside = _step(-0.08 * thin, 0.02 * thin, -(points - at.centre) @ ahead)
-    return posed + inside[:, None] * (straight(points, at) - posed)
+    return posed + inside[:, None] * ((folded(points, at, steep) if steep else straight(points, at)) - posed)
 
 
 def stretched(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
@@ -317,7 +346,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     if bend.taut:
         out = stretched(points, out, at)
     if bend.crease:
-        out = crease(points, out, at, bend.thin)
+        out = crease(points, out, at, bend.thin, bend.heel)
     if bend.eased:
         out = eased(points, out, at, near, 0.01 * bend.eased)
     if bend.shin:
@@ -333,7 +362,16 @@ OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
 HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
-WRIST = {"hinge": True, "wide": 1.0, "tight": 2.0, "face": 0.75, "level": True, "crease": True, "thin": 0.2}
+WRIST = {
+    "hinge": True,
+    "wide": 1.0,
+    "tight": 2.0,
+    "face": 0.75,
+    "level": True,
+    "crease": True,
+    "thin": 0.2,
+    "heel": 0.6,
+}
 BENDS = [
     # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.
     Bend("elbow_45", "LowerArm", (0, 1, 0), -45.0, **ELBOW),
