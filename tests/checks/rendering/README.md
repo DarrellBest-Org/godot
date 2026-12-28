@@ -94,6 +94,10 @@ Occluders that come, go, move, change their shape or are turned off and on, in a
 
     godot --path tests/checks/rendering --resolution 720x720 res://occluder_changes.tscn
 
+When a large world is moved back near zero, with everything in it by the same offset in one frame, the same must be in view and be found afterwards. It also prints what that frame costs:
+
+    godot --path tests/checks/rendering --render-thread safe --resolution 320x180 res://world_shift.tscn
+
 A game that closes while its pipelines are still built in the background must end by itself:
 
     godot --path tests/checks/rendering res://quit_while_building.tscn

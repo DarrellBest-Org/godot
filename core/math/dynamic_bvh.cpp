@@ -394,6 +394,21 @@ void DynamicBVH::remove(const ID &p_id) {
 	--total_leaves;
 }
 
+void DynamicBVH::_translate(Node *p_node, const Vector3 &p_offset) {
+	p_node->volume.min += p_offset;
+	p_node->volume.max += p_offset;
+	if (p_node->is_internal()) {
+		_translate(p_node->children[0], p_offset);
+		_translate(p_node->children[1], p_offset);
+	}
+}
+
+void DynamicBVH::translate(const Vector3 &p_offset) {
+	if (bvh_root) {
+		_translate(bvh_root, p_offset);
+	}
+}
+
 void DynamicBVH::_extract_leaves(Node *p_node, List<ID> *r_elements) {
 	if (p_node->is_internal()) {
 		_extract_leaves(p_node->children[0], r_elements);

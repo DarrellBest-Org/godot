@@ -4514,7 +4514,78 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	p_instance->update_dependencies = false;
 }
 
+void RendererSceneCull::_move_indexers_with_world() const {
+	// Few enough to update one by one, which is the case in nearly every frame.
+	uint32_t count = 0;
+	for (const SelfList<Instance> *E = _instance_update_list.first(); E && count < WORLD_MOVE_MIN_INSTANCES; E = E->next()) {
+		count++;
+	}
+	if (count < WORLD_MOVE_MIN_INSTANCES) {
+		return;
+	}
+
+	// Only one scenario is looked at, that of the first instance found in one. Worlds don't move together.
+	Scenario *scenario = nullptr;
+	LocalVector<Instance *> dirty;
+	LocalVector<Vector3> moves;
+	for (const SelfList<Instance> *E = _instance_update_list.first(); E; E = E->next()) {
+		Instance *instance = E->self();
+		if (!instance->indexer_id.is_valid() || (scenario && scenario != instance->scenario)) {
+			continue;
+		}
+		if (!scenario) {
+			scenario = instance->scenario;
+			dirty.reserve(scenario->instance_data.size());
+			moves.reserve(scenario->instance_data.size());
+		}
+		dirty.push_back(instance);
+		moves.push_back(instance->transform.xform(instance->aabb).position - instance->transformed_aabb.position);
+	}
+	if (!scenario || dirty.size() < WORLD_MOVE_MIN_INSTANCES) {
+		return;
+	}
+
+	const uint32_t most = scenario->instance_data.size() / 2;
+	LocalVector<bool> moved; // By index in the scenario.
+	moved.resize(scenario->instance_data.size());
+
+	// If most of the scenario moved by the same offset, a few of its instances are enough to find out which.
+	for (uint32_t i = 0; i < WORLD_MOVE_SAMPLES && dirty.size() > most; i++) {
+		const Vector3 offset = moves[uint64_t(moves.size()) * i / WORLD_MOVE_SAMPLES];
+		if (offset.length_squared() < 1.0) {
+			continue;
+		}
+
+		memset(moved.ptr(), 0, moved.size() * sizeof(bool));
+		uint32_t moved_count = 0;
+		for (uint32_t j = 0; j < dirty.size(); j++) {
+			if (moves[j].distance_squared_to(offset) < 0.0001) {
+				moved[dirty[j]->array_index] = true;
+				moved_count++;
+			}
+		}
+		if (moved_count <= most) {
+			continue;
+		}
+
+		// The trees stay as they are, only elsewhere, so the update of each instance finds its leaf in place. What did
+		// not move along goes back to where it was.
+		scenario->indexers[Scenario::INDEXER_GEOMETRY].translate(offset);
+		scenario->indexers[Scenario::INDEXER_VOLUMES].translate(offset);
+		for (uint32_t j = 0; j < moved.size(); j++) {
+			if (!moved[j]) {
+				const Instance *instance = scenario->instance_data[j].instance;
+				const bool is_geometry = (1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK;
+				scenario->indexers[is_geometry ? Scenario::INDEXER_GEOMETRY : Scenario::INDEXER_VOLUMES].update(instance->indexer_id, instance->transformed_aabb);
+			}
+		}
+		return;
+	}
+}
+
 void RendererSceneCull::update_dirty_instances() const {
+	_move_indexers_with_world();
+
 	while (_instance_update_list.first()) {
 		_update_dirty_instance(_instance_update_list.first()->self());
 	}
