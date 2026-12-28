@@ -32,6 +32,7 @@ class Bend:
     # How far out a flat front lies, in limb thicknesses; less than 1, as the kneecap sinks in. 0 for none.
     face: float = 0.0
     shin: bool = False  # the front of the lower part runs on straight to the end of the bend, where it makes a corner
+    taut: bool = False  # the skin on the outside is stretched straight between both parts, as under a raised arm
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     reach: float = 0.0  # up to how many centimetres from the joint both parts can touch; 0 if they do not
     gives: float = 1.0  # how many centimetres flesh is pressed in at most; what is deeper lies inside the other part
@@ -148,6 +149,13 @@ def crease(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + inside[:, None] * (straight(points, at) - posed)
 
 
+def stretched(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
+    """The outside of the bend as skin pulled tight from one part to the other. An arc bulges there."""
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # the outside, while the limb is straight
+    outside = _step(0.0, 0.05, (points - at.centre) @ ahead)
+    return posed + outside[:, None] * (straight(points, at) - posed)
+
+
 def _taut(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """The lowest curve over ``y`` without a dent, as a string pulled over it."""
     kept: list[int] = []
@@ -257,6 +265,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out += spread(front(out, at, bend) - out, near, points, 0.004)
     if bend.shin:
         out += spread(shin(out, at) - out, near, points, 0.004)
+    if bend.taut:
+        out = stretched(points, out, at)
     if bend.crease:
         out = crease(points, out, at)
     if bend.shin:
@@ -282,13 +292,13 @@ BENDS = [
     Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
     # Closed, calf and thigh press each other flat; left alone, the calf bulges over the thigh.
     Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),
-    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0),
-    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0),
+    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True),
+    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True),
     Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),
     Bend("arm_down", "UpperArm", (0, 0, 1), -45.0, wide=3.0),
     Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),
     Bend("hip_front", "UpperLeg", (1, 0, 0), -100.0, **HIP),
-    Bend("hip_side", "UpperLeg", (0, 0, 1), 50.0, wide=4.0),
+    Bend("hip_side", "UpperLeg", (0, 0, 1), 50.0, wide=4.0, taut=True),
     Bend("wrist_in", "Hand", (0, 0, 1), -75.0, hinge=True, wide=1.0),
 ]
 

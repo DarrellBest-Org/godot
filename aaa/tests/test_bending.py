@@ -165,6 +165,22 @@ def test_the_hollow_behind_a_half_bent_knee_becomes_a_corner(name: str) -> None:
     assert hollow(bending.bent(knee, at, points, near)) < 0.4 * before
 
 
+@pytest.mark.parametrize("name", ["arm_level", "arm_up", "hip_side"])
+def test_the_armpit_is_stretched_and_does_not_bulge(name: str) -> None:
+    points, faces, share = _tube(1.0)
+    turned = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()  # down the limb, along x
+    rest = np.eye(4)
+    rest[:3, :3] = turned
+    bend = next(bend for bend in bending.BENDS if bend.name == name)
+    near = bending.links(points, faces)
+    at = bending.joint(bend, points, share, rest, near)
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    under, over = points @ ahead > 0.9 * RADIUS, points @ ahead < -0.5 * RADIUS
+    posed, plain = bending.bent(bend, at, points, near), bending.straight(points, at)
+    assert under.sum() > 20 and np.linalg.norm(posed - plain, axis=1)[under].max() < 0.001
+    assert np.linalg.norm(posed - plain, axis=1)[over].max() > 0.003, "the other side keeps its thickness"
+
+
 def test_a_string_pulled_over_a_curve_has_no_dents() -> None:
     x = np.linspace(-1.0, 1.0, 41)
     y = 1.0 - x**2 - 0.3 * np.exp(-((x / 0.2) ** 2))
