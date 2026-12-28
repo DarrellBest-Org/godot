@@ -30,6 +30,8 @@ uniform float backlight : hint_range(0.0, 2.0) = 1.0;
 uniform float scatter : hint_range(0.0, 2.0) = 1.0;
 /** Darkens the roots, where the hair shades itself. */
 uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
+/** How dark hair gets under other hair. Without it all of it is lit alike, and looks thin however much there is. */
+uniform float depth_shade : hint_range(0.0, 1.0) = 0.85;
 /** Share of the strands that cast shadows. Light goes through real hair; solid strands would shade each other too much. */
 uniform float shadow_share : hint_range(0.0, 1.0) = 0.25;
 /** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 that of a head of hair. */
@@ -37,6 +39,7 @@ uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 varying vec3 along;  // view-space direction root to tip
 varying float rise;  // 0 root, 1 tip
+varying float open;  // the light that reaches here through the hair about it, 0 to 1
 varying flat float strand;
 varying flat vec3 pigment;
 varying vec3 skin;  // view-space normal of the skin under the strand
@@ -70,6 +73,7 @@ void vertex() {
 	VERTEX = centre;
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	skin = NORMAL;
+	open = mix(1.0, smoothstep(0.0, 0.6, COLOR.a), depth_shade);
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
@@ -83,7 +87,7 @@ void fragment() {
 	vec3 round = normalize(VIEW - t * dot(VIEW, t));
 	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
-	ALBEDO = mix(colour, passed_on(colour), sky_scatter);
+	ALBEDO = mix(colour, passed_on(colour), sky_scatter) * open;
 	NORMAL = normalize(mix(round, NORMAL, 0.6));
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.2;
@@ -135,5 +139,5 @@ void light() {
 
 	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
 	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));
-	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * ATTENUATION * LIGHT_COLOR;
+	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * mix(open, 1.0, 0.15) * ATTENUATION * LIGHT_COLOR;
 }

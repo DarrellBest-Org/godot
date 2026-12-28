@@ -187,6 +187,7 @@ func rebuild() -> bool:
 		hair.groom = path
 		hair.material_override = _shader("hair", {
 			"width": widths[groom],
+			"taper": measures.get("taper", 0.35) if groom == "scalp" else 0.35,
 			"hide_below": 0.12 if groom == "fuzz" else 0.0,
 			"scatter": passed,
 			"sky_scatter": 0.9 * passed,

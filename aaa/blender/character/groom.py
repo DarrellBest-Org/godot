@@ -8,7 +8,7 @@ Kit space in, metres out.
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,8 +78,52 @@ class Skin:
         return position, self.atlas.normal[at], self.colour[at]
 
 
-def write(path: Path, strands: Strands, ties: np.ndarray) -> None:
-    """``ties``: the rig triangle each strand follows (its low byte in byte 3, its high byte in byte 7)."""
+def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
+    """How much of the light from all round reaches each point through the hair about it, 0 to 1, (n, points).
+
+    ``points`` and ``cell`` in centimetres, ``width`` of a strand in metres. Hair is counted into cells; from each cell
+    the hair on the way out is summed along the 26 ways out of it, and lets through what Beer and Lambert say."""
+    low = points.min((0, 1)) - 1.5 * cell
+    at = (points - low) / cell
+    size = np.ceil(at.max((0, 1))).astype(int) + 3
+    long = np.linalg.norm(np.diff(points, axis=1), axis=2)
+    each = np.zeros(points.shape[:2])
+    each[:, 1:] += 0.5 * long
+    each[:, :-1] += 0.5 * long
+    # A strand from the side hides pi / 4 of its width times its length, whichever way it lies.
+    hides = each * width * 100.0 * np.pi / 4.0 / cell**3
+    base = np.floor(at).astype(int)
+    part = at - base
+    thick = np.zeros(size)
+    corners = [(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+
+    def shares() -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        for corner in corners:
+            spot = base + corner
+            share = np.prod(np.where(corner, part, 1.0 - part), axis=2)
+            yield np.ravel_multi_index(tuple(np.moveaxis(spot, 2, 0)), size), share
+
+    for spot, share in shares():
+        thick += np.bincount(spot.ravel(), (share * hides).ravel(), thick.size).reshape(size)
+    through = np.zeros(size)
+    ways = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]
+    for way in ways:
+        step = cell * float(np.linalg.norm(way))
+        passed, moved = 0.5 * thick, thick
+        for _ in range(int(4.0 / step)):
+            shifted = np.zeros(size)
+            into = tuple(slice(max(-w, 0), n - max(w, 0)) for w, n in zip(way, size, strict=True))
+            out_of = tuple(slice(max(w, 0), n - max(-w, 0)) for w, n in zip(way, size, strict=True))
+            shifted[into] = moved[out_of]
+            moved = shifted
+            passed = passed + moved
+        through += np.exp(-passed * step) / len(ways)
+    return np.asarray(sum(share * through.ravel()[spot] for spot, share in shares()))
+
+
+def write(path: Path, strands: Strands, ties: np.ndarray, width: float = 0.0) -> None:
+    """``ties``: the rig triangle each strand follows (its low byte in byte 3, its high byte in byte 7). ``width`` of a
+    strand in metres: how much hair hides each point is worked out from it; 0 for hair that is too thin to hide any."""
     points = strands.points * 0.01
     low = points.min((0, 1))
     size = np.maximum(points.max((0, 1)) - low, 1e-6)
@@ -88,8 +132,13 @@ def write(path: Path, strands: Strands, ties: np.ndarray) -> None:
     head[:, 3], head[:, 7] = ties & 255, ties >> 8
     head[:, 4:7] = (strands.normals * 127).round().astype(np.int8).view(np.uint8)
     body = ((points - low) / size * 65535 + 0.5).astype("<u2")
+    light = openness(strands.points, width) if width else np.ones(points.shape[:2])
     path.write_bytes(
-        b"AHR2" + struct.pack("<II6f", len(points), points.shape[1], *low, *size) + head.tobytes() + body.tobytes()
+        b"AHR3"
+        + struct.pack("<II6f", len(points), points.shape[1], *low, *size)
+        + head.tobytes()
+        + body.tobytes()
+        + (light * 255 + 0.5).astype(np.uint8).tobytes()
     )
 
 
@@ -210,7 +259,6 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
         temple = smooth(95.0, 55.0, round_) * smooth(45.0, 20.0, up)
         colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.32 if cut.over_edge else 0.22)
         colour *= rng.lognormal(0.0, 0.26 if cut.over_edge else 0.12, made.lock.max() + 1)[made.lock, None]
-        colour *= (0.5 + 0.5 * made.tall)[:, None]  # little light comes to the hair that lies under a head of it
         out["scalp"] = Strands(made.points, made.normals, colour, made.roots)
 
     if who.beard > 0.0:

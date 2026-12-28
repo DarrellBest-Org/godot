@@ -1,8 +1,8 @@
 {
-  "about": "Front swept up high and rolled back; short sides.", "strands": 92, "points": 12, "width": 0.00012,
+  "about": "Front swept up high and rolled back; short sides.", "strands": 92, "points": 12, "width": 0.000162,
   "areas": [
-    {"where": {"area": "top", "round": [0, 70]}, "blend": 4, "length": {"top": 8, "front": 9, "sides": 6}, "comb": {"up": 1, "back": 0.35}, "then": {"back": 1, "down": 0.35}, "lift": 0.8, "stand": 0.75, "volume": 3.6, "stiff": 0.7, "texture": {"like": "sleek", "lock": 1.2, "pull": 0.5, "fray": 0.08}},
-    {"where": "top", "blend": 3, "length": 6, "comb": {"back": 1, "down": 0.2}, "lift": 0.5, "volume": 2.0, "texture": {"like": "sleek", "lock": 1.0, "pull": 0.5, "fray": 0.08}},
+    {"where": {"area": "top", "round": [0, 70]}, "blend": 4, "length": {"top": 8, "front": 9, "sides": 6}, "comb": {"up": 1, "back": 0.35}, "then": {"back": 1, "down": 0.35}, "lift": 0.8, "stand": 0.75, "volume": 4.7, "stiff": 0.7, "texture": {"like": "sleek", "lock": 1.2, "pull": 0.5, "fray": 0.08}},
+    {"where": "top", "blend": 3, "length": 6, "comb": {"back": 1, "down": 0.2}, "lift": 0.5, "volume": 2.6, "texture": {"like": "sleek", "lock": 1.0, "pull": 0.5, "fray": 0.08}},
     {"length": {"up": [[-40, 0.3], [-10, 0.8], [25, 2.4]]}, "comb": {"back": 0.9, "down": 0.8}, "lift": 0.25, "volume": 0.5, "texture": {"like": "sleek", "pull": 0.3}}
   ]
 }

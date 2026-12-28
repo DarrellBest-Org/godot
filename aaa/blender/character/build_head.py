@@ -531,7 +531,7 @@ def main(argv: list[str]) -> None:
             stays = join.keeps(hair.held)
             hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays])
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
-        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts))
+        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts), groom.widths(who).get(name, 0.0))
     rig.write(out / "head.rig")
 
     bpy.ops.export_scene.gltf(
@@ -565,6 +565,7 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["taper"] = 0.7  # cut hair is nearly as thick at its ends: thinner, they let the light through
         sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)

@@ -1,6 +1,6 @@
 {
-  "about": "Short tight coils, standing off the head.", "top": 3.4, "strands": 70, "points": 16, "width": 0.00019, "kink": 1.0,
+  "about": "Short tight coils, standing off the head.", "top": 3.4, "strands": 70, "points": 16, "width": 0.000257, "kink": 1.0,
   "areas": [
-    {"length": {"top": 3.6, "sides": 1.8, "nape": 0.7}, "comb": {"out": 1}, "lift": 0.95, "stand": 0.85, "volume": 2.0, "stiff": 0.8, "texture": "coily"}
+    {"length": {"top": 3.6, "sides": 1.8, "nape": 0.7}, "comb": {"out": 1}, "lift": 0.95, "stand": 0.85, "volume": 2.6, "stiff": 0.8, "texture": "coily"}
   ]
 }

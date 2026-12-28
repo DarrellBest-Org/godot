@@ -1,7 +1,7 @@
 {
-  "about": "Cut in one line at the chin, parted, sleek.", "strands": 80, "points": 14, "width": 0.000125, "parted": true, "over_edge": true,
+  "about": "Cut in one line at the chin, parted, sleek.", "strands": 80, "points": 14, "width": 0.000169, "parted": true, "over_edge": true,
   "areas": [
-    {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "chin", "plus": 0.4}, "comb": {"parting": 1, "back": 0.8, "up": 0.1}, "then": {"down": 1, "back": 0.12}, "lift": 0.4, "volume": 1.6, "stiff": 0.55, "weight": 0.8, "texture": {"like": "sleek", "ends": 0.04}},
-    {"length": {"to": "chin", "plus": -0.4}, "comb": {"crown": 0.6, "down": 1, "back": 0.15}, "lift": 0.35, "volume": 1.5, "stiff": 0.55, "weight": 0.8, "texture": {"like": "sleek", "ends": 0.04}}
+    {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "chin", "plus": 0.4}, "comb": {"parting": 1, "back": 0.8, "up": 0.1}, "then": {"down": 1, "back": 0.12}, "lift": 0.4, "volume": 2.3, "stiff": 0.55, "weight": 0.8, "texture": {"like": "sleek", "ends": 0.04}},
+    {"length": {"to": "chin", "plus": -0.4}, "comb": {"crown": 0.6, "down": 1, "back": 0.15}, "lift": 0.35, "volume": 2.2, "stiff": 0.55, "weight": 0.8, "texture": {"like": "sleek", "ends": 0.04}}
   ]
 }

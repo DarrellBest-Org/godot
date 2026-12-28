@@ -1,7 +1,7 @@
 {
-  "about": "Long, parted, falling over the shoulders in loose waves.", "top": 24, "strands": 70, "points": 16, "width": 0.00013, "parted": true, "over_edge": true,
+  "about": "Long, parted, falling over the shoulders in loose waves.", "top": 24, "strands": 70, "points": 16, "width": 0.000175, "parted": true, "over_edge": true,
   "areas": [
-    {"where": {"area": "top", "round": [0, 112]}, "length": {"top": 26, "sides": 24}, "blend": 4, "comb": {"parting": 1, "back": 1.05, "up": 0.15}, "then": {"down": 1, "back": 0.35}, "lift": 0.45, "volume": 1.6, "stiff": 0.6, "weight": 0.7, "texture": {"like": "wavy", "curl": [0.28, 7.5], "fray": 0.1, "ends": 0.18}},
-    {"length": 22, "comb": {"crown": 0.6, "down": 1, "back": 0.3}, "lift": 0.35, "volume": 1.3, "stiff": 0.6, "weight": 0.9, "texture": {"like": "wavy", "curl": [0.28, 7.5], "fray": 0.1, "ends": 0.18}}
+    {"where": {"area": "top", "round": [0, 112]}, "length": {"top": 26, "sides": 24}, "blend": 4, "comb": {"parting": 1, "back": 0.8, "up": 0.15}, "then": {"down": 1, "back": 0.35}, "lift": 0.45, "volume": 2.3, "stiff": 0.6, "weight": 0.7, "texture": {"like": "wavy", "curl": [0.28, 7.5], "pull": 0.35, "fray": 0.08, "ends": 0.1}},
+    {"length": 22, "comb": {"crown": 0.6, "down": 1, "back": 0.3}, "lift": 0.35, "volume": 1.9, "stiff": 0.6, "weight": 0.9, "texture": {"like": "wavy", "curl": [0.28, 7.5], "pull": 0.35, "fray": 0.08, "ends": 0.1}}
   ]
 }

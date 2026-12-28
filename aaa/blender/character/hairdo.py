@@ -370,7 +370,6 @@ class Locks:
     normals: np.ndarray  # of the skin under them; plaited hair's own outside
     roots: np.ndarray  # where on the scalp each belongs: strands of a plait start along it, not on the skin
     lock: np.ndarray  # which lock each is in
-    tall: np.ndarray  # how deep it lies: 0 on the skin, 1 on top
 
 
 def draws(seed: int, what: str) -> np.random.Generator:
@@ -425,12 +424,12 @@ def clear_of_face(points: np.ndarray, skull: Skull) -> np.ndarray:
     """The share of each strand before it hangs in front of the face: the eyes and all from the brows to the chin."""
     m = skull.marks
     brow, chin = float(m[17:27, 1].mean()), float(m[8, 1])
-    wide = np.abs(m[[36, 45], 0] - m[27, 0]).mean() + 1.4  # past the outer corners of the eyes, onto the cheeks
+    wide = np.abs(m[[36, 45], 0] - m[27, 0]).mean() + 4.0  # past the outer corners of the eyes, over the cheeks
     before = (
         (np.abs(points[..., 0] - m[27, 0]) < wide * smooth(chin - 1.5, m[33, 1], points[..., 1]) + 0.3)
         & (points[..., 1] < brow - 0.9)
         & (points[..., 1] > chin - 6.0)
-        & (points[..., 2] > m[[36, 45], 2].mean() - 1.6)
+        & (points[..., 2] > m[[36, 45], 2].mean() - 3.2)
     )
     first = np.where(before.any(1), before.argmax(1), points.shape[1])
     return np.where(first < points.shape[1], (first - 1) / (points.shape[1] - 1), 1.0).clip(0.0, 1.0)
@@ -507,9 +506,9 @@ def _comb(
 
 
 def most_strands(cut: haircut.Haircut) -> int:
-    """As many strands as a game has room for: 4.2 MB of them, and no more than 62,000."""
+    """As many strands as a game has room for: 4.8 MB of them, and no more than 62,000."""
     wound = int(BUN_STRANDS * cut.tie.bun**2) if cut.tie else 0
-    return min(62_000, int(4.2e6 / (8 + 6 * cut.points))) - wound
+    return min(62_000, int(4.8e6 / (8 + 7 * cut.points))) - wound
 
 
 def comb_scalp(root: np.ndarray, normal: np.ndarray, skull: Skull, surface: Surface, who: Person) -> Locks:
@@ -540,7 +539,7 @@ def comb_scalp(root: np.ndarray, normal: np.ndarray, skull: Skull, surface: Surf
     for locks in made:
         locks.lock = locks.lock + first
         first = int(locks.lock.max()) + 1
-    parts = ("points", "normals", "roots", "lock", "tall")
+    parts = ("points", "normals", "roots", "lock")
     whole = [np.concatenate([getattr(locks, name) for locks in made]) for name in parts]
     stays = outside(whole[0], surface)
     return Locks(*(part[stays] for part in whole))
@@ -722,10 +721,9 @@ def _loose(
     clear = clear_of_face(points, skull)
     fringe = (clear < 1.0) & (np.linalg.norm(np.diff(points, axis=1), axis=2).sum(1) < 14.0)
     points[fringe] = shorten(points[fringe], np.maximum(clear[fringe], 0.05))
-    tall = surface.above(points[:, cut.points // 2])[0]
-    out = Locks(points, normal, root, locks, smooth(0.0, 1.0, tall / np.maximum(0.8 * volume, 0.05)))
+    out = Locks(points, normal, root, locks)
     stays = (clear >= 1.0) | fringe
-    out = Locks(*(getattr(out, name)[stays] for name in ("points", "normals", "roots", "lock", "tall")))
+    out = Locks(*(getattr(out, name)[stays] for name in ("points", "normals", "roots", "lock")))
     if knot is not None and cut.tie.bun:
         return _with_bun(out, knot, cut, skull, rng("bun"))
     return out
@@ -793,14 +791,13 @@ def _with_bun(hair: Locks, knot: np.ndarray, cut: haircut.Haircut, skull: Skull,
     points = middle + unit(way) * high[:, None, None]
     points = fray(points, 0.05, 0.8, rng)
     normals = unit(points[:, cut.points // 2] - middle)
-    low = 0.25 + 0.75 * np.sqrt(1.0 - across**2)
     lock = of + hair.lock.max() + 1
     return Locks(
         *(
             np.concatenate(pair)
             for pair in (
                 (hair.points, points), (hair.normals, normals),
-                (hair.roots, np.broadcast_to(knot, (count, 3))), (hair.lock, lock), (hair.tall, low),
+                (hair.roots, np.broadcast_to(knot, (count, 3))), (hair.lock, lock),
             )
         )
     )  # fmt: skip
@@ -957,7 +954,7 @@ def _plaited(
     half = per // 2
     outside = unit(side[:, half] * a[:, half, None] + up[:, half] * (b[:, half, None] + 0.1 * plait.thick))
     base = root[chosen][of] if not plait.rows else lines[of, np.minimum((start / length[of] * 47).astype(int), 47)]
-    pieces = Locks(points, outside, base, of, np.clip(0.35 + 0.8 * far, 0.0, 1.0))
+    pieces = Locks(points, outside, base, of)
 
     # The hair of each patch drawn into its plait.
     some = np.flatnonzero(patch >= 0)
@@ -971,8 +968,8 @@ def _plaited(
     target = middle + 0.33 * plait.thick * (side * np.cos(spin) + up * np.sin(spin))
     points = root[some][:, None] * (1.0 - smooth(0.0, 0.75, t)) + target * smooth(0.0, 0.75, t)
     points = lay_out(fray(points, 0.04, 0.8, rng), surface, 0.05)
-    drawn = Locks(points, normal[some], root[some], line, np.full(len(some), 0.45))
-    parts = ("points", "normals", "roots", "lock", "tall")
+    drawn = Locks(points, normal[some], root[some], line)
+    parts = ("points", "normals", "roots", "lock")
     return Locks(*(np.concatenate([getattr(pieces, name), getattr(drawn, name)]) for name in parts))
 
 

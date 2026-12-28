@@ -1457,6 +1457,8 @@ The parts also work alone, on any mesh:
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.
 - `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
+  The file says for every point of a strand how much light reaches it through the hair about it, so hair is dark inside and
+  lit outside; `depth_shade` sets how much. Files from before this (`AHR2`) still load, evenly lit.
   `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
@@ -1634,7 +1636,7 @@ Lengths are in centimetres. A setting that does not exist stops the build and is
 For the whole cut: `strands` a square centimetre, `points` a strand, `width` in metres, `top` (what a person's
 `hair_length` replaces; without it the cut has one length), `parted`, `over_edge` (long enough to hide its own hairline),
 `kink` (how curled a beard grows with it) and `tie` (`round`, `up`, and the length of the `tail` or the radius of a `bun`).
-Curls need five points a turn. A cut is held to 62,000 strands and 4.2 MB; hair never hangs before the eyes.
+Curls need five points a turn. A cut is held to 62,000 strands and 4.8 MB; hair never hangs before the eyes.
 
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with

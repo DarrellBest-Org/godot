@@ -106,7 +106,7 @@ def test_every_style_fits_a_game(style: str) -> None:
         return
     strands, points = hair["scalp"].points.shape[:2]
     assert 15_000 < strands <= 65_000
-    assert sum(len(h.points) * (8 + 6 * h.points.shape[1]) for h in hair.values()) < 6.5e6
+    assert sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in hair.values()) < 7.5e6
     for part in hair.values():
         assert np.isfinite(part.points).all()
     # Hair starts at the skin and stays out of the head.
@@ -445,8 +445,8 @@ def test_all_example_people_grow_within_budget_and_deterministically() -> None:
         if who.hair_style != "bald":
             strands = len(hair["scalp"].points)
             assert 15_000 < strands <= 65_000, (path.stem, strands)
-        payload = sum(len(h.points) * (8 + 6 * h.points.shape[1]) for h in hair.values())
-        assert payload < 6.5e6, (path.stem, payload)
+        payload = sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in hair.values())
+        assert payload < 7.5e6, (path.stem, payload)
         for part in hair.values():
             assert np.isfinite(part.points).all()
         if who.hair_style in ("short", "long"):
@@ -465,7 +465,7 @@ def test_all_example_people_grow_within_budget_and_deterministically() -> None:
     for name in first:
         assert np.array_equal(first[name].points, second[name].points), name
         assert np.array_equal(first[name].colours, second[name].colours), name
-    payload_mb = sum(len(h.points) * (8 + 6 * h.points.shape[1]) for h in first.values()) / (1024.0 * 1024.0)
+    payload_mb = sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in first.values()) / (1024.0 * 1024.0)
     peak_mb = peak_bytes / (1024.0 * 1024.0)
     print(f"GROOM_BUDGET short_beard_38: {elapsed_ms:.0f} ms, peak={peak_mb:.1f} MB, hair={payload_mb:.2f} MB")
     assert elapsed_ms < 25_000.0, f"groom build took {elapsed_ms:.0f} ms (budget 25000 ms)"
