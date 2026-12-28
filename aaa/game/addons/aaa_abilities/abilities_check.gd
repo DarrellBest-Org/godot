@@ -1338,11 +1338,34 @@ func _check_callback_and_clock_edges() -> Dictionary:
 	var resumed := resume.load_state(backlog.save_state())
 	resume.step(0.1)
 	var caught_up: bool = bool(resumed["ok"]) and total[0] == 4500 and is_equal_approx(resume.get_sim_time(), 4.6) and resume.active_effect_count() == 0
+	var replay := _make_owner(&"backlog")
+	replay.register_effect(pulse)
+	var replay_loaded := replay.load_state(backlog.save_state())
+	var replayed := replay.replay_events_on_self([], 4.5)
+	var exact: bool = replay_loaded["ok"] and replayed["ok"] and is_equal_approx(replay.get_sim_time(), 4.5) and replay.active_effect_count() == 0
+	replay.free()
 	backlog.free()
 	resume.free()
+
+	var boundary := _make_owner(&"boundary")
+	pulse.duration = 4.096
+	boundary.apply_effect(pulse)
+	var first_try := boundary.replay_events_on_self([], 4.096)
+	var retry := boundary.replay_events_on_self([], 4.096)
+	var drained: bool = not first_try["ok"] and retry["ok"] and boundary.active_effect_count() == 0
+	boundary.free()
+
+	var idle := _make_owner(&"idle")
+	root.add_child(idle)
+	pulse.duration = 4.095
+	idle.apply_effect(pulse)
+	idle.step(4.5)
+	var idle_after_limit := not idle.is_processing() and is_equal_approx(idle.get_sim_time(), 4.5)
+	idle.free()
 	var definitions := AttributeSet.new()
 	var cycle_rejected := definitions.define(&"a", 1.0, 0, INF, &"b") and not definitions.define(&"b", 1.0, 0, INF, &"a")
 	return {"after_clear": after_clear, "no_boost": no_boost, "tags_ok": tags_ok,
 		"loaded": loaded["ok"], "capped": capped, "recovered": recovered, "expected": expected,
 		"cutoff_ok": cutoff_ok, "ticks": ticks[0], "finished": finished, "cycle_rejected": cycle_rejected,
-		"deferred": deferred, "caught_up": caught_up}
+		"deferred": deferred, "caught_up": caught_up, "exact": exact,
+		"drained": drained, "idle": idle_after_limit}

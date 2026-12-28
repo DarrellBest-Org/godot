@@ -707,8 +707,19 @@ func step(delta: float) -> void:
 	var target_time := _sim_time + delta + _pending_delta
 	if not is_finite(target_time):
 		return
+	if target_time + TIME_EPS < _next_wake_time:
+		if _pending_delta > 0.0:
+			_pending_delta = 0.0
+			_sync_processing()
+		_sim_time = target_time
+		return
+	_advance_to(target_time)
+
+
+func _advance_to(target_time: float) -> void:
 	_pending_delta = 0.0
 	if target_time + TIME_EPS < _next_wake_time:
+		_sync_processing()
 		_sim_time = target_time
 		return
 	var changed := false
@@ -795,11 +806,11 @@ func step(delta: float) -> void:
 					_end_cooldown(best_id)
 	if not is_instance_valid(self):
 		return
-	if events_processed == MAX_TICKS_PER_STEP:
+	_recompute_next_wake()
+	if events_processed == MAX_TICKS_PER_STEP and _next_wake_time <= target_time + TIME_EPS:
 		_pending_delta = maxf(0.0, target_time - _sim_time)
 	elif target_time > _sim_time:
 		_sim_time = target_time
-	_recompute_next_wake()
 	if changed:
 		state_changed.emit()
 
@@ -1054,6 +1065,14 @@ func replay_events_on_self(events: Array, end_time: float = -1.0) -> Dictionary:
 	return replay_events({key: self}, events, end_time)
 
 
+# Replay timestamps are absolute. A saved step may already include part of this interval.
+func _replay_until(target: float) -> bool:
+	if target + TIME_EPS < _sim_time:
+		return false
+	_advance_to(maxf(_sim_time, target))
+	return is_instance_valid(self) and absf(_sim_time - target) <= TIME_EPS and _next_wake_time > target + TIME_EPS
+
+
 ## Replays a co-op event list across `owners` (`owner_id String -> AaaAbilityOwner`) up to `end_time`.
 static func replay_events(owners: Dictionary, events: Array, end_time: float = -1.0) -> Dictionary:
 	if owners.is_empty():
@@ -1066,7 +1085,7 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 			return {"ok": false, "error": "owners keys must be String"}
 		var k := String(raw_k)
 		var candidate: Variant = owners[raw_k]
-		if typeof(candidate) == TYPE_NIL or not is_instance_valid(candidate) or not (candidate is Node) or not (candidate as Node).has_method(&"step"):
+		if typeof(candidate) == TYPE_NIL or not is_instance_valid(candidate) or not (candidate is Node) or not (candidate as Node).has_method(&"_replay_until"):
 			return {"ok": false, "error": "invalid owner '%s'" % k}
 		owner_keys.append(k)
 	owner_keys.sort()
@@ -1094,11 +1113,8 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 			if typeof(o_v) == TYPE_NIL or not is_instance_valid(o_v):
 				return {"ok": false, "error": "owner '%s' was freed during replay" % ok_key}
 			var o_node := o_v as Node
-			var o_t: float = float(o_node.call(&"get_sim_time"))
-			if ev_time > o_t:
-				o_node.call(&"step", ev_time - o_t)
-				if not is_instance_valid(o_node) or float(o_node.call(&"get_sim_time")) + TIME_EPS < ev_time:
-					return {"ok": false, "error": "owner could not complete replay step"}
+			if not bool(o_node.call(&"_replay_until", ev_time)):
+				return {"ok": false, "error": "owner could not complete replay step"}
 		var actor_v: Variant = owners[oid]
 		if typeof(actor_v) == TYPE_NIL or not is_instance_valid(actor_v):
 			return {"ok": false, "error": "owner '%s' was freed before event" % oid}
@@ -1112,11 +1128,8 @@ static func replay_events(owners: Dictionary, events: Array, end_time: float = -
 			if typeof(o_v2) == TYPE_NIL or not is_instance_valid(o_v2):
 				return {"ok": false, "error": "owner '%s' was freed before end_time" % ok_key2}
 			var o_node2 := o_v2 as Node
-			var o_t2: float = float(o_node2.call(&"get_sim_time"))
-			if end_time > o_t2:
-				o_node2.call(&"step", end_time - o_t2)
-				if not is_instance_valid(o_node2) or float(o_node2.call(&"get_sim_time")) + TIME_EPS < end_time:
-					return {"ok": false, "error": "owner could not complete replay step"}
+			if not bool(o_node2.call(&"_replay_until", end_time)):
+				return {"ok": false, "error": "owner could not complete replay step"}
 	return {"ok": true, "events_replayed": applied}
 
 

@@ -306,3 +306,4 @@ def test_cancellation_restore_replay_and_long_steps(abilities_report: dict[str, 
     assert edges["cycle_rejected"] and edges["cutoff_ok"]
     assert edges["ticks"] == 1100 and edges["finished"]
     assert edges["deferred"] and edges["caught_up"]
+    assert edges["exact"] and edges["drained"] and edges["idle"], edges
