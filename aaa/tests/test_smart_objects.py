@@ -166,6 +166,9 @@ def test_deterministic_query_order_and_moving_objects(smart_object_report: dict[
 
 @pytest.mark.godot
 def test_reentrant_slot_released_listeners(smart_object_report: dict[str, Any]) -> None:
+    ownership = smart_object_report["ownership"]
+    assert set(ownership) == {"unique", "stayed", "kept", "agents", "frozen"}
+    assert all(ownership.values()), ownership
     reent = smart_object_report["reentrancy"]
     assert reent["query_reent_ok"]
     assert reent["unreg_reent_ok"]

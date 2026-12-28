@@ -32,6 +32,7 @@ func _run() -> void:
 		"exclusivity": _check_exclusivity(), "freed_agent": _check_freed_agent(),
 		"timeout": _check_timeout(), "determinism": _check_determinism(),
 		"moving_objects": _check_moving_objects(), "reentrancy": _check_reentrancy(),
+		"ownership": _check_ownership(),
 		"edge_queries": _check_large_nonfinite_and_cell_size(), "scale_5000": scale, "debug_view": _check_debug_view(),
 	}
 	print("BUILD SMARTOBJECTS " + JSON.stringify(report))
@@ -390,6 +391,44 @@ func _check_moving_objects() -> Dictionary:
 		"loose_old_empty": loose_old.is_empty(), "loose_new_found": loose_new.size() == 1 and loose_new[0] == lh,
 		"after_obj_free_valid": after_valid, "after_obj_free_hits": after_hits, "active_after_obj_free": after_act,
 	}
+
+
+func _check_ownership() -> Dictionary:
+	var idx := SmartObjectIndex.new()
+	var kind := SmartObject.Kind.new()
+	kind.tags = PackedStringArray(["original"])
+	kind.add_slot()
+	var kid := idx.define_kind(kind)
+	var old := idx.register_place(kid, Transform3D.IDENTITY)
+	var token := idx.place_id_of(old[0])
+	idx.unregister_place(token)
+	var current := idx.register_place(kid, Transform3D.IDENTITY)
+	var h := current[0]
+	var unique := idx.place_id_of(h) != token
+	var rejected := not idx.move_place(token, Transform3D(Basis.IDENTITY, Vector3.RIGHT))
+	var stayed := idx.slot_world_pose(h).origin == Vector3.ZERO
+	var agents_ok := true
+	for op in ["release", "begin_use", "renew_claim"]:
+		var old_agent := Node.new()
+		var other := Node.new()
+		idx.claim(h, old_agent)
+		old_agent.free()
+		var replace := func(slot: int, _o: Node3D, _i: int, reason: StringName) -> void:
+			if reason == &"freed":
+				idx.claim(slot, other)
+		idx.slot_released.connect(replace)
+		var result: bool = idx.release(h) if op == "release" else idx.call(op, h, other)
+		idx.slot_released.disconnect(replace)
+		agents_ok = agents_ok and not result and idx.slot_claimer(h) == other and idx.slot_state(h) == SmartObjectIndex.STATE_CLAIMED
+		idx.release(h, other)
+		other.free()
+	var kept := not idx.unregister_place(token) and idx.is_valid_handle(h)
+	kind.tags[0] = "changed"
+	kind.add_slot()
+	var extra := idx.register_place(kid, Transform3D.IDENTITY)
+	var frozen := extra.size() == 1 and idx.slot_tags(extra[0]) == PackedStringArray(["original"])
+	return {"unique": unique, "stayed": stayed and rejected, "kept": kept,
+		"agents": agents_ok, "frozen": frozen}
 
 
 func _check_reentrancy() -> Dictionary:

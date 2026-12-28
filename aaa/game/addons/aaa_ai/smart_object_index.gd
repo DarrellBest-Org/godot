@@ -72,6 +72,7 @@ var _free_obj_ids := PackedInt32Array()
 var _obj_alive := PackedByteArray()
 var _obj_dirty := PackedByteArray()
 var _obj_is_place := PackedByteArray()
+var _place_generation := PackedInt32Array()
 var _obj_place_enabled := PackedByteArray()
 var _obj_kind := PackedInt32Array()
 var _obj_first_slot := PackedInt32Array()
@@ -173,18 +174,23 @@ static func _detach_all_objects(objs: Array[SmartObject], alive: PackedByteArray
 # --- Shared kinds, packed places and Node3D smart object registration ---------------------------------------
 
 
-## Registers a shared `AaaSmartObject.Kind` record once and returns its integer `kind_id` for `register_place()`.
+## Snapshots a shared `AaaSmartObject.Kind` record once and returns its integer `kind_id` for `register_place()`.
 func define_kind(kind: SmartObject.Kind) -> int:
 	if kind == null:
 		push_error("AaaSmartObjectIndex: cannot define null Kind.")
 		return -1
 	var kind_id := _kinds.size()
-	_kinds.append(kind)
 	var count := kind.slot_count()
+	# Keep poses and tags consistent with the cached masks if the caller edits its template.
+	var frozen := SmartObject.Kind.new()
+	for i in count:
+		frozen.add_slot(kind.slot_pose(i), kind.effective_tags(i),
+			kind.slot_enter_pose(i), kind.slot_exit_pose(i), kind.slot_metadata(i))
+	_kinds.append(frozen)
 	var masks := PackedInt64Array()
 	masks.resize(count)
 	for local_idx in count:
-		var res := _intern_tags(kind.effective_tags(local_idx))
+		var res := _intern_tags(frozen.effective_tags(local_idx))
 		masks[local_idx] = int(res["mask"])
 		var ov: PackedStringArray = res["overflow"]
 		if not ov.is_empty():
@@ -205,10 +211,12 @@ func register_place(kind_id: int, world_xform: Transform3D, is_enabled: bool = t
 	_obj_kind[oid] = kind_id
 	if _place_pos.size() <= oid:
 		var next_cap := maxi(_place_pos.size() * 2, oid + 1)
+		_place_generation.resize(next_cap)
 		_place_pos.resize(next_cap)
 		_place_bx.resize(next_cap)
 		_place_by.resize(next_cap)
 		_place_bz.resize(next_cap)
+	_place_generation[oid] += 1
 	_place_pos[oid] = world_xform.origin
 	_place_bx[oid] = world_xform.basis.x
 	_place_by[oid] = world_xform.basis.y
@@ -238,12 +246,22 @@ func place_id_of(slot_handle: int) -> int:
 	if s == -1:
 		return -1
 	var oid := _slot_obj[s]
-	return oid if oid >= 0 and _obj_is_place[oid] == 1 else -1
+	if oid < 0 or _obj_is_place[oid] == 0:
+		return -1
+	return (_place_generation[oid] << 32) | oid
+
+
+func _decode_place(token: int) -> int:
+	var oid := token & 0xffffffff
+	if token < 0 or oid >= _obj_count or not _obj_alive[oid] or not _obj_is_place[oid]:
+		return -1
+	return oid if token >> 32 == _place_generation[oid] else -1
 
 
 ## Moves a packed place registered via `register_place()` to `world_xform` and updates its hash cells immediately.
 func move_place(place_id: int, world_xform: Transform3D) -> bool:
-	if place_id < 0 or place_id >= _obj_count or _obj_alive[place_id] == 0 or _obj_is_place[place_id] == 0:
+	place_id = _decode_place(place_id)
+	if place_id == -1:
 		return false
 	_place_pos[place_id] = world_xform.origin
 	_place_bx[place_id] = world_xform.basis.x
@@ -258,7 +276,8 @@ func move_place(place_id: int, world_xform: Transform3D) -> bool:
 
 
 func unregister_place(place_id: int) -> bool:
-	if place_id < 0 or place_id >= _obj_count or _obj_alive[place_id] == 0 or _obj_is_place[place_id] == 0:
+	place_id = _decode_place(place_id)
+	if place_id == -1:
 		return false
 	return _unregister_obj_id(place_id, false)
 
@@ -410,7 +429,7 @@ func claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> bool:
 		return false
 	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
 		return false
-	if _slot_state[s] != STATE_FREE:
+	if _slot_state[s] != STATE_FREE or not is_instance_valid(agent):
 		return false
 	var eff := default_claim_timeout if timeout_sec < 0.0 else timeout_sec
 	_slot_state[s] = STATE_CLAIMED
@@ -425,7 +444,7 @@ func renew_claim(slot_handle: int, agent: Object, timeout_sec: float = -1.0) -> 
 	var s := _decode_handle(slot_handle)
 	if s == -1 or agent == null or not is_instance_valid(agent) or not is_finite(timeout_sec):
 		return false
-	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+	if _check_slot_stale(s):
 		return false
 	if _slot_state[s] != STATE_CLAIMED or _slot_claimer_id[s] != agent.get_instance_id():
 		return false
@@ -439,7 +458,7 @@ func begin_use(slot_handle: int, agent: Object, use_timeout_sec: float = 0.0) ->
 	var s := _decode_handle(slot_handle)
 	if s == -1 or agent == null or not is_instance_valid(agent) or not is_finite(use_timeout_sec):
 		return false
-	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+	if _check_slot_stale(s):
 		return false
 	if _slot_state[s] != STATE_CLAIMED or _slot_claimer_id[s] != agent.get_instance_id():
 		return false
@@ -454,7 +473,7 @@ func release(slot_handle: int, agent: Object = null) -> bool:
 	var s := _decode_handle(slot_handle)
 	if s == -1:
 		return false
-	if _check_slot_stale(s) and _decode_handle(slot_handle) != s:
+	if _check_slot_stale(s):
 		return false
 	var st := _slot_state[s]
 	if st != STATE_CLAIMED and st != STATE_USED:
@@ -585,7 +604,7 @@ func slot_tags(slot_handle: int) -> PackedStringArray:
 		return PackedStringArray()
 	var oid := _slot_obj[s]
 	if _obj_is_place[oid] == 1:
-		return _kinds[_obj_kind[oid]].effective_tags(_slot_local[s])
+		return _kinds[_obj_kind[oid]].effective_tags(_slot_local[s]).duplicate()
 	var obj := _node_for_oid(oid)
 	return obj.effective_tags(_slot_local[s]) if obj != null else PackedStringArray()
 
@@ -1022,7 +1041,9 @@ func _unregister_obj_id_no_emit(oid: int, from_predelete: bool, pending: Array) 
 	_obj_is_place[oid] = 0
 	_obj_kind[oid] = -1
 	_obj_first_slot[oid] = -1
-	_free_obj_ids.append(oid)
+	# Retire the entry rather than wrap a public token back to an old identity.
+	if oid >= _place_generation.size() or _place_generation[oid] < 0x7fffffff:
+		_free_obj_ids.append(oid)
 	_alive_obj_count -= 1
 	if not from_predelete and obj != null:
 		obj._detach_index(_self_id)
