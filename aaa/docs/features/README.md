@@ -197,6 +197,7 @@ is part of the first feature that needs it.
 | G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
+| G29 | [Abilities, attributes and effects](G29-abilities-and-effects.md) | 45 | Add-on |
 
 ### Tools, pipeline and the agent platform (average 44)
 
