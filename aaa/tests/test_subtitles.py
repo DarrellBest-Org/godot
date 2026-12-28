@@ -244,7 +244,7 @@ def test_subtitle_proof_pictures_720p_and_800p_small_and_large(settings: Setting
     metrics = report["metrics"]
 
     for w, h in ((1280, 720), (1280, 800)):
-        for size_name in ("small", "large"):
+        for size_name in ("small", "large", "rtl"):
             key = f"{w}x{h}_{size_name}"
             path = Path(files[key])
             assert path.is_file(), path
@@ -254,5 +254,6 @@ def test_subtitle_proof_pictures_720p_and_800p_small_and_large(settings: Setting
             # Lower half carries the subtitle stack: must show bright legible text over dark panels.
             lower = arr[h // 2 :, :, :]
             assert lower.max() > 0.75 and lower.std() > 0.04, (key, lower.max(), lower.std())
+            assert metrics[key]["rtl_rows"] == (2 if size_name == "rtl" else 0)
             assert metrics[key]["rows"] == 4 and metrics[key]["all_inside"] is True, (key, metrics[key])
         assert metrics[f"{w}x{h}_large"]["total_height_px"] > metrics[f"{w}x{h}_small"]["total_height_px"] * 1.4

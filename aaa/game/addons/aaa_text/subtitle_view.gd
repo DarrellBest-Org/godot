@@ -326,6 +326,7 @@ func _build_ui_pool() -> void:
 		row.hbox.add_child(row.body_label)
 
 		_stack.add_child(row.panel)
+		row.panel.item_rect_changed.connect(_on_row_rect_changed)
 		_rows.append(row)
 
 
@@ -973,6 +974,12 @@ func _viewport_size() -> Vector2:
 	if vp != null:
 		return vp.get_visible_rect().size
 	return Vector2(1280.0, 720.0)
+
+
+func _on_row_rect_changed() -> void:
+	# Containers finish layout after cue changes. Refresh the outlines at their final positions.
+	if debug_overlay:
+		queue_redraw()
 
 
 func _draw() -> void:

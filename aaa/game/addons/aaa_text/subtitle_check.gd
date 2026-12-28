@@ -776,7 +776,7 @@ func _run_render(out_dir: String) -> Dictionary:
 		vp.add_child(sky_band)
 
 		var banner := Label.new()
-		banner.position = Vector2(24.0, 18.0)
+		banner.position = Vector2(24.0, 4.0)
 		banner.add_theme_font_size_override(&"font_size", 20)
 		banner.add_theme_color_override(&"font_color", Color(0.88, 0.92, 0.96, 0.95))
 		vp.add_child(banner)
@@ -793,7 +793,17 @@ func _run_render(out_dir: String) -> Dictionary:
 		for sp: Array in [
 			["small", SubtitleView.TextSize.SMALL],
 			["large", SubtitleView.TextSize.EXTRA_LARGE],
+			["rtl", SubtitleView.TextSize.DEFAULT],
 		]:
+			if sp[0] == "rtl":
+				var multilingual := SubtitleTrack.new()
+				multilingual.add_cue(0.0, 3.0, "مرحباً بكم في المدينة.", "سارة")
+				multilingual.add_cue(0.0, 3.0, "שלום עולם", "דוד")
+				multilingual.add_cue(0.0, 3.0, "Stay behind the wall.", "Alice")
+				multilingual.add_sound_cue(0.0, 3.0, "[distant siren wailing]", -65.0)
+				multilingual.finalize()
+				view.track = multilingual
+				view.set_time(1.5)
 			var sp_size: SubtitleView.TextSize = sp[1]
 			view.text_size = sp_size
 			banner.text = "G22 Subtitles Debug View — %dx%d — %s (%d px, max %d chars/line)" % [
@@ -810,7 +820,10 @@ func _run_render(out_dir: String) -> Dictionary:
 			var min_y := INF
 			var max_y := -INF
 			var all_inside := rows.size() == 4
+			var rtl_rows := 0
 			for r in rows:
+				if r["is_rtl"] and r["layout_rtl"]:
+					rtl_rows += 1
 				var rect: Rect2 = r["panel_rect"]
 				min_y = minf(min_y, rect.position.y)
 				max_y = maxf(max_y, rect.end.y)
@@ -821,6 +834,7 @@ func _run_render(out_dir: String) -> Dictionary:
 				"rows": rows.size(),
 				"total_height_px": snappedf(max_y - min_y, 0.1),
 				"all_inside": all_inside,
+				"rtl_rows": rtl_rows,
 			}
 		vp.queue_free()
 		await process_frame
