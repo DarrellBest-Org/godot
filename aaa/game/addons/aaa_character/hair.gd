@@ -9,8 +9,8 @@ extends MeshInstance3D
 ##
 ## File: "AHR3", then little-endian uint32 strands and points per strand, float32 bounds minimum (3) and size (3), then per
 ## strand its colour (3 bytes, sRGB) and the low byte of the face rig triangle it stands on, its skin normal (3 int8) and
-## the high byte, then points as uint16 x 3 in the bounds, then a byte a point: how much light from all round reaches it
-## through the hair about it.
+## the high byte, then points as uint16 x 3 in the bounds, then per point the light that reaches it through the
+## hair about it: its share from all round (a byte) and the way it comes from (3 int8, see groom.openness).
 
 const MAGIC := "AHR3"
 const OLD_MAGIC := "AHR2"  # without the light: none of it is hidden
@@ -54,7 +54,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 		return null
 	var strands := file.get_32()
 	var points := file.get_32()
-	var bytes := 7 if kind == MAGIC else 6
+	var bytes := 10 if kind == MAGIC else 6
 	if points < 2 or file.get_length() != 36 + strands * 8 + strands * points * bytes:
 		push_error("AaaHair: %s is damaged" % path)
 		return null
@@ -64,10 +64,11 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	var body := file.get_buffer(strands * points * 6)
 	var light := PackedByteArray()
 	if kind == MAGIC:
-		light = file.get_buffer(strands * points)
+		light = file.get_buffer(strands * points * 4)
 	else:
-		light.resize(strands * points)
-		light.fill(255)
+		light.resize(strands * points * 4)
+		for i in strands * points:
+			light[i * 4] = 255
 
 	var count := clampi(roundi(strands * share), 1, strands)
 	var vertices := PackedVector3Array()
@@ -77,6 +78,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	var sides := PackedVector2Array()
 	var randoms := PackedVector2Array()
 	var offsets := PackedByteArray()  # from the root, as four halves
+	var ways := PackedByteArray()  # where the light comes from, as four signed bytes
 	var indices := PackedInt32Array()
 	var total := count * points * 2
 	vertices.resize(total)
@@ -86,6 +88,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	sides.resize(total)
 	randoms.resize(total)
 	offsets.resize(total * 8)
+	ways.resize(total * 4)
 	indices.resize(count * (points - 1) * 6)
 	var random := RandomNumberGenerator.new()
 	random.seed = 1
@@ -103,7 +106,8 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 		for p in points:
 			var offset := line[p] - line[0]
 			var direction := (line[mini(p + 1, points - 1)] - line[maxi(p - 1, 0)]).normalized()
-			colour.a8 = light[s * points + p]
+			var lit := (s * points + p) * 4
+			colour.a8 = light[lit]
 			for side in 2:
 				var v := (s * points + p) * 2 + side
 				vertices[v] = line[p]
@@ -115,6 +119,9 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 				colours[v] = colour
 				sides[v] = Vector2(side * 2.0 - 1.0, p / float(points - 1))
 				randoms[v] = chance
+				ways[v * 4] = light[lit + 1]
+				ways[v * 4 + 1] = light[lit + 2]
+				ways[v * 4 + 2] = light[lit + 3]
 				offsets.encode_half(v * 8, offset.x)
 				offsets.encode_half(v * 8 + 2, offset.y)
 				offsets.encode_half(v * 8 + 4, offset.z)
@@ -136,8 +143,10 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	arrays[Mesh.ARRAY_TEX_UV] = sides
 	arrays[Mesh.ARRAY_TEX_UV2] = randoms
 	arrays[Mesh.ARRAY_CUSTOM0] = offsets
+	arrays[Mesh.ARRAY_CUSTOM1] = ways
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var format := Mesh.ARRAY_CUSTOM_RGBA_HALF << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	format |= Mesh.ARRAY_CUSTOM_RGBA8_SNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
 	var out := ArrayMesh.new()
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
 	return out

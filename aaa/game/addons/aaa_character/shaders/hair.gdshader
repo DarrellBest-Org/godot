@@ -17,7 +17,7 @@ uniform vec4 tint : source_color = vec4(1.0);
 uniform float width = 0.00008;
 /** Tip width over root width. */
 uniform float taper : hint_range(0.0, 1.0) = 0.35;
-uniform float min_pixels : hint_range(0.0, 3.0) = 0.8;
+uniform float min_pixels : hint_range(0.0, 3.0) = 0.45;
 /** Lowest share of strands left when most are thinner than a pixel. */
 uniform float min_share : hint_range(0.0, 1.0) = 0.05;
 /** Strands thinner than this many pixels are not drawn at all: for down, which should fade out rather than turn into sparkle. */
@@ -30,17 +30,22 @@ uniform float backlight : hint_range(0.0, 2.0) = 1.0;
 uniform float scatter : hint_range(0.0, 2.0) = 1.0;
 /** Darkens the roots, where the hair shades itself. */
 uniform float root_shade : hint_range(0.0, 1.0) = 0.3;
-/** How dark hair gets under other hair. Without it all of it is lit alike, and looks thin however much there is. */
-uniform float depth_shade : hint_range(0.0, 1.0) = 0.85;
+/** How much hair hides the hair under it. Without it all of it is lit alike, and looks thin however much there is. */
+uniform float depth_shade : hint_range(0.0, 1.0) = 1.0;
+/** Light that goes on through the hair in front, each strand giving it more of the hair's colour: warm, not black, inside. */
+uniform float pass_through : hint_range(0.0, 1.0) = 0.9;
 /** Share of the strands that cast shadows. Light goes through real hair; solid strands would shade each other too much. */
 uniform float shadow_share : hint_range(0.0, 1.0) = 0.25;
+/** How far outside the hair, in metres, shadows of other things are looked up. */
+uniform float shadow_lift : hint_range(0.0, 0.1) = 0.012;
 /** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 that of a head of hair. */
 uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 varying vec3 along;  // view-space direction root to tip
 varying float rise;  // 0 root, 1 tip
-varying float open;  // the light that reaches here through the hair about it, 0 to 1
+varying vec4 open;  // the light that reaches here through the hair about it: from all round, and the way it comes (view space)
 varying flat float strand;
+varying flat float stands_for;  // how many strands this one is drawn for, 1 or more
 varying flat vec3 pigment;
 varying vec3 skin;  // view-space normal of the skin under the strand
 
@@ -63,6 +68,7 @@ void vertex() {
 	float wanted = width * length(MODEL_MATRIX[0].xyz);
 	float drawn = max(wanted, metres_per_pixel * min_pixels);
 	float share = max(wanted / drawn, min_share);
+	stands_for = 1.0 / share;
 	// Dropped strands shrink away over a band instead of vanishing at once.
 	float kept = smoothstep(0.0, 0.08, share * 1.08 - UV2.x);
 	kept *= hide_below > 0.0 ? smoothstep(hide_below, 2.0 * hide_below, wanted / metres_per_pixel) : 1.0;
@@ -73,7 +79,7 @@ void vertex() {
 	VERTEX = centre;
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	skin = NORMAL;
-	open = mix(1.0, smoothstep(0.0, 0.6, COLOR.a), depth_shade);
+	open = vec4(COLOR.a, mat3(MODELVIEW_MATRIX) * CUSTOM1.xyz / length(MODEL_MATRIX[0].xyz));
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair
 }
 
@@ -82,13 +88,25 @@ vec3 passed_on(vec3 colour) {
 	return sqrt(colour) * colour / (colour + 0.01);
 }
 
+/** Light left after the hair on its way, of which a share ``clear`` met none: what met some went on from strand to strand
+ * (the forward half of Zinke's dual scattering, 2008; the number of strands met is -log(clear)). */
+vec3 through_hair(float clear, vec3 colour) {
+	clear = clamp(clear, 0.004, 1.0);
+	vec3 once = pow(colour, vec3(0.35));  // left of light after one strand, whichever way it leaves
+	vec3 left = clear + (1.0 - clear) * pass_through * pow(vec3(clear), -log(once));
+	return mix(vec3(1.0), left, depth_shade);
+}
+
 void fragment() {
 	vec3 t = normalize(along);
 	vec3 round = normalize(VIEW - t * dot(VIEW, t));
 	vec3 colour = pigment * mix(1.0 - root_shade, 1.0, smoothstep(0.0, 0.5, rise));
 	// Only the light from the sky uses ALBEDO; it comes from all sides and is passed on from strand to strand.
-	ALBEDO = mix(colour, passed_on(colour), sky_scatter) * open;
+	ALBEDO = mix(colour, passed_on(colour), sky_scatter) * through_hair(open.x, clamp(colour, vec3(0.002), vec3(0.98)));
 	NORMAL = normalize(mix(round, NORMAL, 0.6));
+	// What the hair itself hides is known already. Shadow maps are asked from outside it, or single strands would draw
+	// hard lines on their neighbours.
+	LIGHT_VERTEX = VERTEX + normalize(open.yzw + skin) * shadow_lift;
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.2;
 }
@@ -112,8 +130,12 @@ void light() {
 	float cos_phi = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 1e-4);
 	float cos_half = sqrt(clamp(0.5 + 0.5 * cos_phi, 0.0, 1.0));
 	float vl = dot(VIEW, LIGHT);
+	// Scales lie a little differently on each strand. One drawn for many shines as wide as all of them do together.
+	const float SCALES = 0.08;
+	float alone = 1.0 / stands_for;
 	float beta = roughness * roughness;
-	float jitter = (strand - 0.5) * 0.08;  // scales lie a little differently on each strand
+	beta = sqrt(beta * beta + (1.0 - alone) * SCALES * SCALES);
+	float jitter = (strand - 0.5) * SCALES * alone;
 	const float SHIFT = 0.035;
 
 	// R
@@ -139,5 +161,5 @@ void light() {
 
 	// The body hides a light behind it; so close to the skin the shadow map cannot tell.
 	float risen = smoothstep(-0.35, 0.15, dot(normalize(skin), LIGHT));
-	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * mix(open, 1.0, 0.15) * ATTENUATION * LIGHT_COLOR;
+	SPECULAR_LIGHT += max(fibre, vec3(0.0)) * risen * through_hair(open.x + dot(open.yzw, LIGHT), colour) * ATTENUATION * LIGHT_COLOR;
 }

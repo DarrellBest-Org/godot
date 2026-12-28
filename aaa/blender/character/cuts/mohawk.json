@@ -1,5 +1,5 @@
 {
-  "about": "A strip standing up from the forehead to the nape; the rest shaved to stubble.", "strands": 92, "points": 12, "width": 0.00012,
+  "about": "A strip standing up from the forehead to the nape; the rest shaved to stubble.", "strands": 138, "points": 12, "width": 0.000098,
   "areas": [
     {"where": {"across": [-2.1, 2.1], "up": [-34, 90]}, "blend": 0.3, "length": {"round": [[0, 8], [90, 10], [180, 5.5]]}, "taper": false, "comb": {"out": 1, "middle": 0.55, "back": 0.12}, "lift": 0.97, "stand": 1, "volume": 4, "stiff": 0.8, "texture": {"like": "choppy", "lock": 1.5, "pull": 0.8, "fray": 0.12, "ends": 0.22}},
     {"length": 0.18, "taper": false, "comb": {"down": 1, "back": 0.5}, "lift": 0.45, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}}

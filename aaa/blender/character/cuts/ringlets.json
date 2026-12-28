@@ -1,5 +1,5 @@
 {
-  "about": "Long curls to the shoulder.", "strands": 38, "points": 30, "width": 0.00022, "over_edge": true, "parted": true, "kink": 0.6,
+  "about": "Long curls to the shoulder.", "strands": 76, "points": 30, "width": 0.000156, "over_edge": true, "parted": true, "kink": 0.6,
   "areas": [
     {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "shoulder", "plus": -1.5}, "comb": {"parting": 1, "back": 0.9, "up": 0.2}, "then": {"down": 1, "back": 0.1}, "lift": 0.6, "volume": 3.8, "weight": 0.6, "texture": {"like": "curly", "lock": 2.6, "pull": 0.98, "fray": 0.04, "curl": [0.8, 4.4]}},
     {"length": {"to": "shoulder"}, "comb": {"crown": 0.6, "down": 1}, "lift": 0.5, "volume": 3.5, "weight": 0.6, "texture": {"like": "curly", "lock": 2.6, "pull": 0.98, "fray": 0.04, "curl": [0.8, 4.4]}}

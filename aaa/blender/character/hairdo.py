@@ -506,9 +506,9 @@ def _comb(
 
 
 def most_strands(cut: haircut.Haircut) -> int:
-    """As many strands as a game has room for: 4.8 MB of them, and no more than 62,000."""
+    """As many strands as a game has room for: 13 MB of them, and no more than 100,000."""
     wound = int(BUN_STRANDS * cut.tie.bun**2) if cut.tie else 0
-    return min(62_000, int(4.8e6 / (8 + 7 * cut.points))) - wound
+    return min(100_000, int(13e6 / (8 + 10 * cut.points))) - wound
 
 
 def comb_scalp(root: np.ndarray, normal: np.ndarray, skull: Skull, surface: Surface, who: Person) -> Locks:
@@ -646,12 +646,16 @@ def _loose(
 
     # The first hairs over the forehead and the temples are short, each its own length, and lie as they like.
     first = rng("first")
-    young = np.zeros(len(root)) if cut.over_edge else smooth(1.9, 0.1, edge) * smooth(100.0, 80.0, round_)
+    young = smooth(1.9, 0.1, edge) * smooth(100.0, 80.0, round_)
+    if cut.over_edge:  # only some of them: the rest is combed over its own edge
+        young = smooth(1.2, 0.1, edge) * smooth(118.0, 100.0, round_) * (rng("first/some").random(len(root)) < 0.2)
     sideburn = burn(round_, up)
-    young = young * (1.0 - falls) * (1.0 - sideburn)
+    young = young * (1.0 if cut.over_edge else 1.0 - falls) * (1.0 - sideburn)
     length *= 1.0 - young * first.uniform(0.15, 0.75, len(root))
     length *= 1.0 - taper * 0.45 * sideburn * smooth(-2.0, -20.0, up)
     length = np.minimum(length, 0.5 + 0.9 * first.random(len(root)) + 60.0 * (1.0 - young) ** 2)
+    if cut.over_edge:  # down at the edge of long hair, which would else hang over the forehead
+        length = np.where(young > 0.1, np.minimum(length, first.uniform(0.4, 1.3, len(root))), length)
     points = spread(root, length, guides, reach, (share, share[chosen]))
     points = root[:, None] + turn_about(points - root[:, None], normal, young * first.normal(0.0, 0.75, len(root)))
     clipped = np.maximum(taper * smooth(3.0, 0.5, edge) * smooth(100.0, 122.0, round_), 0.75 * taper * sideburn)
@@ -685,7 +689,7 @@ def _loose(
             0.4 if texture.whole else 1.0,
         )
         if cut.over_edge and texture.curl is None:  # locks part again into wisps of a few hairs
-            some, _ = gather(some, 0.22, 0.45 * draw.random(len(some)), 0.1, draw)
+            some, _ = gather(some, 0.22, 0.2 * draw.random(len(some)), 0.1, draw)
         if texture.curl:
             some = resample(some, cut.points)
             of = small if texture.whole else big
@@ -705,7 +709,7 @@ def _loose(
     points = resample(points, cut.points, root_bias=0.30 if cut.over_edge and cut.points > 12 else 0.0)
     # Every head has hairs that will not lie.
     stray = rng("stray")
-    astray = stray.random(len(root)) < (0.07 if cut.over_edge else 0.05)
+    astray = stray.random(len(root)) < (0.04 if cut.over_edge else 0.05)
     amount = mixed([area.texture.fray for area in areas]) * min(scale, 1.5) * np.where(astray, 2.5, 1.0)
     points = fray(points, amount * smooth(0.1, 1.5, length), 0.8, stray)
     halo = astray & ~tied & (length > 8.0)
@@ -713,7 +717,7 @@ def _loose(
         # Some stand off the rest: against the light they are the halo round a head.
         out = unit((points[halo] - skull.middle) * [1.0, 0.15, 1.0])
         t = np.linspace(0.0, 1.0, points.shape[1])[None, :, None]
-        points[halo] += out * t * stray.exponential(0.45, (len(out), 1, 1)).clip(0.0, 1.8)
+        points[halo] += out * t * stray.exponential(0.2, (len(out), 1, 1)).clip(0.0, 0.7)
     trim = rng("ends")
     points = shorten(points, 1.0 - mixed([area.texture.ends for area in areas]) * trim.random(len(root)) * ~tied)
     points = lay_out(points, surface, np.minimum(0.03 + 0.1 * trim.random(len(root)), 0.3 * length + 0.01))

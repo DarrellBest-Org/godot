@@ -180,4 +180,5 @@ def test_hair_beside_a_clipped_area_is_clipped_or_long(monkeypatch: pytest.Monke
     groom.grow(*SKINS, _Head(), WHO.__class__(hair_style="half_shaved"))
     length = wanted[0]
     assert (length < 0.6).sum() > 1000 and (length > 13.0).sum() > 1000
-    assert ((length > 0.6) & (length < 9.0)).sum() == 0
+    # Down at the front hairline is up to 1.3 cm long.
+    assert ((length > 1.35) & (length < 9.0)).sum() == 0

@@ -1,5 +1,5 @@
 {
-  "about": "Short at the back and sides, parted and brushed off the forehead.", "top": 5.8, "strands": 90, "points": 8, "parted": true,
+  "about": "Short at the back and sides, parted and brushed off the forehead.", "top": 5.8, "strands": 135, "width": 0.000098, "points": 8, "parted": true,
   "areas": [
     {"where": {"area": "top", "round": [0, 104]}, "length": {"top": 5.8, "sides": 4.2}, "blend": 4, "comb": {"parting": 1.1, "back": 0.75, "crown": 0.25}, "lift": 0.62, "volume": 2.5, "weight": 0.1, "texture": {"like": "soft", "ends": 0.2}},
     {"length": {"top": 4.6, "sides": 2.6}, "comb": {"crown": 1, "down": 0.9}, "lift": 0.45, "volume": 1.4, "texture": "soft"}

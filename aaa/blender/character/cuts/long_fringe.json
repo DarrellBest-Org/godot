@@ -1,8 +1,8 @@
 {
-  "about": "Long and straight with a full fringe down to the brows.", "strands": 80, "points": 14, "width": 0.000169, "parted": true, "over_edge": true,
+  "about": "Long and straight with a full fringe down to the brows.", "strands": 160, "points": 14, "width": 0.000120, "parted": true, "over_edge": true,
   "areas": [
-    {"where": {"round": [0, 72], "up": [4, 64]}, "blend": 0.6, "length": {"to": "brow", "plus": 0.3}, "comb": {"forward": 0.8, "down": 0.8}, "lift": 0.3, "volume": 2.2, "weight": 0.7, "stiff": 0.5, "texture": {"like": "sleek", "lock": 0.7, "pull": 0.4, "ends": 0.05}},
-    {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "chest"}, "comb": {"parting": 1, "back": 0.7}, "then": {"down": 1, "back": 0.1}, "lift": 0.35, "volume": 2, "stiff": 0.55, "weight": 0.9, "texture": {"like": "sleek", "ends": 0.12}},
+    {"where": {"round": [0, 72], "up": [4, 76]}, "blend": 0.6, "length": {"to": "brow", "plus": 0.3}, "comb": {"forward": 0.8, "down": 0.8}, "lift": 0.3, "volume": 2.2, "weight": 0.7, "stiff": 0.5, "texture": {"like": "sleek", "lock": 0.7, "pull": 0.4, "ends": 0.05}},
+    {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "chest"}, "comb": {"parting": 1, "back": 0.25}, "then": {"down": 1, "back": 0.1}, "lift": 0.35, "volume": 2, "stiff": 0.55, "weight": 0.9, "texture": {"like": "sleek", "ends": 0.12}},
     {"length": {"to": "chest"}, "comb": {"crown": 0.6, "down": 1, "back": 0.3}, "lift": 0.35, "volume": 2, "stiff": 0.55, "weight": 0.9, "texture": {"like": "sleek", "ends": 0.12}}
   ]
 }

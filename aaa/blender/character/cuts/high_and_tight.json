@@ -1,5 +1,5 @@
 {
-  "about": "Skin to well above the ears, a short flat top.", "strands": 106, "points": 5, "width": 0.000135,
+  "about": "Skin to well above the ears, a short flat top.", "strands": 159, "points": 5, "width": 0.000110,
   "areas": [
     {"where": {"over": [[0, 20], [45, 34], [90, 50], [180, 56]]}, "blend": 0.8, "length": {"top": 1.7, "front": 2.2, "sides": 1.2}, "comb": {"forward": 0.6, "up": 0.7}, "lift": 0.8, "volume": 1.2, "texture": {"like": "soft", "lock": 0.6, "pull": 0.3, "fray": 0.06}},
     {"length": {"up": [[0, 0.05], [17.5, 0.15], [35.0, 0.5], [50, 0.7]]}, "taper": false, "comb": {"down": 1, "crown": 0.4}, "lift": 0.4, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}}

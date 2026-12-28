@@ -105,8 +105,8 @@ def test_every_style_fits_a_game(style: str) -> None:
         assert "scalp" not in hair
         return
     strands, points = hair["scalp"].points.shape[:2]
-    assert 15_000 < strands <= 65_000
-    assert sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in hair.values()) < 7.5e6
+    assert 15_000 < strands <= 100_000
+    assert sum(len(h.points) * (8 + 10 * h.points.shape[1]) for h in hair.values()) < 16e6
     for part in hair.values():
         assert np.isfinite(part.points).all()
     # Hair starts at the skin and stays out of the head.
@@ -125,7 +125,8 @@ def test_a_receding_hairline_bares_the_temples_first() -> None:
         root = _grow(hair_style="crop", receding=loss)["scalp"].points[:, 0]
         side = np.abs(root[:, 0])
         ahead = root[:, 2] > 3.0
-        return root[ahead & (side < 1.5), 1].min(), root[ahead & (side > 4.0) & (side < 5.0), 1].min(), len(root)
+        middle, temple = root[ahead & (side < 1.5), 1], root[ahead & (side > 4.0) & (side < 5.0), 1]
+        return np.quantile(middle, 0.01), np.quantile(temple, 0.01), len(root)
 
     full, half = bare(0.0), bare(0.4)
     assert half[1] - full[1] > 0.5 and half[2] < full[2]
@@ -254,6 +255,21 @@ def test_scalp_shade_only_darkens_under_hair() -> None:
     crown = np.linalg.norm(atlas.position - [0.0, 14.5, -3.5], axis=-1) < 2.0
     crown &= atlas.covered
     assert black[crown].mean() < blond[crown].mean() < 170
+
+
+def test_scalp_does_not_shine_through_hair() -> None:
+    atlas = SKINS[1].atlas
+    surface = np.full((*atlas.covered.shape, 3), 200, np.uint8)
+
+    def dull(style: str) -> np.ndarray:
+        return groom.dull_scalp(surface, atlas, _Head.landmarks, 15.2, replace(WHO, hair_style=style))
+
+    assert np.array_equal(dull("bald"), surface)
+    crown = (np.linalg.norm(atlas.position - [0.0, 14.5, -3.5], axis=-1) < 2.0) & atlas.covered
+    neck = (atlas.position[..., 1] < atlas.position[atlas.covered][:, 1].min() + 1.0) & atlas.covered
+    out = dull("crop")
+    assert out[crown][:, 1:].max() < 60 and (out[crown][:, 0] == 200).all(), "neither oil nor shine, as rough as before"
+    assert neck.any() and (out[neck] == 200).all()
 
 
 def test_skin_is_shaded_under_the_beard_a_person_wears() -> None:
@@ -444,9 +460,9 @@ def test_all_example_people_grow_within_budget_and_deterministically() -> None:
         hair = groom.grow(*SKINS, _Head(), who)
         if who.hair_style != "bald":
             strands = len(hair["scalp"].points)
-            assert 15_000 < strands <= 65_000, (path.stem, strands)
-        payload = sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in hair.values())
-        assert payload < 7.5e6, (path.stem, payload)
+            assert 15_000 < strands <= 100_000, (path.stem, strands)
+        payload = sum(len(h.points) * (8 + 10 * h.points.shape[1]) for h in hair.values())
+        assert payload < 16e6, (path.stem, payload)
         for part in hair.values():
             assert np.isfinite(part.points).all()
         if who.hair_style in ("short", "long"):
@@ -465,9 +481,9 @@ def test_all_example_people_grow_within_budget_and_deterministically() -> None:
     for name in first:
         assert np.array_equal(first[name].points, second[name].points), name
         assert np.array_equal(first[name].colours, second[name].colours), name
-    payload_mb = sum(len(h.points) * (8 + 7 * h.points.shape[1]) for h in first.values()) / (1024.0 * 1024.0)
+    payload_mb = sum(len(h.points) * (8 + 10 * h.points.shape[1]) for h in first.values()) / (1024.0 * 1024.0)
     peak_mb = peak_bytes / (1024.0 * 1024.0)
     print(f"GROOM_BUDGET short_beard_38: {elapsed_ms:.0f} ms, peak={peak_mb:.1f} MB, hair={payload_mb:.2f} MB")
     assert elapsed_ms < 25_000.0, f"groom build took {elapsed_ms:.0f} ms (budget 25000 ms)"
     assert peak_mb < 350.0, f"groom peak Python memory {peak_mb:.1f} MB (budget 350 MB)"
-    assert payload_mb < 6.2, f"runtime .hair payload {payload_mb:.2f} MB (budget 6.2 MB)"
+    assert payload_mb < 13.0, f"runtime .hair payload {payload_mb:.2f} MB (budget 13 MB)"

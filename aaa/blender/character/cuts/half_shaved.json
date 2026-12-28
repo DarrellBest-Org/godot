@@ -1,5 +1,5 @@
 {
-  "about": "One side shaved close, the rest long and swept over to the other.", "strands": 75, "points": 15, "width": 0.000169, "over_edge": true,
+  "about": "One side shaved close, the rest long and swept over to the other.", "strands": 150, "points": 15, "width": 0.000120, "over_edge": true,
   "areas": [
     {"where": {"side": "right", "under": [[0, -20], [40, 24], [62, 36], [118, 36], [150, -10], [180, -60]]}, "blend": 0.3, "length": 0.25, "comb": {"down": 1, "back": 0.5}, "lift": 0.45, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}},
     {"where": {"area": "top", "round": [0, 125]}, "blend": 4, "length": {"to": "shoulder", "plus": -1}, "comb": {"left": 1, "back": 0.5, "up": 0.7}, "then": {"left": 0.3, "down": 1, "back": 0.2}, "lift": 0.5, "volume": 1.9, "stiff": 0.7, "weight": 0.5, "texture": {"like": "wavy", "curl": [0.25, 7.0], "pull": 0.35, "fray": 0.08, "ends": 0.1}},

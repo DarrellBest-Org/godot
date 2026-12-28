@@ -1,5 +1,5 @@
 {
-  "about": "Combed back into a bun at the back of the head.", "strands": 56, "points": 14, "width": 0.00013, "over_edge": true, "tie": {"up": 14, "tail": 3, "bun": 2.9},
+  "about": "Combed back into a bun at the back of the head.", "strands": 112, "points": 14, "width": 0.000092, "over_edge": true, "tie": {"up": 14, "tail": 3, "bun": 2.9},
   "areas": [
     {"length": 3, "comb": {"tie": 1}, "lift": 0.05, "volume": 0.6, "stiff": 0.35, "taper": false, "texture": {"like": "sleek", "pull": 0.3, "fray": 0.2}}
   ]

@@ -79,7 +79,10 @@ class Skin:
 
 
 def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
-    """How much of the light from all round reaches each point through the hair about it, 0 to 1, (n, points).
+    """The light that reaches each point through the hair about it, (n, points, 4).
+
+    First its share from all round, 0 to 1, then where it comes from: from a lamp in direction d (glTF axes) about
+    ``light[0] + light[1:] @ d`` gets here (the first two bands of spherical harmonics).
 
     ``points`` and ``cell`` in centimetres, ``width`` of a strand in metres. Hair is counted into cells; from each cell
     the hair on the way out is summed along the 26 ways out of it, and lets through what Beer and Lambert say."""
@@ -105,7 +108,7 @@ def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
 
     for spot, share in shares():
         thick += np.bincount(spot.ravel(), (share * hides).ravel(), thick.size).reshape(size)
-    through = np.zeros(size)
+    through = np.zeros((4, *size))
     ways = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]
     for way in ways:
         step = cell * float(np.linalg.norm(way))
@@ -117,8 +120,12 @@ def openness(points: np.ndarray, width: float, cell: float = 0.4) -> np.ndarray:
             shifted[into] = moved[out_of]
             moved = shifted
             passed = passed + moved
-        through += np.exp(-passed * step) / len(ways)
-    return np.asarray(sum(share * through.ravel()[spot] for spot, share in shares()))
+        light = np.exp(-passed * step) / len(ways)
+        through[0] += light
+        for axis in range(3):
+            through[axis + 1] += 3.0 * way[axis] / np.linalg.norm(way) * light
+    flat = through.reshape(4, -1)
+    return np.stack([np.asarray(sum(share * band[spot] for spot, share in shares())) for band in flat], -1)
 
 
 def write(path: Path, strands: Strands, ties: np.ndarray, width: float = 0.0) -> None:
@@ -132,13 +139,16 @@ def write(path: Path, strands: Strands, ties: np.ndarray, width: float = 0.0) ->
     head[:, 3], head[:, 7] = ties & 255, ties >> 8
     head[:, 4:7] = (strands.normals * 127).round().astype(np.int8).view(np.uint8)
     body = ((points - low) / size * 65535 + 0.5).astype("<u2")
-    light = openness(strands.points, width) if width else np.ones(points.shape[:2])
+    light = openness(strands.points, width) if width else np.tile([1.0, 0.0, 0.0, 0.0], (*points.shape[:2], 1))
+    lit = np.empty(light.shape, np.uint8)
+    lit[..., 0] = light[..., 0] * 255 + 0.5
+    lit[..., 1:] = (np.clip(light[..., 1:], -1.0, 1.0) * 127).round().astype(np.int8).view(np.uint8)
     path.write_bytes(
         b"AHR3"
         + struct.pack("<II6f", len(points), points.shape[1], *low, *size)
         + head.tobytes()
         + body.tobytes()
-        + (light * 255 + 0.5).astype(np.uint8).tobytes()
+        + lit.tobytes()
     )
 
 
@@ -257,8 +267,8 @@ def _grow_made_up(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
         # Grey starts at the temples. Locks differ a little, as the sun and age leave them.
         round_, up = skull.angles(made.roots)
         temple = smooth(95.0, 55.0, round_) * smooth(45.0, 20.0, up)
-        colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.32 if cut.over_edge else 0.22)
-        colour *= rng.lognormal(0.0, 0.26 if cut.over_edge else 0.12, made.lock.max() + 1)[made.lock, None]
+        colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.12)
+        colour *= rng.lognormal(0.0, 0.14 if cut.over_edge else 0.08, made.lock.max() + 1)[made.lock, None]
         out["scalp"] = Strands(made.points, made.normals, colour, made.roots)
 
     if who.beard > 0.0:
@@ -323,6 +333,21 @@ def widths(who: Person) -> dict[str, float]:
 def scatter(who: Person) -> dict[str, float]:
     """Share of the light each groom's strands pass on to each other, where it is not the usual one."""
     return {"beard": round(float(np.interp(who.beard_length, [0.4, 1.5], [0.3, 1.0])), 3)}
+
+
+def dull_scalp(surface: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: float, who: Person) -> np.ndarray:
+    """The skin's surface map (roughness, oil, cavity) under hair: no light gets in there to shine back out."""
+    if not haircut.load(who.hair_style).areas:
+        return surface
+    step = max(1, surface.shape[0] // 1024)
+    p = atlas.position[::step, ::step].astype(np.float64)
+    cover = hairdo.cover(p.reshape(-1, 3), hairdo.Skull(landmarks, top), who).reshape(p.shape[:2])
+    shown = Image.fromarray((1.0 - cover).astype(np.float32))
+    out = surface.copy()
+    out[..., 1:] = np.round(
+        surface[..., 1:] * np.asarray(shown.resize(surface.shape[1::-1], Image.Resampling.BILINEAR))[..., None]
+    )
+    return out
 
 
 def shade_scalp(albedo: np.ndarray, atlas: Atlas, landmarks: np.ndarray, top: float, who: Person) -> np.ndarray:

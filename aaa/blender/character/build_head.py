@@ -514,7 +514,9 @@ def main(argv: list[str]) -> None:
             maps["surface"], maps["normal"] = join.sheen(maps["surface"], maps["normal"], atlas.position)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo_hair))
         if source is None:
-            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)
+            top = bare[:, 1].max()
+            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, top, who)
+            maps["surface"] = groom.dull_scalp(maps["surface"], atlas, head.landmarks, top, who)
         elif name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
@@ -566,6 +568,7 @@ def main(argv: list[str]) -> None:
     if source is None:
         sidecar["widths"] = groom.widths(who)
         sidecar["taper"] = 0.7  # cut hair is nearly as thick at its ends: thinner, they let the light through
+        sidecar["roughness"] = 0.54  # as far as the scales of real hair spread its shine; smoother looks wet
         sidecar["scatter"] = groom.scatter(who)
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)

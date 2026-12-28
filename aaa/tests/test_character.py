@@ -93,13 +93,16 @@ def test_hair_inside_a_mass_of_it_gets_little_light() -> None:
     rng = np.random.default_rng(1)
     root = np.concatenate([rng.uniform(-3.0, 3.0, (6_000, 1, 2)), np.zeros((6_000, 1, 1))], 2)
     points = root + np.linspace(0.0, 1.0, 8)[None, :, None] * [0.0, 0.0, 6.0]
-    light = groom.openness(points, 0.0001)
+    lit = groom.openness(points, 0.0001)
+    light = lit[..., 0]
     middle = np.abs(root[:, 0, :2]).max(1) < 1.0
     assert light.min() >= 0.0 and light.max() <= 1.0
     assert light[middle][:, 4].max() < 0.15 < 0.25 < light[middle][:, -1].min(), "dark inside, lit at the ends"
     assert light[~middle][:, 4].max() > 0.3, "and at the sides"
+    edge = root[:, 0, 0] > 2.7
+    assert lit[edge][:, 4, 1].mean() > 0.15 and abs(lit[edge][:, 4, 2].mean()) < 0.05, "it comes in from the open side"
     few = groom.openness(points[:20], 0.0001)
-    assert few.min() > 0.95, "single hairs hide nothing"
+    assert few[..., 0].min() > 0.95, "single hairs hide nothing"
 
 
 @pytest.fixture(scope="module")
