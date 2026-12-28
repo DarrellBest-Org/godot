@@ -3433,8 +3433,11 @@
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="512">
+			The largest pipeline cache that is used again, in mebibytes. A cache only ever grows: it also keeps the pipelines of older versions of the project. If its file is larger than this when the application starts, a new one is started, and the driver has to build the pipelines again unless it kept them in a cache of its own. If [code]0[/code], there is no limit.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
-			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
+			How much the pipeline cache has to grow before it is saved to disk again while the application runs, in mebibytes. The lower the value, the more often it is saved. The whole cache is written each time, so a large one has to grow by at least an eighth. What is new is always saved when the application closes.
 		</member>
 		<member name="rendering/rendering_device/pipeline_compilation/max_background_threads" type="int" setter="" getter="" default="0">
 			How many of the threads set by [member rendering/rendering_device/pipeline_compilation/max_threads] may compile pipelines that nothing waits for: the ones that only draw faster what a general one (an ubershader) draws already. If [code]0[/code], all but one.

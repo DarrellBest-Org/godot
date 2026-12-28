@@ -8747,6 +8747,15 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	DirAccess::make_dir_recursive_absolute(pipeline_cache_file_path.get_base_dir());
 
 	if (FileAccess::exists(pipeline_cache_file_path)) {
+		// Whatever was ever built stays in it, also what no version of the project uses any more, and a driver has no way to take single
+		// pipelines out. So one that has grown past the limit is started again.
+		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
+		const int64_t file_size = FileAccess::get_size(pipeline_cache_file_path);
+		if (max_size_mb > 0 && file_size > max_size_mb * 1024 * 1024) {
+			print_verbose(vformat("The PSO cache (%.1f MiB) is over its limit of %d MiB. Starting a new one.", file_size / (1024.0f * 1024.0f), max_size_mb));
+			return Vector<uint8_t>();
+		}
+
 		Error file_error;
 		Vector<uint8_t> file_data = FileAccess::get_file_as_bytes(pipeline_cache_file_path, &file_error);
 		return file_data;
@@ -8790,17 +8799,27 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	}
 
 	{
+		if (!p_closing) {
+			// Asking for the size makes some drivers go through the whole cache, and pipelines come by the hundred.
+			const uint64_t now = OS::get_singleton()->get_ticks_msec();
+			if (now - pipeline_cache_checked_msec < PIPELINE_CACHE_CHECK_INTERVAL_MSEC) {
+				return;
+			}
+			pipeline_cache_checked_msec = now;
+		}
+
 		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
 		ERR_FAIL_COND(!new_pipelines_cache_size);
-		size_t difference = new_pipelines_cache_size - pipeline_cache_size;
 
 		bool must_save = false;
 
 		if (p_closing) {
-			must_save = difference > 0;
+			must_save = new_pipelines_cache_size > pipeline_cache_size;
 		} else {
-			float save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
-			must_save = difference > 0 && difference / (1024.0f * 1024.0f) >= save_interval;
+			// The whole file is written each time, so the larger it is, the more has to be new.
+			const double save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
+			const double needed = MAX(save_interval * 1024.0 * 1024.0, pipeline_cache_size / 8.0);
+			must_save = new_pipelines_cache_size > pipeline_cache_size && new_pipelines_cache_size - pipeline_cache_size >= needed;
 		}
 
 		if (must_save) {
@@ -8820,9 +8839,8 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	RenderingDevice *self = static_cast<RenderingDevice *>(p_data);
 
-	self->_thread_safe_.lock();
+	// Without the lock: copying a large cache takes long, and the renderer would wait for it. The cache is not freed before this is done.
 	Vector<uint8_t> cache_blob = self->driver->pipeline_cache_serialize();
-	self->_thread_safe_.unlock();
 
 	if (cache_blob.is_empty()) {
 		return;

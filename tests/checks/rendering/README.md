@@ -219,3 +219,9 @@ Other threads may make and free things while the drawing thread looks through th
     godot --path tests/checks/rendering --render-thread safe res://culling_while_freeing.tscn
 
 It prints OK after 10 seconds, or crashes. Run it with `--render-thread separate` too.
+
+The file of built pipelines is used again, takes no memory while the project runs, and is started again once it is over `rendering/rendering_device/pipeline_cache/max_size_mb`:
+
+    godot --path tests/checks/rendering res://pipeline_cache.tscn
+
+It starts itself three times and prints OK when all of it holds. It needs a real Vulkan driver: software Vulkan keeps nothing in its pipeline cache.
