@@ -54,11 +54,10 @@ def ball(
     made.data.polygons.foreach_set("use_smooth", [True] * len(made.data.polygons))
 
 
-def face(kit: Path, neutral: ict_face.Head, shapes: list[np.ndarray], who: person.Person) -> ict_face.Head:
+def face(kit: Path, neutral: ict_face.Head, shapes: np.ndarray, who: person.Person) -> ict_face.Head:
     """The bones, the age and the resting lids and lips of this person, as ``build_head.py`` makes them."""
     head = copy.copy(neutral)
-    weights = np.random.default_rng(who.seed).normal(size=len(shapes)) * who.spread
-    head.vertices = neutral.vertices + sum(w * shape for w, shape in zip(weights, shapes, strict=True))
+    head.vertices = ict_face.mix(neutral.vertices, shapes, who.seed, who.spread, who.sex)
     bones.shape(head, who)
     ageing.age(head, who)
     skin = slice(ict_face.SKIN_VERTICES)
@@ -125,7 +124,7 @@ def main() -> None:
         "iris": material("iris", (0.05, 0.04, 0.03), 0.2),
     }
     neutral = ict_face.load(args.kit, 0, 0.0)
-    shapes = [ict_face._vertices(path) - neutral.vertices for path in sorted(args.kit.glob("identity*.obj"))]
+    shapes = np.array([ict_face._vertices(path) - neutral.vertices for path in sorted(args.kit.glob("identity*.obj"))])
     for row, line in enumerate(seeds(args.first, args.columns, args.rows)):
         for column, seed in enumerate(line):
             made = face(args.kit, neutral, shapes, dataclasses.replace(who, seed=seed))

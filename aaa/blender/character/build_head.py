@@ -32,6 +32,7 @@ import bones
 import expressions
 import fit_scan
 import folds
+import glb_tangents
 import godot_import
 import groom
 import ict_face
@@ -438,7 +439,7 @@ def main(argv: list[str]) -> None:
         garment = scan_maps.garment(scan, source, fit, COLLAR)
         tuck(head, garment[0])
     else:
-        head = ict_face.load(options.kit, who.seed, who.spread)
+        head = ict_face.load(options.kit, who.seed, who.spread, who.sex)
         bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
@@ -543,6 +544,7 @@ def main(argv: list[str]) -> None:
         export_cameras=False,
         export_lights=False,
     )
+    glb_tangents.settle(out / "head.glb")
     rims = (head.landmarks[42:48], head.landmarks[36:42])
     teeth = np.unique([i for polygon in head.faces[slice(*ict_face.TEETH)] for i in polygon])
     sidecar = {

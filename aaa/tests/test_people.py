@@ -290,11 +290,30 @@ def test_quick_noise_is_as_strong_as_noise(atlas: Atlas) -> None:
 
 
 @pytest.mark.parametrize(
-    "wrong", [{"age": 12}, {"age": 99}, {"melanin": 1.2}, {"oil": -0.1}, {"beard": 2}, {"hair_style": "wig"}]
+    "wrong",
+    [{"age": 12}, {"age": 99}, {"melanin": 1.2}, {"oil": -0.1}, {"beard": 2}, {"hair_style": "wig"}, {"sex": "robot"}],
 )
 def test_impossible_people_are_refused(wrong: dict) -> None:
     with pytest.raises(ValueError, match=next(iter(wrong))):
         Person(**wrong)
+
+
+def test_a_sex_brings_its_own_defaults_and_leaves_what_is_given(tmp_path: Path) -> None:
+    def read(text: str) -> Person:
+        (tmp_path / "who.json").write_text(text, encoding="utf-8")
+        return load(tmp_path / "who.json")
+
+    woman, man = read('{"sex": "female"}'), read('{"sex": "male", "lips": 0.9}')
+    assert woman.brow_ridge < Person().brow_ridge < man.brow_ridge
+    assert woman.lips > Person().lips and man.lips == 0.9
+    assert read("{}") == Person()
+
+
+def test_only_women_have_no_beard_under_the_skin(atlas: Atlas) -> None:
+    beard = np.ones(atlas.position.shape[:2], np.float32)
+    shadow = {sex: person_skin._roots(atlas.position, beard, replace(WHO, sex=sex)) for sex in ("", "female", "male")}
+    assert not shadow["female"].any() and shadow["male"].max() > 0.05
+    assert np.array_equal(shadow["male"], shadow[""])
 
 
 def test_unknown_settings_are_refused(tmp_path: Path) -> None:

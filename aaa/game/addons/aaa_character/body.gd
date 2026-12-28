@@ -1,0 +1,193 @@
+class_name AaaBody
+extends Node3D
+## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
+
+const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
+
+var skeleton: Skeleton3D
+## Two surfaces: the skin up to the ring around the neck, and above it the plain head that it was made with.
+var skin: MeshInstance3D
+var wardrobe: AaaWardrobe
+var sliders: AaaBodySliders
+## Moves the shoulders along with raised arms. `active = false` turns it off.
+var collarbones: AaaCollarbones
+## Keeps the arms out of the body. `active = false` turns it off.
+var solid_body: AaaSolidBody
+## Shares out the turn of the hands along the forearms.
+var forearms: AaaForearms
+## A `PoseDriver3D` for each joint that keeps its shape when it bends. Empty in an engine without that class.
+var joints: Array[SkeletonModifier3D] = []
+## All that `body.json` says: what the body measures, its sliders, the ring for a head.
+var info := {}
+## One that build_head.py made for this body's neck, or null for the plain one.
+var head: AaaHead
+
+var _parts := {}  # what it wears of its own clothes, by slot
+var _folder := ""
+var _numbers: PackedVector2Array  # of the skin's vertices, as build_body.py counted them
+
+
+## Loads the body in a folder, or returns null.
+static func from(folder: String) -> AaaBody:
+	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("body.json")))
+	var model := _model(folder.path_join("body.glb"))
+	if model == null or not about is Dictionary:
+		push_error("AaaBody: no body in %s" % folder)
+		if model != null:
+			model.free()
+		return null
+	var out := AaaBody.new()
+	out.info = about
+	out._folder = folder
+	out.add_child(model)
+	out.skin = AaaWardrobe.all_in(model, "MeshInstance3D")[0]
+	out.skeleton = AaaWardrobe.all_in(model, "Skeleton3D")[0]
+	out.wardrobe = AaaWardrobe.new()
+	out.wardrobe.skeleton = out.skeleton
+	out.wardrobe.body = out.skin
+	out._numbers = out.skin.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
+	out.sliders = AaaBodySliders.new()
+	out.sliders.skeleton = out.skeleton
+	out.sliders.sliders = about.sliders
+	out.sliders.bone_moves = about.bone_moves
+	out.sliders.wardrobe = out.wardrobe
+	var maps := {
+		"albedo_texture": _map(folder.path_join("body_albedo.jpg")),
+		"normal_texture": _map(folder.path_join("body_normal.png")),
+		"surface_texture": _map(folder.path_join("body_surface.jpg")),
+		"pore_normal": _map(folder.path_join("pore_normal.png")),
+	}
+	for surface in out.skin.mesh.get_surface_count():
+		var material := ShaderMaterial.new()
+		material.shader = preload("shaders/skin.gdshader")
+		for map: String in maps:
+			material.set_shader_parameter(map, maps[map])
+		material.set_shader_parameter("use_surface_texture", true)
+		material.set_shader_parameter("pore_strength", 1.0)
+		material.set_shader_parameter("transmission", 1.2)  # as on faces
+		material.set_shader_parameter("pore_tiling", PORE_TILES)
+		out.skin.set_surface_override_material(surface, material)
+	out.add_child(out.wardrobe)
+	out.add_child(out.sliders)
+	out.collarbones = AaaCollarbones.new()
+	out.collarbones.name = "Collarbones"
+	out.skeleton.add_child(out.collarbones)  # each works on what the ones before it leave, the joints last
+	out.solid_body = AaaSolidBody.new()
+	out.solid_body.name = "SolidBody"
+	out.solid_body.tubes = about.get("tubes", {})
+	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
+	out.solid_body.hands = about.get("hands", [[], []])
+	out.skeleton.add_child(out.solid_body)
+	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+		if out._parts.erase(slot):
+			out.solid_body.worn = out._parts.values())
+	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
+	out.forearms = AaaForearms.new()
+	out.forearms.name = "Forearms"
+	out.skeleton.add_child(out.forearms)
+	out._add_joints(about.get("bends", {}))
+	return out
+
+
+## The skin and all that is worn follow the joints with the shapes that they have for it.
+func _add_joints(bends: Dictionary) -> void:
+	if not ClassDB.class_exists(&"PoseDriver3D"):
+		return
+	for bone: String in bends:
+		var driver: SkeletonModifier3D = ClassDB.instantiate(&"PoseDriver3D")
+		driver.name = bone + "Shapes"
+		skeleton.add_child(driver)
+		driver.set("bone_name", bone)
+		driver.set("falloff", 0.5)
+		for pose: Dictionary in bends[bone]:
+			var r: Array = pose.rotation
+			driver.call("add_pose", Quaternion(r[0], r[1], r[2], r[3]).normalized(), StringName(pose.shape))
+		joints.append(driver)
+	wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	_drive()
+
+
+func _drive() -> void:
+	for driver in joints:
+		var meshes: Array[NodePath] = []
+		for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+			if not mesh.is_queued_for_deletion() and mesh.find_blend_shape_by_name(driver.call("get_pose_blend_shape", 0)) >= 0:
+				meshes.append(driver.get_path_to(mesh))
+		driver.set("meshes", meshes)
+
+
+## Puts on a part that was built with the body, such as "suit". Returns whether it worked.
+func wear(part: String, slot := &"suit") -> bool:
+	var model := _model(_folder.path_join(part + ".glb"))
+	if model == null:
+		push_error("AaaBody: no %s in %s" % [part, _folder])
+		return false
+	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
+		_parts[slot] = part
+		solid_body.worn = _parts.values()
+		return true
+	model.free()
+	return false
+
+
+## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
+func covered_by(part: String) -> PackedByteArray:
+	var listed := {}
+	for number: float in info.covered.get(part, []):
+		listed[int(number)] = true
+	var out := PackedByteArray()
+	for number: Vector2 in _numbers:
+		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
+	return out
+
+
+## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
+## worked.
+func put_on_head(folder: String) -> bool:
+	var new := AaaHead.new()
+	new.folder = folder
+	if new.mount == Transform3D.IDENTITY and not new.rebuild():
+		new.free()
+		return false
+	var hidden := PackedByteArray()
+	hidden.resize(skin.mesh.surface_get_array_len(1) if skin.mesh is ArrayMesh else skin.mesh.surface_get_arrays(1)[0].size())
+	hidden.fill(1)
+	new.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone("Head")) * new.mount
+	if not wardrobe.wear(&"head", new, [PackedByteArray(), hidden], &"Head"):
+		new.free()
+		return false
+	head = new
+	if not skeleton.skeleton_updated.is_connected(_bend_neck):
+		skeleton.skeleton_updated.connect(_bend_neck)
+	return true
+
+
+func _bend_neck() -> void:
+	if not is_instance_valid(head) or wardrobe.worn(&"head") != head:
+		return
+	var neck_bone := skeleton.find_bone("Neck")
+	var head_bone := skeleton.find_bone("Head")
+	head.follow_neck(
+		skeleton.get_bone_global_pose(neck_bone), skeleton.get_bone_global_pose(head_bone),
+		skeleton.get_bone_global_rest(neck_bone), skeleton.get_bone_global_rest(head_bone)
+	)
+
+
+static func _map(path: String) -> Texture2D:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		return load(path)
+	var image := Image.load_from_file(path)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
+## An imported scene in a project, or a file anywhere else.
+static func _model(path: String) -> Node3D:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		return (load(path) as PackedScene).instantiate()
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		return null
+	return document.generate_scene(state)
