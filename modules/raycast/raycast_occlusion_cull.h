@@ -108,6 +108,7 @@ private:
 		LocalVector<uint32_t> indices;
 		LocalVector<float> xformed_vertices;
 		Transform3D xform;
+		uint64_t revision = 0; // Another one for each time the buffers are filled, unique in the scenario.
 		bool enabled = true;
 		bool removed = false;
 	};
@@ -129,10 +130,25 @@ private:
 		// What the commit thread needs of an instance. The buffers belong to the instance, and only update() changes
 		// or frees them, once the commit thread has finished.
 		struct CommitGeometry {
+			RID instance;
+			uint64_t revision = 0;
 			const float *vertices = nullptr;
 			const uint32_t *indices = nullptr;
 			uint32_t vertex_count = 0;
 			uint32_t triangle_count = 0;
+		};
+
+		// What one of the two Embree scenes holds of an instance.
+		struct SceneGeometry {
+			uint32_t id = 0;
+			uint64_t revision = 0;
+			uint64_t commit = 0; // The last commit that had the instance in it.
+		};
+
+		struct EmbreeScene {
+			RTCScene scene = nullptr;
+			RTCBuildQuality quality = RTC_BUILD_QUALITY_LOW;
+			HashMap<RID, SceneGeometry> geometries;
 		};
 
 		Thread *commit_thread = nullptr;
@@ -141,7 +157,9 @@ private:
 		bool commit_done = true;
 		bool dirty = false;
 
-		RTCScene ebr_scene[2] = { nullptr, nullptr };
+		EmbreeScene ebr_scenes[2];
+		uint64_t commit_count = 0;
+		uint64_t revision_count = 0;
 		int current_scene_idx = 0;
 
 		HashMap<RID, OccluderInstance> instances;
@@ -153,7 +171,8 @@ private:
 		void _update_dirty_instance(int p_idx, RID *p_instances, bool p_use_threads);
 		void _transform_vertices_thread(uint32_t p_thread, TransformThreadData *p_data);
 		void _transform_vertices_range(const Vector3 *p_read, float *p_write, const Transform3D &p_xform, int p_from, int p_to);
-		static void _commit_scene(void *p_ud);
+		static void _commit_scene_thread(void *p_ud);
+		void _commit_scene();
 		void free();
 		void update();
 
@@ -165,9 +184,10 @@ private:
 
 	static const int TILE_SIZE = 4;
 	static const int TILE_RAYS = TILE_SIZE * TILE_SIZE;
+	static const int MAX_BUILD_THREADS = 4;
 
 	RTCDevice ebr_device = nullptr;
-	RID_PtrOwner<Occluder> occluder_owner;
+	RID_PtrOwner<Occluder, true> occluder_owner;
 	HashMap<RID, Scenario> scenarios;
 	HashMap<RID, RaycastHZBuffer> buffers;
 	RSE::ViewportOcclusionCullingBuildQuality build_quality;

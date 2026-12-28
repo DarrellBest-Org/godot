@@ -391,39 +391,81 @@ void RaycastOcclusionCull::Scenario::free() {
 		commit_thread = nullptr;
 	}
 
-	for (int i = 0; i < 2; i++) {
-		if (ebr_scene[i]) {
-			rtcReleaseScene(ebr_scene[i]);
-			ebr_scene[i] = nullptr;
+	for (EmbreeScene &ebr_scene : ebr_scenes) {
+		if (ebr_scene.scene) {
+			rtcReleaseScene(ebr_scene.scene);
+			ebr_scene.scene = nullptr;
 		}
+		ebr_scene.geometries.clear();
 	}
 }
 
-void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
-	Scenario *scenario = (Scenario *)p_ud;
-	RTCDevice device = raycast_singleton->ebr_device;
-	RTCScene &scene = scenario->ebr_scene[1 - scenario->current_scene_idx];
+void RaycastOcclusionCull::Scenario::_commit_scene_thread(void *p_ud) {
+	((Scenario *)p_ud)->_commit_scene();
+}
 
-	// With thousands of occluders, taking the old scene apart and filling the new one takes several milliseconds,
-	// so it's done here rather than by the thread that draws.
-	if (scene) {
+void RaycastOcclusionCull::Scenario::_commit_scene() {
+	RTCDevice device = raycast_singleton->ebr_device;
+	EmbreeScene &ebr_scene = ebr_scenes[1 - current_scene_idx];
+	RTCScene &scene = ebr_scene.scene;
+	HashMap<RID, SceneGeometry> &geometries = ebr_scene.geometries;
+
+	if (scene && ebr_scene.quality != commit_quality) {
 		rtcReleaseScene(scene);
+		scene = nullptr;
+		geometries.clear();
 	}
 
-	scene = rtcNewScene(device);
-	rtcSetSceneBuildQuality(scene, scenario->commit_quality);
+	if (!scene) {
+		// A dynamic scene of low quality keeps a tree for each geometry, and a commit only builds those of new
+		// geometries and the one above them all. The project's quality goes to the geometries' own trees. Any other kind
+		// of scene is built from nothing each time, hundreds of milliseconds for a city, because one occluder came.
+		scene = rtcNewScene(device);
+		rtcSetSceneBuildQuality(scene, RTC_BUILD_QUALITY_LOW);
+		rtcSetSceneFlags(scene, RTC_SCENE_FLAG_DYNAMIC);
+		ebr_scene.quality = commit_quality;
+	}
 
-	for (const CommitGeometry &source : scenario->commit_geometries) {
+	commit_count++;
+
+	for (const CommitGeometry &source : commit_geometries) {
+		SceneGeometry *geometry = geometries.getptr(source.instance);
+
+		if (geometry && geometry->revision == source.revision) {
+			geometry->commit = commit_count;
+			continue;
+		}
+
+		if (geometry) {
+			rtcDetachGeometry(scene, geometry->id); // It moved or has another shape.
+		} else {
+			geometry = &geometries.insert(source.instance, SceneGeometry())->value;
+		}
+
 		RTCGeometry geom = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
+		rtcSetGeometryBuildQuality(geom, commit_quality);
 		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, source.vertices, 0, sizeof(float) * 3, source.vertex_count);
 		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, source.indices, 0, sizeof(uint32_t) * 3, source.triangle_count);
 		rtcCommitGeometry(geom);
-		rtcAttachGeometry(scene, geom);
+		geometry->id = rtcAttachGeometry(scene, geom);
+		geometry->revision = source.revision;
+		geometry->commit = commit_count;
 		rtcReleaseGeometry(geom);
 	}
 
+	// Those that went or were turned off since this scene was last committed, two commits ago.
+	for (HashMap<RID, SceneGeometry>::Iterator E = geometries.begin(); E;) {
+		HashMap<RID, SceneGeometry>::Iterator next = E;
+		++next;
+		if (E->value.commit != commit_count) {
+			rtcDetachGeometry(scene, E->value.id);
+			geometries.remove(E);
+		}
+		E = next;
+	}
+
 	rtcCommitScene(scene);
-	scenario->commit_done = true;
+	commit_done = true;
 }
 
 void RaycastOcclusionCull::Scenario::update() {
@@ -463,6 +505,13 @@ void RaycastOcclusionCull::Scenario::update() {
 		}
 	}
 
+	for (const RID &instance : dirty_instances_array) {
+		OccluderInstance *occ_inst = instances.getptr(instance);
+		if (occ_inst) {
+			occ_inst->revision = ++revision_count;
+		}
+	}
+
 	dirty_instances.clear();
 	dirty_instances_array.clear();
 	removed_instances.clear();
@@ -483,6 +532,8 @@ void RaycastOcclusionCull::Scenario::update() {
 		}
 
 		CommitGeometry geometry;
+		geometry.instance = E.key;
+		geometry.revision = occ_inst->revision;
 		geometry.vertices = occ_inst->xformed_vertices.ptr();
 		geometry.indices = occ_inst->indices.ptr();
 		geometry.vertex_count = MAX(occ_inst->xformed_vertices.size() / 3, 1u) - 1; // The last element is the padding, not a vertex.
@@ -492,7 +543,7 @@ void RaycastOcclusionCull::Scenario::update() {
 
 	dirty = false;
 	commit_done = false;
-	commit_thread->start(&Scenario::_commit_scene, this);
+	commit_thread->start(&Scenario::_commit_scene_thread, this);
 }
 
 void RaycastOcclusionCull::Scenario::_raycast(uint32_t p_idx, const RaycastThreadData *p_raycast_data) const {
@@ -502,7 +553,7 @@ void RaycastOcclusionCull::Scenario::_raycast(uint32_t p_idx, const RaycastThrea
 	rtcInitIntersectArguments(&args);
 	args.flags = RTC_RAY_QUERY_FLAG_COHERENT;
 	args.context = &context;
-	rtcIntersect16((const int *)&p_raycast_data->masks[p_idx * TILE_RAYS], ebr_scene[current_scene_idx], &p_raycast_data->rays[p_idx], &args);
+	rtcIntersect16((const int *)&p_raycast_data->masks[p_idx * TILE_RAYS], ebr_scenes[current_scene_idx].scene, &p_raycast_data->rays[p_idx], &args);
 }
 
 void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32_t *p_valid_masks, uint32_t p_tile_count) const {
@@ -511,7 +562,7 @@ void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32
 		return; // Embree is initialized on demand when there is some scenario with occluders in it.
 	}
 
-	if (ebr_scene[current_scene_idx] == nullptr) {
+	if (ebr_scenes[current_scene_idx].scene == nullptr) {
 		return;
 	}
 
@@ -670,7 +721,11 @@ void RaycastOcclusionCull::_init_embree() {
 	_MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
 
-	String settings = vformat("threads=%d", MAX(1, OS::get_singleton()->get_processor_count() - 2));
+	// These threads are Embree's own, not the WorkerThreadPool's. Every one of them is woken for each rebuild and spins
+	// until it is over, whether or not there is work left for it. One for every processor would leave none for the
+	// threads that make the frame, and more than a few don't make a rebuild shorter.
+	const int thread_count = CLAMP(OS::get_singleton()->get_processor_count() / 2, 1, MAX_BUILD_THREADS);
+	String settings = vformat("threads=%d", thread_count);
 	ebr_device = rtcNewDevice(settings.utf8().ptr());
 }
 

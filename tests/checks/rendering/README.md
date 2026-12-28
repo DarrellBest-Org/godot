@@ -90,6 +90,10 @@ In a streamed world with thousands of occluders, one that comes or goes must not
 
 It compares a frame in which one of 6,000 occluders comes with one in which nothing does, and allows 2.5 ms more. With a separate rendering thread it measures almost nothing. Run it on a machine that does nothing else.
 
+Occluders that come, go, move, change their shape or are turned off and on, in any order and at every build quality, must hide exactly what stands behind them:
+
+    godot --path tests/checks/rendering --resolution 720x720 res://occluder_changes.tscn
+
 A game that closes while its pipelines are still built in the background must end by itself:
 
     godot --path tests/checks/rendering res://quit_while_building.tscn
