@@ -238,6 +238,13 @@ func _check_audio_sync() -> Dictionary:
 	var after_stop_rows := _row_speakers_and_texts(view)
 	var idle_after_stop := not view.is_processing()
 
+	view.play_audio(0.5)
+	player.stop()
+	view.sync_audio()
+	view.show_sound_captions = false
+	var after_external_stop := _row_speakers_and_texts(view)
+	view.show_sound_captions = true
+
 	# Language/track swap while paused -> translated cue appears immediately without advancing time.
 	var translated := SubtitleTrack.new()
 	translated.add_cue(0.2, 1.8, "Maintenez la position.", "Alice")
@@ -302,6 +309,7 @@ func _check_audio_sync() -> Dictionary:
 		"at_0_5_seek_back": at_0_5_seek_back,
 		"after_stop_rows": after_stop_rows,
 		"idle_after_stop": idle_after_stop,
+		"after_external_stop": after_external_stop,
 		"after_paused_track_swap": after_paused_track_swap,
 		"before_free_count": before_free_count,
 		"after_free_rows": after_free_rows,
@@ -511,6 +519,9 @@ func _check_sound_and_arrows() -> Dictionary:
 	root.add_child(view)
 	await process_frame
 
+	var silent := AudioStreamPlayer.new()
+	root.add_child(silent)
+	view.bind_audio(silent)
 	view.push_sound_caption("[glass shatters]", 0.25, NAN, source_node)
 	var live_rows := view.get_displayed_rows()
 	var live_proc_on := view.is_processing()
@@ -518,10 +529,17 @@ func _check_sound_and_arrows() -> Dictionary:
 	var live_sym := String(live_rows[0]["direction_symbol"]) if not live_rows.is_empty() else ""
 	var live_arrow_vis := bool(live_rows[0]["arrow_visible"]) if not live_rows.is_empty() else false
 
+	source_node.position = Vector3(10.0, 0.0, 0.0)
+	view._process(0.01)
+	var moved := view.get_displayed_rows()
+	var moved_sym := String(moved[0]["direction_symbol"]) if not moved.is_empty() else ""
+
 	# Advance past TTL -> caption must vanish and _process must turn off automatically.
 	view._process(0.30)
 	var after_expire_count := view.get_displayed_rows().size()
 	var after_expire_proc := view.is_processing()
+	view.unbind_audio()
+	silent.queue_free()
 
 	# Filter toggle: show_sound_captions = false must keep speech visible even behind 10 concurrent sound cues.
 	var track := SubtitleTrack.new()
@@ -546,6 +564,7 @@ func _check_sound_and_arrows() -> Dictionary:
 		"live_deg": snappedf(live_deg, 0.1),
 		"live_sym": live_sym,
 		"live_arrow_vis": live_arrow_vis,
+		"moved_sym": moved_sym,
 		"after_expire_count": after_expire_count,
 		"after_expire_proc": after_expire_proc,
 		"with_sfx": with_sfx,

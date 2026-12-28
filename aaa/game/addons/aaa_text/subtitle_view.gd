@@ -331,7 +331,8 @@ func _build_ui_pool() -> void:
 
 
 ## Binds an AudioStreamPlayer / AudioStreamPlayer2D / AudioStreamPlayer3D and track.
-## Leaves `_process` off if the player is currently stopped; wakes automatically when playing or paused.
+## A stopped player stays idle unless there are live captions. Use play_audio() or
+## call sync_audio() after starting the bound player externally to wake the view.
 func bind_audio(player: Node, subtitle_track: SubtitleTrack = null) -> void:
 	unbind_audio()
 	if subtitle_track != null:
@@ -427,6 +428,7 @@ func sync_audio() -> void:
 		set_process(true)
 		_sync_time(_read_audio_pos(), true)
 	else:
+		_current_time = -1.0
 		_clear_displayed_rows()
 		_update_processing_state()
 
@@ -615,16 +617,12 @@ func _process(delta: float) -> void:
 		if _is_audio_live():
 			_sync_time(_read_audio_pos(), live_changed)
 		else:
-			if _active_count > 0:
-				_active_count = 0
-				_prev_count = 0
+			if _current_time != -1.0 or _active_count > 0:
 				_current_time = -1.0
-				_invalidate_window()
-				live_changed = true
-			if live_changed:
+				_clear_displayed_rows()
+			elif live_changed:
 				_rebuild_visible_rows()
-			_update_processing_state()
-			return
+			# Live sources still move while the bound player is stopped.
 	elif live_changed:
 		_rebuild_visible_rows()
 	if _live_count > 0 and show_direction_arrows:

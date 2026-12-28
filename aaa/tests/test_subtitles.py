@@ -133,6 +133,7 @@ def test_audio_sync_through_pause_and_seek(subtitle_report: dict[str, Any]) -> N
     assert a["playing_after_resume"] is True and a["at_5_5_resumed"] == a["at_5_5_paused"]
     assert [r["speaker"] for r in a["at_0_5_seek_back"]] == ["Alice"]
     assert a["after_stop_rows"] == [] and a["idle_after_stop"] is True
+    assert a["after_external_stop"] == []
     # Swapping track while paused or manual immediately updates displayed rows.
     assert a["after_paused_track_swap"] == [{"speaker": "Alice", "text": "Maintenez la position.", "is_sound": False}]
     assert a["after_manual_track_swap"] == [{"speaker": "Narrator", "text": "Narration traduite.", "is_sound": False}]
@@ -192,6 +193,7 @@ def test_overlapping_stack_line_limit_reading_speed_rtl_and_arrows(subtitle_repo
     assert b["non_uniform_scale_front_right"] == {"deg": 45.0, "sym": "↗"}
     assert snd["live_proc_on"] is True and snd["live_deg"] == pytest.approx(-90.0, abs=0.2)
     assert snd["live_sym"] == "←" and snd["live_arrow_vis"] is True
+    assert snd["moved_sym"] == "→"
     assert snd["after_expire_count"] == 0 and snd["after_expire_proc"] is False
     assert snd["with_sfx"] == 4 and snd["without_sfx"] == 1
     assert snd["without_sfx_rows"] == [{"speaker": "Alice", "text": "Hello there.", "is_sound": False}]
