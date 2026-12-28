@@ -1641,7 +1641,7 @@ body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
 Shoulders, elbows, wrists, hips and knees keep their thickness when they bend, and the shirt and shorts with them:
-`bending.py` works out 28 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In an
+`bending.py` works out 30 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In an
 engine without that class the joints bend as before.
 
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders

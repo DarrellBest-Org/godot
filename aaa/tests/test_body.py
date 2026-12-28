@@ -228,7 +228,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"
     if report["joints"]:  # an engine with PoseDriver3D
-        assert report["joints"]["drivers"] == 10 and report["joints"]["poses"] == 28
+        assert report["joints"]["drivers"] == 10 and report["joints"]["poses"] == 30
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"
         assert report["joints"]["least"] > 0.99 and report["joints"]["left"] < 0.01
     assert max(report["level"]) < 0.5, "Godot's humanoid pose holds the arms level and the legs upright"

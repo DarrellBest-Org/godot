@@ -146,6 +146,26 @@ def crease(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + inside[:, None] * (straight(points, at) - posed)
 
 
+def corner(points: np.ndarray, at: Joint) -> np.ndarray:
+    """The inside of a bend that is still open: the backs of both parts run on straight until they meet in one corner,
+    where skinning leaves a round pocket."""
+    axis, out, across = _directions(at)
+    off = points - at.centre
+    up, deep, beside = off @ across, -(off @ out), np.abs(off @ axis)
+    steps = np.arange(-0.16, 0.1605, 0.002)
+    middle = (beside < 0.02) & (deep > 0.0) & (np.abs(up) < 0.17) & (deep < 0.2)
+    apart = np.abs(steps[:, None] - up[middle])
+    behind = np.where(apart < 0.01, deep[middle], 0.0).max(1)
+    near = np.exp(-0.5 * (apart / 0.002) ** 2) * (deep[middle] > behind[:, None] - 0.02) + 1e-12  # not the front's skin
+    back = (near * deep[middle]).sum(1) / near.sum(1)
+    lines = []
+    for part in ((steps > 0.03) & (steps < 0.08), (steps < -0.03) & (steps > -0.08)):
+        lines.append(np.polyval(np.polyfit(steps[part], back[part], 1), steps))
+    more = np.clip(np.maximum(*lines) - back, 0.0, None) * (1.0 - _step(0.03, 0.08, np.abs(steps)))
+    facing = _step(0.0, 1.0, deep / np.maximum(np.interp(up, steps, back), 0.01)) * (deep < 0.2)
+    return points - (np.interp(up, steps, more, left=0.0, right=0.0) * facing)[:, None] * out
+
+
 def soft(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     """Where a crease keeps the lighting that skinning gives it, 1 for all of it: inside the bend, and where the crease
     ends. All the skin beside the joint comes together there in one spot, and its true normals would show a kink."""
@@ -153,7 +173,8 @@ def soft(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     ahead = (points - at.centre) @ Rotation.from_rotvec(-0.5 * at.turn).apply(out)
     off = posed - at.centre
     away = np.linalg.norm(off - (off @ axis)[:, None] * axis, axis=1)
-    return np.maximum(_step(-0.02, 0.01, -ahead), 1.0 - _step(0.02, 0.06, away))
+    closed = _step(np.radians(65.0), np.radians(90.0), np.linalg.norm(at.turn))  # an open bend has no pinch to hide
+    return closed * np.maximum(_step(-0.02, 0.01, -ahead), 1.0 - _step(0.02, 0.06, away))
 
 
 def meet(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
@@ -171,6 +192,32 @@ def meet(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
     return points + (side * push * inside)[:, None] * across
 
 
+def filled(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndarray:
+    """What the corner behind the joint adds. Past ``OPEN`` the skin begins to fold over itself and has no outline to
+    measure, so what it adds there is carried on, until the fold closes at a right angle."""
+    angle = np.linalg.norm(at.turn)
+    much = _step(0.0, np.radians(40.0), angle) * (1.0 - _step(np.radians(70.0), np.radians(90.0), angle))
+    if much == 0.0:
+        return np.zeros_like(points)
+    open_ = replace(at, turn=at.turn * min(1.0, np.radians(OPEN) / angle))
+    posed = crease(points, bent(replace(bend, shin=False), open_, points, near), open_)
+    adds = spread(corner(posed, open_) - posed, near, points, 0.006)
+    return much * _forth(at, _back(open_, adds))
+
+
+def _blend(at: Joint) -> np.ndarray:
+    return np.eye(3) + at.share[:, None, None] * (Rotation.from_rotvec(at.turn).as_matrix() - np.eye(3))
+
+
+def _forth(at: Joint, vectors: np.ndarray) -> np.ndarray:
+    """What skinning does to directions at rest."""
+    return (_blend(at) @ vectors[..., None])[..., 0]
+
+
+def _back(at: Joint, vectors: np.ndarray) -> np.ndarray:
+    return np.linalg.solve(_blend(at), vectors[..., None])[..., 0]
+
+
 def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndarray:
     """Where the skin is when the joint is bent."""
     out = arc(points, at, at.even)
@@ -180,11 +227,14 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out += spread(shin(out, at) - out, near, points, 0.004)
     if bend.crease:
         out = crease(points, out, at)
+    if bend.shin:
+        out += filled(bend, at, points, near)
     if bend.reach:
         out += spread(meet(out, at, bend) - out, near, points, 0.003)
     return out
 
 
+OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
 HIP = {"wide": 4.0, "reach": 16.0, "gives": 1.2}
@@ -194,6 +244,7 @@ BENDS = [
     Bend("elbow_90", "LowerArm", (0, 1, 0), -90.0, **ELBOW),
     Bend("elbow_140", "LowerArm", (0, 1, 0), -140.0, **ELBOW),
     Bend("knee_45", "LowerLeg", (1, 0, 0), 45.0, **KNEE),
+    Bend("knee_65", "LowerLeg", (1, 0, 0), 65.0, **KNEE),
     Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
     # Closed, calf and thigh press each other flat; left alone, the calf bulges over the thigh.
     Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),

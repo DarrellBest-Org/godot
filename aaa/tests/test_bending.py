@@ -107,12 +107,11 @@ def test_the_front_of_a_knee_leaves_the_rest_of_the_leg_alone(angle: float) -> N
     assert np.linalg.norm(bending.front(arc, at, knee) - arc, axis=1)[np.abs(points[:, 0]) > 0.16].max() < 1e-4
 
 
-@pytest.mark.parametrize("name", ["knee_45", "knee_90"])
-def test_calf_and_thigh_meet_where_skinning_puts_them(name: str) -> None:
+def test_calf_and_thigh_meet_where_skinning_puts_them() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)
     rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
-    knee = next(bend for bend in bending.BENDS if bend.name == name)
+    knee = next(bend for bend in bending.BENDS if bend.name == "knee_90")
     near = bending.links(points, faces)
     at = bending.joint(knee, points, share, rest, near)
     behind = points @ Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1]) < -0.021
@@ -135,6 +134,35 @@ def test_a_closed_knee_presses_calf_and_thigh_flat() -> None:
         past.append(-(np.where(at.even < 0.5, 1.0, -1.0) * (posed @ across))[behind].min())
     assert past[0] > 0.02, "skinning lets one bulge into the other"
     assert past[1] < 0.3 * past[0]
+
+
+@pytest.mark.parametrize("name", ["knee_45", "knee_65"])
+def test_the_hollow_behind_a_half_bent_knee_becomes_a_corner(name: str) -> None:
+    points, faces, share = _tube(1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = next(bend for bend in bending.BENDS if bend.name == name)
+    near = bending.links(points, faces)
+    at = bending.joint(knee, points, share, rest, near)
+    _, out, _ = bending._directions(at)
+    front = Rotation.from_rotvec(-0.5 * at.turn).apply(out)
+    behind = np.clip(-(points @ front) / RADIUS, 0.0, 1.0)
+    points += (0.015 * np.exp(-((points[:, 0] / 0.025) ** 2)) * behind)[:, None] * front  # the hollow of the knee
+    at = bending.joint(knee, points, share, rest, near)
+    axis, out, across = bending._directions(at)
+
+    def hollow(posed: np.ndarray) -> float:
+        """How far the skin behind the knee lies inside the lines of thigh and calf."""
+        off = posed - at.centre
+        up, deep = off @ across, -(off @ out)
+        line = (np.abs(off @ axis) < 0.004) & (behind > 0.9)
+        far = [line & (side * up > 0.05) & (side * up < 0.1) for side in (1.0, -1.0)]
+        goal = np.max([np.polyval(np.polyfit(up[part], deep[part], 1), up) for part in far], axis=0)
+        return float((goal - deep)[line & (np.abs(up) < 0.03)].max())
+
+    before = hollow(bending.straight(points, at))
+    assert before > 0.015
+    assert hollow(bending.bent(knee, at, points, near)) < 0.4 * before
 
 
 def test_a_shin_runs_straight_to_the_corner_of_a_closed_knee() -> None:
