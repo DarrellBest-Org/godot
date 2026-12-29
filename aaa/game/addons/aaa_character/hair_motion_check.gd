@@ -73,6 +73,7 @@ func _run() -> void:
 	camera.position.z = 1.0
 	await _frames(2)
 	report["back"] = [material.get_shader_parameter("guided")]
+	report["shaped"] = _shaped(ball)
 	_motion.queue_free()
 	await _frames(2)
 	report["gone"] = [material.get_shader_parameter("guided")]
@@ -113,6 +114,45 @@ func _swing(ball: MeshInstance3D) -> Array:
 	await _frames(240)
 	out["stops"] = _furthest(_places(), rest)
 	return [out, all]
+
+
+## How far the points that stand for a body are off it, when a slider has moved it and clothes hide a part of it.
+func _shaped(ball: MeshInstance3D) -> float:
+	var arrays := ball.mesh.surface_get_arrays(0)
+	var moved: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX].duplicate()
+	for i in moved.size():
+		moved[i].x += 0.03
+	var shape := []
+	shape.resize(Mesh.ARRAY_MAX)
+	shape[Mesh.ARRAY_VERTEX] = moved
+	shape[Mesh.ARRAY_NORMAL] = arrays[Mesh.ARRAY_NORMAL]
+	shape[Mesh.ARRAY_TANGENT] = arrays[Mesh.ARRAY_TANGENT]
+	var most := 0.0
+	for mode: Mesh.BlendShapeMode in [Mesh.BLEND_SHAPE_MODE_NORMALIZED, Mesh.BLEND_SHAPE_MODE_RELATIVE]:
+		var mesh := ArrayMesh.new()
+		mesh.add_blend_shape(&"wide")
+		mesh.blend_shape_mode = mode
+		if mode == Mesh.BLEND_SHAPE_MODE_RELATIVE:
+			var by := PackedVector3Array()
+			by.resize(moved.size())
+			by.fill(Vector3(0.03, 0.0, 0.0))
+			shape = shape.duplicate()
+			shape[Mesh.ARRAY_VERTEX] = by
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [shape])
+		var hidden := PackedByteArray()
+		hidden.resize(moved.size())
+		hidden[0] = 1
+		for whole in [true, false]:
+			ball.mesh = mesh if whole else AaaWardrobe.trim(mesh, [hidden])
+			ball.set("blend_shapes/wide", 1.0)
+			_motion.call("_gather")
+			var points: PackedFloat32Array = (_motion.get("_skin") as PackedByteArray).to_float32_array()
+			if points.is_empty():
+				return INF
+			for i in range(0, points.size(), 16):
+				var at := Vector3(points[i], points[i + 1], points[i + 2])
+				most = maxf(most, absf(at.distance_to(ball.position + Vector3(0.03, 0.0, 0.0)) - ROUND) * 1000.0)
+	return most
 
 
 func _frames(count: int) -> void:

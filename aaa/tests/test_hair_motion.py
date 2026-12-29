@@ -125,4 +125,5 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["drawn"] < 0.1, "strands are drawn where their guides are, whatever the size of the head"
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     assert report["near"] == [True, 1.0] and report["half"][0] and 0.1 < report["half"][1] < 0.9
+    assert report["shaped"] < 1.0, "a body slider moves what it lies on, also where clothes hide a part of the skin"
     assert report["far"] == [False] and report["back"] == [True] and report["gone"] == [False]
