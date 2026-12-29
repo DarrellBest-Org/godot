@@ -39,7 +39,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - Locomotion video
 - Foot-slide report from synthetic clips. The [clean walk](../images/foot_00_walk_clean.png) passes and the
-  [2 cm slide](../images/foot_01_walk_slide_2cm.png) fails the 1 cm clip limit. This is stricter than the route target.
+  [2 cm slide](../images/foot_01_walk_slide_2cm.png) fails the 1.5 cm clip limit. This is stricter than the route target.
 - Run `pytest -q -s tests/test_anim_audit.py`. On 2026-12-29, Godot 4.7.2 on an i9-14900K under WSL2 checked
   a 10 s walk sampled at 60 Hz in 12.2 ms for 15 bones and 48.7 ms for 65 bones. These are the fastest warm
   measurements. The desktop target is 2 s. The CI ceiling of 4 s allows for slower hosts.

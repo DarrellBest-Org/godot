@@ -445,6 +445,7 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
         '[gd_resource type="Resource" format=3]\n\n[resource]\n', encoding="utf-8"
     )
     (scenes_dir / "loop_dir").symlink_to("..")
+    (scenes_dir / "alias.tscn").symlink_to("audit_rig.tscn")
     folder_rep = Platform(ext_settings).anim_audit("res://scenes")
     assert not folder_rep["ok"] and not folder_rep["passed"]
     assert not folder_rep.get("engine_errors"), folder_rep.get("engine_errors")
@@ -453,7 +454,7 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
     assert folder_rep["clip_count"] == 2 and folder_rep["fault_count"] == 1
     assert len(folder_rep["plots"]) == 2 and all(Path(p).is_file() for p in folder_rep["plots"])
 
-    # 10 s clip budget (2.0 s target on 2020 desktop core; test allows 2x = 4.0 s) with ALL 65 bones animated.
+    # 10 s clip (2 s desktop target, 4 s CI ceiling) on a 65-bone rig with 64 keyed tracks.
     bench = rep["benchmark_10s"]
     assert bench["passed_15"] and bench["passed_65"] and bench["samples"] == 601 and bench["tracks_65"] == 64
     assert bench["cpu_ms_15_bones"] <= TEST_LIMIT_10S_MS, bench
@@ -464,3 +465,46 @@ def test_godot_fps_invariance_edges_regressions_debug_mesh_and_budget(
         f"({bench['memory_bytes_15_bones'] / 1048576:.2f} MB), "
         f"65-bone={bench['cpu_ms_65_bones']:.1f} ms ({bench['memory_bytes_65_bones'] / 1048576:.2f} MB)"
     )
+
+
+@pytest.mark.godot
+def test_unmeasured_clip_fails_both_runners(
+    audit_report: tuple[Path, dict[str, Any]], tmp_path: Path, settings: Settings
+) -> None:
+    _, fixture = audit_report
+    (tmp_path / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Limits"\n', encoding="utf-8")
+    rig = Path(fixture["scene"]["saved_scene"]).read_text(encoding="utf-8")
+    # Leave the clean clip intact. Reject the other clip before its slide can be measured.
+    marker = '&"walk_slide_2cm": SubResource("'
+    resource = rig.split(marker, 1)[1].split('"', 1)[0]
+    header = f'[sub_resource type="Animation" id="{resource}"]'
+    assert rig.count(header) == 1
+    target = tmp_path / "mixed.tscn"
+    target.write_text(rig.replace(header, header + "\nlength = 3601.0"), encoding="utf-8")
+    ext = Platform(replace(settings, project=tmp_path, artifacts=tmp_path.parent / "limit_artifacts"))
+    ext.import_assets()
+    external = ext.anim_audit("res://mixed.tscn", plot=False)
+    request = tmp_path / "request.json"
+    out = tmp_path / "result.json"
+    request.write_text(json.dumps({"target": str(target), "out": str(out)}), encoding="utf-8")
+    Platform(settings).build("res://addons/aaa_motion/anim_audit_check.gd", ["audit", str(request)])
+    for report in (external, json.loads(out.read_text(encoding="utf-8"))):
+        assert report["clip_count"] == 2 and report["fault_count"] == 0
+        good, rejected = report["clips"]
+        assert good["ok"] and good["passed"] and not rejected["ok"] and "duration" in rejected["error"]
+        assert not report["ok"] and not report["passed"]
+
+
+@pytest.mark.godot
+def test_missing_requested_foot_is_an_audit_error(
+    audit_report: tuple[Path, dict[str, Any]], tmp_path: Path, settings: Settings
+) -> None:
+    _, fixture = audit_report
+    (tmp_path / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Feet"\n', encoding="utf-8")
+    shutil.copy2(fixture["scene"]["saved_scene"], tmp_path / "rig.tscn")
+    ext = Platform(replace(settings, project=tmp_path, artifacts=tmp_path.parent / "foot_artifacts"))
+    ext.import_assets()
+    config = anim_audit.AuditConfig(foot_bones=("foot_l", "fooot_r"))
+    result = ext.anim_audit("res://rig.tscn", config, plot=False)
+    assert result["clip_count"] == 2 and not result["ok"] and not result["passed"]
+    assert all("fooot_r" in clip["error"] for clip in result["clips"])

@@ -211,6 +211,12 @@ func audit_animation(
 		rest_scl[b] = rest.basis.get_scale()
 
 	var order := _topological_order(parents)
+	for requested in foot_bones:
+		if skeleton.find_bone(requested) < 0:
+			return {
+				"ok": false, "passed": false, "clip": clip_name,
+				"error": "Requested foot bone '%s' was not found." % requested, "faults": [],
+			}
 	var foot_indices := _resolve_foot_bones(skeleton, bone_names)
 	var foot_names := PackedStringArray()
 	for fi in foot_indices:
@@ -462,17 +468,21 @@ func audit_player(
 			clip_names.append(cname)
 	var clips: Array[Dictionary] = []
 	var all_faults: Array[Dictionary] = []
+	var all_ok := true
+	var all_passed := true
 	var total_ms := 0.0
 	for cname in clip_names:
 		var anim := player.get_animation(cname)
 		var rep := audit_animation(skeleton, anim, cname, skeleton_xform, anim_root)
+		all_ok = all_ok and bool(rep.get("ok", false))
+		all_passed = all_passed and bool(rep.get("passed", false))
 		clips.append(rep)
 		total_ms += float(rep.get("cpu_ms", 0.0))
 		for f: Variant in (rep.get("faults", []) as Array):
 			all_faults.append(f as Dictionary)
 	return {
-		"ok": true,
-		"passed": all_faults.is_empty(),
+		"ok": all_ok,
+		"passed": all_ok and all_passed and all_faults.is_empty(),
 		"clip_count": clips.size(),
 		"fault_count": all_faults.size(),
 		"clips": clips,
@@ -494,6 +504,8 @@ func audit_scene_root(scene_root: Node, source_path: String = "") -> Dictionary:
 	_collect_nodes(scene_root, players, skeletons)
 	var clips: Array[Dictionary] = []
 	var all_faults: Array[Dictionary] = []
+	var all_ok := true
+	var all_passed := true
 	var total_ms := 0.0
 	for player in players:
 		var anim_root := _resolve_player_root(player)
@@ -504,6 +516,8 @@ func audit_scene_root(scene_root: Node, source_path: String = "") -> Dictionary:
 		for skel in targets:
 			var rel_xf := _relative_transform(scene_root, skel)
 			var rep := audit_player(skel, player, rel_xf, anim_root if use_filter else null)
+			all_ok = all_ok and bool(rep.get("ok", false))
+			all_passed = all_passed and bool(rep.get("passed", false))
 			total_ms += float(rep.get("cpu_ms", 0.0))
 			for c: Variant in (rep.get("clips", []) as Array):
 				var cd: Dictionary = (c as Dictionary).duplicate()
@@ -516,8 +530,8 @@ func audit_scene_root(scene_root: Node, source_path: String = "") -> Dictionary:
 				fd["source"] = source_path
 				all_faults.append(fd)
 	return {
-		"ok": true,
-		"passed": all_faults.is_empty(),
+		"ok": all_ok,
+		"passed": all_ok and all_passed and all_faults.is_empty(),
 		"source": source_path,
 		"clip_count": clips.size(),
 		"fault_count": all_faults.size(),

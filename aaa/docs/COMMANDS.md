@@ -532,7 +532,7 @@ autoload, no `_process`, no background threads).
   recursively scans a `res://` folder (skipping symlinked subdirectories, collecting unloadable files in
   `load_errors`), writes `report.json` and per-clip foot height/speed PNG plots (`anim_audit.py`), and exits 1 when
   any fault or load error is found.
-- Budget: a 10 s clip (65 animated bones, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
+- Budget: a 10 s clip (65 bones, 64 keyed tracks, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
 - Headless check: `godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd`
   (`tests/test_anim_audit.py`).
 

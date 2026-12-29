@@ -86,6 +86,8 @@ func _run_request(request_path: String) -> int:
 	var all_clips: Array[Dictionary] = []
 	var all_faults: Array[Dictionary] = []
 	var load_errors: Array[String] = []
+	var all_ok := true
+	var all_passed := true
 
 	for path in files:
 		var res := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
@@ -103,6 +105,8 @@ func _run_request(request_path: String) -> int:
 			load_errors.append(path)
 			continue
 		var srep: Dictionary = srep_var as Dictionary
+		all_ok = all_ok and bool(srep.get("ok", false))
+		all_passed = all_passed and bool(srep.get("passed", false))
 		for c: Variant in (srep.get("clips", []) as Array):
 			all_clips.append(c as Dictionary)
 		for f: Variant in (srep.get("faults", []) as Array):
@@ -117,8 +121,8 @@ func _run_request(request_path: String) -> int:
 		var k: String = str(fd.get("kind", ""))
 		summary[k] = int(summary.get(k, 0)) + 1
 	var full := {
-		"ok": load_errors.is_empty(),
-		"passed": load_errors.is_empty() and all_faults.is_empty(),
+		"ok": all_ok and load_errors.is_empty(),
+		"passed": all_ok and all_passed and load_errors.is_empty() and all_faults.is_empty(),
 		"target": target,
 		"files_scanned": files.size(),
 		"files": files,
@@ -184,5 +188,5 @@ func _collect_scenes(folder: String, into: Array[String], depth: int) -> void:
 			continue
 		_collect_scenes(prefix + sub, into, depth + 1)
 	for fname in dir.get_files():
-		if fname.get_extension().to_lower() in SCENE_EXTS:
+		if not dir.is_link(fname) and fname.get_extension().to_lower() in SCENE_EXTS:
 			into.append(prefix + fname)
