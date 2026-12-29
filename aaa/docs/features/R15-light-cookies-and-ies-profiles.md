@@ -1,8 +1,8 @@
 # R15 Light cookies and IES profiles (added 2026-12-21)
 
-**Rating: 40 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
+**Rating: 41 / 100.** Goal: 100. Light patterns: a flashlight's rings, a street lamp's real distribution.
 
-**Rating basis:** IES files (LM-63, Type C, every header year and symmetry) become projector images for spot and omni lights, and the lit floor matches the candela values within 10% at 9 points for both light types, on software Vulkan. No area lights, no fixture library, no profiles in the bake, no GPU cost measured.
+**Rating basis:** IES files (LM-63, Type C, every header year and symmetry) become projector images for spot and omni lights, and the lit floor matches the candela values within 10% at 9 points for both light types, on software Vulkan. No area lights, no fixture library, no profiles in the bake, no GPU cost measured. 40 to 41 (2026-12-26): Types A and B (headlamps, floodlights) are read too, checked against directions worked out by rotation; no manufacturer's file of either type was tried.
 
 ## What 100 looks like
 
@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** Projector textures on spot and omni lights.
 - **Ours:** `aaa ies` (importer, lumens, beam and field angle, projector images) and `AaaIesLight` (applies a profile to a SpotLight3D or OmniLight3D).
-- **Gap to 100:** Fixture library of real files with licences, area lights, profiles in the bake (R2), pass cost for 100 lights on the reference GPU, photometry types A and B.
+- **Gap to 100:** Fixture library of real files with licences, area lights, profiles in the bake (R2), pass cost for 100 lights on the reference GPU, a manufacturer's Type A and B file (which way V and H point).
 
 ## How it gets built
 

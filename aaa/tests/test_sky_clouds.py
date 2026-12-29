@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from scipy import ndimage
 from tests.test_sky import ADDON, LUMINANCE, WEATHERS, _frame, _shots
 
 from aaa_platform.config import Settings
@@ -110,3 +111,47 @@ def test_rain_hangs_under_the_clouds_only(settings: Settings, tmp_path: Path) ->
     hidden = np.abs(wet / dry - 1.0) > 0.05
     assert hidden.mean() > 0.25, hidden.mean()
     assert wet[hidden].mean() < 0.9 * dry[hidden].mean(), (wet[hidden].mean(), dry[hidden].mean())
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize(("cover", "resolution", "steps"), [(0.35, 1024, 48), (0.15, 2048, 224)])
+def test_fair_weather_has_big_clouds_and_small_ones(
+    settings: Settings, tmp_path: Path, cover: float, resolution: int, steps: int
+) -> None:
+    offsets = ([0, 0], [40, 90], [-70, 25])
+    shots: list[dict[str, Any]] = [
+        {"name": f"sizes{i}", "size": [256, 256], "fov": 110, "look": [89.9, 0], "hdr": True,
+         "set": {**SMALL, "cloud_cover": cover, "cirrus": 0.0, "cloud_offset_km": offset,
+                 "cloud_resolution": resolution, "cloud_steps": steps}}
+        for i, offset in enumerate(offsets)
+    ]  # fmt: skip
+    _shots(settings, tmp_path, shots)
+    areas = []
+    for shot in shots:
+        frame = _frame(tmp_path, shot)
+        labels, _ = ndimage.label(frame[..., 0] > 0.6 * frame[..., 2])
+        areas += [int(n) for n in np.bincount(labels.ravel())[1:] if n >= 40]
+    small = sum(n < 1500 for n in areas)
+    big = sum(n > 4000 for n in areas)
+    assert big >= (2 if cover == 0.35 else 1) and small >= 3 * big, sorted(areas)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_cloud_noise_repeats_without_a_seam(settings: Settings, tmp_path: Path) -> None:
+    """The step across a wrap should resemble an ordinary step, even for non-power-of-two periods."""
+    shot = {"name": "noise", "size": [32, 32], "fov": 60, "look": [40, 20], "noise": True, "set": SMALL}
+    _shots(settings, tmp_path, [shot])
+    billows = np.fromfile(tmp_path / "noise0.rgba16f", np.float16).reshape(128, 128, 128, 4)
+    detail = np.fromfile(tmp_path / "noise1.rgba16f", np.float16).reshape(64, 64, 64, 4)
+    weather = np.fromfile(tmp_path / "noise2.rgba16f", np.float16).reshape(2, 512, 512, 4)
+    channels = [v[..., i] for v in (billows, detail) for i in range(2)]
+    channels += [layer[..., i] for layer in weather for i in range(4)]
+    for channel in channels:
+        values = channel.astype(np.float32)
+        for axis in range(values.ndim):
+            lines = np.moveaxis(values, axis, 0)
+            seam = np.abs(lines[0] - lines[-1]).mean()
+            ordinary = np.abs(np.diff(lines, axis=0)).mean()
+            assert 0.0 < seam < 2.0 * ordinary, (channel.shape, axis, seam, ordinary)

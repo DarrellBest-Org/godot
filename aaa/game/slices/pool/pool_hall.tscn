@@ -50,6 +50,9 @@
 [ext_resource type="PackedScene" path="res://assets/polyhaven/wooden_broom/wooden_broom_1k.gltf" id="48_w85s7"]
 [ext_resource type="PackedScene" path="res://assets/polyhaven/fire_alarm/fire_alarm_1k.gltf" id="49_cg6gb"]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_door"]
+size = Vector3(0.83, 1.9, 0.06)
+
 [node name="Hall" type="Node3D" unique_id=1653335025]
 
 [node name="Walls" type="Node3D" parent="." unique_id=1685340999]
@@ -392,6 +395,20 @@ transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -12.
 
 [node name="hall_sign_hall" parent="Fittings/sign_hall_20" index="0" unique_id=2127952945]
 gi_mode = 2
+
+[node name="OpenDoor1" type="StaticBody3D" parent="Fittings"]
+transform = Transform3D(0.529919, 0, -0.848048, 0, 1, 0, 0.848048, 0, 0.529919, -5.52, 0, -4.99)
+
+[node name="Shape" type="CollisionShape3D" parent="Fittings/OpenDoor1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.415, 0.95, 0)
+shape = SubResource("BoxShape3D_door")
+
+[node name="OpenDoor2" type="StaticBody3D" parent="Fittings"]
+transform = Transform3D(0.933580, 0, -0.358368, 0, 1, 0, 0.358368, 0, 0.933580, -6.42, 0, -4.99)
+
+[node name="Shape" type="CollisionShape3D" parent="Fittings/OpenDoor2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.415, 0.95, 0)
+shape = SubResource("BoxShape3D_door")
 
 [node name="Furniture" type="Node3D" parent="." unique_id=2048326674]
 

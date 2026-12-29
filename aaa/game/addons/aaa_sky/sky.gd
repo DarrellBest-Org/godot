@@ -65,6 +65,13 @@ const COVER: Array[Vector2] = [
 	Vector2(0.789, 0.6), Vector2(0.901, 0.7), Vector2(0.99, 0.79), Vector2(1, 1),
 ]
 
+## The same measurement with the small clouds in the second weather slice.
+const FAIR_COVER: Array[Vector2] = [
+	Vector2(0, 0), Vector2(0.008, 0.055), Vector2(0.02, 0.11), Vector2(0.05, 0.177), Vector2(0.1, 0.233),
+	Vector2(0.15, 0.267), Vector2(0.2, 0.296), Vector2(0.3, 0.346), Vector2(0.4, 0.391), Vector2(0.6, 0.473),
+	Vector2(0.7, 0.51), Vector2(0.78, 0.56), Vector2(1, 1),
+]
+
 @export_group("Sun")
 @export var sun_from := SunFrom.ANGLES
 ## Degrees above the horizon.
@@ -442,8 +449,9 @@ func _process(delta: float) -> void:
 		if _shade_fade < 1.0:
 			_fade_shade(minf(_shade_fade + 1.0 / (TILES * TILES), 1.0))
 		if not _drawing and _fade >= 1.0 and (clouds_move or _clouds_stale):
+			# The full shadow map costs about as much as the heaviest tile. Start the tiles next frame.
 			_begin_dome()
-		if _drawing:
+		elif _drawing:
 			_draw_tile()
 		_drive_light()  # its shadows move with the wind
 	_feed_material()
@@ -717,17 +725,20 @@ func _params(by_moon: bool, city: Vector4, one_side := 0.0) -> PackedFloat32Arra
 	var solar := _moon_solar if by_moon else AaaSkyAir.SOLAR * _adapted
 	var shift := _wind_shift + cloud_offset_km
 	var side := _city_toward() * one_side
+	# Fade the shape and the matching cover curve together. Closed decks and storms keep their old profile.
+	var fair := (1.0 - smoothstep(0.35, 0.78, cloud_cover)) * (1.0 - smoothstep(0.0, 0.65, storminess))
+	var cover := lerpf(_cover_setting(COVER), _cover_setting(FAIR_COVER), fair)
 	var values := PackedFloat32Array()
 	for vector: Vector4 in [
 		_air.rayleigh, _air.aerosol, _air.aerosol_loss, _air.ozone, solar,
 		_air.rows[0], _air.rows[1], _air.rows[2],
 		Vector4(_air.aerosol_height, haze_forward, ground_colour_brightness, _eye.y),
 		Vector4(lamp.x, lamp.y, lamp.z, 1.0 - cloud_cover),
-		Vector4(cloud_base_km, cloud_thickness_km, _cover_setting(), cloud_density),
+		Vector4(cloud_base_km, cloud_thickness_km, cover, cloud_density),
 		Vector4(shift.x, shift.y, _eye.x, _eye.z),
 		Vector4(weather_size_km, cloud_size_km, cloud_detail_km, cloud_detail),
 		Vector4(8.5, cirrus, 24.0, cloud_height_variation),
-		Vector4(_eye.x, _eye.z, shadow_side_km, 0.0), city,
+		Vector4(_eye.x, _eye.z, shadow_side_km, fair), city,
 		Vector4(altocumulus_height_km, altocumulus, storminess, rain),
 		Vector4(side.x, side.y, 0.0, 0.0),
 	]:
@@ -735,10 +746,10 @@ func _params(by_moon: bool, city: Vector4, one_side := 0.0) -> PackedFloat32Arra
 	return values
 
 
-func _cover_setting() -> float:
-	for i in range(1, COVER.size()):
-		if cloud_cover <= COVER[i].x:
-			return remap(cloud_cover, COVER[i - 1].x, COVER[i].x, COVER[i - 1].y, COVER[i].y)
+func _cover_setting(curve: Array[Vector2]) -> float:
+	for i in range(1, curve.size()):
+		if cloud_cover <= curve[i].x:
+			return remap(cloud_cover, curve[i - 1].x, curve[i].x, curve[i - 1].y, curve[i].y)
 	return 1.0
 
 
