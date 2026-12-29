@@ -1,0 +1,6 @@
+{
+  "about": "Pulled up into a high tail.", "top": 28, "strands": 132, "points": 17, "width": 0.000085, "over_edge": true, "tie": {"up": 48, "tail": 28},
+  "areas": [
+    {"length": 28, "comb": {"tie": 1}, "lift": 0.05, "volume": 0.6, "stiff": 0.35, "taper": false, "texture": {"like": "sleek", "pull": 0.3, "fray": 0.24}}
+  ]
+}

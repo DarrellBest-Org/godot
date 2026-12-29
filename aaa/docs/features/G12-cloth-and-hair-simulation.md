@@ -1,8 +1,8 @@
 # G12 Cloth and hair simulation
 
-**Rating: 10 / 100.** Goal: 100. Moving fabric and hair.
+**Rating: 24 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. No simulation yet.
+**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. Its cost on a real graphics card is unmeasured, and cloth does not move yet.
 
 ## What 100 looks like
 
@@ -21,6 +21,7 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
+- Long hair on a running, turning character: 0 guide points in the body over 60 s (`tests/test_hair_motion.py` counts them on a ball; on a body by hand so far).
 - Coat on a running character: 0 body penetrations over 60 s (harness count, to build).
 - Cloth PASS-MS 1 ms or less for 4 characters.
 
@@ -31,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look only. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), not in the game.
-- **Gap to 100:** All motion: strand and cloth simulation, collision, wind.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), not in the game.
+- **Gap to 100:** Cloth in motion; the last hair points in the body; hair that shades itself anew as it moves (now an estimate); the cost of hair motion on real hardware.
 
 ## How it gets built
 
@@ -41,6 +42,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Strand motion on the GPU: guide hairs, wind, head movement
+1. Time hair motion on a real graphics card, and get the last guide points out of the body
 2. Hair shape beside Cycles: SSIM is 0.64 on the scalp
 3. Cloth, after G13

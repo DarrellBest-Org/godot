@@ -10,10 +10,23 @@ import json
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-HAIR_STYLES = ("bald", "buzz", "crop", "short", "swept", "long", "tied", "curly", "coily")
+HAIRLINE_SHAPES = ("rounded", "straight", "peak", "m_shaped")
 BEARD_SHAPES = ("full", "stubble", "moustache", "goatee")
 # Share of these: 0 none, 1 most.
-SHARES = ("melanin", "redness", "freckles", "grey", "beard", "brows", "brow_ridge", "lips", "lean", "oil", "receding")
+SHARES = (
+    "melanin",
+    "redness",
+    "freckles",
+    "grey",
+    "beard",
+    "brows",
+    "brow_ridge",
+    "lips",
+    "lean",
+    "oil",
+    "receding",
+    "hairline",
+)
 
 # What a file that gives a sex gets for these unless it gives them too.
 BY_SEX = {
@@ -34,12 +47,14 @@ class Person:
     redness: float = 0.4  # blood showing in cheeks, nose and ears
     freckles: float = 0.2
     oil: float = 0.5
-    hair_style: str = "crop"
+    hair_style: str = "crop"  # a cut in cuts/, or the path of a JSON file like those (from a person's file: beside it)
     # Linear. Near (0.006, 0.005, 0.0045) is black, (0.017, 0.0095, 0.006) dark brown, (0.10, 0.035, 0.012) red,
     # (0.36, 0.19, 0.08) blond.
     hair_colour: tuple[float, float, float] = (0.085, 0.052, 0.034)
     hair_length: float = 0.0  # cm on top of the head; 0 is the style's own
-    parting: float = 0.45  # short and long hair: -1 far on the wearer's right, 0 in the middle, 1 far on the left
+    parting: float = 0.45  # cuts that have one: -1 far on the wearer's right, 0 in the middle, 1 far on the left
+    hairline: float = 0.5  # front hairline height: 0 low forehead, 0.5 average, 1 high
+    hairline_shape: str = "rounded"  # front contour: rounded, straight, peak (widow's peak) or m_shaped
     receding: float = 0.0  # 0 a full hairline, 0.4 bare temples, 1 a wreath above the ears
     brow_ridge: float = 0.4  # how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men
     lips: float = 0.5  # how full: about 0.2 for many men, 0.7 for full ones
@@ -57,8 +72,11 @@ class Person:
                 raise ValueError(f"{name} must be 0 to 1, not {getattr(self, name)}")
         if self.sex not in ("", *BY_SEX):
             raise ValueError(f"sex must be one of {', '.join(BY_SEX)} or nothing, not {self.sex}")
-        if self.hair_style not in HAIR_STYLES:
-            raise ValueError(f"hair_style must be one of {', '.join(HAIR_STYLES)}, not {self.hair_style}")
+        import haircut  # it needs skin_maps, which needs this module
+
+        haircut.load(self.hair_style)  # says what is wrong with it
+        if self.hairline_shape not in HAIRLINE_SHAPES:
+            raise ValueError(f"hairline_shape must be one of {', '.join(HAIRLINE_SHAPES)}, not {self.hairline_shape}")
         if self.beard_shape not in BEARD_SHAPES:
             raise ValueError(f"beard_shape must be one of {', '.join(BEARD_SHAPES)}, not {self.beard_shape}")
         for name, low, high in (("hair_length", 0.0, 60.0), ("beard_length", 0.05, 20.0), ("parting", -1.0, 1.0)):
@@ -75,5 +93,7 @@ def load(path: Path) -> Person:
     unknown = set(values) - {field.name for field in fields(Person)}
     if unknown:
         raise ValueError(f"{path}: unknown settings {', '.join(sorted(unknown))}")
+    if str(values.get("hair_style", "")).endswith(".json"):
+        values["hair_style"] = str(path.parent / values["hair_style"])
     values = BY_SEX.get(values.get("sex", ""), {}) | values
     return Person(**{name: tuple(value) if isinstance(value, list) else value for name, value in values.items()})

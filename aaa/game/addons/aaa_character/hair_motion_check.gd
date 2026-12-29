@@ -1,0 +1,159 @@
+extends SceneTree
+## Moves a small curtain of hair in front of a ball for tests/test_hair_motion.py to measure:
+##
+##     godot --path game --script res://addons/aaa_character/hair_motion_check.gd -- <groom>
+##
+## The groom hangs from y = 0 with its guides beside it, on a head a tenth larger than it was combed for. Prints "BUILD HAIR MOTION {json}": millimetres unless it says
+## something else. The time between frames is given, not measured, so a run can be compared with the next.
+
+const STEP := 1.0 / 60.0
+const BALL := Vector3(0.0, -0.15, 0.08)
+const ROUND := 0.05
+const SIZE := 1.1
+
+var _hair: AaaHair
+var _motion: AaaHairMotion
+var _stand: Node3D
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() != 1:
+		push_error("usage: hair_motion_check.gd -- <groom>")
+		quit(1)
+		return
+	var camera := Camera3D.new()
+	camera.position = Vector3(0.0, -0.1, 1.0)
+	root.add_child(camera)
+	var ball := MeshInstance3D.new()
+	var shape := SphereMesh.new()
+	shape.radius = ROUND
+	shape.height = 2.0 * ROUND
+	ball.mesh = shape
+	ball.position = BALL
+	root.add_child(ball)
+	_stand = Node3D.new()
+	root.add_child(_stand)
+	_hair = AaaHair.new()
+	_hair.groom = args[0]
+	_hair.scale = Vector3.ONE * SIZE
+	_stand.add_child(_hair)
+	var report := {}
+	var first := await _swing(ball)
+	report.merge(first[0])
+	var second := await _swing(ball)
+	report["same"] = first[1] == second[1]
+
+	_motion.wind = Vector3(5.0, 0.0, 0.0)
+	await _frames(90)
+	report["wind"] = _tips(_places()).x * 1000.0
+	report["drawn"] = _drawn()
+	_motion.wind = Vector3.ZERO
+	await _frames(180)
+	# Put somewhere else in one frame, it hangs there as it did here.
+	var before := _tips(_places())
+	_stand.position.x += 5.0
+	await _frames(1)
+	report["jump"] = before.distance_to(_tips(_places())) * 1000.0
+	_stand.position.x -= 5.0
+	await _frames(1)
+
+	var material := _hair.material_override as ShaderMaterial
+	report["near"] = [material.get_shader_parameter("guided"), material.get_shader_parameter("guide_share")]
+	camera.position.z = 0.85 * _motion.far
+	await _frames(2)
+	report["half"] = [material.get_shader_parameter("guided"), material.get_shader_parameter("guide_share")]
+	camera.position.z = 1.1 * _motion.far
+	await _frames(2)
+	report["far"] = [material.get_shader_parameter("guided")]
+	camera.position.z = 1.0
+	await _frames(2)
+	report["back"] = [material.get_shader_parameter("guided")]
+	_motion.queue_free()
+	await _frames(2)
+	report["gone"] = [material.get_shader_parameter("guided")]
+	print("BUILD HAIR MOTION ", JSON.stringify(report))
+	quit(0)
+
+
+## Shakes the hair against the ball and lets it come to rest. Gives what it measured, and every place on the way.
+func _swing(ball: MeshInstance3D) -> Array:
+	if is_instance_valid(_motion):
+		_motion.free()
+	_motion = AaaHairMotion.new()
+	_motion.body = [ball]
+	_hair.add_child(_motion)
+	_motion.set_process(false)
+	await _frames(30)
+	var rest := _places()
+	var combed := PackedVector3Array()
+	var numbers: PackedFloat32Array = _motion.get("_combed").to_float32_array()
+	for i in rest.size():
+		combed.append(SIZE * Vector3(numbers[4 * i], numbers[4 * i + 1], numbers[4 * i + 2]))
+	var all := PackedVector3Array()
+	var out := {"rest": _furthest(rest, combed), "swing": 0.0, "stretch": 0.0, "inside": 0.0, "touched": 0}
+	for i in 120:
+		_stand.position.z = 0.1 * sin(TAU * i * STEP)
+		await _frames(1)
+		var now := _places()
+		all.append_array(now)
+		out.swing = maxf(out.swing, _furthest(now, combed))
+		for p in now.size():
+			var off := (now[p] + _stand.position).distance_to(BALL) - ROUND
+			out.inside = maxf(out.inside, -off * 1000.0)
+			out.touched += int(off < 0.008)
+			if p % int(_motion.get("_points")) > 0:
+				var long := combed[p].distance_to(combed[p - 1])
+				out.stretch = maxf(out.stretch, absf(now[p].distance_to(now[p - 1]) / long - 1.0))
+	_stand.position.z = 0.0
+	await _frames(240)
+	out["stops"] = _furthest(_places(), rest)
+	return [out, all]
+
+
+func _frames(count: int) -> void:
+	for i in count:
+		if is_instance_valid(_motion):
+			_motion.set("_delta", STEP)
+		await RenderingServer.frame_post_draw
+
+
+func _places() -> PackedVector3Array:
+	var gpu: Dictionary = _motion.get("_gpu")
+	var numbers := RenderingServer.get_rendering_device().buffer_get_data(gpu.places).to_float32_array()
+	var out := PackedVector3Array()
+	for i in numbers.size() / 4:
+		out.append(Vector3(numbers[4 * i], numbers[4 * i + 1], numbers[4 * i + 2]))
+	return out
+
+
+## How far the strands that a guide leads are drawn from it.
+func _drawn() -> float:
+	var gpu: Dictionary = _motion.get("_gpu")
+	var turns := RenderingServer.get_rendering_device().texture_get_data(gpu.turns, 0).to_float32_array()
+	var shifts := RenderingServer.get_rendering_device().texture_get_data(gpu.shifts, 0).to_float32_array()
+	var numbers: PackedFloat32Array = _motion.get("_combed").to_float32_array()
+	var out := PackedVector3Array()
+	for i in range(0, numbers.size(), 4):
+		var turn := Quaternion(turns[i], turns[i + 1], turns[i + 2], turns[i + 3]).normalized()
+		out.append(SIZE * (turn * Vector3(numbers[i], numbers[i + 1], numbers[i + 2]) + Vector3(shifts[i], shifts[i + 1], shifts[i + 2])))
+	return _furthest(out, _places())
+
+
+func _tips(places: PackedVector3Array) -> Vector3:
+	var points: int = _motion.get("_points")
+	var sum := Vector3.ZERO
+	for i in range(points - 1, places.size(), points):
+		sum += places[i]
+	return sum / (places.size() / points)
+
+
+func _furthest(a: PackedVector3Array, b: PackedVector3Array) -> float:
+	var most := 0.0
+	for i in a.size():
+		most = maxf(most, a[i].distance_to(b[i]))
+	return most * 1000.0

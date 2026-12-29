@@ -102,6 +102,98 @@ def test_groom_file_round_trip(tmp_path: Path) -> None:
     assert (tied == ties).all()
 
 
+def test_hair_inside_a_mass_of_it_gets_little_light() -> None:
+    rng = np.random.default_rng(1)
+    root = np.concatenate([rng.uniform(-3.0, 3.0, (6_000, 1, 2)), np.zeros((6_000, 1, 1))], 2)
+    points = root + np.linspace(0.0, 1.0, 8)[None, :, None] * [0.0, 0.0, 6.0]
+    lit = groom.openness(points, 0.0001)
+    light = lit[..., 0]
+    middle = np.abs(root[:, 0, :2]).max(1) < 1.0
+    assert light.min() >= 0.0 and light.max() <= 1.0
+    assert light[middle][:, 4].max() < 0.15 < 0.25 < light[middle][:, -1].min(), "dark inside, lit at the ends"
+    assert light[~middle][:, 4].max() > 0.3, "and at the sides"
+    edge = root[:, 0, 0] > 2.7
+    assert lit[edge][:, 4, 1].mean() > 0.15 and abs(lit[edge][:, 4, 2].mean()) < 0.05, "it comes in from the open side"
+    few = groom.openness(points[:20], 0.0001)
+    assert few[..., 0].min() > 0.95, "single hairs hide nothing"
+    skin = np.concatenate([rng.uniform(-3.0, 3.0, (20_000, 2)), np.zeros((20_000, 1))], 1)
+    over = groom.openness(points[:20], 0.0001, (skin, np.tile([0.0, 0.0, 1.0], (20_000, 1))))
+    assert 0.6 < over[:, 1, 0].mean() < 0.85, "the head hides what lies below: 9 of the 26 ways, fewer near its edge"
+    assert over[:, 1, 3].mean() > 0.4, "so light comes from outside"
+    # Hair that runs along a round head from a few places on it is not taken for the inside of the head.
+    turn = np.linspace(0.0, 1.6, 40)
+    way = np.stack([np.sin(turn), np.zeros(40), np.cos(turn)], 1)
+    along = np.stack([(9.0 + off) * way for off in np.linspace(0.05, 0.4, 12)])
+    held = way[::8]
+    assert groom.openness(along, 0.0001, (9.0 * held, held))[..., 0].min() > 0.3
+
+
+def test_skin_behind_an_ear_is_not_taken_for_a_head_beside_it() -> None:
+    # A round head with a bare place for the ear, a strip behind it that faces back, and hair hanging over the ear.
+    way = np.random.default_rng(5).normal(size=(20_000, 3))
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    beside = (way[:, 0] > 0.0) & (np.abs(9.0 * way[:, 1]) < 3.0)
+    way = way[~(beside & (np.abs(9.0 * way[:, 2] - 2.0) < 2.0))]
+    strip = (way[:, 0] > 0.0) & (np.abs(9.0 * way[:, 1]) < 3.0) & (np.abs(9.0 * way[:, 2] + 0.5) < 0.5)
+    faces = np.where(strip[:, None], [0.0, 0.0, -1.0], way)
+    root = np.stack([np.full(20, 10.5), np.full(20, -4.0), np.linspace(0.5, 1.5, 20)], 1)
+    hair = root[:, None] + np.linspace(0.0, 8.0, 20)[None, :, None] * [0.0, 1.0, 0.0]
+    round_head = groom.openness(hair, 0.0001, (9.0 * way, way))[..., 0]
+    with_ear = groom.openness(hair, 0.0001, (9.0 * way, faces))[..., 0]
+    assert with_ear.min() > 0.9 * round_head.min()
+
+
+def _hair_frames(settings: Settings, folder: Path, hair: groom.Strands, width: float = 0.0) -> dict[str, np.ndarray]:
+    """hair_check.gd's frames, each as the colour at every height of its left and its right patch: (2, height, 3)."""
+    groom.write(folder / "a.hair", hair, np.zeros(len(hair.points), int), width)
+    lines = Platform(settings).build(
+        "res://addons/aaa_character/hair_check.gd", [str(folder / "a.hair"), str(folder)], rendered=True
+    )["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD HAIR "))[len("BUILD HAIR ") :])
+    across, height = report["size"]
+    frames = {}
+    for name in ("roots", "before", "behind"):
+        frame = np.fromfile(folder / name, np.float32).reshape(height, across, 4)[..., :3]
+        frames[name] = np.stack([frame[:, at - 20 : at + 20].mean(1) for at in (across // 4, 3 * across // 4)])
+    return frames
+
+
+def _upright(layers: int, skin: list[float]) -> groom.Strands:
+    """A sheet of blond hair 4 cm wide and 10 cm high, its front at z = 0 and its layers 2.5 mm apart."""
+    x, z = (at.ravel() for at in np.meshgrid(np.linspace(-2.0, 2.0, 60), -0.25 * np.arange(layers)))
+    root = np.stack([x, np.zeros(x.size), z], 1)
+    points = root[:, None] + np.linspace(0.0, 10.0, 12)[None, :, None] * [0.0, 1.0, 0.0]
+    return groom.Strands(points, np.tile(skin, (x.size, 1)), np.tile([0.40, 0.22, 0.10], (x.size, 1)))
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_is_darker_and_redder_at_the_roots_and_glows_with_a_lamp_behind(
+    settings: Settings, tmp_path: Path
+) -> None:
+    frames = _hair_frames(settings, tmp_path, _upright(1, [0.0, 1.0, 0.0]))
+    plain, grown = frames["roots"]
+    height = len(plain)
+    low, high = int(0.97 * height), int(0.1 * height)
+    assert plain[low] == pytest.approx(plain[high], rel=0.03), "one colour, unless asked for"
+    assert grown[high] == pytest.approx(plain[high], rel=0.03), "the ends keep theirs"
+    assert grown[low].sum() < 0.6 * plain[low].sum(), "darker at the root"
+    assert grown[low, 0] / grown[low, 2] > 1.25 * plain[low, 0] / plain[low, 2], "and redder"
+    even, forward = frames["behind"][:, height // 2].sum(1) / frames["before"][:, height // 2].sum(1)
+    assert even < 1.3, "to all sides alike, unless asked for"
+    assert forward > 4.0, "light goes on through the hair more than back"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_combed_over_the_head_is_lit_where_it_lies(settings: Settings, tmp_path: Path) -> None:
+    # Rooted on the far side of the head, as the hair of a bun is, and lit from this side.
+    lit = _hair_frames(settings, tmp_path, _upright(5, [0.0, 0.0, -1.0]), 3e-4)["before"][0].sum(1)
+    height = len(lit)
+    assert lit[int(0.2 * height)] > 0.02, "far from its root it lies over skin that the lamp reaches"
+    assert lit[int(0.97 * height)] < 0.1 * lit[int(0.2 * height)], "the head hides the lamp from its root"
+
+
 @pytest.fixture(scope="module")
 def face() -> tuple[Path, list[str]]:
     folder = ROOT / "game" / "slices" / "portrait" / "head"

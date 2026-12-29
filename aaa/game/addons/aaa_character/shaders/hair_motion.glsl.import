@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dq22q2c12n714"
+path="res://.godot/imported/hair_motion.glsl-03c88edf111b1c8a383d3db7140e5b07.res"
+
+[deps]
+
+source_file="res://addons/aaa_character/shaders/hair_motion.glsl"
+dest_files=["res://.godot/imported/hair_motion.glsl-03c88edf111b1c8a383d3db7140e5b07.res"]
+
+[params]
+

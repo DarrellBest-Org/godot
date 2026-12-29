@@ -92,6 +92,8 @@ APART = 0.001  # metres that the cloth of each leg stays away from the middle
 ARM = ("Shoulder", "Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")  # in the names of its bones
 # The size of a head against the face kit's, which is the mean of women and men (head length and breadth of the survey).
 HEAD = {"female": 0.975, "male": 1.025}
+HANGS = 65.0  # degrees that the arms hang down from the T pose when hair is laid on the shoulders
+ARM = ("UpperArm", "LowerArm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 ROUGH = 0.6
 MAP = 4096  # texels
 
@@ -665,6 +667,17 @@ def build(
         "roughness": ROUGH,
         "detail": 1.0,
         "colours": colours(ring - middle).round(4).tolist(),
+        "shoulders": shoulders(
+            [
+                (worn[0], np.unique(worn[2][0][2])),
+                (vertex, np.setdiff1d(np.unique(below), hidden)),
+            ],
+            rig.names,
+            joint,
+            ring.mean(0),
+            bone[:3, 3],
+            turn,
+        ),
     }
     (out / "neck.json").write_text(json.dumps(neck) + "\n", encoding="utf-8")
     info = {
@@ -821,6 +834,40 @@ def suit(
         return (near.query(points)[0] < 0.03) & (rim.query(points)[0] > 0.03)
 
     return (vertex, moves, [("cloth", (0.05, 0.06, 0.09), triangles)]), inside
+
+
+def shoulders(
+    layers: list[tuple[dict[str, np.ndarray], np.ndarray]],
+    names: list[str],
+    joint: dict[str, np.ndarray],
+    ring: np.ndarray,
+    origin: np.ndarray,
+    turn: np.ndarray,
+) -> dict[str, list]:
+    """What long hair lies on: cloth and bare skin below the ring, a few points a square centimetre, with the arms
+    hanging as they mostly do. In the axes of the neck's file."""
+    points, facing = [], []
+    for vertex, used in layers:
+        p, n = vertex["points"][used], vertex["normals"][used]
+        held = vertex["weights"][used]
+        for side in ("Left", "Right"):
+            arm = [i for i, name in enumerate(names) if name.startswith(tuple(side + part for part in ARM))]
+            share = held[:, arm].sum(1)
+            centre = joint[side + "UpperArm"]
+            down = -np.sign(joint[side + "LowerArm"][0] - centre[0]) * np.radians(HANGS)
+            by = Rotation.from_rotvec(share[:, None] * [0.0, 0.0, down])
+            p, n = by.apply(p - centre) + centre, by.apply(n)
+        near = (np.abs(p[:, 1] - ring[1] + 0.18) < 0.22) & (np.abs(p[:, 0] - ring[0]) < 0.26)
+        points.append(p[near])
+        facing.append(n[near])
+    p, n = np.concatenate(points), np.concatenate(facing)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)  # shorter where the collar was cut
+    _, one = np.unique(np.floor(p / 0.008), axis=0, return_index=True)
+    one.sort()
+    return {
+        "points": ((p[one] - origin) @ turn.T).round(5).tolist(),
+        "normals": (n[one] @ turn.T).round(3).tolist(),
+    }
 
 
 def around(

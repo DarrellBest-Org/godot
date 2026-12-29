@@ -1,0 +1,7 @@
+{
+  "about": "Short all over, longer on top, falling forward from the crown.", "top": 2.8, "strands": 138, "width": 0.000098, "points": 6,
+  "areas": [
+    {"where": "top", "length": 2.8, "blend": 4, "comb": {"crown": 1, "forward": 0.5}, "lift": 0.5, "volume": 1.2, "texture": {"like": "choppy", "lock": 0.7, "pull": 0.6}},
+    {"length": {"sides": 1.7}, "comb": {"crown": 1, "down": 1.1}, "lift": 0.4, "volume": 0.6, "texture": {"like": "soft", "lock": 0.7, "fray": 0.1}}
+  ]
+}
