@@ -390,6 +390,21 @@ def test_a_bent_knee_flattens_the_front_of_the_thigh_and_keeps_its_girth() -> No
     assert abs(far[1] / far[0] - 1.0) < 0.03
 
 
+def test_the_back_of_a_folded_wrist_has_no_single_corner() -> None:
+    points, faces, share = _tube(1.0)
+    wrist = next(bend for bend in bending.BENDS if bend.name == "wrist_70")
+    rest = np.eye(4)
+    rest[:3, :3] = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])  # the bone points along the limb
+    at = bending.joint(wrist, points, share, rest, bending.links(points, faces))
+    _, out, across = bending._directions(at)
+    arc = bending.arc(points, at, at.share)
+    flat = bending.two_rows(arc, at, 0.02)
+    top = np.argmax(arc @ out)
+    assert 0.001 < (arc - flat)[top] @ out < 0.012, "the corner is taken off"
+    assert np.allclose((flat - arc) @ across, 0.0) and (((arc - flat) @ out) > -1e-12).all(), "and nothing added"
+    assert not (flat - arc)[(arc @ out) < 0.0].any(), "the palm stays"
+
+
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:
     points, faces, share = _tube(1.0)
     rest = np.eye(4)

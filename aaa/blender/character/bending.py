@@ -41,6 +41,7 @@ class Bend:
     draws: float = 0.0  # up to so many cm above the hinge its bend pulls the muscles long at the front; 0 for not
     flat: float = 0.0  # how much of their roundness they lose at a right angle, 1 for all
     band: float = 0.0  # how far the outside is drawn to a straight line at a right angle, 1 for wholly
+    rows: float = 0.0  # how many cm lie between the two rows of small bones that a wrist bends over; 0 for a hinge
     settles: float = 0.0  # so many cm below the joint the outside of the lower part has its own shape again
     # The parts run on straight to one crease inside the bend, and from there the palm rises no steeper than this: the
     # heel of the hand gives way, or it would lie on the forearm. 0 for no such thing.
@@ -313,6 +314,25 @@ def settled(points: np.ndarray, posed: np.ndarray, at: Joint, reach: float, near
     return out + adds[:, None] * Rotation.from_rotvec(at.turn).apply(ahead)
 
 
+def two_rows(posed: np.ndarray, at: Joint, apart: float) -> np.ndarray:
+    """A wrist bends between the forearm and a first row of small bones, and again between that and a second row,
+    ``apart`` metres further: over its back runs a short flat stretch, not one corner."""
+    axis, out, across = _directions(at)
+    off = posed - at.centre
+    high, beside, along = off @ out, off @ axis, off @ across
+    cut = 0.5 * apart * np.sin(0.5 * np.linalg.norm(at.turn))
+    over = np.flatnonzero((np.abs(along) < 0.04) & (np.abs(beside) < 0.06) & (high > 0.0))
+    if len(over) == 0:
+        return posed
+    rows = np.arange(-0.06, 0.0605, 0.004)
+    top = np.array([high[over][np.abs(beside[over] - row) < 0.006].max(initial=0.0) for row in rows])
+    top = np.interp(beside, rows, gaussian_filter1d(top, 1.5, mode="nearest"))
+    # The uppermost part, twice as deep as what is cut, is pressed to half its height.
+    past = np.maximum(high - (top - 2.0 * cut), 0.0)
+    less = np.where(past < cut, 0.25 * past**2 / cut, 0.25 * cut + 0.5 * (past - cut)) * (np.abs(along) < 0.05)
+    return posed - (less * _step(0.0, 0.01, top))[:, None] * out
+
+
 def eased(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, wide: float) -> np.ndarray:
     """Loose skin, as above the heel, gathers in the notch inside the bend and fills it. Nothing is taken away."""
     axis, out, across = _directions(at)
@@ -452,6 +472,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
             out += spread(corner(points, out, at, False) - out, near, points, 0.004)
     if bend.draws:
         out += spread(drawn(points, out, at, bend) - out, near, points, 0.004)
+    if bend.rows:
+        out += spread(two_rows(out, at, 0.01 * bend.rows) - out, near, points, 0.003)
     if bend.reach:
         out += spread(meet(out, at, bend) - out, near, points, 0.003)
     return out
@@ -471,6 +493,7 @@ WRIST = {
     "crease": True,
     "thin": 0.2,
     "heel": 0.6,
+    "rows": 2.0,
 }
 BENDS = [
     # One at 45 degrees: between poses the engine mixes their shapes, and half the shape of 90 is not that of 45.

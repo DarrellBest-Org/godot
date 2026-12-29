@@ -1646,16 +1646,18 @@ Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they
 `bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
 an engine without that class the joints bend as before.
 
-Before those, three modifiers change what an animation left undone. `AaaBody` has one of each; `active = false` turns it off:
+Before those, five modifiers change what an animation left undone, by what was measured in people. `AaaBody` has one of each; `active = false` turns it off:
 
 | | What it does |
 |---|---|
+| `body.joint_limits` | `AaaJointLimits` keeps wrists, elbows, knees and ankles within what people can do: a wrist folds to 72 degrees at most, a knee does not bend back. Walks, runs, turns and crouches recorded from people come through unchanged. The angles and where they come from are in the script |
+| `body.pelvis` | `AaaPelvis` rolls the pelvis along with a raised thigh, 18% of the way from the first degree on, and rounds the lower back, so that buttock and thigh move as one. Legs and chest keep the direction of the pose, and it only adds what an animation does not roll the pelvis by itself |
 | `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
-| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things |
+| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 
-On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaCollarbones` needs only the
-humanoid bones, `AaaForearms` the twist bones, `AaaSolidBody` the `tubes` and `forearm` of a `body.json` (`solids.py`).
+On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaJointLimits`, `AaaPelvis` and
+`AaaCollarbones` need only the humanoid bones, `AaaForearms` the twist bones, `AaaSolidBody` the `tubes` and `forearm` of a `body.json` (`solids.py`).
 
 Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
 (`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,

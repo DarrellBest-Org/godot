@@ -300,6 +300,23 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
     assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
+    rolls = report["pelvis"]
+    assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"
+    assert rolls["one 40"][0] == pytest.approx(7.2, abs=0.5) and rolls["one 80"][0] == pytest.approx(14.4, abs=0.5), (
+        "18%"
+    )
+    assert rolls["both 90"][0] == pytest.approx(16.2, abs=0.5)
+    assert rolls["own 80"][0] == 0.0, "nothing on top of an animation that rolls it enough itself"
+    assert max(off for _, off, _ in rolls.values()) < 0.1, "chest and thighs keep the direction of the pose"
+    assert max(moved for _, _, moved in rolls.values()) < 0.002, "and the legs their place"
+    limits = report["limits"]
+    for side in ("Left", "Right"):
+        for joint, angle in (("Hand", 45), ("LowerArm", 80), ("LowerLeg", 130), ("Foot", 45), ("Foot", -40)):
+            assert limits[f"{joint} {angle} {side}"] == pytest.approx(abs(angle), abs=0.2), "what people do stays"
+        assert 60 < limits[f"Hand 90 {side}"] < 72 and 60 < limits[f"Hand -100 {side}"] < 69
+        assert limits[f"LowerArm 170 {side}"] < 135, "counted from a straight arm, which it is not built with"
+        assert 140 < limits[f"LowerLeg 175 {side}"] < 160 and limits[f"LowerLeg -30 {side}"] < 13, "no knee bends back"
+        assert 50 < limits[f"Foot 90 {side}"] < 60
     for bone, found in report["forearms"].items():
         assert found["turns"] == pytest.approx([0.0, 80 / 3, 160 / 3, 80.0, 80.0], abs=3.0), f"{bone}: shared out"
         assert found["off"] < 0.1 and found["beside"] < 1e-4, "the hand stays where the pose has it"
