@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -60,7 +61,13 @@ START_SECONDS = 1800.0
 # The same for the steps of a recorded run, which draws every frame of the route however long each one takes: the
 # pool's walkthrough at 30 fps was 679 frames in when 900 s ended it (llvmpipe, 2026-12-22).
 RECORD_SECONDS = 3600.0
-HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
+# The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
+PREROLL_MAX = 600
+LENS_POINTS_MIN = 8  # fewer points on the lens are lopsided: 4 lie a quarter of its radius off centre
+WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
+
+
+HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "EXPLORE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
 # fresh-clone import in about ten on 2026-12-20 ("/root: The caller thread can't call the function
@@ -377,7 +384,13 @@ class Godot:
         return True
 
     def run_script(
-        self, script: str, args: list[str] | None = None, timeout: float = 300, *, rendered: bool = False
+        self,
+        script: str,
+        args: list[str] | None = None,
+        timeout: float = 300,
+        *,
+        rendered: bool = False,
+        godot_args: list[str] | None = None,
     ) -> dict[str, Any]:
         """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
         (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw."""
@@ -390,6 +403,7 @@ class Godot:
             *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
             str(self.settings.require_project()),
+            *(godot_args or []),
             "--script",
             script,
         ]
@@ -555,6 +569,11 @@ class Godot:
         overrides: list[str] | None = None,
         headless: bool = False,
         scene: str | None = None,
+        camera_path: str | None = None,
+        camera_preroll: int | None = None,
+        camera_samples: int = 1,
+        camera_shutter: float = 180.0,
+        camera_fstop: float | None = None,
         spot: str | None = None,
         run_id: str | None = None,
         timeout: float | None = None,
@@ -571,8 +590,25 @@ class Godot:
         ``record_fps`` records the whole run with Movie Maker at that fixed rate: ``recording`` in the result
         has the clip (mp4 with the game's audio) and a contact sheet; frames are kept with ``keep_frames``.
         A recording steps the game by exact frame times, so it cannot be combined with perf.
+        ``camera_path`` plays that camera path or sequence of paths ("" the first) after the shots: every frame's
+        shot, pose, fov and focus go to
+        camera_path.json; with ``record_fps`` the clip is the fly-through.
+        ``camera_preroll`` (with ``camera_path``; 0 to PREROLL_MAX) makes the run a trailer: each shot's first pose
+        is drawn that many frames before the shot starts, so what settles over time (exposure, fog, reflections)
+        has settled when it does, and a recording's clip and sheet hold the path's own frames only, without those
+        frames and without the rest of the run. A recording is as large as ``resolution`` (the harness sets Movie
+        Maker's size); ``recording.size_warning`` says when it is not.
+        ``camera_samples`` (with ``camera_path`` and ``record_fps``; 1 to MAX_SAMPLES) draws that many frames per frame
+        of the clip and averages those inside the shutter (``camera_shutter`` degrees of 360) in linear light: true
+        motion blur (``recording.accumulate``). The clip is then cut to the path's own frames as with a pre-roll,
+        whose frames stay frames of the clip's rate.
+        ``camera_fstop`` (with ``camera_samples``) also gives each sample its own point on the lens: true depth of
+        field at that f-stop, focused by the path's ``focus`` keys.
+        ``timeout`` caps the whole run. Left out, the start and the steps after it get RUN_SECONDS each
+        (RECORD_SECONDS for the steps of a recording).
+        ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``).
         ``timeout`` caps the whole run. Left out, the start gets START_SECONDS and the steps after it
-        RUN_SECONDS (RECORD_SECONDS in a recording), and the perf and smoke seconds on top.
+        RUN_SECONDS (RECORD_SECONDS in a recording, times ``camera_samples``), and the perf and smoke seconds on top.
         ``ready_timeout`` is the longest silence accepted while the game starts (default: ``ReadyClock``, which also
         allows more for the first frames).
         """
@@ -582,6 +618,20 @@ class Godot:
                 raise AaaError("bad_args", "A recording needs rendering: run without headless.")
             if perf_seconds is not None:
                 raise AaaError("bad_args", "Perf and recording exclude each other: Movie Maker fixes frame times.")
+        if camera_preroll is not None and (camera_path is None or not 0 <= camera_preroll <= PREROLL_MAX):
+            raise AaaError("bad_args", f"camera_preroll is 0 to {PREROLL_MAX} frames and needs camera_path.")
+        if camera_samples != 1:
+            if camera_path is None or record_fps is None:
+                raise AaaError("bad_args", "camera_samples needs camera_path and record_fps.")
+            recording.check_samples(record_fps, camera_samples, camera_shutter)
+        if camera_fstop is not None and (camera_samples == 1 or not 0.5 <= camera_fstop <= 64):
+            raise AaaError("bad_args", "camera_fstop is 0.5 to 64 and needs camera_samples.")
+        if camera_fstop is not None and round(camera_samples * camera_shutter / 360) < LENS_POINTS_MIN:
+            raise AaaError(
+                "bad_args",
+                f"camera_fstop needs {LENS_POINTS_MIN} samples or more inside the shutter to cover the lens: "
+                f"{camera_samples} at {camera_shutter:g} degrees are too few.",
+            )
         imported = self.ensure_imported()
         kind = ReadyClock.key(self.settings.project, scene, quality, headless)
         if ready_timeout is None:
@@ -598,6 +648,15 @@ class Godot:
         ]
         if shots:
             args.append("--aaa-shots")
+        if camera_path is not None:
+            args.append(f"--aaa-camera-path={camera_path}" if camera_path else "--aaa-camera-path")
+        if camera_preroll is not None:
+            args.append(f"--aaa-camera-preroll={camera_preroll * camera_samples}")
+        if camera_samples > 1:
+            args.append(f"--aaa-camera-samples={camera_samples}")
+            if camera_fstop is not None:
+                args.append(f"--aaa-camera-fstop={camera_fstop}")
+            args.append(f"--aaa-warmup={WARMUP_FRAMES * camera_samples}")  # the same time in shorter frames
         if route is not None:
             args.append(f"--aaa-route={route}" if route else "--aaa-route")
         if perf_seconds is not None:
@@ -608,23 +667,34 @@ class Godot:
             args.append(spot_arg(spot))
         args += overrides or []
         movie_folder = artifacts / "movie"
-        movie = recording.movie_args(movie_folder, record_fps) if record_fps is not None else []
-        # Godot's per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second.
-        timestamps = ["--gpu-profile"] if perf_seconds is not None and not headless else []
+        movie = recording.movie_args(movie_folder, record_fps, camera_samples) if record_fps is not None else []
+        # Per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second. No vsync:
+        # it rounds every frame up to the screen's refresh, which hides a slowdown until a whole refresh is lost.
+        timestamps = ["--gpu-profile", "--disable-vsync"] if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
-        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS
+        steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS * camera_samples
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
+        (artifacts / "camera_frames.txt").unlink(missing_ok=True)  # an earlier run's, when run_id is used again
+        averager = recording.Averager(
+            movie_folder,
+            artifacts / "camera_frames.txt",
+            camera_samples,
+            camera_shutter,
+            artifacts / "averaged",
+            keep=keep_frames,
+        )
         try:
-            result = process.run(
-                command,
-                timeout=steps_limit if timeout is None else timeout,
-                log=artifacts / "godot.log",
-                ready_marker="HARNESS READY",
-                ready_timeout=ready_timeout,
-                frame_timeout=ReadyClock.frame_timeout(ready_timeout),
-                start_limit=START_SECONDS if timeout is None else None,
-                offscreen=self.settings.offscreen and not headless,
-            )
+            with averager if camera_samples > 1 else contextlib.nullcontext():
+                result = process.run(
+                    command,
+                    timeout=steps_limit if timeout is None else timeout,
+                    log=artifacts / "godot.log",
+                    ready_marker="HARNESS READY",
+                    ready_timeout=ready_timeout,
+                    frame_timeout=ReadyClock.frame_timeout(ready_timeout),
+                    start_limit=START_SECONDS if timeout is None else None,
+                    offscreen=self.settings.offscreen and not headless,
+                )
             if result.ready_seconds is not None:
                 self.ready_clock.record(kind, result.ready_seconds)
             report = self._result(artifacts, result)
@@ -641,15 +711,143 @@ class Godot:
                     "the window did not fit this screen"
                 )
         except AaaError as error:  # stopped, never ready or crashed: keep what was recorded with the error
-            if record_fps is not None:
+            if record_fps is not None and averager.done:  # the clip frames made before it stopped
                 error.details["recording"] = recording.finish(
-                    movie_folder, record_fps, keep_frames=True, complete=False
+                    averager.out, record_fps, keep_frames=True, complete=False
+                ) | {"samples_folder": str(movie_folder)}
+            elif record_fps is not None:
+                error.details["recording"] = recording.finish(
+                    movie_folder, record_fps * camera_samples, keep_frames=True, complete=False
                 )
             raise
         if record_fps is not None:
             complete = report.get("status") == "pass" and report["exit_code"] == 0
-            report["recording"] = recording.finish(movie_folder, record_fps, keep_frames=keep_frames, complete=complete)
+            only: list[int] | None = None
+            cut_problem = ""
+            played = artifacts / "camera_path.json"
+            cut = camera_preroll is not None or camera_samples > 1
+            frames: list[dict[str, Any]] = []
+            if cut and played.is_file():  # no file: the path did not play, the clip is the run
+                try:
+                    frames = json.loads(played.read_text(encoding="utf-8"))["frames"]
+                    only = [int(frame["drawn"]) for frame in frames]
+                except (KeyError, ValueError, TypeError, OSError):  # a project with an older harness, a cut-short file
+                    cut_problem = (
+                        "camera_path.json names no frame numbers (an older harness?): the clip is the whole run"
+                    )
+            if not only and averager.done:  # the run failed on the path: what the harness noted as it drew
+                frames = averager.played()
+                only = [int(frame["drawn"]) for frame in frames]
+                cut_problem = ""
+            drawn_fps = record_fps * camera_samples
+            averaged: int | None = None
+            source = movie_folder
+            if camera_samples > 1 and only:
+                try:
+                    groups = recording.sample_groups(frames, camera_samples)
+                    source = artifacts / "averaged"
+                    averaged = recording.accumulate(
+                        movie_folder, groups, camera_shutter, camera_samples, source, averager.done
+                    )
+                    drawn_fps, only = record_fps, None
+                except (
+                    OSError,
+                    ValueError,
+                    IndexError,
+                    MemoryError,
+                ) as error:  # a broken or missing frame, a full disk
+                    if averager.done:  # their samples are gone: the clip is what was averaged during the run
+                        for late in recording.frames_in(source)[averager.done :]:
+                            late.unlink()
+                        (source / "frame.wav").unlink(missing_ok=True)
+                        averaged = recording.open_samples(camera_samples, camera_shutter)
+                        with contextlib.suppress(OSError, ValueError, MemoryError):  # their sound; silent without
+                            made = groups[: averager.done]
+                            recording.accumulate(
+                                movie_folder, made, camera_shutter, camera_samples, source, averager.done
+                            )
+                        drawn_fps, only, complete = record_fps, None, False
+                        cut_problem = f"the last samples could not be averaged ({error}): the clip ends before them"
+                    else:
+                        shutil.rmtree(source, ignore_errors=True)
+                        source = movie_folder
+                        cut_problem = f"the samples could not be averaged ({error}): the clip is the frames as drawn"
+            # Samples that were not averaged are kept: they took N times a recording's time, and can be tried again.
+            keep = keep_frames or (camera_samples > 1 and (averaged is None or not complete))
+            finished = recording.finish(source, drawn_fps, keep_frames=keep, complete=complete, only=only)
+            if averaged is not None:
+                finished |= {"samples": camera_samples, "samples_open": averaged}
+                if camera_fstop is not None:
+                    finished["f_stop"] = camera_fstop
+                finished["shutter"] = round(360 * averaged / camera_samples, 1)  # what it came to in whole samples
+                finished["frames_recorded"] = recording.frames_drawn(movie_folder)
+                if keep:
+                    finished["samples_folder"] = str(movie_folder)
+                else:
+                    shutil.rmtree(movie_folder)
+            if cut_problem:
+                finished["cut_warning"] = cut_problem
+            if finished.get("size") and list(finished["size"]) != list(resolution):
+                # The harness sets Movie Maker's size from the run's resolution; Godot ignores that for a project
+                # whose stretch mode is "viewport" (its movie is the base viewport size), and an older harness
+                # does not set it.
+                finished["size_warning"] = (
+                    f"recorded at {finished['size'][0]}x{finished['size'][1]}, not the {resolution[0]}x{resolution[1]} "
+                    "asked for: the project's stretch mode is viewport, or its harness is older"
+                )
+            report["recording"] = finished
         return report
+
+    def explore(
+        self,
+        *,
+        scene: str | None = None,
+        minutes: float = 10.0,
+        seed: int = 0,
+        cell_size: float = 1.5,
+        fall_depth: float = 6.0,
+        stop_when_explored: bool = False,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) on a scene for up to `minutes` of game time.
+        In headless mode passes `--fixed-fps 60` so game time advances as fast as the CPU can step physics."""
+        imported = self.ensure_imported()
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
+        ready_timeout = self.ready_clock.timeout(kind, imported)
+        run_id = new_run_id("explore")
+        artifacts = self.settings.artifacts / "runs" / run_id
+        artifacts.mkdir(parents=True, exist_ok=True)
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+            *([] if headless else [f"--aaa-resolution={resolution[0]}x{resolution[1]}"]),
+            f"--aaa-explore={minutes}",
+            f"--aaa-explore-seed={seed}",
+            f"--aaa-explore-cell={cell_size}",
+            f"--aaa-explore-fall-depth={fall_depth}",
+            *(["--aaa-explore-stop-covered"] if stop_when_explored else []),
+        ]
+        fixed = ["--fixed-fps", "60"] if headless else []
+        command = [*self._game_command(resolution, headless, scene), *fixed, "--", *args]
+        steps_limit = RUN_SECONDS + minutes * 60.0 * (1.5 if headless else 3.0)
+        result = process.run(
+            command,
+            timeout=steps_limit if timeout is None else timeout,
+            log=artifacts / "godot.log",
+            ready_marker="HARNESS READY",
+            ready_timeout=ready_timeout,
+            frame_timeout=ReadyClock.frame_timeout(ready_timeout),
+            start_limit=START_SECONDS if timeout is None else None,
+            offscreen=self.settings.offscreen and not headless,
+        )
+        if result.ready_seconds is not None:
+            self.ready_clock.record(kind, result.ready_seconds)
+        return self._result(artifacts, result)
 
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
         godot = str(self.settings.require_godot())
@@ -710,6 +908,11 @@ def request_timeout(payload: dict[str, Any]) -> float:
     duration = float(seconds) if isinstance(seconds, int | float) else 0.0
     if op == "route":
         return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
+    if op == "explore":
+        minutes = payload.get("minutes", 1.0)
+        mins = float(minutes) if isinstance(minutes, int | float) and math.isfinite(minutes) else 1.0
+        mins = max(0.01, min(mins, 240.0))
+        return max(300.0, mins * 180.0 + 180.0)
     if op in ("perf", "input", "device"):
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):

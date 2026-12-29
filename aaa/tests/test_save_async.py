@@ -282,7 +282,10 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
         str(kill_dir),
         "kill_mid_save",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # An undrained Windows pipe can block the child before the save even starts.
+    log_path = kill_dir / "interrupted-save.log"
+    with log_path.open("wb") as stream:
+        proc = subprocess.Popen(cmd, stdout=stream, stderr=subprocess.STDOUT)
     flag_path = kill_dir / "kill_now.flag"
     tmp_path_file = kill_dir / "kill_slot.aaasave.tmp"
     deadline = time.monotonic() + 60.0
@@ -302,11 +305,12 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
             time.sleep(0.001)
         if not killed and proc.poll() is None:
             proc.kill()
-        out, _ = proc.communicate(timeout=15)
+        proc.wait(timeout=15)
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+    out = log_path.read_text(encoding="utf-8", errors="replace")
     assert killed and proc.returncode != 0 and "UNEXPECTED_COMPLETE" not in out, (killed, proc.returncode, out)
 
     good_sha = json.loads((kill_dir / "kill_ready.json").read_text(encoding="utf-8"))["good_sha"]
