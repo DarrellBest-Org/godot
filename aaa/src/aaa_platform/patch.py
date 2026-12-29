@@ -1618,6 +1618,10 @@ def _inspect_archive_full(archive_path: Path) -> tuple[list[str], list[str]]:
                     entries: list[str] = []
                     dir_entries: list[str] = []
                     for info in zf.infolist():
+                        # zipfile may normalize Windows separators or truncate embedded NULs.
+                        # Validate the exact name the pack declares on every host.
+                        if info.orig_filename != info.filename:
+                            raise AaaError("scope_violation", "ZIP entry name changed during decoding.")
                         if len(info.filename.encode("utf-8")) > ZIP_MAX_PATH_BYTES:
                             raise AaaError(
                                 "limit_exceeded",

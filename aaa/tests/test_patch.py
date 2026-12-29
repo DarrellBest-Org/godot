@@ -474,8 +474,13 @@ def test_pack_creation_verification_and_scope_sandbox(
         zpath = tmp_path / f"{name}.zip"
         with zipfile.ZipFile(zpath, "w") as zf:
             for k, v in entries.items():
-                zf.writestr(k, v)
+                # Windows normalizes separators in ZipInfo.__init__. Preserve the supplied
+                # entry verbatim so every platform tests the same archive.
+                entry = zipfile.ZipInfo(k)
+                entry.filename = k
+                zf.writestr(entry, v)
         zbytes = zpath.read_bytes()
+        assert all(k.encode("utf-8") in zbytes for k in entries)
         m_obj = {
             "allowed_folder": f"packs/{pack_id}",
             "archive": zpath.name,
