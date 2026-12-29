@@ -32,7 +32,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), and `AaaClothMotion` moves it in the game. Over 60 s of running and turning at 30 frames a second, 1 of 1.5 million checks of its points found one in the woman's body or suit, 0.8 mm deep, and none in the man's.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), and `AaaClothMotion` moves it in the game. Over 60 s of running and turning at 30 frames a second, none of its points was found in the woman's or the man's body or suit, in 1.5 and 1.7 million checks.
 - **Gap to 100:** Cloth that touches itself and hands; coats, skirts and trousers; the last hair points in the body; hair that shades itself anew as it moves (now an estimate); the cost of hair and cloth motion on real hardware.
 
 ## How it gets built
