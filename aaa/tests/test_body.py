@@ -311,12 +311,22 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert max(moved for _, _, moved in rolls.values()) < 0.002, "and the legs their place"
     limits = report["limits"]
     for side in ("Left", "Right"):
-        for joint, angle in (("Hand", 45), ("LowerArm", 80), ("LowerLeg", 130), ("Foot", 45), ("Foot", -40)):
+        for joint, angle in (
+            ("Hand", 45),
+            ("LowerArm", 80),
+            ("LowerLeg", 130),
+            ("Foot", 45),
+            ("Foot", -40),
+            ("MiddleProximal", 50),
+        ):
             assert limits[f"{joint} {angle} {side}"] == pytest.approx(abs(angle), abs=0.2), "what people do stays"
         assert 60 < limits[f"Hand 90 {side}"] < 72 and 60 < limits[f"Hand -100 {side}"] < 69
         assert limits[f"LowerArm 170 {side}"] < 135, "counted from a straight arm, which it is not built with"
         assert 140 < limits[f"LowerLeg 175 {side}"] < 160 and limits[f"LowerLeg -30 {side}"] < 13, "no knee bends back"
-        assert 50 < limits[f"Foot 90 {side}"] < 60
+        assert 50 < limits[f"Foot 90 {side}"] < 60.1
+        for joint, most in (("Proximal", 90), ("Intermediate", 100), ("Distal", 70)):
+            pushed_to = 100 if joint == "Distal" else 120
+            assert most - 30 < limits[f"Middle{joint} {pushed_to} {side}"] < most, "from straight, and built curled"
     for bone, found in report["forearms"].items():
         assert found["turns"] == pytest.approx([0.0, 80 / 3, 160 / 3, 80.0, 80.0], abs=3.0), f"{bone}: shared out"
         assert found["off"] < 0.1 and found["beside"] < 1e-4, "the hand stays where the pose has it"

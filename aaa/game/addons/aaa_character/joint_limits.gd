@@ -1,6 +1,6 @@
 class_name AaaJointLimits
 extends SkeletonModifier3D
-## Keeps wrists, elbows, knees and ankles within what the joints of people allow. Poses and animations made on other
+## Keeps wrists, elbows, fingers, knees and ankles within what the joints of people allow. Poses and animations made on other
 ## skeletons often fold them further, and skin cannot look right in a pose that no one can take. A joint gives way softly:
 ## the last degrees to the limit are used up slowly. For Godot's humanoid bone names, first of all modifiers.
 ##
@@ -10,7 +10,7 @@ extends SkeletonModifier3D
 ## Musculoskeletal System); daily life needs no more than 54 and 60 (Ryu et al. 1991, doi:10.1016/0363-5023(91)90006-W).
 ## None of them touches what recorded people do: walks, runs, turns and crouches come through as they are.
 ##
-## Elbow and knee count from a straight limb, however the skeleton was built; hand and foot from how they were built.
+## Elbow, knee and fingers count from a straight limb, however the skeleton was built; hand and foot from how they were built.
 
 ## For each bone the axis that it bends around, in its own frame; the most one way and the other around it; the same
 ## across it; and over which part of a limit, before it, the joint slows down. The axes are those of Godot's humanoid;
@@ -20,6 +20,16 @@ const JOINTS := {
 	"LowerArm": [Vector3.RIGHT, 147.0, 5.0, 180.0, 180.0, 0.1],
 	"LowerLeg": [Vector3.RIGHT, 160.0, 5.0, 180.0, 180.0, 0.1],
 	"Foot": [Vector3.LEFT, 60.0, 52.0, 180.0, 180.0, 0.1],
+}
+
+## The same for the joints of the fingers (not the thumb), from the hand out. The last one goes 0.7 of the way of the one
+## before it (measured in PMC2483967: one tendon bends both), so 70 degrees. A hand is built relaxed: a fist that is
+## animated on top of that would lead the fingertips out through the back of the hand. In a closed fist they still sink
+## into the palm.
+const FINGERS := {
+	"Proximal": [Vector3.RIGHT, 90.0, 45.0, 30.0, 30.0, 0.1],
+	"Intermediate": [Vector3.RIGHT, 100.0, 10.0, 180.0, 180.0, 0.1],
+	"Distal": [Vector3.RIGHT, 70.0, 20.0, 180.0, 180.0, 0.1],
 }
 
 ## The axes on this body, by the bones' names.
@@ -35,6 +45,12 @@ func _process_modification_with_delta(_delta: float) -> void:
 			var bone := rig.find_bone(side + joint)
 			if bone >= 0:
 				_hold(rig, bone, JOINTS[joint], axes.get(side + joint, JOINTS[joint][0]), side == "Right", joint in ["LowerArm", "LowerLeg"])
+	for finger: String in ["Index", "Middle", "Ring", "Little"]:
+		for joint: String in FINGERS:
+			for side: String in ["Left", "Right"]:
+				var bone := rig.find_bone(side + finger + joint)
+				if bone >= 0:
+					_hold(rig, bone, FINGERS[joint], FINGERS[joint][0], side == "Right", true)
 
 
 func _hold(rig: Skeleton3D, bone: int, joint: Array, axis: Vector3, mirrored: bool, straight: bool) -> void:

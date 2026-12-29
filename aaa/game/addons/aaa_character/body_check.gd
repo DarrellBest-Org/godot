@@ -168,11 +168,11 @@ func _limits(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
 	var out := {}
 	body.solid_body.active = false
-	for pose: Array in [["Hand", 45.0], ["Hand", 90.0], ["Hand", -100.0], ["LowerArm", 80.0], ["LowerArm", 170.0], ["LowerLeg", 130.0], ["LowerLeg", 175.0], ["LowerLeg", -30.0], ["Foot", 45.0], ["Foot", 90.0], ["Foot", -40.0]]:
+	for pose: Array in [["Hand", 45.0], ["Hand", 90.0], ["Hand", -100.0], ["LowerArm", 80.0], ["LowerArm", 170.0], ["LowerLeg", 130.0], ["LowerLeg", 175.0], ["LowerLeg", -30.0], ["Foot", 45.0], ["Foot", 90.0], ["Foot", -40.0], ["MiddleProximal", 50.0], ["MiddleProximal", 120.0], ["MiddleIntermediate", 120.0], ["MiddleDistal", 100.0]]:
 		for side: String in ["Left", "Right"]:
 			var bone := rig.find_bone(side + pose[0])
 			var rest := rig.get_bone_rest(bone).basis.get_rotation_quaternion()
-			var axis: Vector3 = body.joint_limits.axes.get(side + pose[0], AaaJointLimits.JOINTS[pose[0]][0])
+			var axis: Vector3 = body.joint_limits.axes.get(side + pose[0], AaaJointLimits.JOINTS.get(pose[0], [Vector3.RIGHT])[0])
 			rig.set_bone_pose_rotation(bone, rest * Quaternion(Vector3(axis.x, 0.0, axis.z).normalized(), deg_to_rad(pose[1])))
 			var seen := {}
 			var look := func() -> void:
