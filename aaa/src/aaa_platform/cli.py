@@ -402,6 +402,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ui_audit_cmd.add_argument("--rendered", action="store_true", help="render the menu and overlay the focus map on it")
     ui_audit_cmd.add_argument("--out", help="folder for ui_audit.json and focus_map.png (default: artifacts/ui_audit)")
+    audit = commands.add_parser(
+        "audit",
+        help="find what wastes disk space, VRAM and frame time (extends validate, Godot-free with incremental cache)",
+    )
+    audit.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
+    audit.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
+    audit.add_argument(
+        "--max-materials", type=int, default=8, metavar="N", help="maximum material slots per model or mesh node"
+    )
+    audit.add_argument(
+        "--max-texels-per-meter",
+        type=float,
+        default=2048.0,
+        metavar="PX",
+        help="3D texel density ceiling used to flag textures larger than they can show",
+    )
+    audit.add_argument("--no-cache", action="store_true", help="ignore and skip updating the incremental audit cache")
+    audit.add_argument("--strict", action="store_true", help="exit 1 when any actionable finding is reported")
 
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
@@ -454,6 +472,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
+
+    explore = commands.add_parser(
+        "explore", help="run the exploratory QA bot on a scene to find falls, stuck spots, holes and errors (T12)"
+    )
+    explore.add_argument("scene", nargs="?", help="res:// scene to explore (default: main scene)")
+    explore.add_argument("--minutes", type=float, default=10.0, help="game time budget in minutes (default 10)")
+    explore.add_argument("--seed", type=int, default=0, help="deterministic exploration seed")
+    explore.add_argument("--cell", type=float, default=1.5, metavar="M", help="coverage grid cell size in metres")
+    explore.add_argument("--fall-depth", type=float, default=6.0, metavar="M", help="fall depth below floor in metres")
+    explore.add_argument("--stop-when-explored", action="store_true", help="stop once all reachable cells are visited")
+    explore.add_argument("--quality", default="medium")
+    explore.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    explore.add_argument("--headless", action="store_true", help="no rendering; steps 60 Hz physics at full CPU speed")
+    explore.add_argument("--out", help="folder to also write coverage_map.png and explore.json")
+    explore.add_argument("--timeout", type=float, help="wall-clock timeout cap in seconds")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -667,6 +700,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
+        "audit": lambda: platform.audit(
+            args.folders or None,
+            max_texture=args.max_texture,
+            max_materials=args.max_materials,
+            max_texels_per_meter=args.max_texels_per_meter,
+            use_cache=not args.no_cache,
+            strict=args.strict,
+        ),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
@@ -688,6 +729,19 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             overrides=[f"--aaa-set={v}" for v in args.set]
             + [f"--aaa-set-shader={v}" for v in args.set_shader]
             + (["--aaa-exposure-hud"] if args.exposure_hud else []),
+        ),
+        "explore": lambda: platform.explore(
+            args.scene,
+            minutes=args.minutes,
+            seed=args.seed,
+            cell_size=args.cell,
+            fall_depth=args.fall_depth,
+            stop_when_explored=args.stop_when_explored,
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            out=args.out,
+            timeout=args.timeout,
         ),
         "session": lambda: platform.session(
             _json_file(args.requests),
