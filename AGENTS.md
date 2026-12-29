@@ -208,7 +208,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **82 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 41, tools 44).
+Current catalog: **83 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 45).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -275,7 +275,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 41)
+### Geometry, worlds, content and gameplay systems (average 42)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -293,7 +293,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G12 | [Cloth and hair simulation](aaa/docs/features/G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](aaa/docs/features/G13-physics.md) | 55 | Add-on |
 | G14 | [Destruction](aaa/docs/features/G14-destruction.md) | 32 | Add-on first, engine if needed |
-| G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 42 | Add-on |
+| G15 | [Navigation and AI](aaa/docs/features/G15-navigation-and-ai.md) | 46 | Add-on |
 | G16 | [VFX](aaa/docs/features/G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](aaa/docs/features/G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](aaa/docs/features/G18-cinematics.md) | 59 | Add-on |
@@ -302,14 +302,14 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G21 | [Save and world state](aaa/docs/features/G21-save-and-world-state.md) (new) | 40 | Add-on |
 | G22 | [Localization and accessibility](aaa/docs/features/G22-localization-and-accessibility.md) | 47 | Add-on and tools |
 | G23 | [UI framework](aaa/docs/features/G23-ui-framework.md) | 57 | Add-on and tools |
-| G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 45 | GDExtension |
+| G24 | [Input and haptics](aaa/docs/features/G24-input-and-haptics.md) (new) | 50 | Add-on and GDExtension |
 | G25 | [Facial animation and performance capture](aaa/docs/features/G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
 | G26 | [Procedural content generation in the engine](aaa/docs/features/G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 | G29 | [Abilities, attributes and effects](aaa/docs/features/G29-abilities-and-effects.md) | 45 | Add-on |
 
-### Tools, pipeline and the agent platform (average 44)
+### Tools, pipeline and the agent platform (average 45)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -329,3 +329,4 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 20 | Tools |
 | T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
+| T17 | [Validated data tables](aaa/docs/features/T17-validated-data-tables.md) | 50 | Tools and add-on |
