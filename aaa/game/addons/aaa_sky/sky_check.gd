@@ -87,6 +87,9 @@ func _run() -> void:
 			node.refresh()
 		for i in int(shot.get("frames", 3)):
 			await RenderingServer.frame_post_draw
+		if shot.get("noise", false):
+			RenderingServer.call_on_render_thread(_save_noise.bind(node._tables, args[1]))
+			await RenderingServer.frame_post_draw
 		var image := _viewport.get_texture().get_image()
 		if shot.get("hdr", false):
 			image.convert(Image.FORMAT_RGBF)
@@ -189,8 +192,17 @@ func _save_picture(path: String) -> void:
 	image.save_png(path)
 
 
+## Used by the tiling test. Read the actual compute results before filtering can hide a seam.
+func _save_noise(tables: AaaSkyTables, folder: String) -> void:
+	for i in range(3):
+		var data := tables._rd.texture_get_data(tables._noise_rids[i], 0)
+		FileAccess.open(folder.path_join("noise%d.rgba16f" % i), FileAccess.WRITE).store_buffer(data)
+
+
 ## Share of the shadow map that gets most of the sun: with the sun overhead, one minus the clouds' cover.
 func _open_share(node: AaaSky) -> float:
+	if not node._shading():
+		return 1.0  # a clear sky skips the shadow pass and leaves the previous map in place
 	var open := 0
 	var total := 0
 	for i in range(0, node._shade.size(), 7):

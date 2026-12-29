@@ -1,7 +1,7 @@
 #[compute]
 #version 450
 // The tiling noise clouds are carved from, made once: 0 the billowing shape (Perlin-Worley, Schneider 2015),
-// 1 the fine detail that frays its edges, 2 the weather (where clouds stand and how tall, as a one-slice volume).
+// 1 the fine detail that frays its edges, 2 the weather (where clouds stand and how tall, in two slices).
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(set = 0, binding = 0, rgba16f) uniform restrict writeonly image3D result;
@@ -26,7 +26,9 @@ uvec3 pcg(uvec3 v) {
 }
 
 vec3 random(ivec3 cell, int period, uint seed) {
-	uvec3 wrapped = uvec3((cell % period + period) % period);
+	// Neighbours to the left of the first cell have negative coordinates. GLSL leaves % on
+	// negative integers undefined. Shift by a whole period before taking the unsigned remainder.
+	uvec3 wrapped = uvec3(cell + period) % uint(period);
 	return vec3(pcg(wrapped + uvec3(seed, seed * 7u, seed * 13u))) / 4294967295.0;
 }
 
@@ -124,11 +126,26 @@ void main() {
 		value.y = perlin_sum(uvw, 4, 4, 47u);
 	} else {
 		uvw.z = 0.37;
-		value.x = remap(perlin_sum(uvw, 4, 5, 61u), 0.2, 0.8, 0.0, 1.0); // where clouds gather
-		vec2 bent = uvw.xy + (vec2(perlin_sum(uvw, 16, 3, 71u), perlin_sum(uvw, 16, 3, 77u)) - 0.5) * 0.07;
-		value.y = clamp(cells(bent, 8, 101u), 0.0, 1.0); // the clouds themselves
-		value.z = perlin_sum(uvw, 5, 7, 83u); // cirrus
-		value.w = perlin_sum(uvw, 3, 3, 97u); // cirrus streaks bend by this
+		float gather = remap(perlin_sum(uvw, 4, 5, 61u), 0.2, 0.8, 0.0, 1.0);
+		vec2 bend = vec2(perlin_sum(uvw, 16, 3, 71u), perlin_sum(uvw, 16, 3, 77u)) - 0.5;
+		float hill = clamp(cells(uvw.xy + bend * 0.07, 8, 101u), 0.0, 1.0);
+		if (at.z == 0) {
+			value.x = gather;
+			value.y = hill;
+			value.z = perlin_sum(uvw, 5, 7, 83u); // cirrus
+			value.w = perlin_sum(uvw, 3, 3, 97u); // cirrus streaks bend by this
+		} else {
+			// Fair weather leaves smaller clouds in groups between the large ones. Make the two sizes
+			// here once so every ray, including a shadow ray, can read both in the same filtered sample.
+			float little = cells(uvw.xy + bend * 0.023, 25, 149u);
+			little -= 0.25 * (1.0 - smoothstep(0.35, 0.65, gather));
+			float large = hill - 0.12;
+			float blend = max(0.08 - abs(large - little), 0.0);
+			value.x = hill;
+			value.y = max(large, little) + blend * blend * 3.0;
+			value.z = smoothstep(-0.05, 0.18, little - large); // which size shapes the top
+			value.w = gather;
+		}
 	}
 	imageStore(result, at, value);
 }
