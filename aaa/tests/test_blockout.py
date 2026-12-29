@@ -377,6 +377,7 @@ def test_edge_cases_idle_zero_cost_debug_view_isolation_plugin_and_export_strip(
     assert edge["reenter_ok"] and edge["internal_previews"] == 1
     assert edge["export_clean_returns_null"] and edge["export_strip_modified"]
     assert edge["export_kept_baked"] and edge["export_promoted_child"] and edge["export_root_replaced"]
+    assert edge["nested_export"]
     assert edge["export_skips_addon_path"] and edge["export_keeps_game_path"]
     assert edge["plugin_loaded"] and edge["plugin_door_cuts_thin_wall"] and edge["plugin_cardinal_ok"]
     assert edge["inverted_detached_rejected"]

@@ -643,7 +643,23 @@ func _check_edge_cases(_work_dir: String) -> Dictionary:
 	var root_child := Marker3D.new()
 	root_child.name = "RootKeep"
 	root_blk.add_child(root_child)
+	var inner := BlockoutNode.new()
+	inner.position = Vector3(3, 0, 0)
+	root_blk.add_child(inner)
+	inner.owner = root_blk
+	var prop := Marker3D.new()
+	prop.name = "KeepProp"
+	prop.position = Vector3(1, 2, 0)
+	inner.add_child(prop)
+	prop.owner = root_blk
 	var root_ret := BlockoutNode.customize_scene_for_export(root_blk)
+	var nested_export := false
+	var packed_export := PackedScene.new()
+	if root_ret and packed_export.pack(root_ret) == OK:
+		var copy := packed_export.instantiate() as Node3D
+		var keep := copy.get_node_or_null(^"KeepProp") as Marker3D
+		nested_export = keep != null and (copy.transform * keep.position).is_equal_approx(Vector3(5, 4, 3))
+		copy.free()
 	var root_replaced_ok := (root_ret != null and root_ret is Node3D and not (root_ret is AaaBlockout)
 			and root_ret.name == &"RootBlk" and root_ret.get_node_or_null(^"RootKeep") != null)
 	if root_ret != null:
@@ -724,6 +740,7 @@ func _check_edge_cases(_work_dir: String) -> Dictionary:
 		"export_root_replaced": root_replaced_ok,
 		"export_skips_addon_path": skip_addon,
 		"export_keeps_game_path": keep_game,
+		"nested_export": nested_export,
 		"plugin_loaded": plugin_loaded,
 		"plugin_door_cuts_thin_wall": plugin_door_cuts_thin_wall,
 		"plugin_cardinal_ok": plugin_cardinal_ok,

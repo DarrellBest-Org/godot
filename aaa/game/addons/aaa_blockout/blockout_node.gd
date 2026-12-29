@@ -321,6 +321,8 @@ static func customize_scene_for_export(scene: Node) -> Node:
 	if scene == null or not is_instance_valid(scene):
 		return null
 	if scene is AaaBlockout or scene.is_in_group(&"aaa_blockout"):
+		# Promote runtime props through every nested blockout before freeing the root.
+		strip_blockouts_from_scene(scene)
 		var replacement := Node3D.new()
 		replacement.name = scene.name
 		if scene is Node3D:
@@ -332,7 +334,6 @@ static func customize_scene_for_export(scene: Node) -> Node:
 			scene.remove_child(child)
 			replacement.add_child(child)
 			_set_owner_recursive(child, replacement)
-		strip_blockouts_from_scene(replacement)
 		scene.free()
 		return replacement
 	var removed := strip_blockouts_from_scene(scene)
