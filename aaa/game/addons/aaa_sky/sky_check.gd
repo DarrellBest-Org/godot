@@ -192,7 +192,6 @@ func _save_picture(path: String) -> void:
 	image.save_png(path)
 
 
-## Share of the shadow map that gets most of the sun: with the sun overhead, one minus the clouds' cover.
 ## Used by the tiling test. Read the actual compute results before filtering can hide a seam.
 func _save_noise(tables: AaaSkyTables, folder: String) -> void:
 	for i in range(3):
@@ -200,6 +199,7 @@ func _save_noise(tables: AaaSkyTables, folder: String) -> void:
 		FileAccess.open(folder.path_join("noise%d.rgba16f" % i), FileAccess.WRITE).store_buffer(data)
 
 
+## Share of the shadow map that gets most of the sun: with the sun overhead, one minus the clouds' cover.
 func _open_share(node: AaaSky) -> float:
 	if not node._shading():
 		return 1.0  # a clear sky skips the shadow pass and leaves the previous map in place
