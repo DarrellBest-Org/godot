@@ -19,7 +19,7 @@ func _run() -> void:
 	await process_frame
 	var args := OS.get_cmdline_user_args()
 	if args.size() < 2:
-		push_error("usage: report_check.gd -- <work_dir> <crash|recover|bench> ...")
+		push_error("usage: report_check.gd -- <work_dir> <crash|recover|withdraw|bench> ...")
 		quit(1)
 		return
 	var work_dir := args[0]
@@ -28,7 +28,13 @@ func _run() -> void:
 	if mode == "crash":
 		_run_crash(work_dir, args[2] if args.size() > 2 else "")
 		return
-	var report := _run_recover(work_dir, args[2], args[3]) if mode == "recover" else _run_bench(work_dir)
+	var report: Dictionary
+	if mode == "withdraw":
+		report = _run_withdraw(work_dir, args[2])
+	elif mode == "recover":
+		report = _run_recover(work_dir, args[2], args[3])
+	else:
+		report = _run_bench(work_dir)
 	print("BUILD REPORTS " + JSON.stringify(report))
 	await process_frame
 	quit(0)
@@ -230,4 +236,28 @@ func _run_bench(work_dir: String) -> Dictionary:
 		"log_first_file": str(log_snap["errors"][0]["file"]) if not (log_snap["errors"] as Array).is_empty() else "",
 		"total_mem_delta_mb": snappedf(float(mem_end - mem_start) / 1048576.0, 0.001),
 		"clean_shutdown_no_crash": clean_check.is_empty(),
+	}
+
+
+func _run_withdraw(work_dir: String, url: String) -> Dictionary:
+	var reporter := CrashReporter.new(work_dir)
+	DirAccess.make_dir_recursive_absolute(reporter._pending_dir())
+	var report := {"kind": "error", "log_tail": "C:\\Users\\Jane Smith\\mods\\test.pck"}
+	for i in 2:
+		var file := FileAccess.open(reporter._pending_dir().path_join("%d.json" % i), FileAccess.WRITE)
+		file.store_string(JSON.stringify(report))
+		file.close()
+	reporter.set_consent(true)
+	if not reporter.start_send_pending(url):
+		return {"started": false}
+	var deadline := Time.get_ticks_msec() + 5000
+	while not FileAccess.file_exists(work_dir.path_join("started")) and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(2)
+	reporter.set_consent(false)
+	FileAccess.open(work_dir.path_join("revoked"), FileAccess.WRITE).close()
+	var result := reporter.wait_send()
+	return {
+		"result": result,
+		"preview": reporter.preview_report(report),
+		"pending": reporter.pending_reports().size(),
 	}

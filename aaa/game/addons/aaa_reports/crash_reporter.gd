@@ -25,7 +25,11 @@ const MAX_LOG_TAIL_BYTES := 16384  # 16 KiB tail cap
 const MAX_RESPONSE_BYTES := 65536
 
 var storage_dir := DEFAULT_STORAGE_DIR
-var consent_granted := false
+var consent_granted := false:
+	set(value):
+		if not value and _send_job != null:
+			_send_job.cancel()
+		consent_granted = value
 var flush_interval_sec := MIN_FLUSH_INTERVAL_SEC
 
 var _active := false
@@ -99,6 +103,14 @@ class _SendBatchJob extends RefCounted:
 	var last_code := ""
 	var last_body := ""
 	var report_ids: Array[String] = []
+	var _gate := Mutex.new()
+	var _cancelled := false
+
+	# A request already dispatched may finish. Never resume this batch on a later opt-in.
+	func cancel() -> void:
+		_gate.lock()
+		_cancelled = true
+		_gate.unlock()
 
 	func run() -> void:
 		var parsed := _parse_url(url)
@@ -112,6 +124,9 @@ class _SendBatchJob extends RefCounted:
 			last_status = int(res["status"])
 			last_code = str(res["code"])
 			last_body = str(res["body"])
+			if last_code == "no_consent":
+				failed = items.size() - sent
+				return
 			if bool(res["ok"]):
 				sent += 1
 				var resp: Variant = JSON.parse_string(last_body)
@@ -122,14 +137,21 @@ class _SendBatchJob extends RefCounted:
 			else:
 				failed += 1
 
-	static func _post_once(parsed: Dictionary, body_bytes: PackedByteArray, limit_usec: int) -> Dictionary:
+	func _post_once(parsed: Dictionary, body_bytes: PackedByteArray, limit_usec: int) -> Dictionary:
 		var client := HTTPClient.new()
 		var tls: TLSOptions = TLSOptions.client() if bool(parsed["tls"]) else null
 		var deadline := Time.get_ticks_usec() + limit_usec
 		var host: String = parsed["host"]
 		var port: int = parsed["port"]
 		var path: String = parsed["path"]
-		if client.connect_to_host(host, port, tls) != OK:
+		_gate.lock()
+		if _cancelled:
+			_gate.unlock()
+			client.close()
+			return {"ok": false, "status": 0, "code": "no_consent", "body": ""}
+		var connect_result := client.connect_to_host(host, port, tls)
+		_gate.unlock()
+		if connect_result != OK:
 			return {"ok": false, "status": 0, "code": "connect_failed", "body": ""}
 		while Time.get_ticks_usec() < deadline:
 			client.poll()
@@ -145,7 +167,14 @@ class _SendBatchJob extends RefCounted:
 			client.close()
 			return {"ok": false, "status": 0, "code": "connect_timeout", "body": ""}
 		var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json"])
-		if client.request_raw(HTTPClient.METHOD_POST, path, headers, body_bytes) != OK:
+		_gate.lock()
+		if _cancelled:
+			_gate.unlock()
+			client.close()
+			return {"ok": false, "status": 0, "code": "no_consent", "body": ""}
+		var request_result := client.request_raw(HTTPClient.METHOD_POST, path, headers, body_bytes)
+		_gate.unlock()
+		if request_result != OK:
 			client.close()
 			return {"ok": false, "status": 0, "code": "request_failed", "body": ""}
 		while Time.get_ticks_usec() < deadline:

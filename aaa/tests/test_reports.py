@@ -440,3 +440,33 @@ def test_reporter_efficiency_and_rate_limit_in_godot(settings: Settings, tmp_pat
         f"10k var={bench['log_10k_var_ms']:.2f} ms | mem={bench['total_mem_delta_mb']:.3f} MB | "
         f"idle={bench['idle_mem_bytes']} B"
     )
+
+
+def test_multiword_profiles() -> None:
+    assert reports.scrub_text(r"C:\Users\Jane Smith\mods\a.pck") == r"C:\Users\<USER>\mods\a.pck"
+    assert reports.scrub_text("/home/Jane Smith/game") == "/home/<USER>/game"
+
+
+@pytest.mark.godot
+def test_withdraw_during_batch(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _running_server(tmp_path / "received") as srv:
+        ingest = srv.config.store.ingest
+        received = []
+
+        def pause_response(payload: dict[str, Any]) -> dict[str, Any]:
+            received.append(payload["log_tail"])
+            (tmp_path / "started").touch()
+            deadline = time.monotonic() + 5
+            while not (tmp_path / "revoked").exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            return ingest(payload)
+
+        monkeypatch.setattr(srv.config.store, "ingest", pause_response)
+        lines = Platform(settings).build(
+            "res://addons/aaa_reports/report_check.gd", [str(tmp_path), "withdraw", srv.url]
+        )["lines"]
+        report = json.loads(next(line for line in lines if line.startswith("BUILD REPORTS "))[len("BUILD REPORTS ") :])
+        assert srv.total_requests == 1
+        assert report["result"]["sent"] == 1 and report["pending"] == 1
+        assert not report["result"]["ok"] and report["result"]["code"] == "no_consent"
+        assert received == [json.loads(report["preview"])["log_tail"]] == [r"C:\Users\<USER>\mods\test.pck"]

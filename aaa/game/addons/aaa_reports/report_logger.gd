@@ -64,8 +64,8 @@ static func _ensure_scrub_rules() -> void:
 		if val.length() >= 2:
 			_os_user = val
 			break
-	_re_unix_home = RegEx.create_from_string("(/home/|/Users/)([^/\\s:\"'<>|\\)\\]]+)")
-	_re_win_home = RegEx.create_from_string("(?i)([A-Za-z]:[/\\\\]Users[/\\\\])([^/\\\\\\s:\"'<>|\\)\\]]+)")
+	_re_unix_home = RegEx.create_from_string("(/home/|/Users/)([^/\\r\\n\\t:\"'<>|\\)\\]]+)")
+	_re_win_home = RegEx.create_from_string("(?i)([A-Za-z]:[/\\\\]Users[/\\\\])([^/\\\\\\r\\n\\t:\"'<>|\\)\\]]+)")
 	_re_hex_ptr = RegEx.create_from_string("0x[0-9a-fA-F]{4,16}")
 	_re_obj_id = RegEx.create_from_string("#\\d{4,}")
 
