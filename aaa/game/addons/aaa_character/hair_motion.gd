@@ -67,6 +67,7 @@ var _combed_at: Transform3D  # where the hair was when the skin under it was gon
 var _size := 1.0  # heads are scaled to fit their bodies; hair moves in metres
 var _skin: PackedByteArray
 var _samples := 0
+var _drawn: AaaDrawnPoses
 var _bones: Array[int] = []  # of the skeleton, in the order they are sent
 var _unposed: Array[Transform3D] = []
 var _rigid: Array[Node3D] = []
@@ -99,6 +100,8 @@ func _ready() -> void:
 	_rd = RenderingServer.get_rendering_device()
 	if _rd == null:  # the Compatibility renderer, or no picture at all: the hair stays as it was combed
 		return
+	if skeleton != null:
+		_drawn = AaaDrawnPoses.new(skeleton)
 	RenderingServer.frame_pre_draw.connect(_send)
 
 
@@ -536,7 +539,7 @@ func _send() -> void:
 func _posed() -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	for i in _bones.size():
-		out.append(skeleton.global_transform * skeleton.get_bone_global_pose(_bones[i]) * _unposed[i])
+		out.append(skeleton.global_transform * _drawn.pose(_bones[i]) * _unposed[i])
 	for i in _rigid.size():
 		if not is_instance_valid(_rigid[i]) or not _rigid[i].is_inside_tree():  # taken off, and not gone over again yet
 			out.append(_was[out.size()] if _was.size() > out.size() else Transform3D.IDENTITY)
