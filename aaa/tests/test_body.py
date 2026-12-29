@@ -224,7 +224,7 @@ def test_a_tube_is_as_wide_as_the_skin_and_grows_with_it(tools: None, monkeypatc
     wider = (points * [0.2, 0.0, 0.2], np.zeros((2, 3)))
     longer = (points * [0.0, 0.1, 0.0], np.array([[0.0, 0.0, 0.0], [0.0, 0.03, 0.0]]))
     coat = {"coat": (points * [1.2, 1.0, 1.2], weights)}
-    knees = {"Spine": points * [1.1, 1.0, 1.1]}
+    knees = {"Spine": {90: points * [1.1, 1.0, 1.1], 140: points * [1.2, 1.0, 1.2]}}
     shapes = {"wider": wider, "longer": longer}
     tube = solids.tubes(points, weights, rests, names, shapes, coat, knees)["Spine"]
     far = np.array(tube["far"])
@@ -233,9 +233,34 @@ def test_a_tube_is_as_wide_as_the_skin_and_grows_with_it(tools: None, monkeypatc
     assert np.allclose(np.array(tube["shapes"]["wider"]["far"]), 0.2 * far, atol=0.002)
     assert tube["shapes"]["longer"]["longer"] == pytest.approx(0.03)
     assert np.allclose(np.array(tube["worn"]["coat"]), 0.2 * far, atol=0.004), "clothes stand out"
-    bent = np.array(tube["bent"])
     half = solids.ALONG // 2
-    assert np.allclose(bent[half:], 0.1 * far[half:], atol=0.004) and not bent[:half].any(), "and a bent knee does"
+    assert [degrees for degrees, _ in tube["bent"]] == [90, 140]
+    for (_, table), more in zip(tube["bent"], (0.1, 0.2), strict=True):
+        bent = np.array(table)
+        assert np.allclose(bent[half:], more * far[half:], atol=0.004) and not bent[:half].any(), "and a bent knee does"
+
+
+def test_the_outside_of_a_hip_runs_on_into_the_thigh(tools: None) -> None:
+    import anatomy
+
+    # Seen from the front: 16 cm to a side at the waist, 13 at the hip and 21 at the middle of the thigh.
+    high, way = np.linspace(0.45, 1.25, 81), np.arange(32) * 2.0 * np.pi / 32
+    wide = np.interp(high, [0.5, 0.72, 0.95, 1.1], [0.17, 0.21, 0.13, 0.16])
+    points = np.array([[w * np.cos(a), h, 0.1 * np.sin(a)] for h, w in zip(high, wide, strict=True) for a in way])
+    ring = np.arange(80)[:, None] * 32 + np.arange(32)
+    after = np.arange(80)[:, None] * 32 + (np.arange(32) + 1) % 32
+    faces = np.concatenate(
+        [np.stack(f, -1).reshape(-1, 3) for f in ((ring, after, ring + 32), (after, after + 32, ring + 32))]
+    )
+    hip, knee = np.array([0.10, 0.95, 0.0]), np.array([0.15, 0.5, 0.0])
+    moves = anatomy.flanked(points, faces, np.ones(len(points)), hip, knee)
+    left, right = moves[::32, 0], moves[16::32, 0]
+    assert np.allclose(left, -right), "both sides alike"
+    assert 0.02 < left[np.abs(high - 0.95) < 0.006].min() < 0.05, "the hip fills out, and keeps a shallow dip"
+    assert not moves[:, 1:].any() and np.abs(left[(high < 0.65) | (high > 1.15)]).max() < 0.002, "the rest stays"
+    assert not moves[8::32].any(), "nor does the middle move"
+    arms = anatomy.flanked(points, faces, np.where(points[:, 0] > 0.0, 1.0, 0.0), hip, knee)
+    assert not arms[points[:, 0] < 0.0].any(), "what belongs to an arm stays"
 
 
 def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:
@@ -361,6 +386,29 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert 0.2 < along < 0.8, f"{side}: the thumb lies between the knuckles of the middle finger"
         assert 0.012 < above < 0.022, "on the finger, not in it"
         assert 0.015 < palm < 0.035, "and the fingertip on the palm"
+    reach = report["reach"]
+    for side in ("Left", "Right"):
+        assert reach[f"leg_front {side}"] == pytest.approx(90, abs=0.2) and reach[f"arm_up {side}"] == pytest.approx(
+            130, abs=0.2
+        )
+        for pose, low, most in (
+            ("leg_too_far_front", 120, 140),
+            ("leg_back", 30, 44),
+            ("leg_out", 44, 56),
+            ("leg_in", 36, 48),
+            ("leg_turned", 48, 56),
+            ("arm_behind", 50, 70),
+            ("arm_turned", 100, 116),
+            ("arm_turned_out", 84, 96),
+            ("toes_up", 68, 78),
+            ("toes_down", 40, 46),
+        ):
+            assert low < reach[f"{pose} {side}"] < most, pose
+    assert reach["trunk_little"] == pytest.approx(60, abs=0.2), "what people do stays"
+    for pose, most in {"front": 85, "back": 35, "side": 40, "turned": 50}.items():
+        assert 0.9 * most < reach[f"trunk_{pose}"] < most + 0.1, "the bones of the back share one limit"
+    for pose, most in {"front": 75, "back": 80, "side": 60, "turned": 88}.items():
+        assert 0.9 * most < reach[f"neck_{pose}"] < most + 0.1
     limits = report["limits"]
     for side in ("Left", "Right"):
         for joint, angle in (

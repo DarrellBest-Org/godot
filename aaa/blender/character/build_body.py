@@ -89,6 +89,7 @@ STILL = 0.035  # metres around the ring over which it stops changing shape, so t
 SUITS = {"shirt": (0.45, 0.095), "vest": (0.02, 0.125)}
 CLOTH = 0.003  # metres that the suit stands off the skin
 APART = 0.001  # metres that the cloth of each leg stays away from the middle
+ARM = ("Shoulder", "Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")  # in the names of its bones
 # The size of a head against the face kit's, which is the mean of women and men (head length and breadth of the survey).
 HEAD = {"female": 0.975, "male": 1.025}
 HANGS = 65.0  # degrees that the arms hang down from the T pose when hair is laid on the shoulders
@@ -150,6 +151,8 @@ class Maker:
         self.finer_cloth = anatomy.Finer(base.faces["helper-tights"], len(base.vertices), len(base.uvs))
         sides = self.finer.edges
         self.links = np.concatenate([sides, sides[:, ::-1]])
+        arms = [any(part in name for part in ARM) for name in self.rig.names]
+        self.trunk = 1.0 - self.rig.weights[:, arms].sum(1)
 
     def smooth(self, plain: np.ndarray, fat: float, muscle: float) -> tuple[np.ndarray, np.ndarray, Callable]:
         """The body's vertices and normals before our anatomy is put on them, and what puts it on."""
@@ -197,6 +200,8 @@ class Maker:
             share = np.where(shown, self.rig.weights[:, self.rig.names.index(side + "UpperLeg")], 0.0)
             hip, knee = joints[side + "UpperLeg"], joints[side + "LowerLeg"]
             moves += anatomy.laid(out, self.triangles, share, hip, knee, float(settings[0]))
+        hip, knee = joints["LeftUpperLeg"], joints["LeftLowerLeg"]
+        moves += anatomy.flanked(out, self.triangles, self.trunk * shown, hip, knee)
         out = out + moves
         return out - [0.0, out[self.skin, 1].min(), 0.0]
 
@@ -697,11 +702,14 @@ def build(
             {name: (moved[skin_points], rig.heads @ moved[: maker.finer.before]) for name, moved in shapes.items()},
             {"suit": (worn[0]["points"][np.unique(worn[2][0][2])], worn[0]["weights"][np.unique(worn[2][0][2])])},
             {
-                bend.bone.replace("Lower", "Upper"): bend.posed(
-                    vertices + bend.moves, bend.share, rests[rig.names.index(bend.bone)][:3, 3]
-                )[skin_points]
-                for name, bend in bends.items()
-                if "knee_90" in name
+                f"{side}UpperLeg": {
+                    degrees: bend.posed(
+                        vertices + bend.moves, bend.share, rests[rig.names.index(bend.bone)][:3, 3]
+                    )[skin_points]
+                    for degrees in (90, 140)
+                    for bend in [bends[f"{side.lower()}_knee_{degrees}"]]
+                }
+                for side in ("Left", "Right")
             },
         ),
         "forearm": solids.forearm(vertices[skin_points], weights[skin_points], rests, rig.names),

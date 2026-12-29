@@ -87,11 +87,15 @@ func _find(rig: Skeleton3D) -> void:
 			far[i] += cloth[i]
 		for value in far:
 			most = maxf(most, value)
-		var bent := PackedFloat32Array()
-		for row: Array in tube.get("bent", []):
-			bent.append_array(PackedFloat32Array(row))
+		var bent: Array[PackedFloat32Array] = []  # with the knee at a right angle, and closed further
+		var angles := PackedFloat32Array()
+		for knee: Array in tube.get("bent", []):
+			angles.append(deg_to_rad(knee[0]))
+			bent.append(PackedFloat32Array())
+			for row: Array in knee[1]:
+				bent[-1].append_array(PackedFloat32Array(row))
 		_solids.append({
-			"bent": bent, "below": rig.find_bone(bone.replace("Upper", "Lower")), "bend": 0.0,
+			"bent": bent, "below": rig.find_bone(bone.replace("Upper", "Lower")), "angles": angles, "bend": 0.0,
 			"bone": at, "low": float(tube.low), "high": high, "ends": bool(tube.ends), "round": "Leg" in bone,
 			"far": far, "rows": tube.far.size(), "columns": columns, "most": most + (0.03 if not bent.is_empty() else 0.0),
 		})
@@ -129,7 +133,8 @@ func _place(rig: Skeleton3D, delta := 1.0) -> void:
 		solid.pose = pose
 		if not solid.bent.is_empty():
 			var angle := rig.get_bone_pose_rotation(solid.below).angle_to(rig.get_bone_rest(solid.below).basis.get_rotation_quaternion())
-			solid.bend = smoothstep(0.0, PI / 2.0, angle)
+			solid.bend = smoothstep(0.0, solid.angles[0], angle)
+			solid.closed = clampf(inverse_lerp(solid.angles[0], solid.angles[-1], angle), 0.0, 1.0) if solid.bent.size() > 1 else 0.0
 
 
 ## Where the body is, `later` frames from now if it goes on as it does.
@@ -313,7 +318,10 @@ func _depth(solid: Dictionary, at: Vector3, thick: float) -> float:
 	var column := fposmod(atan2(at.x, at.z) / TAU, 1.0) * n
 	var skin := _at(solid.far, row, column, solid.rows, n)
 	if solid.bend > 0.0:
-		skin += solid.bend * _at(solid.bent, row, column, solid.rows, n)
+		var more := _at(solid.bent[0], row, column, solid.rows, n)
+		if solid.closed > 0.0:
+			more = lerpf(more, _at(solid.bent[-1], row, column, solid.rows, n), solid.closed)
+		skin += solid.bend * more
 	var deep: float = skin + thick - away
 	return minf(deep, (solid.high - at.y) * CAP) if solid.ends and not solid.round else deep
 

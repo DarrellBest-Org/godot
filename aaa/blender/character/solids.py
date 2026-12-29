@@ -42,10 +42,10 @@ def tubes(
     names: list[str],
     shapes: dict[str, tuple[np.ndarray, np.ndarray]],
     worn: dict[str, tuple[np.ndarray, np.ndarray]],
-    knees: dict[str, np.ndarray],
+    knees: dict[str, dict[int, np.ndarray]],
 ) -> dict[str, dict]:
     """``shapes``: how far each slider moves the points and the bones. ``worn``: points and weights of clothes.
-    ``knees``: for each thigh, the points with the knee at a right angle."""
+    ``knees``: for each thigh, the points with the knee bent by so many degrees."""
     out = {}
     for bone, (to, ends) in TUBES.items():
         i, rest = names.index(bone), rests[names.index(bone)]
@@ -71,8 +71,8 @@ def tubes(
             "ends": ends,
             "far": table.round(4).tolist(),
         }
-        if bone in knees:  # a bent kneecap stands out more
-            now = (knees[bone][skin] - rest[:3, 3]) @ rest[:3, :3]
+        for degrees, posed in sorted(knees.get(bone, {}).items()):  # a bent kneecap stands out more
+            now = (posed[skin] - rest[:3, 3]) @ rest[:3, :3]
             row, wide = (now[:, 1] - low) / step, np.hypot(now[:, 0], now[:, 2])
             column, more = np.arctan2(now[:, 0], now[:, 2]) * AROUND / (2.0 * np.pi), np.zeros_like(table)
             for cell in np.ndindex(*table.shape):
@@ -80,7 +80,7 @@ def tubes(
                 near = (np.abs(row - cell[0]) < 0.75) & (aside < 0.75) & (wide < table[cell] + 0.03)
                 if near.any() and cell[0] >= ALONG // 2:
                     more[cell] = max(np.percentile(wide[near], 85.0) - table[cell], 0.0)
-            tube["bent"] = more.round(4).tolist()
+            tube.setdefault("bent", []).append([degrees, more.round(4).tolist()])
         tube["worn"] = {}  # how much farther out clothes are than the skin
         for name, (cloth, held) in worn.items():
             here = (cloth[_part(names, held, bone)] - rest[:3, 3]) @ rest[:3, :3]
