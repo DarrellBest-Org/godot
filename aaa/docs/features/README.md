@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Current catalog: **82 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 41, tools 45).
+Current catalog: **83 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 45).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -165,7 +165,7 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 41)
+### Geometry, worlds, content and gameplay systems (average 42)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -197,6 +197,7 @@ is part of the first feature that needs it.
 | G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 30 | Add-on |
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
+| G29 | [Abilities, attributes and effects](G29-abilities-and-effects.md) | 45 | Add-on |
 
 ### Tools, pipeline and the agent platform (average 45)
 
