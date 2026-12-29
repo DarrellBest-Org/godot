@@ -36,6 +36,8 @@ review), 2 usage error or missing tool.
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
+| `aaa data check MANIFEST.json` | Validates CSV and JSON game data tables against their schema (types, finiteness, ranges, enums, duplicate keys, cross-table `ref` links); every error names `file`, `row` and `column`; exit 1 on any error. See "Data tables" |
+| `aaa data build MANIFEST.json [--out res://FILE.aaatab]` | Validates every table in `MANIFEST.json` and compiles them atomically into one deterministic `ATAB` v1 binary pack for `AaaTable`; leaves any existing output untouched on validation errors. See "Data tables" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
@@ -476,6 +478,35 @@ dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": 
 An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
 is released, sticks included.
 
+## Haptics (`addons/aaa_input`)
+
+Controller rumble patterns with per-motor curves, layers, priority, 3D distance falloff, strength scaling, and automatic
+shutoff on pause, unplug, exit-tree, and quit. Not an autoload: add `AaaHapticsPlayer` only where haptics are wanted;
+`_process` stays disabled whenever no voice is playing and turns off again as soon as the last pattern stops.
+
+- `haptic_pattern.gd` (`AaaHapticPattern`, extends `Resource`): independent `weak_curve` (high-frequency) and
+  `strong_curve` (low-frequency) `Curve`s over normalized `[0, 1]` time, `duration` (seconds), `loop`, `priority`, and
+  time-offset layers (`add_layer(weak, strong, start_s, duration_s, weak_scale, strong_scale, layer_priority)`).
+  Overlapping layers combine by screen blend (`1 - prod(1 - s_i)`), with optional `layer_priority_ducking`. `bake()`
+  compiles layers into flat typed arrays and bakes curves once so `sample(time_s)` allocates nothing. Optional
+  `left_trigger_mode` / `right_trigger_mode` capture adaptive trigger intent on the asset.
+- `haptics_player.gd` (`AaaHapticsPlayer`, extends `Node`): `play(pattern, gain, device, priority_override)` and
+  `play_at(pattern, world_position, max_distance_m, falloff_power, gain, device, source_node)` mix concurrent voices per
+  device via screen blend so combined output never exceeds `1.0`, scale by global `strength` (at `0.0`, nothing is sent
+  to any device), and attenuate spatial sources by `(1 - d / max_distance_m)^falloff_power` against `listener`, the
+  active `Camera3D`, or `listener_position`. Midpoint overlap sampling keeps total motor impulse and duration consistent
+  at 30 and 144 fps. `NOTIFICATION_PAUSED` (when `stop_on_pause`), `Input.joy_connection_changed(..., false)`,
+  `NOTIFICATION_WM_CLOSE_REQUEST`, `NOTIFICATION_EXIT_TREE`, and `NOTIFICATION_PREDELETE` all halt motors immediately.
+  `supports_adaptive_triggers()` returns `false` and `set_trigger_effect()` returns `{"ok": false, "supported": false,
+  "code": "unsupported"}` until the engine exposes adaptive trigger output. All voice slots and scratch buffers are
+  preallocated in `_init()` (zero per-frame allocation; budget 0.05 ms/frame with 8 active patterns).
+- `haptics_debug_view.gd` (`AaaHapticsDebugView`, extends `Control`): live weak/strong scrolling waveform oscilloscope,
+  motor level bars, active voice count, master strength, and adaptive-trigger status; disables `_process` when hidden or
+  detached.
+- Headless check: `godot --headless --path game --script res://addons/aaa_input/haptics_check.gd` (`tests/test_haptics.py`,
+  which also plots the five recorded proof patterns to `haptics_patterns.png` with a recording fake device; needs a feel
+  check on a real pad).
+
 ## Camera fitting
 
 A survey spot's camera comes from a photo's GPS and compass, which are off by meters and degrees.
@@ -539,6 +570,38 @@ Every finding includes `size_bytes`, `savings_bytes`, `vram_savings_bytes`, `det
 `disk_savings_bytes` and `vram_savings_bytes` deduplicate per file path so no file is double-counted, and
 `elapsed_ms`, `cpu_ms` and `memory_bytes` report the audit's own cost. Pass `--strict` to exit 1 when any
 actionable finding exists.
+
+## Data tables (`addons/aaa_data`, `aaa data check|build`)
+
+Typed game data authored in spreadsheets (CSV, RFC 4180 with UTF-8 BOM support) or JSON (`[{...}]` or `{"rows": [...]}`),
+validated offline and compiled into one deterministic columnar binary (`*.aaatab`, magic `ATAB` v1) with a trailing SHA-256
+checksum.
+
+- **Manifest (`MANIFEST.json`)**: `{"tables": [{"name": "items", "source": "items.csv", "key": "id", "columns": [...]}]}`.
+  Column types: `int` (signed 64-bit, optional `min`/`max`), `float` (finite IEEE-754 float64, optional `min`/`max`),
+  `bool`, `string` (optional `min_length`/`max_length`), `enum` (`values: [...]`), and `ref` (`target: "<table_name>"`,
+  pre-resolved to target row indices at build time). Keys are `string` or `int`.
+  String cells must contain no NUL and must not start with U+FEFF. The reader would truncate the
+  value or remove the first character. Validation reports the offending row and column before publishing.
+- **Validation (`aaa data check MANIFEST.json`)**: reports every error with `file`, `table`, `row` (CSV header = 1,
+  first data row = 2; JSON 1-based), `column`, `code` (`wrong_type`, `non_finite`, `out_of_range`, `missing_value`,
+  `empty_key`, `duplicate_key`, `invalid_enum`, `missing_ref`, `missing_column`, `unknown_column`, `empty_file`), and
+  `message`. `aaa data build` refuses to write or overwrite `--out` if any error exists.
+- **Runtime (`addons/aaa_data/table_schema.gd` `AaaTableSchema`, `addons/aaa_data/table.gd` `AaaTable`)**: plain
+  `RefCounted` classes with zero idle cost (no autoload, no `_process`, no per-frame allocation). String keys use a
+  pre-built open-addressing 31-bit DJB2 hash index matching Godot's `String.hash() & 0x7FFFFFFF`; integer keys use
+  sorted `PackedInt64Array.bsearch()`. Sibling tables in the same pack (`get_table(name)`, `resolve_ref(key, col)`)
+  share storage without reference cycles (`WeakRef`).
+- **Live reload**: `reload()` and `reload_if_changed()` check file size, mtime and the 32-byte SHA-256 trailer
+  (catching same-second, same-size rebuilds), then verify the header, SHA-256, schema, bounds, float finiteness,
+  and enum/ref index ranges into temporary stores before swapping `self` and all sibling handles atomically and
+  emitting `reloaded(generation)`. Both Python and GDScript report the verified 32-byte trailer digest as `sha256`.
+  Any failure keeps the previous table and generation intact and emits nothing; recursive reloads from inside a
+  `reloaded` listener are refused as `reload_in_progress`.
+- **Exports**: include `*.aaatab` in the export preset's non-resource filters.
+- **Limits & check**: target 100,000 rows loaded in <= 100 ms and key lookup in <= 1 us (tests allow 2x for slower
+  machines). Headless check:
+  `godot --headless --path game --script res://addons/aaa_data/aaa_data_check.gd -- <work_dir>` (`tests/test_tables.py`).
 
 ## Climbers (`addons/aaa_foliage/vine.gd`)
 
@@ -2186,6 +2249,36 @@ flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: 
 bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
 `view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
 
+## Smart objects (`addons/aaa_ai`)
+
+Places in the world that advertise how AI agents can use them (`sit`, `hide`, `search`, `repair`, or any game-defined
+tags), with exclusive slot claims, enter/exit poses, deterministic spatial queries and an on-demand 3D debug view (G15).
+
+- `AaaSmartObject` (`smart_object.gd`, a `Node3D`): carries object-wide `tags`, `enabled`, an optional shared
+  `AaaSmartObject.Kind` template (`kind`, one record shared by many objects), or bespoke local-space slots
+  (`add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)`), each with `world_pose`, `world_enter_pose` and
+  `world_exit_pose`. Defines no `_process` or `_physics_process`; transform notifications stay off until registered in an
+  index and turn back off on unregister, so unused objects cost nothing.
+- `AaaSmartObjectIndex` (`smart_object_index.gd`, a `RefCounted`): supports both `AaaSmartObject` nodes (`register()`)
+  and node-less packed places (`define_kind()` + `register_place()` / `move_place()` / `unregister_place()`), storing
+  per-place and per-slot state in flat packed arrays on an XZ spatial hash (`cell_size` 12 m by default) with O(1)
+  doubly-linked bucket updates, same-frame move detection (synchronous `NOTIFICATION_LOCAL_TRANSFORM_CHANGED` plus a
+  deduplicated watched-parent table for moving ancestors), 64-bit tag bitmasks, generational 32-bit slot handles, and
+  deterministic ordering (ascending 3D distance squared, ties broken by registration order). `query_into()` and
+  `query_nearest()` run with zero hot-path allocation.
+- Exclusive claims and lifecycle: `claim(handle, agent, timeout_sec)` reserves a `STATE_FREE` slot (`STATE_CLAIMED`),
+  `begin_use(handle, agent, use_timeout_sec)` marks it `STATE_USED`, `renew_claim()` extends travel timeout, and
+  `release()` / `release_all_for_agent()` free it. Agents are tracked by `Object.get_instance_id()` (no strong
+  reference), so freed `Node` or `RefCounted` agents release automatically on query, claim, state check, `prune()` or
+  deterministic `advance(delta_sec)`. Emits `slot_claimed`, `slot_used` and `slot_released(handle, obj, idx, reason)`.
+- Debug view: `build_debug_mesh()` / `update_debug_mesh(target)` builds a single-draw-call unshaded `ArrayMesh` showing
+  free (green), claimed (amber), used (red) and disabled (grey) slots, `-Z` facing arrows, height-coded beacons, and
+  cyan/violet enter/exit markers. Costs nothing until created.
+- Budget and checks (`tests/test_smart_objects.py`, `addons/aaa_ai/smart_object_check.gd`):
+  - Target limit: 200 queries over 5,000 objects in <= 1.0 ms on one 2020 desktop core (test allows 2.0 ms).
+  - Headless check: `godot --headless --path game --script res://addons/aaa_ai/smart_object_check.gd`.
+  - Rendered debug picture: `godot --path game --script res://addons/aaa_ai/smart_object_check.gd -- debug <out_dir>`.
+
 ## State trees (`addons/aaa_ai`)
 
 How a character decides. An `AaaStateTree` is a Resource, one for each kind of character: states nested in states, each
@@ -2235,6 +2328,36 @@ Another shared machine (2.1 GHz) took about twice that: 0.29 ms (p99 0.50) for 1
 The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
 
 Not yet: a graph editor, saving a running agent, trees inside trees, ready-made movement tasks.
+
+## Abilities, attributes and effects (`addons/aaa_abilities`)
+
+Game-agnostic attribute, effect and ability framework with zero idle cost (no autoload; `_process` turns off whenever
+no timed/repeating effect, cooldown or active timed ability is running).
+
+- `attribute_set.gd` (`AaaAttributeSet`): named attributes (`base`, `current`, optional `min`/`max` and linked
+  `max_attribute`) with `ADD`, `PERCENT_ADD`, `MULTIPLY` and priority-resolved `OVERRIDE` modifiers. Active modifier
+  values are sorted before accumulation so evaluation is bit-for-bit order-independent and removing all modifiers
+  restores the exact `base` value.
+- `effect.gd` (`AaaEffect`): `Resource` for `INSTANT`, `TIMED` and `INFINITE` effects with optional phase-drift-free
+  repeating ticks (`period`, `periodic_modifiers`), reference-counted `granted_tags`, `required_tags`, `blocked_tags`,
+  `cancel_effects_with_tags` and stacking policies (`NONE`, `AGGREGATE_BY_SOURCE`, `AGGREGATE_BY_TARGET`; duration
+  `REFRESH_ON_STACK`, `NEVER_REFRESH`, `EXTEND_ON_STACK`; expiration `CLEAR_ALL`, `REMOVE_SINGLE`; overflow `KEEP_MAX`,
+  `REJECT`).
+- `ability.gd` (`AaaAbility`): `Resource` with attribute `costs`, `cooldown` (and optional `cooldown_tag`),
+  `active_duration`, `ability_tags`, `activation_required_tags`, `activation_blocked_tags`, `cancel_abilities_with_tags`,
+  `block_abilities_with_tags` and `effects_on_activate`.
+- `ability_owner.gd` (`AaaAbilityOwner`): `Node` per actor with an O(1) `_next_wake_time` fast path and chronological
+  zero-allocation discrete-event `step(delta)`, re-entrancy-safe signal dispatch with snapshotted ability/cooldown
+  tags, `WeakRef` source tracking safe across freed owners, atomic JSON-safe `save_state()`/`load_state()` (plus
+  `aaa_save_state`/`aaa_load_state` for `AaaWorldState`), `get_recent_events(limit)` and opt-in co-op command
+  recording (`record_events`, `set_event_sink`, `replay_events`).
+- `debug_panel.gd` (`AaaAbilityDebugPanel`): signal-driven `PanelContainer` overlay showing attributes, tags, active
+  effects, abilities/cooldowns and recent events (reading only the tail `max_event_lines`); `_process` stays off while
+  hidden, unbound or idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_abilities/abilities_check.gd` (or
+  `-- --capture <png_path>` with a renderer to capture the debug panel proof image; `tests/test_abilities.py`),
+  printing one `BUILD ABILITIES {json}` line with `cpu_ms`, `cpu_ms_p95`, `cpu_ms_max`, `memory_bytes` and the co-op
+  `event_list`. Budget: 1,000 owners with 5 effects each within 1 ms on a 2020 desktop core (test allows 2 ms).
 
 ## Save and world state (`addons/aaa_save`)
 
@@ -2345,6 +2468,35 @@ telling each moved node that wants to know, `render` the rendering server's cull
 | a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
 | boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
 
+## Perception (`addons/aaa_perception`)
+
+Game-agnostic creature sight, hearing, memory and lazy debug drawing (G15 step 1).
+
+- `AaaPerceptionManager` (`perception_manager.gd`, a `Node`): schedules all `AaaPerceiver` sight looks and budgeted
+  `AaaStimulus` (`perception_stimulus.gd`) noise events in deterministic node-path order within a hard per-frame ray
+  budget (`max_rays_per_frame`, default 64). The test checks net object growth. Ray queries and paths can allocate.
+  Sight resumes at the next sample after exhausting the budget. If a full frame cannot resolve the direct sound path,
+  `incomplete_hearing_checks` counts it. An unresolved path does not establish audibility. Reports `last_rays_used`,
+  `peak_rays_used`, `oldest_look_age_seconds`, `oldest_look_late_frames`, and `last_step_usec`; joins `aaa_state`.
+  Buffers `noticed`, `lost`, and `heard` signals and flushes them after each `step(delta)` so callbacks may add or
+  remove perceivers and targets safely.
+- `AaaPerceiver` (`perceiver.gd`, a `Node3D`): looks down `-Z` in a cone (`fov_degrees`, `sight_range_m`) with an
+  all-round close zone (`near_radius_m`). Notice rate scales with `(1 / base_notice_seconds) * visibility *
+  (1 - d / sight_range_m)^distance_falloff_power * angle_factor * illumination` across target sample points on
+  `sight_mask`. Hearing evaluates budgeted noise events (position, dB at 1 m, tag), taking the louder of the
+  connected `navigation_map` path length and the straight line through walls, minus `wall_loss_db` per wall crossed on
+  `hearing_mask`. Fixed-capacity packed-array memory stores last position, time and linearly fading certainty per
+  target (`memory_duration_seconds`). Signals: `noticed`, `lost`, `heard` (also logged to `Harness` when present).
+- `AaaPerceptionTarget` (`perception_target.gd`, a `Node3D`): sight sample points (`sample_offsets`), reported
+  brightness (`illumination` 0 to 1, default 1), own-collider check, and `emit_noise(loudness_db, tag)`.
+- `AaaPerceptionDebug` (`perception_debug.gd`): draws cone, near circle, latest sample rays, fading memory markers,
+  and a billboarded state label. Off by default (`debug_draw = false`) and creates no nodes or per-frame work while off.
+- Example scene: `res://examples/perception/perception_example.tscn` (lit corridor, central pillar, dark corner
+  alcove, L-shaped navmesh, two perceivers and an intruder).
+- Headless check: `godot --headless --path game --script res://addons/aaa_perception/perception_check.gd`
+  (`tests/test_perception.py`).
+
+
 So visiting nodes is cheap; each **visible mesh instance** that has to tell the rendering server is what costs. **Guideline:** for
 a cheap shift build tiles of few `VisualInstance3D` nodes: merge repeated meshes into a `MultiMeshInstance3D` a tile and static
 ones into one mesh (at the price of culling and LOD by the tile, not by the object). Folders, one common parent and bodies
@@ -2378,6 +2530,36 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Subtitles and captions (`addons/aaa_text`)
+
+Game-agnostic subtitle and closed-caption overlay with zero cost when unused (no autoload, `_process` disabled while
+idle or stopped, pooled row widgets, zero per-frame heap allocation on steady active frames).
+
+- `subtitle_track.gd` (`AaaSubtitleTrack`, extends `Resource`): timed cue track stored in parallel packed arrays sorted
+  stably by start time with a running-maximum end prefix for O(log N + k) zero-allocation active queries
+  (`fill_active`, `fill_constancy_window`). Imports SubRip (`load_srt` / `parse_srt`) and W3C WebVTT (`load_vtt` /
+  `parse_vtt`, supporting `NOTE`/`STYLE`/`REGION` blocks, `<v Speaker>` voice spans, `<c.sfx>` sound captions, and cue
+  settings) via `load_file` / `parse_text`; malformed files return `{"ok": false, "code", "line", "message"}` with the
+  1-based line number and never crash. Includes deterministic balanced line wrapping (`wrap_lines`, default 42
+  characters per line) and UAX #9 Unicode right-to-left detection (`is_rtl_text`).
+- `subtitle_view.gd` (`AaaSubtitleView`, extends `Control`): binds to any `AudioStreamPlayer`, `AudioStreamPlayer2D`,
+  or `AudioStreamPlayer3D` (`bind_audio`, `play_audio`, `pause_audio`, `seek_audio`, `stop_audio`, `sync_audio`) or a
+  manual clock (`set_time`), keeping cues synchronized through play, pause (`stream_paused`), seek, and stop. Stacks
+  overlapping speakers vertically (up to `max_visible_cues`, default 4) with per-speaker colours (custom or
+  deterministic high-contrast palette), four viewport-scaled `TextSize` presets (`SMALL`, `DEFAULT`, `LARGE`,
+  `EXTRA_LARGE`, enforcing `<= 42` visual characters per line at `DEFAULT`), four `BackgroundStyle` modes (`NONE`,
+  `SHADOW_ONLY`, `TRANSLUCENT_BOX`, `SOLID_BOX`), configurable `reading_speed_cps` / `min_cue_duration_sec` extension
+  (clamped so one speaker never self-overlaps), RTL layout and text direction, and directional sound captions
+  (`push_sound_caption`, `compute_bearing_deg`, vector arrow rotating to static bearings or live `Node3D` sources).
+  Setting `debug_overlay = true` draws the title-safe rectangle and row bounds for visual verification.
+- Stated budget: `<= 0.1 ms/frame` with 4 lines shown on a 2,000-cue track (2020 desktop core; test gate 0.2 ms),
+  `0.0 ms/frame` when idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_text/subtitle_check.gd -- <work_dir> main`
+  (`BUILD SUBTITLES {json}`, `tests/test_subtitles.py`).
+- Rendered debug-view proof pictures (`1280x720` and `1280x800`, smallest and largest size; honours
+  `AAA_KEEP_PICTURES`): `godot --path game --script res://addons/aaa_text/subtitle_check.gd -- <out_dir> render`
+  (`BUILD SUBTITLES_RENDER {json}`).
 
 ## UI audit (`addons/aaa_harness/ui_audit.gd`)
 
