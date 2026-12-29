@@ -104,7 +104,7 @@ func _check_packed_sections(work_dir: String) -> Dictionary:
 	var typed_path := work_dir.path_join("typed.aaasave")
 	var sync_path := work_dir.path_join("typed_sync.aaasave")
 	var thumb := _make_pattern_image(16, 9, 1)
-	var header := {"time": 1735000000}
+	var header: Dictionary[String, int] = {"time": 1735000000}
 	var typed_job := sf.save_file_async(typed_path, typed, header, -1, thumb)
 	typed_job.wait()
 	var sync := sf.save_file(sync_path, typed, header, -1, thumb)
@@ -114,6 +114,9 @@ func _check_packed_sections(work_dir: String) -> Dictionary:
 		"byte": sections["bytes"][0] if loaded["ok"] else -1,
 		"name": sections["names"][0] if loaded["ok"] else "",
 		"typed_thumbnail": typed_job.is_ok() and sf.read_thumbnail(typed_path, false)["ok"] and typed.size() == 1,
+		"typed_header_unchanged": header.size() == 1 and header["time"] == 1735000000,
+		"async_dimensions": sf.read_header(typed_path, false).get("header", {}).get("thumbnail_size", []),
+		"sync_dimensions": sf.read_header(sync_path, false).get("header", {}).get("thumbnail_size", []),
 		"typed_bytes": round_trip.get("sections", {}).get("bytes") == PackedByteArray([42]),
 		"typed_sync_matches": sync["ok"] and sync["sha256"] == typed_job.result.get("sha256"),
 	}

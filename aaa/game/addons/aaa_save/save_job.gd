@@ -133,8 +133,8 @@ func wait() -> Dictionary:
 	return result
 
 
-## Requests cancellation before the atomic rename commits to disk. Queued jobs fail immediately and detach from their
-## queue; running jobs abort before renaming `<path>.tmp` so the last good save and backup ring stay intact.
+## Queued jobs cancel immediately. A running save checks for cancellation before backup rotation.
+## Once it passes the final check, it can still commit successfully.
 func cancel() -> void:
 	if is_done():
 		return

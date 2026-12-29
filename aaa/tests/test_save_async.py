@@ -123,6 +123,8 @@ def test_queued_packed_sections_keep_their_submitted_values(async_save_report: t
     packed = report["packed_sections"]
     assert packed["queued"] and packed["saved"], packed
     assert (packed["byte"], packed["name"]) == (7, "before"), packed
+    assert packed["typed_header_unchanged"]
+    assert packed["async_dimensions"] == packed["sync_dimensions"] == [16, 9]
     assert packed["typed_thumbnail"] and packed["typed_bytes"] and packed["typed_sync_matches"], packed
 
 

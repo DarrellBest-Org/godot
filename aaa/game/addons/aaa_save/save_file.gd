@@ -295,7 +295,9 @@ func _prepare_payload(
 		thumb_snap = SaveJob.snapshot_thumbnail(thumbnail)
 		if not thumb_snap["ok"]:
 			return thumb_snap
-		effective_header = raw_header.duplicate(false)
+		# Generated dimensions may have a different type from the caller's header values.
+		effective_header = {}
+		effective_header.assign(raw_header)
 		effective_header["thumbnail_size"] = [int(thumb_snap["width"]), int(thumb_snap["height"])]
 	var hdr_res := _validate_header(effective_header, true)
 	if not hdr_res["ok"]:
