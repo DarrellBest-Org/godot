@@ -54,8 +54,8 @@ SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,32}$")
 HEX_FP_RE = re.compile(r"^[a-f0-9]{8,64}$")
 SAFE_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
 
-UNIX_HOME_RE = re.compile(r"(/home/|/Users/)([^/\r\n\t:\"'<>|\)\]]+)")
-WIN_HOME_RE = re.compile(r"([A-Za-z]:[/\\]Users[/\\])([^/\\\r\n\t:\"'<>|\)\]]+)", re.IGNORECASE)
+UNIX_HOME_RE = re.compile(r"(/home/|/Users/)([^/\r\n]+)")
+WIN_HOME_RE = re.compile(r"([A-Za-z]:[/\\]Users[/\\])([^/\\\r\n]+)", re.IGNORECASE)
 # Godot Linux crash_handler_linuxbsd.cpp: `[i] <bare_hex> (<mod>+<bare_hex>) - <output>`.
 GODOT_FRAME_RE = re.compile(r"^\[\d+\]\s+[0-9a-fA-F]+\s+\(([^+()]+)\+([0-9a-fA-F]{1,16})\)")
 GODOT_ADDR_NORM_RE = re.compile(r"^(\[\d+\]\s+)(?:0x)?[0-9a-fA-F]{4,16}\b")

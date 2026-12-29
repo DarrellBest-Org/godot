@@ -242,7 +242,9 @@ func _run_bench(work_dir: String) -> Dictionary:
 func _run_withdraw(work_dir: String, url: String) -> Dictionary:
 	var reporter := CrashReporter.new(work_dir)
 	DirAccess.make_dir_recursive_absolute(reporter._pending_dir())
-	var report := {"kind": "error", "log_tail": "C:\\Users\\Jane Smith\\mods\\test.pck"}
+	# Simulate an unrelated active profile that shares the first word of the queued path.
+	ReportLogger._home_paths.append("C:\\Users\\Jane")
+	var report := {"kind": "error", "log_tail": "C:\\Users\\Jane O'Brien\\mods\\test.pck"}
 	for i in 2:
 		var file := FileAccess.open(reporter._pending_dir().path_join("%d.json" % i), FileAccess.WRITE)
 		file.store_string(JSON.stringify(report))

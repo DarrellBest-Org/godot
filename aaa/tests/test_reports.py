@@ -444,6 +444,8 @@ def test_reporter_efficiency_and_rate_limit_in_godot(settings: Settings, tmp_pat
 
 def test_multiword_profiles() -> None:
     assert reports.scrub_text(r"C:\Users\Jane Smith\mods\a.pck") == r"C:\Users\<USER>\mods\a.pck"
+    assert reports.scrub_text(r"C:\Users\Jane O'Brien\file") == r"C:\Users\<USER>\file"
+    assert reports.scrub_text("/Users/Name (Work)/game") == "/Users/<USER>/game"
     assert reports.scrub_text("/home/Jane Smith/game") == "/home/<USER>/game"
 
 
