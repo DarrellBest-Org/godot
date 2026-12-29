@@ -444,7 +444,9 @@ def test_5000_active_bodies_and_headline_counts(settings: Settings, tmp_path: Pa
     assert lc["measured"] is True
     assert lc["target_bodies"] == 5000 and lc["active_bodies"] == 5000 and lc["hz"] == 60
     assert lc["measured_ms"] == by_scene["falling_boxes"]["step_ms"]["median"]
-    assert lc["passed"] is (lc["measured_ms"] <= 4.0)
+    assert lc["passed"] is (lc["measured_ms"] <= lc["p95_ms"] <= 4.0)
+    engine_gate = json.loads((tmp_path / "headline" / "raw.json").read_text(encoding="utf-8"))["limit_check"]
+    assert engine_gate == lc
     assert by_scene["falling_boxes"]["memory_bytes"] < 256 * 1024 * 1024
     assert report["orphans_after"] == 0
     print("\n" + report["table"])
@@ -469,3 +471,30 @@ def test_debug_view_recording_produces_sheet_and_clip(settings: Settings, tmp_pa
     assert rec["sheet"] is not None and Path(rec["sheet"]).is_file()
     if rec["clip"] is not None:
         assert Path(rec["clip"]).stat().st_size > 1000
+
+
+@pytest.mark.parametrize(
+    ("median", "p95", "awake", "hz", "expected"),
+    [
+        (4.0, 4.0, 5000, 60, True),
+        (4.0004, 4.0004, 5000, 60, False),
+        (3.0, 4.0004, 5000, 60, False),
+        (3.0, 3.8, 4999, 60, False),
+        (3.0, 3.8, 5000, 30, False),
+    ],
+)
+def test_gate_uses_unrounded_step_budget_and_full_load(
+    median: float, p95: float, awake: int, hz: int, expected: bool
+) -> None:
+    row = _fake_row("falling_boxes", 5000, median)
+    row["step_ms"]["p95"] = p95
+    row["active_bodies_min"] = awake
+    raw = _fake_raw([row])
+    raw["physics_hz"] = hz
+    result = physics_bench.summarise(raw)
+    assert result["passed"] is expected
+    assert result["limit_check"]["passed"] is expected
+    assert result["limit_check"]["measured_ms"] == median
+    assert result["limit_check"]["p95_ms"] == p95
+    assert ("PASS" in result["table"]) is expected
+    assert result["results"][0]["within_limit"] is (median <= 4 and p95 <= 4)

@@ -78,6 +78,7 @@ USAGE_CODES = {
     "no_perf",
     "no_budget",
     "too_few_runs",
+    "bad_key",
 }
 
 
@@ -297,6 +298,14 @@ def build_parser() -> argparse.ArgumentParser:
     splat.add_argument("--author", default="", help="author credit recorded in metadata")
     splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
 
+    data = commands.add_parser("data", help="typed game data tables: check CSV/JSON and build .aaatab binaries")
+    data_commands = data.add_subparsers(dest="data_command", required=True)
+    data_check = data_commands.add_parser("check", help="validate tables against their schema and cross-table refs")
+    data_check.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build = data_commands.add_parser("build", help="validate and compile tables into one compact .aaatab binary")
+    data_build.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build.add_argument("--out", help="res:// or file path (default: artifacts/tables/<name>.aaatab)")
+
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
@@ -430,6 +439,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ui_audit_cmd.add_argument("--rendered", action="store_true", help="render the menu and overlay the focus map on it")
     ui_audit_cmd.add_argument("--out", help="folder for ui_audit.json and focus_map.png (default: artifacts/ui_audit)")
+    audit = commands.add_parser(
+        "audit",
+        help="find what wastes disk space, VRAM and frame time (extends validate, Godot-free with incremental cache)",
+    )
+    audit.add_argument("folders", nargs="*", metavar="RES_FOLDER", help="res:// folders (default: whole project)")
+    audit.add_argument("--max-texture", type=int, default=4096, metavar="PX", help="largest allowed texture side")
+    audit.add_argument(
+        "--max-materials", type=int, default=8, metavar="N", help="maximum material slots per model or mesh node"
+    )
+    audit.add_argument(
+        "--max-texels-per-meter",
+        type=float,
+        default=2048.0,
+        metavar="PX",
+        help="3D texel density ceiling used to flag textures larger than they can show",
+    )
+    audit.add_argument("--no-cache", action="store_true", help="ignore and skip updating the incremental audit cache")
+    audit.add_argument("--strict", action="store_true", help="exit 1 when any actionable finding is reported")
 
     play = commands.add_parser("playtest", help="run the game with the harness: shots, route, perf, smoke")
     play.add_argument("--no-shots", action="store_true")
@@ -482,6 +509,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     play.add_argument("--record", type=int, metavar="FPS", help="record the run: clip.mp4 and sheet.png")
     play.add_argument("--keep-frames", action="store_true", help="keep the recording's PNG frames")
+
+    explore = commands.add_parser(
+        "explore", help="run the exploratory QA bot on a scene to find falls, stuck spots, holes and errors (T12)"
+    )
+    explore.add_argument("scene", nargs="?", help="res:// scene to explore (default: main scene)")
+    explore.add_argument("--minutes", type=float, default=10.0, help="game time budget in minutes (default 10)")
+    explore.add_argument("--seed", type=int, default=0, help="deterministic exploration seed")
+    explore.add_argument("--cell", type=float, default=1.5, metavar="M", help="coverage grid cell size in metres")
+    explore.add_argument("--fall-depth", type=float, default=6.0, metavar="M", help="fall depth below floor in metres")
+    explore.add_argument("--stop-when-explored", action="store_true", help="stop once all reachable cells are visited")
+    explore.add_argument("--quality", default="medium")
+    explore.add_argument("--resolution", type=_resolution, default=(1280, 720))
+    explore.add_argument("--headless", action="store_true", help="no rendering; steps 60 Hz physics at full CPU speed")
+    explore.add_argument("--out", help="folder to also write coverage_map.png and explore.json")
+    explore.add_argument("--timeout", type=float, help="wall-clock timeout cap in seconds")
 
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
@@ -579,6 +621,37 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("--mask", help="white = compare (pixel mode)")
     diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
     diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+
+    patch = commands.add_parser("patch", help="signed binary delta patches and scoped add-on content packs (T18)")
+    patch_cmds = patch.add_subparsers(dest="patch_command", required=True)
+    p_make = patch_cmds.add_parser("make", help="create a signed delta patch between two build directories")
+    p_make.add_argument("old", help="old build directory")
+    p_make.add_argument("new", help="new build directory")
+    p_make.add_argument("out", help="output .aaapatch file")
+    p_make.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_make.add_argument("--from-version", default="1.0.0", help="source build version label")
+    p_make.add_argument("--to-version", default="1.0.1", help="target build version label")
+    p_apply = patch_cmds.add_parser("apply", help="verify and atomically apply a signed patch to a build directory")
+    p_apply.add_argument("patch", help=".aaapatch file")
+    p_apply.add_argument("build", help="target build directory")
+    p_apply.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_apply.add_argument("--dry-run", action="store_true", help="verify compatibility without modifying files")
+    p_check = patch_cmds.add_parser("check", help="verify a patch's signature, checksums and optional build match")
+    p_check.add_argument("patch", help=".aaapatch file")
+    p_check.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_check.add_argument("--build", help="optional build directory to check against the patch")
+    p_keygen = patch_cmds.add_parser("keygen", help="generate an RSA signing keypair (private and public PEM)")
+    p_keygen.add_argument("private_out", help="output private key PEM path")
+    p_keygen.add_argument("public_out", help="output public key PEM path")
+    p_keygen.add_argument("--bits", type=int, default=2048, help="RSA modulus size in bits (default 2048)")
+    p_pack = patch_cmds.add_parser("pack", help="build a folder-scoped .pck archive and signed .aaapack.json manifest")
+    p_pack.add_argument("source", help="directory of pack content")
+    p_pack.add_argument("out", help="output .pck path (writes .aaapack.json beside it)")
+    p_pack.add_argument("--id", required=True, dest="pack_id", help="pack identifier (ASCII letters, digits, -, _)")
+    p_pack.add_argument("--version", required=True, help="pack version string")
+    p_pack.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_pack.add_argument("--game-version", default="1.0.0", help="compatible game version")
+    p_pack.add_argument("--folder", help="allowed res:// subfolder (default: packs/<id>)")
     return parser
 
 
@@ -677,6 +750,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
+        "audit": lambda: platform.audit(
+            args.folders or None,
+            max_texture=args.max_texture,
+            max_materials=args.max_materials,
+            max_texels_per_meter=args.max_texels_per_meter,
+            use_cache=not args.no_cache,
+            strict=args.strict,
+        ),
         "playtest": lambda: platform.playtest(
             shots=not args.no_shots,
             route=args.route,
@@ -699,6 +780,19 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             + [f"--aaa-set-shader={v}" for v in args.set_shader]
             + (["--aaa-exposure-hud"] if args.exposure_hud else []),
         ),
+        "explore": lambda: platform.explore(
+            args.scene,
+            minutes=args.minutes,
+            seed=args.seed,
+            cell_size=args.cell,
+            fall_depth=args.fall_depth,
+            stop_when_explored=args.stop_when_explored,
+            quality=args.quality,
+            resolution=args.resolution,
+            headless=args.headless,
+            out=args.out,
+            timeout=args.timeout,
+        ),
         "session": lambda: platform.session(
             _json_file(args.requests),
             quality=args.quality,
@@ -714,6 +808,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
         return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "data":
+        if args.data_command == "check":
+            return platform.data_check(args.manifest)
+        return platform.data_build(args.manifest, args.out)
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
@@ -787,6 +885,31 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
+    if args.command == "patch":
+        if args.patch_command == "make":
+            return platform.patch_make(
+                args.old,
+                args.new,
+                args.out,
+                key_path=args.key,
+                from_version=args.from_version,
+                to_version=args.to_version,
+            )
+        if args.patch_command == "apply":
+            return platform.patch_apply(args.patch, args.build, key_path=args.key, dry_run=args.dry_run)
+        if args.patch_command == "check":
+            return platform.patch_check(args.patch, key_path=args.key, build_dir=args.build)
+        if args.patch_command == "keygen":
+            return platform.patch_keygen(args.private_out, args.public_out, bits=args.bits)
+        return platform.patch_pack(
+            args.source,
+            args.out,
+            pack_id=args.pack_id,
+            version=args.version,
+            key_path=args.key,
+            game_version=args.game_version,
+            allowed_folder=args.folder,
+        )
     return handlers[args.command]()
 
 

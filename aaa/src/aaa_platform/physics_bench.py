@@ -111,6 +111,20 @@ def _count_ok(row: dict[str, Any]) -> bool:
     return not ("moved_bodies" in row and int(row["moved_bodies"]) <= 0)
 
 
+def _within_limit(step: dict[str, Any], limit_ms: float) -> bool:
+    # Compare before formatting. A fast median must not hide a slow tail.
+    return 0.0 <= float(step["median"]) <= float(step["p95"]) <= limit_ms
+
+
+def _passes_headline(row: dict[str, Any], limit_ms: float, physics_hz: int) -> bool:
+    return (
+        physics_hz == 60
+        and _count_ok(row)
+        and int(row.get("active_bodies_min", row["active_bodies"])) == int(row["requested_bodies"])
+        and _within_limit(row["step_ms"], limit_ms)
+    )
+
+
 def evaluate_limit(
     results: Sequence[dict[str, Any]],
     *,
@@ -139,8 +153,8 @@ def evaluate_limit(
         }
     chosen = min(candidates, key=lambda row: int(row["requested_bodies"]))
     step_ms = chosen["step_ms"]
-    median_ms = round(float(step_ms["median"]), 3)
-    p95_ms = round(float(step_ms["p95"]), 3)
+    median_ms = float(step_ms["median"])
+    p95_ms = float(step_ms["p95"])
     active = int(chosen["active_bodies"])
     return {
         "measured": True,
@@ -151,7 +165,7 @@ def evaluate_limit(
         "hz": physics_hz,
         "measured_ms": median_ms,
         "p95_ms": p95_ms,
-        "passed": bool(active >= limit_bodies and median_ms <= limit_ms),
+        "passed": _passes_headline(chosen, limit_ms, physics_hz),
     }
 
 
@@ -160,6 +174,7 @@ def format_table(
     *,
     limit_ms: float = DEFAULT_LIMIT_MS,
     limit_bodies: int = DEFAULT_LIMIT_BODIES,
+    physics_hz: int = 60,
 ) -> str:
     """Markdown table per scene and count for PR proofs and SUMMARY.md."""
     lines = [
@@ -179,9 +194,9 @@ def format_table(
         if not count_ok:
             verdict = "FAIL (count)"
         elif scene == "falling_boxes" and int(row.get("requested_bodies", 0)) >= limit_bodies:
-            verdict = "PASS" if median_ms <= limit_ms else "FAIL"
+            verdict = "PASS" if _passes_headline(row, limit_ms, physics_hz) else "FAIL"
         else:
-            verdict = "PASS" if median_ms <= limit_ms else "OVER LIMIT"
+            verdict = "PASS" if _within_limit(step, limit_ms) else "OVER LIMIT"
         lines.append(
             f"| `{scene}` | {count:,} {unit} | {active:,} | {median_ms:.3f} | {float(step['p95']):.3f} "
             f"| {float(step['max']):.3f} | {mem_mb:.2f} | {setup_ms:.1f} | {verdict} |"
@@ -204,13 +219,13 @@ def summarise(
     for entry in raw_results:
         row = dict(entry)
         row["count_ok"] = _count_ok(row)
-        row["within_limit"] = float(row["step_ms"]["median"]) <= limit_ms
+        row["within_limit"] = _within_limit(row["step_ms"], limit_ms)
         enriched.append(row)
 
     limit_check = evaluate_limit(enriched, limit_bodies=limit_bodies, limit_ms=limit_ms, physics_hz=physics_hz)
     all_counts_ok = all(bool(row["count_ok"]) for row in enriched)
     passed = bool(limit_check["passed"]) and all_counts_ok if limit_check["measured"] else all_counts_ok
-    table = format_table(enriched, limit_ms=limit_ms, limit_bodies=limit_bodies)
+    table = format_table(enriched, limit_ms=limit_ms, limit_bodies=limit_bodies, physics_hz=physics_hz)
 
     if limit_check["measured"]:
         cpu_ms = float(limit_check["measured_ms"])
@@ -253,7 +268,7 @@ def summary_markdown(report: dict[str, Any]) -> str:
     if lc["measured"]:
         gate = (
             f"**{'PASS' if lc['passed'] else 'FAIL'}** — {lc['active_bodies']:,} active bodies at "
-            f"{lc['measured_ms']:.3f} ms median (p95 {lc['p95_ms']:.3f} ms) per {lc['hz']} Hz step "
+            f"{lc['measured_ms']:.6f} ms median (p95 {lc['p95_ms']:.6f} ms) per {lc['hz']} Hz step "
             f"(limit: {lc['limit_ms']:g} ms)."
         )
     else:
@@ -268,6 +283,8 @@ def summary_markdown(report: dict[str, Any]) -> str:
             f"- **OS / Renderer:** {report['os']} / {report['renderer']}",
             f"- **Seed / Steps:** seed={report['seed']}, warmup={report['warmup_steps']}, measured={report['steps']}",
             f"- **Limit check:** {gate}",
+            "The 60 Hz gate checks the unrounded median and p95, with all requested bodies awake at both samples.",
+            "The elapsed interval excludes sync and flush_queries before the first physics callback.",
             "",
             report["table"],
             "",

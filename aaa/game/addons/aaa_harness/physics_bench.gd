@@ -265,9 +265,9 @@ func _run() -> void:
 			push_error("physics_bench: cannot write %s" % out_path)
 			quit(1)
 			return
-		file.store_string(JSON.stringify(report))
+		file.store_string(JSON.stringify(report, "", true, true))
 		file.close()
-	print("BUILD PHYSICS_BENCH " + JSON.stringify(report))
+	print("BUILD PHYSICS_BENCH " + JSON.stringify(report, "", true, true))
 	quit(0)
 
 
@@ -350,7 +350,7 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 		"setup_ms": _round3(setup_ms), "step_ms": step_stats, "cpu_ms": _round3(median_ms),
 		"memory_bytes": mem_delta, "steps_measured": _probe.measured,
 		"setup_digest": String(meta["digest"]), "final_digest": String(post["final_digest"]),
-		"final_centroid": post["final_centroid"], "within_limit": median_ms <= limit_ms,
+		"final_centroid": post["final_centroid"], "within_limit": _within_limit(step_stats, limit_ms),
 	}
 	_teardown_arena()
 	await physics_frame
@@ -936,8 +936,8 @@ static func _float_stats(values: PackedFloat64Array) -> Dictionary:
 	for v in sorted:
 		total += v
 	return {
-		"mean": _round3(total / float(sorted.size())), "median": _round3(_percentile(sorted, 0.5)),
-		"p95": _round3(_percentile(sorted, 0.95)), "p99": _round3(_percentile(sorted, 0.99)),
+		"mean": _round3(total / float(sorted.size())), "median": _percentile(sorted, 0.5),
+		"p95": _percentile(sorted, 0.95), "p99": _round3(_percentile(sorted, 0.99)),
 		"min": _round3(sorted[0]), "max": _round3(sorted[sorted.size() - 1]),
 	}
 
@@ -950,6 +950,12 @@ static func _percentile(sorted: PackedFloat64Array, q: float) -> float:
 
 static func _round3(value: float) -> float:
 	return snappedf(value, 0.001)
+
+
+static func _within_limit(stats: Dictionary, limit_ms: float) -> bool:
+	var median_ms := float(stats["median"])
+	var p95_ms := float(stats["p95"])
+	return median_ms >= 0.0 and median_ms <= p95_ms and p95_ms <= limit_ms
 
 
 static func _evaluate_limit(results: Array[Dictionary], target_bodies: int, limit_ms: float) -> Dictionary:
@@ -966,8 +972,11 @@ static func _evaluate_limit(results: Array[Dictionary], target_bodies: int, limi
 	var step_stats: Dictionary = chosen["step_ms"]
 	var median_ms: float = float(step_stats["median"])
 	var active_bodies: int = int(chosen["active_bodies"])
+	var requested := int(chosen["requested_bodies"])
+	var valid_load := active_bodies == requested and int(chosen["active_bodies_min"]) == requested \
+			and int(chosen["moved_bodies"]) > 0 and int(chosen["count"]) == requested
 	return {
 		"measured": true, "scene": "falling_boxes", "target_bodies": target_bodies, "active_bodies": active_bodies,
-		"limit_ms": limit_ms, "hz": PHYSICS_HZ, "measured_ms": _round3(median_ms),
-		"p95_ms": _round3(float(step_stats["p95"])), "passed": active_bodies >= target_bodies and median_ms <= limit_ms,
+		"limit_ms": limit_ms, "hz": PHYSICS_HZ, "measured_ms": median_ms,
+		"p95_ms": float(step_stats["p95"]), "passed": valid_load and _within_limit(step_stats, limit_ms),
 	}
