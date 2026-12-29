@@ -22,6 +22,7 @@ review), 2 usage error or missing tool.
 | `aaa scene diff A B` | Human-readable semantic diff of two `.tscn` files (no Godot run needed). Ignores reordered/renumbered resource IDs, `load_steps` and regenerated node `unique_id`s. See "Scene diff and merge" |
 | `aaa scene merge BASE OURS THEIRS [--out FILE]` | Three-way semantic merge of `.tscn` files (no Godot run needed). Clean merges write `--out` (or return `merged`); conflicting edits to the same property or node return named conflicts (exit 1) and never write `--out`. See "Scene diff and merge" |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor. On Godot 4.7 (stock and our `aaa/4.7`), whose lightmapper reads the sky 180 degrees off, it corrects the scene's sky for the bake (`BAKE SKY` line); a LightmapGI custom sky is only warned about (`BAKE WARNING`) |
+| `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` | Merges `AaaBlockout` nodes in a scene into one static `MeshInstance3D` with `ConcavePolygonShape3D` collision, non-overlapping lightmap UV2 and level-metre UV1, removing the source editor blockout nodes. See "Level blockout" |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
@@ -106,6 +107,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scene_diff` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
 | `scene_merge` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
+| `blockout_bake` | CLI `aaa blockout bake` (`tests/test_blockout.py`) | see "Level blockout" |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
@@ -199,6 +201,34 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 the scene root (`.` is the root). `value` is JSON; `value_text` is a Godot literal such as
 `"Vector3(1, 2, 3)"` and wins when both are given. A JSON array sets a vector, colour, quaternion or rect
 from its numbers; a `res://` string loads a resource into a resource property. The first failing op stops the batch and nothing is saved.
+
+## Level blockout (`addons/aaa_blockout`)
+
+Editor-only greybox modelling inside Godot: draw rooms, push and pull faces, cut doors and windows (including doors
+through two walls, touching or separated by a cavity), add stairs and ramps, and bake everything into one static mesh
+with collision, lightmap UVs and level-metre coordinates. Nothing of the add-on ships in an export.
+For nested blockouts, bake individual nodes from the deepest child up. The CLI rejects a parent that still contains another blockout before changing the scene.
+
+- `blockout_mesh.gd` (`AaaBlockoutMesh`, pure mesh logic, no editor dependencies): stores interior-disjoint closed
+  convex cells and resolves their exposed boundary via plane-bucketed 2D coplanar subtraction, O(E) axis-hashed
+  T-junction stitching, and convex ear clipping so every operation leaves a closed, outward-wound (Godot CW) 2-manifold
+  with zero internal faces. World-scale metre UVs (`UV`, 1.0 unit = 1.0 m) are computed per planar face; lightmap UVs
+  (`UV2`) use deterministic shelf packing into `[0, 1]^2` with uniform texel density and 2-texel gutters. Undo/redo
+  stores canonical little-endian binary snapshots (`AAAB`), so undo and redo restore byte-identical geometry.
+- `blockout_node.gd` (`AaaBlockout`, `@tool` `Node3D`): persists `mesh_bytes`, draws a procedural 1 m grid preview
+  (`blockout_grid.gdshader`, no external textures) and an on-demand wireframe + outward-normal debug view (`debug_view`).
+  Costs nothing when idle: no autoload, no `_process` or `_physics_process`, and no per-frame allocation.
+- `plugin.gd` (`EditorPlugin`): 3D spatial toolbar and viewport face picking wired to `EditorUndoRedoManager`, plus an
+  `EditorExportPlugin` (`AaaBlockoutExportStrip`) that skips `res://addons/aaa_blockout/*` and strips any unbaked
+  `AaaBlockout` nodes during export. `aaa export`'s temporary presets also set `exclude_filter="addons/aaa_blockout/*"`.
+- `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` (MCP `blockout_bake`):
+  merges all `AaaBlockout` nodes in a scene (or `--node`) into one static `MeshInstance3D` (`GI_MODE_STATIC`) with a
+  `StaticBody3D` + `ConcavePolygonShape3D` child, lightmap `UV2` at `--texel-size` m (default 0.1 m) and metre `UV1`,
+  and removes the source `AaaBlockout` nodes.
+- Headless check: `godot --headless --path game --script res://addons/aaa_blockout/blockout_check.gd -- <work_dir>`
+  (`tests/test_blockout.py`). The desktop target for push/pull plus a mesh rebuild is 5 ms per tick on a room
+  with at least 200 faces. The test records all 50 timed edits across five passes after warmup. It requires a
+  median at or below 5 ms and allows up to 10 ms for the slowest individual tick. Snapshot time is reported separately.
 
 ## The harness contract (any game)
 
