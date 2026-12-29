@@ -367,7 +367,9 @@ when invoked as a `SceneTree` script and costs nothing when unused.
   Markdown table (`SUMMARY.md`) and `limit_check` against the G13 bar (5,000 active bodies at 4 ms or less per 60 Hz
   step). The headline requires all requested bodies awake at the start and end of measurement. Both the
   median and p95 must fit the budget before rounding. A run below the target count does not measure the gate.
-  A recording can group steps within a movie frame, so measure timing separately with the headless run.
+  A recording can group steps within a movie frame. Its timing_mode is recording. Both recordings and
+  below-target workloads report an unmeasured gate and a null pass value unless a count check fails.
+  Run headless for a per_step measurement. Kept frames use a separate frames-* folder per invocation.
 - **Debug view:** headless by default (no meshes or visual updates). With `--rendered` or `--record FPS`, draws all
   bodies in one speed-colored `MultiMeshInstance3D` per scene (updated after physics timing) with a HUD overlay and
   writes `clip.mp4` + `sheet.png` via Movie Maker.

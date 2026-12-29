@@ -120,7 +120,7 @@ def _passes_headline(row: dict[str, Any], limit_ms: float, physics_hz: int) -> b
     return (
         physics_hz == 60
         and _count_ok(row)
-        and int(row.get("active_bodies_min", row["active_bodies"])) == int(row["requested_bodies"])
+        and row.get("active_bodies_min") == int(row["requested_bodies"])
         and _within_limit(row["step_ms"], limit_ms)
     )
 
@@ -130,7 +130,8 @@ def evaluate_limit(
     *,
     limit_bodies: int = DEFAULT_LIMIT_BODIES,
     limit_ms: float = DEFAULT_LIMIT_MS,
-    physics_hz: int = 60,
+    physics_hz: int = 0,
+    recording_mode: bool = False,
 ) -> dict[str, Any]:
     """Evaluates the G13 5,000-active-body 4 ms/step @ 60 Hz gate against raw scene results.
     Reports the truth (pass or fail) without altering numbers."""
@@ -139,7 +140,7 @@ def evaluate_limit(
         for row in results
         if str(row.get("scene")) == "falling_boxes" and int(row.get("requested_bodies", 0)) >= limit_bodies
     ]
-    if not candidates:
+    if recording_mode or not candidates:
         return {
             "measured": False,
             "scene": "falling_boxes",
@@ -174,7 +175,8 @@ def format_table(
     *,
     limit_ms: float = DEFAULT_LIMIT_MS,
     limit_bodies: int = DEFAULT_LIMIT_BODIES,
-    physics_hz: int = 60,
+    physics_hz: int = 0,
+    recording_mode: bool = False,
 ) -> str:
     """Markdown table per scene and count for PR proofs and SUMMARY.md."""
     lines = [
@@ -193,10 +195,12 @@ def format_table(
         count_ok = bool(row.get("count_ok", _count_ok(row)))
         if not count_ok:
             verdict = "FAIL (count)"
+        elif recording_mode:
+            verdict = "RECORDING"
         elif scene == "falling_boxes" and int(row.get("requested_bodies", 0)) >= limit_bodies:
             verdict = "PASS" if _passes_headline(row, limit_ms, physics_hz) else "FAIL"
         else:
-            verdict = "PASS" if _within_limit(step, limit_ms) else "OVER LIMIT"
+            verdict = "SAMPLE" if _within_limit(step, limit_ms) else "OVER LIMIT"
         lines.append(
             f"| `{scene}` | {count:,} {unit} | {active:,} | {median_ms:.3f} | {float(step['p95']):.3f} "
             f"| {float(step['max']):.3f} | {mem_mb:.2f} | {setup_ms:.1f} | {verdict} |"
@@ -214,18 +218,24 @@ def summarise(
     raw_results = raw.get("results")
     if not isinstance(raw_results, list) or not raw_results:
         raise AaaError("physics_bench_failed", "physics_bench.gd reported no scene results.")
-    physics_hz = int(raw.get("physics_hz", 60))
+    hz = raw.get("physics_hz")
+    physics_hz = hz if isinstance(hz, int) else 0
+    recording_mode = raw.get("timing_mode") != "per_step"
     enriched: list[dict[str, Any]] = []
     for entry in raw_results:
         row = dict(entry)
         row["count_ok"] = _count_ok(row)
-        row["within_limit"] = _within_limit(row["step_ms"], limit_ms)
+        row["within_limit"] = None if recording_mode else _within_limit(row["step_ms"], limit_ms)
         enriched.append(row)
 
-    limit_check = evaluate_limit(enriched, limit_bodies=limit_bodies, limit_ms=limit_ms, physics_hz=physics_hz)
+    limit_check = evaluate_limit(
+        enriched, limit_bodies=limit_bodies, limit_ms=limit_ms, physics_hz=physics_hz, recording_mode=recording_mode
+    )
     all_counts_ok = all(bool(row["count_ok"]) for row in enriched)
-    passed = bool(limit_check["passed"]) and all_counts_ok if limit_check["measured"] else all_counts_ok
-    table = format_table(enriched, limit_ms=limit_ms, limit_bodies=limit_bodies, physics_hz=physics_hz)
+    passed = limit_check["passed"] if all_counts_ok else False
+    table = format_table(
+        enriched, limit_ms=limit_ms, limit_bodies=limit_bodies, physics_hz=physics_hz, recording_mode=recording_mode
+    )
 
     if limit_check["measured"]:
         cpu_ms = float(limit_check["measured_ms"])
@@ -240,6 +250,8 @@ def summarise(
     return {
         "ok": True,
         "passed": passed,
+        "counts_ok": all_counts_ok,
+        "timing_mode": raw.get("timing_mode", "unknown"),
         "engine": str(raw.get("engine", "")),
         "physics_engine": str(raw.get("physics_engine", "")),
         "physics_hz": physics_hz,
@@ -271,6 +283,8 @@ def summary_markdown(report: dict[str, Any]) -> str:
             f"{lc['measured_ms']:.6f} ms median (p95 {lc['p95_ms']:.6f} ms) per {lc['hz']} Hz step "
             f"(limit: {lc['limit_ms']:g} ms)."
         )
+    elif report["timing_mode"] != "per_step":
+        gate = "Unmeasured. Recorded or unspecified frame timing cannot certify individual physics steps."
     else:
         gate = f"Not measured (no `falling_boxes` run with >= {lc['target_bodies']:,} bodies)."
     return "\n".join(

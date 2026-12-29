@@ -45,10 +45,11 @@ def _fake_row(
         "unit": units[scene],
         "requested_bodies": want,
         "active_bodies": active,
+        "active_bodies_min": active,
         "moved_bodies": moved,
         "engine_active_objects": None,
-        "collision_pairs_median": None,
-        "islands_median": None,
+        "collision_pairs_final": None,
+        "islands_final": None,
         "joints": count * physics_bench.RAGDOLL_JOINTS if scene == "ragdolls" else 0,
         "rays_per_step": count if scene == "ray_casts" else 0,
         "ray_hits_per_step": ray_hits if scene == "ray_casts" else 0,
@@ -75,6 +76,7 @@ def _fake_raw(results: list[dict[str, Any]], *, worker_threads: int = 32) -> dic
     return {
         "engine": "4.7.2.stable.mono",
         "physics_engine": "Jolt Physics",
+        "timing_mode": "per_step",
         "physics_hz": 60,
         "processor": "Test CPU 16-Core",
         "thread_count": 16,
@@ -185,7 +187,7 @@ def test_summarise_reports_pass_fail_worker_fallback_and_count_defects_honestly(
     assert ok_rep["passed"] is True
     assert ok_rep["worker_threads"] == 16  # Godot default -1 normalized to thread_count
     assert ok_rep["results"][0]["engine_active_objects"] is None
-    assert ok_rep["results"][0]["collision_pairs_median"] is None
+    assert ok_rep["results"][0]["collision_pairs_final"] is None
     assert ok_rep["limit_check"] == {
         "measured": True,
         "scene": "falling_boxes",
@@ -305,7 +307,7 @@ def test_direct_headless_build_emits_build_physics_bench_line(settings: Settings
     assert row["active_bodies"] == 100 and row["moved_bodies"] > 0
     assert row["final_digest"] != row["setup_digest"]
     if data["physics_engine"] == "Jolt Physics":
-        assert row["collision_pairs_median"] is None and row["islands_median"] is None
+        assert row["collision_pairs_final"] is None and row["islands_final"] is None
 
 
 @pytest.mark.godot
@@ -328,7 +330,7 @@ def test_all_five_scenes_active_counts_metadata_and_determinism(settings: Settin
             steps=30,
             out=str(tmp_path / scene),
         )
-        assert rep["ok"] and rep["passed"], (scene, rep)
+        assert rep["ok"] and rep["counts_ok"] and rep["passed"] is None, (scene, rep)
         assert rep["engine"] and rep["physics_engine"] and rep["physics_hz"] == 60
         assert rep["processor"] and rep["thread_count"] >= 1 and rep["worker_threads"] >= 1
         assert rep["cpu_ms"] > 0.0 and rep["load_ms"] > 0.0 and rep["memory_bytes"] > 0
@@ -455,9 +457,13 @@ def test_5000_active_bodies_and_headline_counts(settings: Settings, tmp_path: Pa
 @pytest.mark.godot
 @pytest.mark.render
 def test_debug_view_recording_produces_sheet_and_clip(settings: Settings, tmp_path: Path) -> None:
+    existing = tmp_path / "clip" / "frames"
+    existing.mkdir(parents=True)
+    (existing / "sentinel").write_text("keep")
+    (existing / "frame00000000.png").write_bytes(b"previous clip")
     report = Platform(settings).physics_bench(
         scenes=["falling_boxes"],
-        counts=[200],
+        counts=[5000],
         seed=42,
         warmup_steps=4,
         steps=24,
@@ -465,6 +471,14 @@ def test_debug_view_recording_produces_sheet_and_clip(settings: Settings, tmp_pa
         out=str(tmp_path / "clip"),
     )
     assert report["results"][0]["steps_measured"] == 24
+    assert report["timing_mode"] == "recording"
+    assert report["counts_ok"] and report["passed"] is None
+    assert report["results"][0]["within_limit"] is None
+    assert report["limit_check"]["measured"] is False
+    raw = json.loads((tmp_path / "clip" / "raw.json").read_text(encoding="utf-8"))
+    assert raw["limit_check"] == report["limit_check"]
+    assert (existing / "sentinel").read_text() == "keep"
+    assert (existing / "frame00000000.png").read_bytes() == b"previous clip"
     rec = report["recording"]
     # At 15 fps (4 physics steps/frame), 4 warmup + 24 measured steps = ~7-12 rendered frames (not 4x inflated).
     assert 5 <= rec["frames"] <= 20, rec
@@ -498,3 +512,29 @@ def test_gate_uses_unrounded_step_budget_and_full_load(
     assert result["limit_check"]["p95_ms"] == p95
     assert ("PASS" in result["table"]) is expected
     assert result["results"][0]["within_limit"] is (median <= 4 and p95 <= 4)
+
+
+@pytest.mark.parametrize("missing", ["physics_hz", "active_bodies_min"])
+def test_incomplete_data_cannot_certify_the_gate(missing: str) -> None:
+    row = _fake_row("falling_boxes", 5000, 2.0)
+    row["active_bodies_min"] = 5000
+    raw = _fake_raw([row])
+    del (raw if missing == "physics_hz" else row)[missing]
+    result = physics_bench.summarise(raw)
+    assert result["passed"] is False
+    assert result["limit_check"]["passed"] is False
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_clip_or_small_workload_does_not_certify_a_physics_budget(recorded: bool) -> None:
+    count = 5000 if recorded else 250
+    row = _fake_row("falling_boxes", count, 2.0)
+    row["active_bodies_min"] = count
+    raw = _fake_raw([row])
+    raw["timing_mode"] = "recording" if recorded else "per_step"
+    result = physics_bench.summarise(raw)
+    assert result["counts_ok"] is True
+    assert result["passed"] is None
+    assert result["limit_check"]["passed"] is None
+    assert result["limit_check"]["measured"] is False
+    assert "PASS" not in result["table"]

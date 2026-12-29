@@ -73,6 +73,8 @@ const RAGDOLL_JOINT_SPECS: Array = [
 class StepProbe:
 	extends Node
 
+	signal phase_finished
+
 	var step_callback: Callable
 	var active_phase: int = 0  # 0=idle, 1=warmup, 2=measure
 	var warmup_remaining: int = 0
@@ -104,9 +106,6 @@ class StepProbe:
 		active_phase = 0
 		_steps_this_frame = 0
 
-	func is_done() -> bool:
-		return measured >= target_steps
-
 	func _physics_process(delta: float) -> void:
 		if active_phase == 0:
 			return
@@ -135,6 +134,9 @@ class StepProbe:
 				measured += 1
 			if measured >= target_steps:
 				active_phase = 0
+		if active_phase == 0:
+			# Resume after this callback returns, before another physics step can advance the bodies.
+			phase_finished.emit.call_deferred()
 
 
 ## Rendered debug view: one MultiMesh draw call colored by linear speed plus a HUD label. Never built headless.
@@ -233,7 +235,11 @@ func _run() -> void:
 	_probe.free()
 	await physics_frame
 	await process_frame
-	var limit_check := _evaluate_limit(results, limit_bodies, limit_ms)
+	var recording := bool(request.get("recording", false))
+	if recording:
+		for res in results:
+			res["within_limit"] = null
+	var limit_check := _evaluate_limit(results, limit_bodies, limit_ms, recording)
 	var headline_cpu_ms: float = float(limit_check["measured_ms"]) if bool(limit_check["measured"]) else 0.0
 	if not bool(limit_check["measured"]):
 		for res in results:
@@ -245,6 +251,7 @@ func _run() -> void:
 	var report := {
 		"engine": String(Engine.get_version_info()["string"]),
 		"physics_engine": String(ProjectSettings.get_setting("physics/3d/physics_engine", "DEFAULT")),
+		"timing_mode": "recording" if recording else "per_step",
 		"physics_hz": PHYSICS_HZ, "processor": OS.get_processor_name(), "thread_count": OS.get_processor_count(),
 		"worker_threads": worker_threads, "os": "%s %s" % [OS.get_name(), OS.get_version()],
 		"renderer": RenderingServer.get_video_adapter_name() if _rendered else "headless",
@@ -316,13 +323,12 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 	var setup_ms: float = (Time.get_ticks_usec() - setup_start) / 1000.0
 	var mem_after_setup: int = OS.get_static_memory_usage()
 	_probe.begin_warmup(warmup_steps)
-	while _probe.warmup_remaining > 0:
-		await process_frame
+	if _probe.warmup_remaining > 0:
+		await _probe.phase_finished
 
 	var awake_before: int = _snapshot_post_warmup(scene_name)
 	_probe.begin_measure(measure_steps)
-	while not _probe.is_done():
-		await process_frame
+	await _probe.phase_finished
 	_probe.stop()
 
 	var mem_delta: int = maxi(maxi(mem_after_setup, OS.get_static_memory_usage()) - mem_before, 0)
@@ -339,8 +345,8 @@ func _run_scene(scene_name: String, count: int, seed_val: int, warmup_steps: int
 		"active_bodies_min": int(post["active_min"]), "active_bodies_max": int(post["active_max"]),
 		"moved_bodies": int(post["moved_bodies"]),
 		"engine_active_objects": server_active if has_server_info else null,
-		"collision_pairs_median": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_COLLISION_PAIRS) if has_server_info else null,
-		"islands_median": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ISLAND_COUNT) if has_server_info else null,
+		"collision_pairs_final": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_COLLISION_PAIRS) if has_server_info else null,
+		"islands_final": PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_ISLAND_COUNT) if has_server_info else null,
 		"joints": int(meta.get("joints", 0)),
 		"rays_per_step": count if scene_name == "ray_casts" else 0,
 		"ray_hits_per_step": _last_ray_hits if scene_name == "ray_casts" else 0,
@@ -958,13 +964,13 @@ static func _within_limit(stats: Dictionary, limit_ms: float) -> bool:
 	return median_ms >= 0.0 and median_ms <= p95_ms and p95_ms <= limit_ms
 
 
-static func _evaluate_limit(results: Array[Dictionary], target_bodies: int, limit_ms: float) -> Dictionary:
+static func _evaluate_limit(results: Array[Dictionary], target_bodies: int, limit_ms: float, recording: bool) -> Dictionary:
 	var chosen: Dictionary = {}
 	for res in results:
 		if String(res["scene"]) == "falling_boxes" and int(res["requested_bodies"]) >= target_bodies:
 			if chosen.is_empty() or int(res["requested_bodies"]) < int(chosen["requested_bodies"]):
 				chosen = res
-	if chosen.is_empty():
+	if recording or chosen.is_empty():
 		return {
 			"measured": false, "scene": "falling_boxes", "target_bodies": target_bodies, "active_bodies": null,
 			"limit_ms": limit_ms, "hz": PHYSICS_HZ, "measured_ms": null, "p95_ms": null, "passed": null,

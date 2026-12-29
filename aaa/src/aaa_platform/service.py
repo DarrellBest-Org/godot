@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -947,8 +948,11 @@ class Platform:
         raw_file.unlink(missing_ok=True)
         request_file = folder / "request.json"
         request_file.write_text(json.dumps(config.request(raw_file), indent=2), encoding="utf-8")
-        frames_dir = folder / "frames"
-        godot_args = recording.movie_args(frames_dir, record_fps) if record_fps is not None else None
+        # The encoder may remove its complete input directory. Never reuse a prior run's frames.
+        frames_dir = Path(tempfile.mkdtemp(prefix="frames-", dir=folder)) if record_fps is not None else None
+        godot_args = (
+            recording.movie_args(frames_dir, record_fps) if frames_dir is not None and record_fps is not None else None
+        )
         timeout = 1800.0 if record_fps is not None else 600.0
         try:
             script_result = self.godot.run_script(
@@ -959,7 +963,7 @@ class Platform:
                 godot_args=godot_args,
             )
         except AaaError as error:
-            if record_fps is not None:
+            if frames_dir is not None and record_fps is not None:
                 error.details["recording"] = recording.finish(
                     frames_dir, record_fps, keep_frames=keep_frames, complete=False
                 )
@@ -973,7 +977,7 @@ class Platform:
             )
         raw = json.loads(raw_file.read_text(encoding="utf-8"))
         report = phys_bench.summarise(raw, limit_ms=limit_ms, limit_bodies=limit_bodies)
-        if record_fps is not None:
+        if frames_dir is not None and record_fps is not None:
             report["recording"] = recording.finish(frames_dir, record_fps, keep_frames=keep_frames, complete=True)
         summary_path = folder / "SUMMARY.md"
         summary_path.write_text(phys_bench.summary_markdown(report), encoding="utf-8")

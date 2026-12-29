@@ -36,9 +36,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   and requires the requested load at both awake-count samples.
 - **Measured on 2026-12-29:** Windows, Intel Core i9-14900K, process affinity 0xffff, Godot 4.7.2 stable,
   Jolt Physics. The host was shared. Run `aaa physics-bench --scene falling_boxes --count 5000 --steps 120 --warmup-steps 15 --seed 42`.
-  All 5,000 bodies were awake. Median 6.084 ms, p95 7.225 ms, maximum 21.563 ms. The gate failed as expected.
+  All 5,000 bodies were awake. Median 5.871 ms, p95 6.711 ms, maximum 7.32 ms. The gate failed as expected.
   The interval from the first physics callback to the process callback excludes the preceding sync and query flush.
-  Record the movement separately with `--record 30`. Movie frames can group physics ticks.
+  Record the movement separately with `--record 30`. Movie frames can group physics ticks, so their timing does not qualify for a verdict.
 - **Gap to 100:** The 4 ms target, reference hardware verification, vehicles, animation, determinism and pooling.
 
 ## How it gets built
