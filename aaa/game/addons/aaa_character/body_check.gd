@@ -57,6 +57,9 @@ func _run() -> void:
 		await _close(body, arguments[0].path_join(name), "rest")
 		report.joints = await _joints(body)
 		report.collarbones = await _collarbones(body)
+		report.pelvis = await _pelvis(body)
+		report.limits = await _limits(body)
+		report.fist = await _fist(body)
 		report.forearms = await _forearms(body)
 		report.pushed = await _pushed(body)
 		report.led = await _led(body)
@@ -108,6 +111,8 @@ func _joints(body: AaaBody) -> Dictionary:
 	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
 	body.collarbones.active = false  # it turns the arms in the shoulders
 	body.solid_body.active = false
+	body.pelvis.active = false
+	body.joint_limits.active = false  # some shapes lie beyond what a joint does, for the way there
 	for bone: String in body.info.bends:
 		for pose: Dictionary in body.info.bends[bone]:
 			var r: Array = pose.rotation
@@ -126,6 +131,84 @@ func _joints(body: AaaBody) -> Dictionary:
 			out.left = maxf(out.left, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(shape)))
 	RenderingServer.render_loop_enabled = true
 	body.collarbones.active = true
+	body.solid_body.active = true
+	body.pelvis.active = true
+	body.joint_limits.active = true
+	return out
+
+
+## Raises the thighs, or rolls the pelvis itself with one raised ("own"): how far (degrees) the pelvis then rolls back, how
+## far chest and thighs are from where the pose has them, and how far (metres) the hip joints move.
+func _pelvis(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	var bones := ["Hips", "Chest", "LeftUpperLeg", "RightUpperLeg"].map(func(n: String) -> int: return rig.find_bone(n))
+	for pose: Array in [["stand", 0.0, 0.0, 0.0], ["one", 40.0, 0.0, 0.0], ["one", 80.0, 0.0, 0.0], ["both", 90.0, 90.0, 0.0], ["behind", -20.0, 0.0, 0.0], ["own", 80.0, 0.0, 20.0]]:
+		for turn: Array in [[bones[0], pose[3]], [rig.find_bone("Spine"), -pose[3]], [bones[2], pose[1] - pose[3]], [bones[3], pose[2] - pose[3]]]:
+			var above := rig.get_bone_global_rest(rig.get_bone_parent(turn[0])).basis.get_rotation_quaternion() if rig.get_bone_parent(turn[0]) >= 0 else Quaternion.IDENTITY
+			rig.set_bone_pose_rotation(turn[0], above.inverse() * Quaternion(Vector3.LEFT, deg_to_rad(turn[1])) * rig.get_bone_global_rest(turn[0]).basis.get_rotation_quaternion())
+		var posed := bones.map(func(b: int) -> Transform3D: return rig.get_bone_global_pose(b))
+		var seen := []
+		var look := func() -> void:
+			seen.assign(bones.map(func(b: int) -> Transform3D: return rig.get_bone_global_pose(b)))
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		var off := []
+		for k in 4:
+			off.append(rad_to_deg(posed[k].basis.get_rotation_quaternion().angle_to(seen[k].basis.get_rotation_quaternion())))
+		var moved := maxf(posed[2].origin.distance_to(seen[2].origin), posed[3].origin.distance_to(seen[3].origin))
+		out["%s %d" % [pose[0], int(pose[1])]] = [snappedf(off[0], 0.1), snappedf(maxf(off[1], maxf(off[2], off[3])), 0.01), snappedf(moved, 0.0001)]
+		rig.reset_bone_poses()
+	return out
+
+
+## Closes both hands: where the thumb's tip lies along the middle finger's segment between the knuckles (0 to 1), and how
+## far (metres) it and that segment, and the fingertips' and the palm's bones, are apart.
+func _fist(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	for side: String in ["Left", "Right"]:
+		AaaFist.close(rig, side)
+		var at := {}
+		var look := func() -> void:
+			for bone: String in ["Hand", "ThumbDistal", "MiddleIntermediate", "MiddleDistal"]:
+				at[bone] = rig.get_bone_global_pose(rig.find_bone(side + bone))
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		var tip: Vector3 = at.ThumbDistal * Vector3(0.0, 0.024, 0.0)
+		var from: Vector3 = at.MiddleIntermediate.origin
+		var to: Vector3 = at.MiddleDistal.origin
+		var finger: Vector3 = at.Hand.affine_inverse() * (at.MiddleDistal * Vector3(0.0, 0.02, 0.0))
+		var share := (tip - from).dot(to - from) / (to - from).length_squared()
+		out[side] = [snappedf(share, 0.01), snappedf(tip.distance_to(from.lerp(to, share)), 0.0001), snappedf(finger.z, 0.0001)]
+		rig.reset_bone_poses()
+	return out
+
+
+## Bends a joint as far as no one can, and as far as people do: how far (degrees) it then is from how it was built.
+func _limits(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	body.solid_body.active = false
+	for pose: Array in [["Hand", 45.0], ["Hand", 90.0], ["Hand", -100.0], ["LowerArm", 80.0], ["LowerArm", 170.0], ["LowerLeg", 130.0], ["LowerLeg", 175.0], ["LowerLeg", -30.0], ["Foot", 45.0], ["Foot", 90.0], ["Foot", -40.0], ["MiddleProximal", 50.0], ["MiddleProximal", 120.0], ["MiddleIntermediate", 120.0], ["MiddleDistal", 100.0]]:
+		for side: String in ["Left", "Right"]:
+			var bone := rig.find_bone(side + pose[0])
+			var rest := rig.get_bone_rest(bone).basis.get_rotation_quaternion()
+			var axis: Vector3 = body.joint_limits.axes.get(side + pose[0], AaaJointLimits.JOINTS.get(pose[0], [Vector3.RIGHT])[0])
+			rig.set_bone_pose_rotation(bone, rest * Quaternion(Vector3(axis.x, 0.0, axis.z).normalized(), deg_to_rad(pose[1])))
+			var seen := {}
+			var look := func() -> void:
+				seen.angle = rad_to_deg(rest.angle_to(rig.get_bone_pose_rotation(bone)))
+			rig.skeleton_updated.connect(look)
+			for i in 2:
+				await process_frame
+			rig.skeleton_updated.disconnect(look)
+			out["%s %d %s" % [pose[0], int(pose[1]), side]] = snappedf(seen.angle, 0.1)
+			rig.reset_bone_poses()
 	body.solid_body.active = true
 	return out
 

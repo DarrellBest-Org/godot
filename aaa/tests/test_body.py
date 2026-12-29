@@ -238,6 +238,36 @@ def test_a_tube_is_as_wide_as_the_skin_and_grows_with_it(tools: None, monkeypatc
     assert np.allclose(bent[half:], 0.1 * far[half:], atol=0.004) and not bent[:half].any(), "and a bent knee does"
 
 
+def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:
+    import anatomy
+
+    # A tube along y with the swelling in front, as MakeHuman has it.
+    high, way = np.linspace(-0.05, 0.5, 56), np.arange(32) * 2.0 * np.pi / 32
+    swell = 0.03 * np.sin(np.pi * np.clip(high / 0.42, 0.0, 1.0)) ** 2
+    points = np.array(
+        [
+            [0.07 * np.cos(a), h, 0.07 * np.sin(a) + s * max(np.sin(a), 0.0)]
+            for h, s in zip(high, swell, strict=True)
+            for a in way
+        ]
+    )
+    ring = np.arange(55)[:, None] * 32 + np.arange(32)
+    after = np.arange(55)[:, None] * 32 + (np.arange(32) + 1) % 32
+    faces = np.concatenate(
+        [np.stack(f, -1).reshape(-1, 3) for f in ((ring, after, ring + 32), (after, after + 32, ring + 32))]
+    )
+    hip, knee = np.array([0.0, 0.45, 0.0]), np.zeros(3)
+    moves = anatomy.laid(points, faces, np.ones(len(points)), hip, knee, 0.5)
+    front, back = ((points + moves)[k::32, 2] for k in (8, 24))
+    inner = (high > 0.09) & (high < 0.38)
+    assert (points[8::32, 2] - 0.07)[inner].max() > 0.025
+    assert np.abs(front - 0.07)[inner].max() < 0.013, "nearly straight"
+    assert 0.004 < (-0.07 - back)[inner].max() < 0.014, "the back fills out"
+    assert not moves[:, :2].any() and not moves[(points[:, 1] < 0.0) | (points[:, 1] > 0.45)].any(), "knee and hip stay"
+    strong = anatomy.laid(points, faces, np.ones(len(points)), hip, knee, 1.0)
+    assert (points + strong)[8::32, 2][inner].max() > front[inner].max() + 0.004, "a strong thigh bows further"
+
+
 def test_balls_fill_a_hand_to_the_fingertip(tools: None) -> None:
     import solids
 
@@ -318,6 +348,37 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
     assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
+    rolls = report["pelvis"]
+    assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"
+    assert rolls["one 40"][0] == pytest.approx(7.2, abs=0.5) and rolls["one 80"][0] == pytest.approx(14.4, abs=0.5), (
+        "18%"
+    )
+    assert rolls["both 90"][0] == pytest.approx(16.2, abs=0.5)
+    assert rolls["own 80"][0] == 0.0, "nothing on top of an animation that rolls it enough itself"
+    assert max(off for _, off, _ in rolls.values()) < 0.1, "chest and thighs keep the direction of the pose"
+    assert max(moved for _, _, moved in rolls.values()) < 0.002, "and the legs their place"
+    for side, (along, above, palm) in report["fist"].items():
+        assert 0.2 < along < 0.8, f"{side}: the thumb lies between the knuckles of the middle finger"
+        assert 0.012 < above < 0.022, "on the finger, not in it"
+        assert 0.015 < palm < 0.035, "and the fingertip on the palm"
+    limits = report["limits"]
+    for side in ("Left", "Right"):
+        for joint, angle in (
+            ("Hand", 45),
+            ("LowerArm", 80),
+            ("LowerLeg", 130),
+            ("Foot", 45),
+            ("Foot", -40),
+            ("MiddleProximal", 50),
+        ):
+            assert limits[f"{joint} {angle} {side}"] == pytest.approx(abs(angle), abs=0.2), "what people do stays"
+        assert 60 < limits[f"Hand 90 {side}"] < 72 and 60 < limits[f"Hand -100 {side}"] < 69
+        assert limits[f"LowerArm 170 {side}"] < 135, "counted from a straight arm, which it is not built with"
+        assert 140 < limits[f"LowerLeg 175 {side}"] < 160 and limits[f"LowerLeg -30 {side}"] < 13, "no knee bends back"
+        assert 50 < limits[f"Foot 90 {side}"] < 60.1
+        for joint, most in (("Proximal", 90), ("Intermediate", 100), ("Distal", 70)):
+            pushed_to = 100 if joint == "Distal" else 120
+            assert most - 30 < limits[f"Middle{joint} {pushed_to} {side}"] < most, "from straight, and built curled"
     for bone, found in report["forearms"].items():
         assert found["turns"] == pytest.approx([0.0, 80 / 3, 160 / 3, 80.0, 80.0], abs=3.0), f"{bone}: shared out"
         assert found["off"] < 0.1 and found["beside"] < 1e-4, "the hand stays where the pose has it"

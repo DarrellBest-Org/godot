@@ -112,6 +112,7 @@ def test_calf_and_thigh_meet_where_skinning_puts_them() -> None:
     rest = np.eye(4)
     rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
     knee = next(bend for bend in bending.BENDS if bend.name == "knee_90")
+    knee = replace(knee, draws=0.0)  # what the muscles do has a test of its own
     near = bending.links(points, faces)
     at = bending.joint(knee, points, share, rest, near)
     behind = points @ Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1]) < -0.021
@@ -142,6 +143,7 @@ def test_the_hollow_behind_a_half_bent_knee_becomes_a_corner(name: str) -> None:
     rest = np.eye(4)
     rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
     knee = next(bend for bend in bending.BENDS if bend.name == name)
+    knee = replace(knee, draws=0.0)  # what the muscles do has a test of its own
     near = bending.links(points, faces)
     at = bending.joint(knee, points, share, rest, near)
     _, out, _ = bending._directions(at)
@@ -319,6 +321,88 @@ def test_folding_a_hand_leaves_the_rest_of_the_body_alone() -> None:
     share = np.r_[at.share, np.zeros(len(far))]
     still = replace(at, share=share, even=np.r_[at.even, np.zeros(len(far))])
     np.testing.assert_allclose(bending.folded(points, still, hand["bend"].heel)[-len(far) :], far, atol=1e-9)
+
+
+def _raised_thigh() -> tuple:
+    points, faces, _ = _tube(1.0)
+    points *= [1.0, 1.6, 1.6]
+    # Some of the pull of a hip reaches far down the thigh, as in a real body's weights.
+    share = np.clip(0.5 + points[:, 0] / 0.5, 0.0, 1.0)
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    hip = replace(bending.BENDS[0], bone="UpperLeg", axis=(0, 1, 0), angle=-80.0, hinge=False, **bending.HIP)
+    hip = replace(hip, face=0.0, crease=False, reach=0.0)
+    return points, share, rest, hip, bending.links(points, faces)
+
+
+def test_the_back_of_a_raised_thigh_does_not_hang() -> None:
+    points, share, rest, hip, near = _raised_thigh()
+    at = bending.joint(hip, points, share, rest, near)
+    back = Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    low = (points @ back > 0.07) & (points[:, 0] > 0.2) & (points[:, 0] < 0.28)
+
+    def hangs(bend: bending.Bend) -> float:
+        thigh = Rotation.from_rotvec(-at.turn).apply(bending.bent(bend, at, points, near))
+        return float((thigh @ back - points @ back)[low].max())
+
+    assert hangs(hip) < 0.6 * hangs(replace(hip, settles=0.0))
+
+
+def test_a_raised_leg_draws_the_fold_under_the_buttock_smooth() -> None:
+    points, share, rest, hip, near = _raised_thigh()
+    back = Rotation.from_rotvec(-0.5 * bending.joint(hip, points, share, rest, near).turn).apply(
+        bending._directions(bending.joint(hip, points, share, rest, near))[1]
+    )
+    behind = points @ back > 0.06
+    fold = 0.012 * np.exp(-(((points[:, 0] - 0.12) / 0.025) ** 2)) * behind
+    points = points - fold[:, None] * back
+    at = bending.joint(hip, points, share, rest, near)
+
+    def depth(skin: np.ndarray) -> float:
+        high = Rotation.from_rotvec(-at.turn).apply(skin) @ back
+        row = behind & (np.abs(points @ np.cross(back, [1.0, 0.0, 0.0])) < 0.01)
+        near_it, at_it = (row & (np.abs(points[:, 0] - x) < 0.012) for x in (0.2, 0.12))
+        return float(high[near_it].mean() - high[at_it].mean())
+
+    assert depth(bending.straight(points, at)) > 0.008
+    assert depth(bending.bent(hip, at, points, near)) < 0.003
+
+
+def test_a_bent_knee_flattens_the_front_of_the_thigh_and_keeps_its_girth() -> None:
+    points, faces, share = _tube(1.0)
+    points *= [1.0, 1.4, 1.4]
+    rest = np.eye(4)
+    rest[:3, :3] = Rotation.from_euler("z", -90.0, degrees=True).as_matrix()
+    knee = next(bend for bend in bending.BENDS if bend.name == "knee_90")
+    near = bending.links(points, faces)
+    at = bending.joint(knee, points, share, rest, near)
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(bending._directions(at)[1])
+    # A muscle that stands out at the front, half way up.
+    belly = 0.012 * np.exp(-(((points[:, 0] + 0.18) / 0.05) ** 2)) * np.clip(points @ ahead / 0.07, 0.0, 1.0)
+    points = points + belly[:, None] * ahead
+    out = bending.drawn(points, points, at, knee)
+    ring = np.abs(points[:, 0] + 0.18) < 0.015
+    front, back = (ring & (side * (points @ ahead) > 0.06) for side in (1.0, -1.0))
+    moved = (out - points) @ ahead
+    assert moved[front].mean() < -0.003, "the front is pulled flat"
+    assert -0.004 < moved[back].mean() < -0.0005, "the back grows thicker, by less"
+    far = [np.linalg.norm(skin[ring][:, 1:], axis=1).mean() for skin in (points, out)]
+    assert abs(far[1] / far[0] - 1.0) < 0.03
+
+
+def test_the_back_of_a_folded_wrist_has_no_single_corner() -> None:
+    points, faces, share = _tube(1.0)
+    wrist = next(bend for bend in bending.BENDS if bend.name == "wrist_70")
+    rest = np.eye(4)
+    rest[:3, :3] = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])  # the bone points along the limb
+    at = bending.joint(wrist, points, share, rest, bending.links(points, faces))
+    _, out, across = bending._directions(at)
+    arc = bending.arc(points, at, at.share)
+    flat = bending.two_rows(arc, at, 0.02)
+    top = np.argmax(arc @ out)
+    assert 0.001 < (arc - flat)[top] @ out < 0.012, "the corner is taken off"
+    assert np.allclose((flat - arc) @ across, 0.0) and (((arc - flat) @ out) > -1e-12).all(), "and nothing added"
+    assert not (flat - arc)[(arc @ out) < 0.0].any(), "the palm stays"
 
 
 def test_flesh_is_pressed_no_deeper_than_it_gives() -> None:

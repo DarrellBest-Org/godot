@@ -8,6 +8,7 @@ extends SkeletonModifier3D
 
 const ROUNDS := 8
 const CAP := 2.0  # where a tube ends, one metre from its end lets a point be this many metres deep
+const WRIST := 0.95  # the most (radians) that it bends a wrist, unless the pose bends it further: 54 degrees, as in daily life
 const LEAN := 1.1  # the most (radians) that a hand turns in the wrist to lie on the body
 const HOME := 0.12  # seconds in which most of the way back to the animation is done
 const AHEAD := 0.08  # seconds that an arm looks ahead, and takes to give way
@@ -270,6 +271,11 @@ func _solve(arm: Dictionary, pose: Array[Vector3], by: Array[Vector3]) -> void:
 		var lean := ahead.angle_to(way)
 		if lean > LEAN:
 			way = ahead.slerp(way, LEAN / lean)
+		var fore := (wrist - elbow).normalized()
+		var fold := fore.angle_to(way)
+		var most := maxf(WRIST, (pose[1] - pose[0]).angle_to(ahead))
+		if fold > most:
+			way = fore.slerp(way, most / fold)
 		tip = wrist + way * reach
 	if still:
 		return

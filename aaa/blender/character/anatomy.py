@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 from scipy.spatial import cKDTree
 
 
@@ -300,3 +301,39 @@ def relief(
             part(half, who)
         raised += half.raised
     return raised
+
+
+def laid(
+    vertices: np.ndarray, triangles: np.ndarray, share: np.ndarray, hip: np.ndarray, knee: np.ndarray, muscle: float
+) -> np.ndarray:
+    """How far each vertex moves to give a thigh a person's outline. Seen from the side its front runs nearly straight
+    from the knee to the groin, bowed forwards only by the bone and, on the strong, the muscle. The muscles and the fat
+    lie behind: the back fills out from the knee up and goes over into the buttock, with a shallow fold. MakeHuman's
+    thighs swell in front and are hollow under the buttock. ``triangles`` are the skin, ``share`` is how much of each
+    vertex belongs to this thigh."""
+    up = hip - knee
+    long = np.linalg.norm(up)
+    up /= long
+    ahead = np.array([0.0, 0.0, 1.0]) - up * up[2]
+    ahead /= np.linalg.norm(ahead)
+    high, x = (vertices - knee) @ up / long, (vertices - knee) @ ahead
+    steps = np.linspace(0.0, 1.0, 51)
+    sides = triangles[(share[triangles] > 0.3).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    places = np.linspace(0.0, 1.0, 9)[:, None]
+    level, off = (((1.0 - places) * v[sides[:, 0]] + places * v[sides[:, 1]]).ravel() for v in (high, x))
+    front, back = (np.array([way(off[np.abs(level - step) < 0.015]) for step in steps]) for way in (np.max, np.min))
+    part = np.clip((steps - 0.15) / 0.75, 0.0, 1.0)  # from above the kneecap to the groin
+
+    def line(edge: np.ndarray) -> np.ndarray:
+        return np.interp(0.15, steps, edge) * (1.0 - part) + np.interp(0.9, steps, edge) * part
+
+    bow = (0.004 + 0.03 * max(muscle - 0.6, 0.0)) * np.sin(np.pi * part)
+    fold = 0.008 * np.exp(-(((steps - 0.72) / 0.1) ** 2))
+    within = (part > 0.0) & (part < 1.0)
+    less = gaussian_filter1d(np.maximum(front - line(front) - bow, 0.0) * within, 2.0)
+    more = gaussian_filter1d((back - line(back) + 0.013 * np.sin(np.pi * part) - fold) * within, 2.0)
+    first, last = np.interp(high, steps, back), np.interp(high, steps, front)
+    ahead_of = np.clip((x - first) / (last - first), 0.0, 1.0)
+    moves = np.interp(high, steps, less) * ahead_of + np.interp(high, steps, more) * (1.0 - ahead_of)
+    moves *= np.clip(share, 0.0, 1.0) * ((high > 0.0) & (high < 1.0))
+    return -moves[:, None] * ahead

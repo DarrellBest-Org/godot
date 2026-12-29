@@ -11,6 +11,10 @@ var wardrobe: AaaWardrobe
 var sliders: AaaBodySliders
 ## Moves the shoulders along with raised arms. `active = false` turns it off.
 var collarbones: AaaCollarbones
+## Keeps wrists, elbows, knees and ankles within what people can do. `active = false` turns it off.
+var joint_limits: AaaJointLimits
+## Rolls the pelvis along with raised legs. `active = false` turns it off.
+var pelvis: AaaPelvis
 ## Keeps the arms out of the body. `active = false` turns it off.
 var solid_body: AaaSolidBody
 ## Shares out the turn of the hands along the forearms.
@@ -69,9 +73,15 @@ static func from(folder: String) -> AaaBody:
 		out.skin.set_surface_override_material(surface, material)
 	out.add_child(out.wardrobe)
 	out.add_child(out.sliders)
+	out.joint_limits = AaaJointLimits.new()
+	out.joint_limits.name = "JointLimits"
+	out.skeleton.add_child(out.joint_limits)  # each works on what the ones before it leave, the joints last
+	out.pelvis = AaaPelvis.new()
+	out.pelvis.name = "Pelvis"
+	out.skeleton.add_child(out.pelvis)
 	out.collarbones = AaaCollarbones.new()
 	out.collarbones.name = "Collarbones"
-	out.skeleton.add_child(out.collarbones)  # each works on what the ones before it leave, the joints last
+	out.skeleton.add_child(out.collarbones)
 	out.solid_body = AaaSolidBody.new()
 	out.solid_body.name = "SolidBody"
 	out.solid_body.tubes = about.get("tubes", {})
@@ -99,6 +109,11 @@ func _add_joints(bends: Dictionary) -> void:
 		skeleton.add_child(driver)
 		driver.set("bone_name", bone)
 		driver.set("falloff", 0.5)
+		if not bends[bone].is_empty():
+			var first: Array = bends[bone][0].rotation
+			var built := skeleton.get_bone_rest(skeleton.find_bone(bone)).basis.get_rotation_quaternion()
+			var turn := (built.inverse() * Quaternion(first[0], first[1], first[2], first[3])).normalized()
+			joint_limits.axes[bone] = (-turn if turn.w < 0.0 else turn).get_axis()
 		for pose: Dictionary in bends[bone]:
 			var r: Array = pose.rotation
 			driver.call("add_pose", Quaternion(r[0], r[1], r[2], r[3]).normalized(), StringName(pose.shape))
