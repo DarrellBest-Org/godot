@@ -141,9 +141,27 @@ func wear(part: String, slot := &"suit") -> bool:
 	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
 		_parts[slot] = part
 		solid_body.worn = _parts.values()
+		if info.get("sewn", {}).has(part):
+			_sewn(model, part)
 		return true
 	model.free()
 	return false
+
+
+## The cloth of a part that sew.py made. Its colour is `albedo_tint` of the material on the part's mesh.
+func _sewn(model: Node3D, part: String) -> void:
+	var cloth := ShaderMaterial.new()
+	cloth.shader = load("res://addons/aaa_character/shaders/cloth.gdshader")
+	var given := {
+		"use_uv": true, "weave_normal": load("res://addons/aaa_character/textures/knit_normal.png"),
+		"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
+		"stitches": _map(_folder.path_join(part + "_stitches.png")), "stitches_size": info.sewn[part],
+	}
+	for key: String in given:
+		cloth.set_shader_parameter(key, given[key])
+	for mesh: MeshInstance3D in AaaWardrobe.all_in(model, "MeshInstance3D"):
+		for i in mesh.mesh.get_surface_count():
+			mesh.set_surface_override_material(i, cloth)
 
 
 ## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
