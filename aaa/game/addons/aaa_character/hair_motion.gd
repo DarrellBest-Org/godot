@@ -241,7 +241,8 @@ func _gather() -> void:
 					if all_shapes.is_empty():
 						all_shapes = mesh.mesh.surface_get_blend_shape_arrays(surface)
 					shapes.append([much, all_shapes[i][Mesh.ARRAY_VERTEX]])
-			var relative: bool = mesh.mesh is not ArrayMesh or (mesh.mesh as ArrayMesh).blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
+			var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
+			var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
 			var held: Variant = arrays[Mesh.ARRAY_BONES]
 			var weights: Variant = arrays[Mesh.ARRAY_WEIGHTS]
 			var per := 0 if held == null else int(held.size() / places.size())
