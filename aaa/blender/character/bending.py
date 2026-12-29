@@ -38,6 +38,9 @@ class Bend:
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     level: bool = False  # both parts run on straight to the corner on the outside, without the step a straight limb has
     thin: float = 1.0  # how thick the limb is against a knee, for how far around it the crease reaches
+    draws: float = 0.0  # up to so many cm above the hinge its bend pulls the muscles long at the front; 0 for not
+    flat: float = 0.0  # how much of their roundness they lose at a right angle, 1 for all
+    band: float = 0.0  # how far the outside is drawn to a straight line at a right angle, 1 for wholly
     settles: float = 0.0  # so many cm below the joint the outside of the lower part has its own shape again
     # The parts run on straight to one crease inside the bend, and from there the palm rises no steeper than this: the
     # heel of the hand gives way, or it would lie on the forearm. 0 for no such thing.
@@ -133,6 +136,57 @@ def front(points: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
     return points + (more * beside)[:, None] * flat
 
 
+def drawn(points: np.ndarray, posed: np.ndarray, at: Joint, bend: Bend) -> np.ndarray:
+    """The part above a bent hinge as its muscles leave it. Bending a knee pulls those at the front long, and the band
+    down the outside tight: they lie flatter. Those at the back shorten and grow thicker, by half of what the front
+    gives up: where a knee bends the hip mostly does too, and that pulls the same muscles long again. The limb stays
+    about as big around; scans of bending knees find hardly any change of girth 15 cm above the kneecap."""
+    up = -at.down / np.linalg.norm(at.down)
+    ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])
+    ahead -= up * (ahead @ up)
+    ahead /= np.linalg.norm(ahead)
+    aside = np.cross(up, ahead)
+    off, long = posed - at.centre, 0.01 * bend.draws
+    high, x, y = off @ up, off @ ahead, off @ aside
+    far, way = np.hypot(x, y), np.arctan2(y, x)
+    # The other leg is on the far side of the body's middle.
+    here = (at.even < 0.5) & (high > -0.02) & (high < long + 0.03) & (far < 0.16) & (points[:, 0] * at.centre[0] >= 0.0)
+    steps, ways = np.arange(0.0, long + 1e-6, 0.01), np.radians(np.arange(-180.0, 181.0, 10.0))
+    around = np.concatenate([way[here] + k * 2.0 * np.pi for k in (-1, 0, 1)])
+    out = LinearNDInterpolator(np.c_[np.tile(high[here], 3) * 10.0, around], np.tile(far[here], 3))(
+        *np.meshgrid(steps * 10.0, ways, indexing="ij")
+    )
+    got = ~np.isnan(out).any(axis=1)
+    out = np.stack([np.interp(steps, steps[got], column[got]) for column in out.T], axis=1)
+
+    def beyond(low: float) -> np.ndarray:
+        """How far the skin lies outside a straight line that starts ``low`` metres above the hinge."""
+        first = int(np.argmin(np.abs(steps - low)))
+        part = np.clip((steps - steps[first]) / (steps[-1] - steps[first]), 0.0, 1.0)[:, None]
+        line = out[first] + part * (out[-1] - out[first])
+        ends = _step(low, low + 0.06, steps) * _step(long, long - 0.07, steps)
+        return (out - line) * ends[:, None]
+
+    ahead_of = _step(np.radians(130.0), np.radians(70.0), np.abs(ways))
+    # The band runs from the hip to the shin, and behind it the tendon of the outer hamstring, which stands out like a
+    # cord when the knee is bent: straight over the hollow above the knee as well as over the muscle.
+    outer = np.radians(110.0) * (np.sign(aside[0] * at.centre[0]) or 1.0)
+    band = bend.band * np.exp(-(((ways - outer) / np.radians(45.0)) ** 2))
+    less = bend.flat * np.maximum(beyond(0.05), 0.0) * ahead_of * (1.0 - band)  # 5 cm: above the kneecap
+    less += band * np.clip(beyond(0.0), -0.015, 0.015)
+    less *= _step(0.0, np.radians(90.0), np.linalg.norm(at.turn))
+    behind = (1.0 - ahead_of) * (1.0 - band)
+    more = (out * less)[:, :-1].sum(1) / np.maximum((out * behind)[:, :-1].sum(1), 1e-9)
+    more = 0.5 * more[:, None] * behind - less
+    more = gaussian_filter1d(gaussian_filter1d(more, 1.0, axis=0, mode="nearest"), 1.0, axis=1, mode="wrap")
+    adds = np.zeros(len(points))
+    adds[here] = RegularGridInterpolator((steps, ways), more, bounds_error=False, fill_value=0.0)(
+        np.c_[high[here], way[here]]
+    )
+    away = (x[:, None] * ahead + y[:, None] * aside) / np.maximum(far, 1e-6)[:, None]
+    return posed + (adds * (1.0 - at.even))[:, None] * away
+
+
 def shin(points: np.ndarray, at: Joint) -> np.ndarray:
     """Carries the front of the lower part on in a straight line, as a hinge does, where the skin would swing out."""
     axis, out, across = _directions(at)
@@ -219,16 +273,44 @@ def stretched(points: np.ndarray, posed: np.ndarray, at: Joint) -> np.ndarray:
     return posed + outside[:, None] * (straight(points, at) - posed)
 
 
-def settled(points: np.ndarray, posed: np.ndarray, at: Joint, reach: float) -> np.ndarray:
-    """The outside of the lower part in its own shape again ``reach`` metres below the joint. An arc rounds the buttock
-    as it should, but goes on down the thigh, whose back would hang."""
+def settled(points: np.ndarray, posed: np.ndarray, at: Joint, reach: float, near: csr_matrix) -> np.ndarray:
+    """The outside of a bent hip. Raising the leg pulls the buttock and the muscles down the back of the thigh long: the
+    buttock lies flatter than an arc would have it, ``reach`` metres down the thigh has its own shape, and the fold
+    between the two is drawn smooth."""
     axis = at.turn / np.linalg.norm(at.turn)
     ahead = Rotation.from_rotvec(-0.5 * at.turn).apply(_directions(at)[1])  # the outside, while the limb is straight
     down = np.cross(ahead, axis)
     down *= np.sign(down @ at.down)
     off = points - at.centre
-    much = _step(0.2 * reach, reach, off @ down) * _step(-0.02, 0.05, off @ ahead) * (at.share > 0.0)
-    return posed + much[:, None] * (straight(points, at) - posed)
+    outside = _step(-0.02, 0.05, off @ ahead) * (at.share > 0.0)
+    much = 0.4 + 0.6 * _step(0.2 * reach, reach, off @ down)
+    out = posed + (much * outside)[:, None] * (straight(points, at) - posed)
+    # As the thigh sees it: along it, behind it and across it.
+    seen = Rotation.from_rotvec(-at.turn).apply(out - at.centre)
+    along, high, beside = seen @ down, seen @ ahead, seen @ axis
+    here = np.flatnonzero(
+        (off @ ahead > -0.01)
+        & (along > -0.06)
+        & (along < 0.36)
+        & (high > 0.0)
+        & (np.abs(beside) < 0.13)
+        & (at.share > 0)
+    )
+    steps, rows = np.arange(-0.04, 0.3405, 0.005), np.arange(-0.11, 0.1105, 0.005)
+    skin = LinearNDInterpolator(np.c_[along, beside][here], high[here])(*np.meshgrid(steps, rows, indexing="ij"))
+    more = np.zeros_like(skin)
+    for k in range(len(rows)):
+        got = np.flatnonzero(~np.isnan(skin[:, k]))
+        if len(got) > 2:
+            more[got, k] = _taut(steps[got], skin[got, k]) - skin[got, k]
+    more *= _step(0.0, np.radians(80.0), np.linalg.norm(at.turn)) * _step(0.11, 0.05, np.abs(rows))
+    more = gaussian_filter1d(gaussian_filter1d(more, 2.0, axis=0), 2.0, axis=1)
+    adds = np.zeros(len(points))
+    adds[here] = RegularGridInterpolator((steps, rows), more, bounds_error=False, fill_value=0.0)(
+        np.c_[along, beside][here]
+    )
+    adds = spread(adds * _step(0.0, 0.04, high) * outside, near, points, 0.004)
+    return out + adds[:, None] * Rotation.from_rotvec(at.turn).apply(ahead)
 
 
 def eased(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, wide: float) -> np.ndarray:
@@ -359,7 +441,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     if bend.taut:
         out = stretched(points, out, at)
     if bend.settles:
-        out = settled(points, out, at, 0.01 * bend.settles)
+        out = settled(points, out, at, 0.01 * bend.settles, near)
     if bend.crease:
         out = crease(points, out, at, bend.thin, bend.heel)
     if bend.eased:
@@ -368,6 +450,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out += filled(bend, at, points, near)
         if np.radians(OPEN + 5.0) < np.linalg.norm(at.turn) < np.radians(70.0):  # the calf has turned on, and dents
             out += spread(corner(points, out, at, False) - out, near, points, 0.004)
+    if bend.draws:
+        out += spread(drawn(points, out, at, bend) - out, near, points, 0.004)
     if bend.reach:
         out += spread(meet(out, at, bend) - out, near, points, 0.003)
     return out
@@ -376,6 +460,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
 OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
+KNEE |= {"draws": 34.0, "flat": 0.6, "band": 1.0}
 HIP = {"wide": 4.0, "settles": 18.0, "reach": 16.0, "gives": 1.2}
 WRIST = {
     "hinge": True,
