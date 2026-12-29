@@ -6,6 +6,14 @@ extends SceneTree
 ## Prints "BUILD CLOTH MOTION {json}": millimetres unless it says something else. The time between frames is given, not
 ## measured, so a run can be compared with the next.
 
+## Moves the bone aside after the animation, as AaaSolidBody and the others do.
+class Aside:
+	extends SkeletonModifier3D
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		get_skeleton().set_bone_pose_position(0, Vector3(0.05, 0.0, 0.0))
+
+
 const STEP := 1.0 / 60.0
 
 var _rig: Skeleton3D
@@ -62,6 +70,13 @@ func _run() -> void:
 	await _frames(60)
 	report["narrowest"] = _narrowest(_places(), Vector3.ZERO) * 1000.0
 	_post.set("blend_shapes/left_wide", 0.0)
+	await _frames(240)
+	var plain := _carried()
+	var aside := Aside.new()
+	_rig.add_child(aside)
+	await _frames(3)
+	report["aside"] = _furthest(_carried(), plain)
+	aside.free()
 	await _frames(240)
 	var before := _places()
 	_rig.position.x += 5.0

@@ -120,6 +120,7 @@ def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_p
     assert report["same"], "the same movement moves it the same way"
     assert report["wind"] > 15.0
     assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
+    assert abs(report["aside"] - 50.0) < 0.1, "it goes by the bones as they are drawn, after the modifiers"
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     whole, trimmed, again, back = report["under"]
     assert 0.4 < trimmed / whole < 0.6 and again == trimmed and back == whole, "a suit is drawn only where it shows"

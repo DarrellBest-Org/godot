@@ -64,6 +64,7 @@ var _deltas: PackedByteArray
 var _samples := 0
 var _shape_names: PackedStringArray  # those that a joint moves
 var _shape_numbers := {}  # by name: which of the garment's or the skin's shapes says how much
+var _drawn: AaaDrawnPoses
 var _bones: Array[int] = []
 var _was: Array[Transform3D] = []
 var _amounts_was: PackedFloat32Array
@@ -91,6 +92,7 @@ func _ready() -> void:
 	if _rd == null:  # the Compatibility renderer, or no picture at all: it goes with the body alone
 		return
 	_mesh.extra_cull_margin = maxf(_mesh.extra_cull_margin, 0.15)
+	_drawn = AaaDrawnPoses.new(skeleton)
 	RenderingServer.frame_pre_draw.connect(_send)
 
 
@@ -353,7 +355,7 @@ func _send() -> void:
 	var origin := skeleton.global_position
 	var now: Array[Transform3D] = []
 	for bone in _bones:
-		now.append(skeleton.global_transform * skeleton.get_bone_global_pose(bone) * skeleton.get_bone_global_rest(bone).affine_inverse())
+		now.append(skeleton.global_transform * _drawn.pose(bone) * skeleton.get_bone_global_rest(bone).affine_inverse())
 	var amounts := PackedFloat32Array()
 	for named in _shape_names:
 		var from: Array = _shape_numbers[named]
