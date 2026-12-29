@@ -1212,6 +1212,10 @@ def _prune_empty_parents(path: Path, stop_at: Path) -> None:
     while cur != stop_at and cur.is_relative_to(stop_at):
         try:
             cur.rmdir()
+        except FileNotFoundError:
+            # A previous try removed this level before it could prune the next.
+            cur = cur.parent
+            continue
         except OSError:
             break
         _fsync_dir(cur.parent)
@@ -1281,7 +1285,8 @@ def _apply_from_journal(
         if target.is_file():
             target.unlink()
             _fsync_dir(target.parent)
-            _prune_empty_parents(target, root)
+        # An interrupted attempt may have already unlinked the child.
+        _prune_empty_parents(target, root)
     for idx, item in enumerate(replace_items):
         rel = _validate_relpath(str(item["path"]))
         if idx == 0:
@@ -1301,7 +1306,8 @@ def _rollback_from_journal(root: Path, tx_dir: Path, journal: dict[str, Any]) ->
         if target.is_file():
             target.unlink()
             _fsync_dir(target.parent)
-            _prune_empty_parents(target, root)
+        # An interrupted attempt may have already unlinked the child.
+        _prune_empty_parents(target, root)
     for item in journal.get("backed_up", []):
         rel = _validate_relpath(str(item["path"]))
         src = backup_dir / rel

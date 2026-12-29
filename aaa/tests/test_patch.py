@@ -1194,3 +1194,41 @@ def test_new_install_keeps_original_until_final_hash_passes(tmp_path: Path, keyp
     (old / "extra").unlink()
     assert patch.recover_build(old, prefer="rollback")["ok"]
     assert (old / "app").read_text() == "old"
+
+
+@pytest.mark.parametrize("direction", ["forward", "rollback"])
+@pytest.mark.parametrize("removed", [0, 1])
+def test_resume_pruning_a_directory_becoming_a_file(
+    tmp_path: Path, keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch, direction: str, removed: int
+) -> None:
+    old, new = tmp_path / "old", tmp_path / "new"
+    folder, flat = (old, new) if direction == "forward" else (new, old)
+    (folder / "data" / "sub").mkdir(parents=True)
+    (folder / "data" / "sub" / "leaf").write_bytes(b"leaf")
+    flat.mkdir()
+    (flat / "data").write_bytes(b"flat")
+    pf = tmp_path / "step.aaapatch"
+    patch.make_patch(old, new, pf, private_key_pem=keypair[0], from_version="1", to_version="2")
+
+    def interrupt(stage: str) -> None:
+        if stage == ("after_commit" if direction == "forward" else "before_cleanup"):
+            raise _PowerLoss(stage)
+
+    with pytest.raises(_PowerLoss):
+        patch.apply_patch(pf, old, public_key_pem=keypair[1], _fault_hook=interrupt)
+    sync = patch._fsync_dir
+    stop = old / "data" if removed else old / "data" / "sub"
+
+    def fail_once(path: Path) -> None:
+        if path == stop.resolve():
+            raise OSError("sync interrupted")
+        sync(path)
+
+    with monkeypatch.context() as context:
+        context.setattr(patch, "_fsync_dir", fail_once)
+        with pytest.raises(OSError, match="sync interrupted"):
+            patch.recover_build(old, prefer=direction)
+    assert (old / "data").is_dir()
+    assert not (old / "data" / "sub" / "leaf").exists()
+    assert patch.recover_build(old, prefer=direction)["ok"]
+    assert (old / "data").read_bytes() == b"flat"
