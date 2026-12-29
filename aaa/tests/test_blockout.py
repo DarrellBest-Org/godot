@@ -431,3 +431,11 @@ def test_cli_blockout_bake_end_to_end_and_structured_error_on_isolated_project(t
         plat.blockout_bake("res://empty.tscn")
     assert empty_err.value.code == "blockout_bake_failed"
     assert "no AaaBlockout" in empty_err.value.message
+
+
+@pytest.mark.godot
+def test_bake_preserves_descendants_on_reload(blockout_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = blockout_report
+    checks = report["persistence"]
+    for name in ("nested_target", "nested_all", "flat", "do", "undo", "redo"):
+        assert checks.get(name), checks

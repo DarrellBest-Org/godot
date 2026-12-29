@@ -319,6 +319,13 @@ func _on_bake_pressed() -> void:
 func _swap_node_for_bake(parent: Node, remove_node: Node, add_node: Node, scene_root: Node) -> void:
 	if not is_instance_valid(parent) or not is_instance_valid(remove_node) or not is_instance_valid(add_node):
 		return
+	swap_bake_nodes(parent, remove_node, add_node, scene_root)
+	var sel := EditorInterface.get_selection()
+	sel.clear()
+	sel.add_node(add_node)
+
+
+static func swap_bake_nodes(parent: Node, remove_node: Node, add_node: Node, scene_root: Node) -> void:
 	var idx := remove_node.get_index() if remove_node.get_parent() == parent else -1
 	# Preserve non-blockout, non-baked-collision children across bake and undo.
 	var moved_children: Array[Node] = []
@@ -326,11 +333,9 @@ func _swap_node_for_bake(parent: Node, remove_node: Node, add_node: Node, scene_
 		if child.name == &"Collision" and remove_node.has_meta(&"aaa_blockout_baked"):
 			continue
 		moved_children.append(child)
+	var owners := {}
 	for child in moved_children:
-		var saved_owner := child.owner
-		remove_node.remove_child(child)
-		add_node.add_child(child)
-		child.owner = saved_owner if saved_owner != null else scene_root
+		BlockoutNode.save_owners(child, owners)
 	if remove_node.get_parent() == parent:
 		parent.remove_child(remove_node)
 	if add_node.get_parent() == null:
@@ -338,6 +343,10 @@ func _swap_node_for_bake(parent: Node, remove_node: Node, add_node: Node, scene_
 		if idx >= 0 and idx < parent.get_child_count():
 			parent.move_child(add_node, idx)
 	add_node.owner = scene_root
+	for child in moved_children:
+		remove_node.remove_child(child)
+		add_node.add_child(child)
+	BlockoutNode.restore_owners(owners, remove_node, add_node)
 	if add_node.has_meta(&"aaa_blockout_baked"):
 		var col := add_node.get_node_or_null(^"Collision")
 		if col != null:
@@ -345,9 +354,6 @@ func _swap_node_for_bake(parent: Node, remove_node: Node, add_node: Node, scene_
 			var shp := col.get_node_or_null(^"Shape")
 			if shp != null:
 				shp.owner = scene_root
-	var sel := EditorInterface.get_selection()
-	sel.clear()
-	sel.add_node(add_node)
 
 
 func _push_pull_and_track(face_idx: int, dist: float, action_name: String) -> void:

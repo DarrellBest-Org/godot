@@ -225,6 +225,12 @@ static func bake_scene_blockouts(scene_root: Node, texel_size: float = 0.1,
 		if node == scene_root:
 			return {"ok": false, "error": "AaaBlockout cannot be the scene root when baking in place"}
 
+		# Removing a parent would also free any unselected blockout and its props.
+		var nested: Array[Node] = []
+		_collect_blockout_nodes_untyped(node, nested)
+		if nested.size() > 1:
+			return {"ok": false, "error": "Bake nested blockouts individually, deepest first."}
+
 	var merged := BlockoutMesh.new()
 	var merged_any := false
 	for node in sources:
@@ -402,25 +408,38 @@ static func _collect_blockout_nodes_untyped(node: Node, out: Array[Node]) -> voi
 		_collect_blockout_nodes_untyped(child, out)
 
 
+# Removing an active subtree clears owners outside it, including on grandchildren.
+static func save_owners(node: Node, owners: Dictionary) -> void:
+	owners[node] = node.owner
+	for child in node.get_children():
+		save_owners(child, owners)
+
+
+static func restore_owners(owners: Dictionary, removed: Node, replacement: Node) -> void:
+	for child: Node in owners:
+		var prior: Node = owners[child]
+		if prior != null:
+			child.owner = replacement if prior == removed else prior
+
+
 static func _reparent_non_blockout_children(source: Node, new_parent: Node) -> void:
 	var src_3d := source as Node3D
 	var children := source.get_children()
 	for child in children:
 		if child is AaaBlockout or child.is_in_group(&"aaa_blockout"):
 			continue
-		var saved_owner := child.owner
+		var owners := {}
+		save_owners(child, owners)
 		var child_3d := child as Node3D
 		var combined := src_3d.transform * child_3d.transform if (src_3d != null and child_3d != null) else Transform3D.IDENTITY
 		source.remove_child(child)
 		new_parent.add_child(child)
 		if src_3d != null and child_3d != null:
 			child_3d.transform = combined
-		if saved_owner != null and saved_owner != source:
-			child.owner = saved_owner
-		elif new_parent.owner != null:
-			child.owner = new_parent.owner
-		else:
-			child.owner = new_parent
+		var fallback := new_parent.owner if new_parent.owner != null else new_parent
+		restore_owners(owners, source, fallback)
+		if child.owner == null:
+			child.owner = fallback
 
 
 static func _relative_transform(ancestor: Node, target: Node3D) -> Transform3D:

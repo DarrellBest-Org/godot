@@ -202,6 +202,7 @@ from its numbers; a `res://` string loads a resource into a resource property. T
 Editor-only greybox modelling inside Godot: draw rooms, push and pull faces, cut doors and windows (including doors
 through two walls, touching or separated by a cavity), add stairs and ramps, and bake everything into one static mesh
 with collision, lightmap UVs and level-metre coordinates. Nothing of the add-on ships in an export.
+For nested blockouts, bake individual nodes from the deepest child up. The CLI rejects a parent that still contains another blockout before changing the scene.
 
 - `blockout_mesh.gd` (`AaaBlockoutMesh`, pure mesh logic, no editor dependencies): stores interior-disjoint closed
   convex cells and resolves their exposed boundary via plane-bucketed 2D coplanar subtraction, O(E) axis-hashed

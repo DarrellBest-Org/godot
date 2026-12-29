@@ -34,6 +34,7 @@ func _run() -> void:
 		"operations": ops,
 		"undo_redo": undo,
 		"bake": baked,
+		"persistence": _check_bake_persistence(),
 		"edge_cases": edge,
 	}
 	print("BUILD BLOCKOUT " + JSON.stringify(report))
@@ -829,3 +830,69 @@ static func _ray_triangle(origin: Vector3, dir: Vector3, v0: Vector3, v1: Vector
 		return -1.0
 	var t := f * e2.dot(q)
 	return t if t > 1e-6 else -1.0
+
+
+func _saved_markers(scene: Node, path: NodePath) -> bool:
+	var packed := PackedScene.new()
+	if packed.pack(scene) != OK:
+		return false
+	var copy := packed.instantiate()
+	var ok := copy.get_node_or_null(path) is Marker3D
+	copy.free()
+	return ok
+
+
+func _check_bake_persistence() -> Dictionary:
+	var scene := Node3D.new()
+	scene.name = "Persistence"
+	root.add_child(scene)
+	var source := BlockoutNode.new()
+	source.name = "Room"
+	source.get_blockout_mesh().add_box(Vector3.ZERO, Vector3.ONE)
+	source.sync_from_mesh()
+	scene.add_child(source)
+	source.owner = scene
+	var marker := Marker3D.new()
+	marker.name = "Marker"
+	source.add_child(marker)
+	marker.owner = scene
+	var sub := Marker3D.new()
+	sub.name = "Tip"
+	marker.add_child(sub)
+	sub.owner = scene
+
+	var result := {}
+	var plugin := ResourceLoader.load(PLUGIN_PATH) as GDScript
+	var baked := source.bake_to_node("Room")
+	var path := ^"Room/Marker/Tip"
+	if plugin.has_method(&"swap_bake_nodes"):
+		plugin.call(&"swap_bake_nodes", scene, source, baked, scene)
+		result["do"] = _saved_markers(scene, path)
+		plugin.call(&"swap_bake_nodes", scene, baked, source, scene)
+		result["undo"] = _saved_markers(scene, path)
+		plugin.call(&"swap_bake_nodes", scene, source, baked, scene)
+		result["redo"] = _saved_markers(scene, path)
+		plugin.call(&"swap_bake_nodes", scene, baked, source, scene)
+	baked.free()
+	var inner := BlockoutNode.new()
+	inner.name = "Inner"
+	inner.position = Vector3(3.0, 0.0, 0.0)
+	inner.get_blockout_mesh().add_box(Vector3.ZERO, Vector3.ONE)
+	inner.sync_from_mesh()
+	source.add_child(inner)
+	inner.owner = scene
+	var prop := Marker3D.new()
+	prop.name = "Prop"
+	inner.add_child(prop)
+	prop.owner = scene
+	var picked := BlockoutNode.bake_scene_blockouts(scene, 0.1, "Room")
+	result["nested_target"] = not picked["ok"] and _saved_markers(scene, ^"Room/Inner/Prop")
+	if not picked["ok"]:
+		var all := BlockoutNode.bake_scene_blockouts(scene)
+		result["nested_all"] = not all["ok"] and _saved_markers(scene, ^"Room/Inner/Prop")
+		if not all["ok"]:
+			inner.free()
+			var flat := BlockoutNode.bake_scene_blockouts(scene)
+			result["flat"] = flat["ok"] and _saved_markers(scene, ^"Marker/Tip")
+	scene.free()
+	return result
