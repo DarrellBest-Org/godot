@@ -36,8 +36,20 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** NavigationServer, agents, avoidance.
-- **Ours:** `AaaStateTree` and its runner, manager and label (`addons/aaa_ai`), plus `aaa_perception` and the perception example.
-- **Gap to 100:** In-game perception tests, smart objects, navmesh rebuilds, a tree editor, a real character using it.
+- **Ours:** `AaaStateTree` and its runner, manager and label (`addons/aaa_ai`), plus `aaa_perception`, the perception example and the smart object index.
+- **Gap to 100:** In-game perception tests, smart object performance, navmesh rebuilds, a tree editor, a real character using it.
+
+### Smart object evidence
+
+The optional smart object index supports queries, reservations, timeouts and release.
+Run `pytest -s tests/test_smart_objects.py` from `aaa/`. Compare all five 200-query passes
+on 5,000 objects for `query`, `query_into` and `query_nearest`. The target is 1 ms.
+The portable 2 ms guard on the fastest pass does not establish that the target is met.
+Defining a kind snapshots its tags and slots. Define a new kind to change future placements.
+Use the opaque 64-bit ID from `place_id_of` to move or remove a packed place. Old IDs stop
+working when the corresponding place is removed, even when its storage is reused.
+The [debug view](../images/smart_objects_debug.png) shows free, claimed and occupied slots.
+Keep the G15 score unchanged until the cost target and integration with a character are verified (#370).
 
 ## How it gets built
 
