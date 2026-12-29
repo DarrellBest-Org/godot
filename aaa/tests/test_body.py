@@ -417,6 +417,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     for name in ("belly", "heavy belly", "thigh"):
         assert pushed[name][0] > 0.04 and pushed[name][1] < 0.005, f"{name}: the arm comes out"
     assert pushed["heavy belly"][0] > pushed["belly"][0] + 0.01, "the outline grows with the body"
+    assert report["cut"] < 0.02, "arms do not swing out when an animation starts"
     led = report["led"]  # a thigh rises through a hand
     assert led["with"][0] < 0.003, "the hand slides over the leg"
     assert led["with"][1] < 0.1 and led["with"][1] < 0.6 * led["without"][1], "and nothing throws it"
