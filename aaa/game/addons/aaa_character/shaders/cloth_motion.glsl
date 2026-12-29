@@ -1,0 +1,349 @@
+#[versions]
+
+skin = "#define SKIN";
+near = "#define NEAR";
+start = "#define START";
+begin = "#define BEGIN";
+there = "#define RELAX\n#define FROM places\n#define TO others";
+back = "#define RELAX\n#define FROM others\n#define TO places";
+end = "#define END";
+clear = "#define CLEAR";
+show = "#define SHOW";
+
+#[compute]
+#version 450
+
+#VERSION_DEFINES
+
+// Moves the net of a garment (AaaClothMotion). Places are in the axes of the world, from where the skeleton's origin is.
+//
+//   skin   where the body carries the net's points, and the points that stand for what is under the cloth, at the start and
+//          at the end of this frame
+//   near   which of those each point of the net is closest to
+//   start  puts the net where the body carries it
+//   begin  a short step: speed, weight and wind
+//   there, back  bring the threads back to their length, from one buffer to the other (Mueller, "Position Based Dynamics", 2007)
+//   end    keeps it off the body and works out its speed
+//   clear  takes out what still got into the body, wherever that is by now
+//   show   how far each point has moved, and turned, from where the body carries it: what the cloth's vertices follow
+//
+// Cloth that hangs still is exactly as it was sewn: its weight only counts as far as the body leans, and its threads are as
+// long as they are where the body carries them.
+
+layout(local_size_x = 64) in;
+
+const int BESIDE = 16;
+const int ACROSS = 9;  // from this neighbour on they lie across a fold
+const float FAST = 6.0;  // metres a second past the body that cloth moves at most
+
+struct Skin {
+	vec4 place;  // in the shape the body was built in; in w for skin 1 trunk and legs, 2 left arm, 4 right arm
+	vec4 normal;
+	uvec4 bones;
+	vec4 weights;
+};
+
+struct Sample {
+	vec4 place;  // in w what it is, as in Skin
+	vec4 normal;
+	vec4 place_was;
+	vec4 normal_was;
+};
+
+struct Knot {
+	uint beside[BESIDE];
+	float loose;
+	float off;
+	uint touches;
+	uint spare;
+};
+
+layout(set = 0, binding = 0, std140) uniform Frame {
+	mat4 model;  // the axes of the garment's mesh
+	vec4 moved;  // how far the origin went in this frame; in w the seconds that took
+	vec4 gravity;  // in w how much air slows it, per second
+	vec4 wind;  // metres a second; in w how uneven it is
+	vec4 firm;  // how firmly it is drawn to its place, how firmly folds open; friction; seconds since the start
+	ivec4 counts;  // points, points of skin, steps, shapes
+	vec4 more;  // metres that it stays off the skin; how many bones there are; the bone of the trunk
+	vec4 at;  // where the garment's mesh has its origin
+} frame;
+
+layout(set = 0, binding = 1, std430) readonly buffer Skins { Skin skins[]; };  // the net's points first
+layout(set = 0, binding = 2, std430) readonly buffer Shapes { vec4 shapes[]; };  // for each of those what each shape adds
+layout(set = 0, binding = 3, std430) readonly buffer Amounts { float amounts[]; };  // of the shapes now, then as they were
+layout(set = 0, binding = 4, std430) readonly buffer Bones { mat4 bones[]; };  // now, then as they were
+layout(set = 0, binding = 5, std430) buffer Samples { Sample samples[]; };
+layout(set = 0, binding = 6, std430) readonly buffer Knots { Knot knots[]; };
+layout(set = 0, binding = 7, std430) buffer Places { vec4 places[]; };
+layout(set = 0, binding = 8, std430) buffer Others { vec4 others[]; };
+layout(set = 0, binding = 9, std430) buffer Before { vec4 before[]; };
+layout(set = 0, binding = 10, std430) buffer Speeds { vec4 speeds[]; };
+layout(set = 0, binding = 11, std430) buffer Nearest { uvec4 nearest[]; };
+layout(set = 0, binding = 12, rgba32f) uniform writeonly image2D moves;  // rows: how far, how it turned, and from where
+
+layout(push_constant, std430) uniform Step { int number; int pad0; int pad1; int pad2; } step_;
+
+float late() {
+	return float(step_.number) / float(max(frame.counts.z, 1));
+}
+
+/** Where the body carries a point, from where the origin is at the end of the frame. */
+vec3 goal(uint i, float when) {
+	return mix(samples[i].place_was.xyz, samples[i].place.xyz, when);
+}
+
+float off_skin(vec3 at, uvec4 close, float when, out vec3 way, out vec3 goes) {
+	way = vec3(0.0);
+	goes = vec3(0.0);
+	float off = 0.0;
+	float all = 0.0;
+	vec3 first = vec3(0.0);
+	for (int k = 0; k < 4; k++) {
+		Sample skin = samples[close[k]];
+		vec3 to = at - mix(skin.place_was.xyz, skin.place.xyz, when);
+		vec3 normal = mix(skin.normal_was.xyz, skin.normal.xyz, when);
+		first = k == 0 ? normal : first;
+		float share = 1.0 / (dot(to, to) + 1e-5) * step(0.2, dot(normal, first));
+		off += share * dot(to, normal);
+		way += share * normal;
+		goes += share * (skin.place.xyz - skin.place_was.xyz);
+		all += share;
+	}
+	way = normalize(way + 1e-6);
+	goes /= max(all, 1e-6);
+	return off / max(all, 1e-6);
+}
+
+#ifdef SKIN
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x + frame.counts.y)) {
+		return;
+	}
+	Skin skin = skins[i];
+	uint all = uint(frame.more.y + 0.5);
+	mat4 now = mat4(0.0);
+	mat4 was = mat4(0.0);
+	for (int k = 0; k < 4; k++) {
+		now += skin.weights[k] * bones[skin.bones[k]];
+		was += skin.weights[k] * bones[all + skin.bones[k]];
+	}
+	vec3 place = skin.place.xyz;
+	vec3 place_was = place;
+	for (int s = 0; s < frame.counts.w; s++) {
+		vec3 adds = shapes[i * uint(frame.counts.w) + uint(s)].xyz;
+		place += amounts[s] * adds;
+		place_was += amounts[frame.counts.w + s] * adds;
+	}
+	samples[i].place = vec4((now * vec4(place, 1.0)).xyz, skin.place.w);
+	samples[i].normal = vec4(normalize(mat3(now) * skin.normal.xyz), 0.0);
+	samples[i].place_was = vec4((was * vec4(place_was, 1.0)).xyz, 0.0);
+	samples[i].normal_was = vec4(normalize(mat3(was) * skin.normal.xyz), 0.0);
+}
+#endif
+
+#if defined(NEAR) || defined(CLEAR)
+uvec4 closest(vec3 at, uint touches, float when) {
+	uvec4 best = uvec4(uint(frame.counts.x));
+	vec4 far = vec4(1e9);
+	for (uint s = uint(frame.counts.x); s < uint(frame.counts.x + frame.counts.y); s++) {
+		if ((uint(samples[s].place.w + 0.5) & touches) == 0u) {
+			continue;
+		}
+		vec3 to = at - mix(samples[s].place_was.xyz, samples[s].place.xyz, when);
+		float d = dot(to, to);
+		if (d < far.w) {
+			int k = 3;
+			while (k > 0 && d < far[k - 1]) {
+				far[k] = far[k - 1];
+				best[k] = best[k - 1];
+				k--;
+			}
+			far[k] = d;
+			best[k] = s;
+		}
+	}
+	return best;
+}
+#endif
+
+#ifdef NEAR
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	// Where the body has it in the middle of the frame, with what it had left of that before.
+	vec3 at = goal(i, 0.5) + places[i].xyz - frame.moved.xyz - samples[i].place_was.xyz;
+	nearest[i] = closest(at, knots[i].touches, 0.5);
+}
+#endif
+
+#ifdef CLEAR
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	nearest[i] = closest(places[i].xyz, knots[i].touches, 1.0);
+	vec3 way;
+	vec3 goes;
+	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - 0.5 * min(knots[i].off, frame.more.x);
+	places[i].xyz -= way * min(off, 0.0);
+}
+#endif
+
+#ifdef START
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i < uint(frame.counts.x)) {
+		// Kept from where the origin was before this frame, as if it had been there.
+		places[i] = vec4(samples[i].place_was.xyz + frame.moved.xyz, 0.0);
+		speeds[i] = vec4((samples[i].place.xyz - samples[i].place_was.xyz) / max(frame.moved.w, 1e-4), 0.0);
+	}
+}
+#endif
+
+#ifdef BEGIN
+/** Wind blows in swirls: this changes over a few decimetres and tenths of a second. */
+vec3 swirl(vec3 at, float time) {
+	vec3 p = at * 7.0 + time * vec3(2.3, 1.7, 2.9);
+	return vec3(sin(p.y + 1.7 * sin(p.z)), sin(p.z + 1.9 * sin(p.x)), sin(p.x + 1.3 * sin(p.y)));
+}
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	float h = frame.moved.w / float(frame.counts.z);
+	// From here on all is measured from where the origin is at the end of the frame.
+	vec3 at = places[i].xyz - (step_.number == 1 ? frame.moved.xyz : vec3(0.0));
+	before[i] = vec4(at, 0.0);
+	uint all = uint(frame.more.y + 0.5);
+	uint trunk = uint(frame.more.z + 0.5);
+	mat3 lean = mat3(bones[trunk]);
+	if (knots[i].touches > 1u) {  // a sleeve hangs from its arm
+		lean = mat3(0.0);
+		for (int k = 0; k < 4; k++) {
+			lean += skins[i].weights[k] * mat3(bones[skins[i].bones[k]]);
+		}
+	}
+	vec3 down = frame.gravity.xyz;
+	vec3 sewn = lean * vec3(0.0, -length(down), 0.0);
+	vec3 with = (samples[i].place.xyz - samples[i].place_was.xyz) / frame.moved.w;
+	vec3 blown = frame.wind.xyz;
+	blown += length(blown) * frame.wind.w * swirl(at, frame.firm.w + frame.moved.w * late());
+	// The air slows it, and wind takes it along as far as it meets the cloth. Under it the air goes with the body.
+	vec3 speed = mix(with, speeds[i].xyz, exp(-frame.gravity.w * h));
+	vec3 normal = samples[i].normal.xyz;
+	speed += normal * dot(blown, normal) * abs(dot(normal, normalize(blown + 1e-6))) * (1.0 - exp(-2.0 * frame.gravity.w * h));
+	vec3 to = at + h * (speed + h * (down - sewn));
+	float spring = frame.firm.x * h;
+	spring *= spring;
+	places[i] = vec4(mix(to, goal(i, late()), knots[i].loose <= 0.0 ? 1.0 : spring / (1.0 + spring)), 0.0);
+}
+#endif
+
+#ifdef RELAX
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	vec3 at = FROM[i].xyz;
+	if (knots[i].loose <= 0.0) {
+		TO[i] = vec4(at, 0.0);
+		return;
+	}
+	float when = late();
+	vec3 carried = goal(i, when);
+	vec3 sum = vec3(0.0);
+	float all = 0.0;
+	for (int k = 0; k < BESIDE; k++) {
+		uint j = knots[i].beside[k];
+		if (j == i) {
+			continue;
+		}
+		vec3 apart = FROM[j].xyz - at;
+		float now = max(length(apart), 1e-6);
+		float wanted = distance(goal(j, when), carried);
+		float off = now - wanted;
+		// Cloth hardly stretches, but gives when it is pushed together.
+		float firm = k < ACROSS ? (off > 0.0 ? 1.0 : 0.4) : frame.firm.y;
+		firm *= knots[j].loose <= 0.0 ? 2.0 : 1.0;
+		sum += firm * 0.5 * off * apart / now;
+		all += k < ACROSS ? 1.0 : 0.5;
+	}
+	at += 1.7 * sum / max(all, 1.0);
+	vec3 left = at - carried;
+	float far = length(left);
+	at = far > knots[i].loose ? carried + left * knots[i].loose / far : at;
+	TO[i] = vec4(at, 0.0);
+}
+#endif
+
+#ifdef END
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	float h = frame.moved.w / float(frame.counts.z);
+	vec3 at = places[i].xyz;
+	vec3 start = before[i].xyz;
+	vec3 with = (samples[i].place.xyz - samples[i].place_was.xyz) / frame.moved.w;
+	vec3 out_ = vec3(0.0);
+	float may = 0.0;
+	if (frame.counts.y > 0) {
+		vec3 goes;
+		float off = off_skin(at, nearest[i], late(), out_, goes) - min(knots[i].off, frame.more.x);
+		if (off < 0.0) {
+			may = max(dot(at - start, out_), dot(goes, out_) / float(frame.counts.z)) / h;
+			at -= out_ * off;
+			vec3 slid = at - start - goes / float(frame.counts.z);
+			slid -= out_ * dot(slid, out_);
+			at -= slid * frame.firm.z;
+		} else {
+			out_ = vec3(0.0);
+		}
+	}
+	places[i] = vec4(at, 0.0);
+	vec3 speed = (at - start) / h;
+	// The body stops cloth, or takes it along. It does not throw it.
+	speed -= out_ * max(dot(speed, out_) - may, 0.0);
+	float fast = length(speed - with);
+	speeds[i] = vec4(fast > FAST ? with + (speed - with) * FAST / fast : speed, 0.0);
+}
+#endif
+
+#ifdef SHOW
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	vec3 carried = samples[i].place.xyz;
+	vec3 at = places[i].xyz;
+	// The turn that brings the threads around it from where they were to where they are, by least squares.
+	mat3 much = mat3(1e-7);
+	vec3 sum = vec3(0.0);
+	for (int k = 0; k < ACROSS; k++) {
+		uint j = knots[i].beside[k];
+		if (j == i) {
+			continue;
+		}
+		vec3 was = samples[j].place.xyz - carried;
+		vec3 now = places[j].xyz - at;
+		much += mat3(dot(was, was)) - outerProduct(was, was);
+		sum += cross(was, now);
+	}
+	vec3 turn = inverse(much) * sum;
+	turn *= min(1.0, 1.2 / max(length(turn), 1e-6));
+	mat3 back = inverse(mat3(frame.model));
+	imageStore(moves, ivec2(i, 0), vec4(back * (at - carried), 0.0));
+	imageStore(moves, ivec2(i, 1), vec4(normalize(back * turn + 1e-12) * length(turn), 0.0));
+	imageStore(moves, ivec2(i, 2), vec4(back * (carried - frame.at.xyz), 0.0));
+}
+#endif

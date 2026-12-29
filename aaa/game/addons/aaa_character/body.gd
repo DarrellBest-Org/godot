@@ -27,8 +27,11 @@ var info := {}
 var head: AaaHead
 ## Makes the head's hair swing. Null for hair too short for it, and for grooms without guides.
 var hair_motion: AaaHairMotion
+## Makes the clothes that sew.py made swing, by slot.
+var cloth_motion := {}
 
 var _parts := {}  # what it wears of its own clothes, by slot
+var _whole := {}  # the meshes of those that are partly hidden, as they came
 var _folder := ""
 var _numbers: PackedVector2Array  # of the skin's vertices, as build_body.py counted them
 
@@ -90,11 +93,17 @@ static func from(folder: String) -> AaaBody:
 	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
 	out.solid_body.hands = about.get("hands", [[], []])
 	out.skeleton.add_child(out.solid_body)
-	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+	out.wardrobe.taken_off.connect(func(slot: StringName, part: Node3D) -> void:
+		out.cloth_motion.erase(slot)
 		if out._parts.erase(slot):
-			out.solid_body.worn = out._parts.values())
+			for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
+				out._show_all(mesh)
+			out._hide_under()
+			out.solid_body.worn = out._parts.values()
+			out._lay_cloth_on())
 	out.sliders.changed.connect(func() -> void:
 		out.solid_body.strengths = out.sliders.strengths()
+		out._lay_cloth_on()
 		out._lay_hair_on())
 	out.wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
 	out.wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
@@ -147,8 +156,11 @@ func wear(part: String, slot := &"suit") -> bool:
 	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
 		_parts[slot] = part
 		solid_body.worn = _parts.values()
+		_hide_under()
 		if info.get("sewn", {}).has(part):
 			_sewn(model, part)
+			_move_cloth(model, part, slot)
+		_lay_cloth_on()
 		return true
 	model.free()
 	return false
@@ -170,15 +182,64 @@ func _sewn(model: Node3D, part: String) -> void:
 			mesh.set_surface_override_material(i, cloth)
 
 
+func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
+	var motion := AaaClothMotion.new()
+	motion.name = "Motion"
+	motion.net = _folder.path_join(part + ".net")
+	motion.skeleton = skeleton
+	cloth_motion[slot] = motion
+	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
+
+
+## What each of the moving clothes lies on: the skin and what was put on before it.
+func _lay_cloth_on() -> void:
+	for slot: StringName in cloth_motion:
+		var under: Array[MeshInstance3D] = [skin]
+		for other: StringName in _parts:
+			if other == slot:
+				break
+			for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(other), "MeshInstance3D"):
+				under.append(mesh)
+		cloth_motion[slot].body = under
+		cloth_motion[slot].refresh()
+
+
 ## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
 func covered_by(part: String) -> PackedByteArray:
+	return _picked(_numbers, info.covered.get(part, []))
+
+
+static func _picked(numbers: PackedVector2Array, wanted: Array) -> PackedByteArray:
 	var listed := {}
-	for number: float in info.covered.get(part, []):
+	for number: float in wanted:
 		listed[int(number)] = true
 	var out := PackedByteArray()
-	for number: Vector2 in _numbers:
+	for number in numbers:
 		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
 	return out
+
+
+## Leaves out of each of its clothes what others worn over it cover, or a shirt under a shirt shows where an arm presses
+## them together.
+func _hide_under() -> void:
+	for slot: StringName in _parts:
+		var wanted := []
+		for over: String in _parts.values():
+			wanted.append_array(info.get("covered_parts", {}).get(over, {}).get(_parts[slot], []))
+		for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			_show_all(mesh)
+			if wanted.is_empty() or mesh.mesh.get_surface_count() != 1:
+				continue
+			var numbers: Variant = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
+			if numbers != null:
+				_whole[mesh] = mesh.mesh
+				mesh.mesh = AaaWardrobe.trim(mesh.mesh, [_picked(numbers, wanted)])
+
+
+func _show_all(mesh: MeshInstance3D) -> void:
+	if _whole.has(mesh):
+		mesh.mesh = _whole[mesh]
+		_whole.erase(mesh)
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it

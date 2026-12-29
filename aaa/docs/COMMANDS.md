@@ -1743,7 +1743,8 @@ body.wear("suit")
 body.wear("t_shirt", &"top")
 ```
 
-It writes `t_shirt.glb` and `t_shirt_stitches.png` into the body's folder, and in `body.json` which skin the garment hides.
+It writes `t_shirt.glb`, `t_shirt_stitches.png` and `t_shirt.net` into the body's folder, and in `body.json` which skin and
+which parts of the clothes under it the garment hides.
 It takes about two minutes, needs no Blender, and the same inputs give the same files. `--spacing` is the width of the
 cloth's triangles (0.01 m, about 18,000 to 20,000 triangles for a T-shirt), `--part` another name for the files. The colour is
 `albedo_tint` of the material on the garment's mesh.
@@ -1762,7 +1763,14 @@ measurements, so one file fits everybody:
 | `fabric` | `weight` (kg a square metre), `stretch`, `bend` |
 
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
-the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
+the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`).
+
+In the game it swings, blows and slides over the body: `AaaBody.wear` puts an `AaaClothMotion` under its mesh
+(`body.cloth_motion[&"top"]`), which moves the net of about a thousand points in `t_shirt.net` on the graphics card
+(`cloth_motion.glsl`). Cloth that hangs still is as it was sewn. `wind` in metres a second and `gusts`; `stiffness`, `bend`,
+`damping`, `friction`, `gap`. `settle()` after a cut in a film, `refresh()` after a change of the body or of what is under it
+(`AaaBody` calls it). Beyond `far` metres it goes with the body alone and costs nothing. Forward+ and Mobile. The same
+frames give the same motion. Check: `tests/test_cloth_motion.py`.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

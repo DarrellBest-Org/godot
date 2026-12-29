@@ -27,12 +27,39 @@ uniform sampler2D stitches : hint_default_transparent, filter_linear_mipmap_anis
 uniform float stitches_size = 0.0;
 uniform float stitches_strength : hint_range(0.0, 2.0) = 1.0;
 
+/** Set by AaaClothMotion: which points of its net each vertex goes with, and how far those moved and turned. */
+uniform bool netted = false;
+uniform sampler2D net_shares : filter_nearest, repeat_disable;
+uniform sampler2D net_moves : filter_nearest, repeat_disable;
+uniform float net_share = 1.0;
+
 varying vec3 rest;
 varying vec3 rest_normal;
 
 void vertex() {
 	rest = VERTEX;
 	rest_normal = NORMAL;
+	if (netted) {
+		int number = int(round(UV2.x * 256.0)) + int(round(UV2.y * 256.0)) * 256;
+		vec4 held = texelFetch(net_shares, ivec2(number % 2048, number / 2048), 0);
+		vec3 moved = vec3(0.0);
+		vec3 turned = vec3(0.0);
+		float all = 0.0;
+		for (int k = 0; k < 4; k++) {
+			float share = fract(held[k]);
+			int point = int(held[k]);
+			vec3 turn = texelFetch(net_moves, ivec2(point, 1), 0).xyz;
+			// Each point takes what is around it along as it turns, which makes one even surface of them.
+			moved += share * (texelFetch(net_moves, ivec2(point, 0), 0).xyz + cross(turn, VERTEX - texelFetch(net_moves, ivec2(point, 2), 0).xyz));
+			turned += share * turn;
+			all += share;
+		}
+		VERTEX += net_share * moved / max(all, 1e-6);
+		turned *= net_share / max(all, 1e-6);
+		NORMAL = normalize(NORMAL + cross(turned, NORMAL));
+		TANGENT = normalize(TANGENT + cross(turned, TANGENT));
+		BINORMAL = normalize(BINORMAL + cross(turned, BINORMAL));
+	}
 }
 
 float hash(vec3 p) {

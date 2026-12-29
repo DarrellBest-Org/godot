@@ -17,6 +17,7 @@ import body_maps
 import build_body
 import drape
 import godot_import
+import net
 import numpy as np
 import patterns
 import stitches
@@ -530,18 +531,55 @@ def lap(
             shapes[f"{side}_{name}"] = moved, mixed
 
 
-def covered(garment: Garment, body: Body) -> np.ndarray:
-    """Which points of the skin lie well under the cloth."""
+def covered(garment: Garment, body: Body, moves: net.Net) -> np.ndarray:
+    """Which points of the skin lie well under the cloth, also when its hem swings up."""
     edges = np.unique(rim(garment.place[garment.triangles][: garment.sheet]))
     spots = np.zeros((garment.place.max() + 1, 3))
     spots[garment.place] = garment.points
     away, near = cKDTree(garment.points).query(body.points)
     under = ((garment.points[near] - body.points) * garment.normals[near]).sum(1) > 0.0
-    return under & (away < 0.15) & (cKDTree(spots[edges]).query(body.points)[0] > 0.035)
+    # What is closest to an edge or its hem lies past the cloth, not under it.
+    at = garment.place[near]
+    under &= ~np.isin(at, edges) & (at <= garment.place[garment.triangles][: garment.sheet].max())
+    # Every open edge has points of the net, so the nearest says how far it swings.
+    swings = moves.loose[cKDTree(garment.points[moves.vertex]).query(spots[edges])[1]]
+    for most in np.unique(np.ceil(swings / 0.01) * 0.01):
+        some = edges[np.ceil(swings / 0.01) * 0.01 == most]
+        under &= cKDTree(spots[some]).query(body.points)[0] > max(0.035, 0.005 + most)
+    return under & (away < 0.15)
+
+
+def faced(part: Body) -> tuple[np.ndarray, np.ndarray]:
+    """Its points, each once, and their normals."""
+    spots, weld = np.unique(part.points.round(6), axis=0, return_inverse=True)
+    return spots, build_body.normals(spots, weld.reshape(-1)[part.triangles])
+
+
+def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Body]) -> net.Net:
+    """The net that moves the garment in the game."""
+    spots, normals = np.zeros((2, garment.place.max() + 1, 3))
+    spots[garment.place], normals[garment.place] = garment.points, garment.normals
+    arms = np.zeros((len(spots), 2))
+    for side, begins in enumerate(("Left", "Right")):
+        some = [i for i, bone in enumerate(body.names) if bone.startswith(begins) and ("Arm" in bone or "Hand" in bone)]
+        arms[garment.place, side] = weights[:, some].sum(1)
+    faces = garment.place[garment.triangles][: garment.sheet]
+    lies_on = [np.concatenate(x) for x in zip(*(faced(part) for part in under), strict=True)]
+    return net.make(
+        spots,
+        normals,
+        faces,
+        rim(faces),
+        arms,
+        (lies_on[0], lies_on[1]),
+        garment.place,
+        body.joint("LeftUpperArm")[1] - 0.03,
+    )
 
 
 def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequence[str] = ()) -> dict[str, float]:
-    """Writes <part>.glb into the body's folder and its covered skin into body.json, for ``AaaBody.wear``."""
+    """Writes <part>.glb into the body's folder and what it covers, of the skin and of the parts
+    worn under it, into body.json, for ``AaaBody.wear``."""
     body = read(folder)
     pattern = patterns.load(name, measured(body))
     cloth, hung = sew(pattern, body, [read(folder, worn) for worn in over], spacing)
@@ -556,8 +594,13 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
     build_body.save(folder / f"{part}.glb", part, body.rests, vertex, shapes, [("cloth", COLOUR, garment.triangles)])
-    hidden = np.flatnonzero(covered(garment, body)[: body.first])
+    moves = woven(garment, weights, body, [body, *(read(folder, worn) for worn in over)])
+    net.write(folder / f"{part}.net", moves)
+    hidden = np.flatnonzero(covered(garment, body, moves)[: body.first])
     body.info["covered"][part] = hidden.tolist()
+    body.info.setdefault("covered_parts", {})[part] = {
+        worn: np.flatnonzero(covered(garment, read(folder, worn), moves)).tolist() for worn in over
+    }
     (folder / "body.json").write_text(json.dumps(body.info) + "\n", encoding="utf-8")
     godot_import.write(folder)
     a, b, c = cloth.points[cloth.triangles].transpose(1, 0, 2)

@@ -1,0 +1,523 @@
+class_name AaaClothMotion
+extends Node
+## Makes a garment that sew.py made swing, blow and slide over the body. Add it as a child of the garment's mesh; `AaaBody.wear`
+## does so by itself.
+##
+## A net of about a thousand points is moved on the graphics card (cloth_motion.glsl) and every vertex goes with the four
+## it lies closest to. The net is in a file beside the garment, `<part>.net`. Cloth that hangs still is exactly as it was
+## sewn. The same frames give the same motion.
+
+const SHADER := "res://addons/aaa_character/shaders/cloth_motion.glsl"
+const MAGIC := "ACN1"
+const BESIDE := 16  # neighbours of a point in the file
+const POINT_BYTES := 16 + BESIDE * 4
+const SPACING := 0.02  # metres between the points that stand for what is under it
+const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
+const WAIT := 250  # milliseconds that a body has to stay as it is before it is gone over again
+const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the cloth goes along
+const TRUNK := 1
+const LEFT := 2
+const RIGHT := 4
+const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves"]
+
+## The file with its net.
+var net := ""
+## What it is worn over: the skin first, and other clothes. Their hidden parts count too.
+var body: Array[MeshInstance3D] = []
+var skeleton: Skeleton3D
+@export var active := true:
+	set(value):
+		active = value
+		_again = true
+		if not active:
+			_show(false)
+## Metres a second, in the world.
+@export var wind := Vector3.ZERO
+## How much the wind swirls: 0 not at all.
+@export_range(0.0, 2.0, 0.01) var gusts := 0.6
+## How firmly it is drawn to where the body carries it. 0 lets it hang by its threads alone.
+@export_range(0.0, 10.0, 0.01) var stiffness := 1.0
+## How firmly its folds open.
+@export_range(0.0, 1.0, 0.01) var bend := 0.3
+## How soon it stops swinging.
+@export_range(0.0, 10.0, 0.01) var damping := 1.0
+## How much it drags over the body.
+@export_range(0.0, 1.0, 0.01) var friction := 0.2
+## Steps a second, at least.
+@export_range(60, 960, 10) var rate := 240
+## Times in each step that the threads are brought back to their length: an even number.
+@export_range(2, 40, 2) var rounds := 16
+## Metres that it stays off the body, where it did not lie closer when it was sewn.
+@export_range(0.0, 0.03, 0.001) var gap := 0.01
+## Metres from the camera, with a field of view of 75 degrees, at which it stops moving. 0 for never.
+@export_range(0.0, 100.0, 0.5) var far := 15.0
+
+var _mesh: MeshInstance3D
+var _points := 0
+var _vertices: PackedInt32Array  # the garment's vertex of each point
+var _touches: PackedInt32Array
+var _knots: PackedByteArray
+var _shares: ImageTexture
+var _moves := Texture2DRD.new()
+var _skins: PackedByteArray
+var _deltas: PackedByteArray
+var _samples := 0
+var _shape_names: PackedStringArray  # those that a joint moves
+var _shape_numbers := {}  # by name: which of the garment's or the skin's shapes says how much
+var _bones: Array[int] = []
+var _was: Array[Transform3D] = []
+var _amounts_was: PackedFloat32Array
+var _origin_was: Vector3
+var _time := 0.0
+var _delta := 0.0
+var _again := true
+var _stale := true
+var _changed := 0
+var _gravity := Vector3.DOWN * 9.81
+# On the render thread
+var _rd: RenderingDevice
+var _gpu := {}
+
+
+func _ready() -> void:
+	_mesh = get_parent() as MeshInstance3D
+	if _mesh == null or skeleton == null:
+		push_error("AaaClothMotion: its parent must be a garment's mesh, and it needs the skeleton")
+		return
+	_gravity = ProjectSettings.get_setting("physics/3d/default_gravity_vector") * ProjectSettings.get_setting("physics/3d/default_gravity")
+	if not _read():
+		return
+	_rd = RenderingServer.get_rendering_device()
+	if _rd == null:  # the Compatibility renderer, or no picture at all: it goes with the body alone
+		return
+	_mesh.extra_cull_margin = maxf(_mesh.extra_cull_margin, 0.15)
+	RenderingServer.frame_pre_draw.connect(_send)
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_send):
+		RenderingServer.frame_pre_draw.disconnect(_send)
+	_show(false)
+	_moves.texture_rd_rid = RID()
+	if _rd != null:
+		RenderingServer.call_on_render_thread(_free.bind(_rd, _gpu))
+		_gpu = {}
+
+
+func _process(delta: float) -> void:
+	_delta += delta
+
+
+## Puts the cloth back where the body carries it at the next frame: after a cut in a film, or a jump to somewhere else.
+func settle() -> void:
+	_again = true
+
+
+## Has to be called when the body's shape or what is worn under it has changed. `AaaBody` does it.
+func refresh() -> void:
+	_stale = true
+	_changed = Time.get_ticks_msec()
+
+
+func _read() -> bool:
+	var file := FileAccess.open(net, FileAccess.READ)
+	if file == null:
+		return false
+	if file.get_buffer(4).get_string_from_ascii() != MAGIC:
+		push_error("AaaClothMotion: %s holds no net" % net)
+		return false
+	var points := file.get_32()
+	var vertices := file.get_32()
+	if file.get_length() != 12 + points * POINT_BYTES + vertices * 16:
+		push_error("AaaClothMotion: %s is damaged" % net)
+		return false
+	var knots := StreamPeerBuffer.new()
+	for i in points:
+		_vertices.append(file.get_32())
+		var loose := file.get_float()
+		var off := file.get_float()
+		_touches.append(file.get_32())
+		knots.put_data(file.get_buffer(BESIDE * 4))
+		knots.put_float(loose)
+		knots.put_float(off)
+		knots.put_u32(_touches[i])
+		knots.put_u32(0)
+	_knots = knots.data_array
+	var wide := 2048
+	var rows := ceili(vertices / float(wide))
+	var shares := file.get_buffer(vertices * 16)
+	shares.resize(wide * rows * 16)
+	_shares = ImageTexture.create_from_image(Image.create_from_data(wide, rows, false, Image.FORMAT_RGBAF, shares))
+	_points = points
+	return true
+
+
+func _show(on: bool) -> void:
+	if _mesh == null:
+		return
+	for i in _mesh.get_surface_override_material_count():
+		var material := _mesh.get_surface_override_material(i) as ShaderMaterial
+		if material == null:
+			continue
+		material.set_shader_parameter("netted", on)
+		material.set_shader_parameter("net_shares", _shares if on else null)
+		material.set_shader_parameter("net_moves", _moves if on else null)
+
+
+## How much of it is seen from here: 1 near, 0 from `far` on.
+func _seen() -> float:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or far <= 0.0:
+		return 1.0
+	return smoothstep(far, 0.7 * far, camera.global_position.distance_to(_mesh.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5)))
+
+
+static func _names(mesh: MeshInstance3D) -> PackedStringArray:
+	var out := PackedStringArray()  # a TrimmedMesh does not say them itself
+	for property in mesh.get_property_list():
+		if property.name.begins_with("blend_shapes/"):
+			out.append(property.name.trim_prefix("blend_shapes/"))
+	return out
+
+
+## Goes over the garment and what is under it for the points that stand for them, in the shape that they are built in.
+func _gather() -> void:
+	_stale = false
+	_bones.clear()
+	_shape_names.clear()
+	_shape_numbers.clear()
+	var slots := {}
+	var found := []  # [place, normal, what it is, bones, weights, {shape: how far}]
+	found.resize(_points)
+	var wanted := {}
+	for i in _points:
+		wanted[_vertices[i]] = i
+	_go_over(_mesh, slots, func(number: int, one: Array) -> void:
+		if wanted.has(number):
+			one[2] = _touches[wanted[number]]
+			found[wanted[number]] = one)
+	var room := AABB(found[0][0], Vector3.ZERO)
+	for one: Variant in found:
+		if one == null:
+			push_error("AaaClothMotion: %s is not the net of %s" % [net, _mesh.name])
+			_points = 0
+			return
+		room = room.expand(one[0])
+	room = room.grow(0.15)
+	var cells := {}
+	for mesh in body:
+		if is_instance_valid(mesh) and mesh.mesh != null:
+			_go_over(mesh, slots, func(_number: int, one: Array) -> void:
+				if not room.has_point(one[0]):
+					return
+				var cell := Vector4i((one[0] / SPACING).floor().x, (one[0] / SPACING).floor().y, (one[0] / SPACING).floor().z, one[2])
+				# Of two in one place the outer one counts.
+				if not cells.has(cell) or (cells[cell][0] as Vector3).dot(cells[cell][1]) < (one[0] as Vector3).dot(cells[cell][1]) - 0.002:
+					cells[cell] = one, room)
+	for cell: Vector4i in cells:
+		if not _covered(cells, cell, cells[cell]):
+			found.append(cells[cell])
+	_samples = found.size() - _points
+	var used := {}
+	for one: Array in found:
+		used.merge(one[5])
+	_shape_names = PackedStringArray(used.keys())
+	var skins := StreamPeerBuffer.new()
+	var deltas := StreamPeerBuffer.new()
+	for one: Array in found:
+		_put4(skins, one[0], one[2])
+		_put4(skins, one[1], 0.0)
+		for k in 4:
+			skins.put_u32(one[3][k])
+		for k in 4:
+			skins.put_float(one[4][k])
+		for named in _shape_names:
+			_put4(deltas, one[5].get(named, Vector3.ZERO), 0.0)
+	_skins = skins.data_array
+	_deltas = deltas.data_array
+	if _deltas.is_empty():
+		_deltas.resize(16)
+	for mesh: MeshInstance3D in [_mesh] + body:
+		var names := _names(mesh)
+		for i in names.size():
+			if names[i] in _shape_names and not _shape_numbers.has(names[i]):
+				_shape_numbers[names[i]] = [mesh, i]
+
+
+## Whether something else is worn just over this, or this is the inside of a hem.
+static func _covered(cells: Dictionary, cell: Vector4i, one: Array) -> bool:
+	var with := 0
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for z in range(-1, 2):
+				var other: Variant = cells.get(cell + Vector4i(x, y, z, 0))
+				if other == null or is_same(other, one):
+					continue
+				var alike := (other[1] as Vector3).dot(one[1])
+				with += int(alike > 0.3) - int(alike < -0.3)
+				if alike > 0.7:
+					var to: Vector3 = other[0] - one[0]
+					var up := to.dot(one[1])
+					if up > 0.003 and up > 0.75 * to.length():
+						return true
+	return with < 0
+
+
+## Calls `take` with the number and what is known of each vertex of a mesh, its hidden ones too. Without `room` numbers are
+## those that sew.py gave.
+func _go_over(mesh: MeshInstance3D, slots: Dictionary, take: Callable, room := AABB()) -> void:
+	if mesh.skin == null:
+		return
+	var bound: Array[int] = []
+	var sides: Array[int] = []
+	for i in mesh.skin.get_bind_count():
+		var named := String(mesh.skin.get_bind_name(i))
+		var bone := skeleton.find_bone(named) if named != "" else mesh.skin.get_bind_bone(i)
+		named = skeleton.get_bone_name(bone)
+		if not slots.has(bone):
+			slots[bone] = _bones.size()
+			_bones.append(bone)
+		bound.append(slots[bone])
+		sides.append((LEFT if named.begins_with("Left") else RIGHT) if "Arm" in named or "Hand" in named else TRUNK)
+	var names := _names(mesh)
+	var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
+	var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
+	var arrays := mesh.mesh.surface_get_arrays(0)  # the skin's second surface is a head
+	var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var held: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var numbers: Variant = arrays[Mesh.ARRAY_TEX_UV2]
+	var per := held.size() / places.size()
+	var fixed := []
+	var driven := {}
+	if not names.is_empty():
+		var all := mesh.mesh.surface_get_blend_shape_arrays(0)
+		for i in names.size():
+			var to: PackedVector3Array = all[i][Mesh.ARRAY_VERTEX]
+			if names[i].begins_with("left_") or names[i].begins_with("right_"):
+				driven[names[i]] = to
+			elif mesh.get_blend_shape_value(i) != 0.0:
+				fixed.append([mesh.get_blend_shape_value(i), to])
+	var full := {}
+	for v in places.size():
+		var number := v
+		if room.size == Vector3.ZERO:
+			number = roundi(numbers[v].x * 256.0) + roundi(numbers[v].y * 256.0) * 256
+			if not _vertices.has(number):
+				continue
+		else:  # one of each place is enough
+			if not room.has_point(places[v]):
+				continue
+			var cell := Vector3i((places[v] / (0.5 * SPACING)).floor())
+			if full.has(cell):
+				continue
+			full[cell] = true
+		var place := places[v]
+		for shape: Array in fixed:
+			place += shape[0] * (shape[1][v] if relative else shape[1][v] - places[v])
+		var all := []
+		for k in per:
+			all.append([weights[v * per + k], held[v * per + k]])
+		all.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+		var whole := maxf(all[0][0] + all[1][0] + all[2][0] + all[3][0], 1e-6)
+		var moves := {}
+		for named: String in driven:
+			var by: Vector3 = driven[named][v] if relative else driven[named][v] - places[v]
+			if by.length_squared() > 1e-8:
+				moves[named] = by
+		take.call(number, [place, normals[v], sides[all[0][1]],
+			range(4).map(func(k: int) -> int: return bound[all[k][1]]),
+			range(4).map(func(k: int) -> float: return all[k][0] / whole), moves])
+
+
+func _send() -> void:
+	if not active or _points == 0 or not _mesh.is_visible_in_tree():
+		_again = true
+		return
+	var share := _seen()
+	if share <= 0.0:
+		if not _again:
+			_show(false)
+		_again = true
+		return
+	var begin := _gpu.is_empty()
+	# While somebody drags a slider it goes by the body as it was.
+	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
+		_gather()
+		if _points == 0:
+			_show(false)
+			return
+		_again = true
+		begin = true
+	var origin := skeleton.global_position
+	var now: Array[Transform3D] = []
+	for bone in _bones:
+		now.append(skeleton.global_transform * skeleton.get_bone_global_pose(bone) * skeleton.get_bone_global_rest(bone).affine_inverse())
+	var amounts := PackedFloat32Array()
+	for named in _shape_names:
+		var from: Array = _shape_numbers[named]
+		amounts.append((from[0] as MeshInstance3D).get_blend_shape_value(from[1]) if is_instance_valid(from[0]) else 0.0)
+	var delta := minf(_delta, LONGEST)
+	_delta = 0.0
+	if not _again and origin.distance_to(_origin_was) > JUMP:
+		for i in _was.size():
+			_was[i].origin += origin - _origin_was
+		_origin_was = origin
+	if _again or _was.size() != now.size():
+		_was = now.duplicate()
+		_amounts_was = amounts
+		_origin_was = origin
+	if delta <= 0.0 and not _again:
+		return
+	delta = maxf(delta, 1e-4)
+	_time += delta
+	var steps := maxi(ceili(delta * rate - 1e-3), 1)
+	var frame := StreamPeerBuffer.new()
+	_put(frame, Transform3D(_mesh.global_basis, Vector3.ZERO))
+	_put4(frame, origin - _origin_was, delta)
+	_put4(frame, _gravity, 2.0 * damping)
+	_put4(frame, wind, gusts)
+	for number: float in [6.0 * stiffness, bend, friction, _time]:
+		frame.put_float(number)
+	for number: int in [_points, _samples, steps, _shape_names.size()]:
+		frame.put_32(number)
+	_put4(frame, Vector3(gap, now.size(), maxi(_bones.find(skeleton.find_bone("Spine")), 0)), 0.0)
+	_put4(frame, _mesh.global_position - origin, 0.0)
+	var bones := StreamPeerBuffer.new()
+	for all: Array[Transform3D] in [now, _was]:
+		for one in all:
+			_put(bones, Transform3D(one.basis, one.origin - origin))
+	var much := amounts + _amounts_was
+	if much.is_empty():
+		much.append(0.0)
+	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, much.to_byte_array(),
+		_skins if begin else PackedByteArray(), _deltas if begin else PackedByteArray(), _points, _samples, steps, rounds, _again))
+	if _again:
+		_show(true)
+	for i in _mesh.get_surface_override_material_count():
+		var material := _mesh.get_surface_override_material(i) as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("net_share", share)
+	_again = false
+	_was = now
+	_amounts_was = amounts
+	_origin_was = origin
+
+
+static func _put(out: StreamPeerBuffer, by: Transform3D) -> void:
+	for column: Vector3 in [by.basis.x, by.basis.y, by.basis.z]:
+		_put4(out, column, 0.0)
+	_put4(out, by.origin, 1.0)
+
+
+static func _put4(out: StreamPeerBuffer, three: Vector3, last: float) -> void:
+	out.put_float(three.x)
+	out.put_float(three.y)
+	out.put_float(three.z)
+	out.put_float(last)
+
+
+func _give_up() -> void:
+	_points = 0
+	_show(false)
+
+
+# From here on the render thread.
+
+func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amounts: PackedByteArray, skins: PackedByteArray, deltas: PackedByteArray, points: int, samples: int, steps: int, often: int, again: bool) -> void:
+	if not gpu.has("pipelines") and not _build(gpu, points):
+		_give_up.call_deferred()
+		return
+	if not skins.is_empty():
+		_dress(gpu, {"skins": skins, "shapes": deltas, "bones": bones, "amounts": amounts}, points + samples)
+	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
+	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
+	_rd.buffer_update(gpu.amounts, 0, amounts.size(), amounts)
+	var passes := [[&"skin", points + samples, 0]]
+	if again:
+		passes.append([&"start", points, 0])
+	if samples > 0:
+		passes.append([&"near", points, 0])
+	for number in range(1, steps + 1):
+		passes.append([&"begin", points, number])
+		for round in maxi(often / 2, 1):
+			passes.append_array([[&"there", points, number], [&"back", points, number]])
+		passes.append([&"end", points, number])
+	if samples > 0:
+		passes.append_array([[&"clear", points, 0], [&"clear", points, 0]])
+	passes.append([&"show", points, 0])
+	_dispatch(gpu, passes)
+
+
+func _build(gpu: Dictionary, points: int) -> bool:
+	var file := load(SHADER) as RDShaderFile
+	if file == null or not file.base_error.is_empty():
+		push_error("AaaClothMotion: %s" % (SHADER if file == null else file.base_error))
+		return false
+	gpu.owned = []
+	var pipelines := {}
+	for version: StringName in file.get_version_list():
+		var spirv := file.get_spirv(version)
+		if not spirv.compile_error_compute.is_empty():
+			push_error("AaaClothMotion: %s" % spirv.compile_error_compute)
+			return false
+		var shader := _rd.shader_create_from_spirv(spirv)
+		gpu.owned.append(shader)
+		pipelines[version] = [shader, _rd.compute_pipeline_create(shader)]
+	gpu.pipelines = pipelines
+	var blank := PackedByteArray()
+	blank.resize(points * 16)
+	gpu.frame = _rd.uniform_buffer_create(192)
+	gpu.knots = _rd.storage_buffer_create(_knots.size(), _knots)
+	for one: String in ["places", "others", "before", "speeds", "nearest"]:
+		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
+	var format := RDTextureFormat.new()
+	format.width = points
+	format.height = 3
+	format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	gpu.moves = _rd.texture_create(format, RDTextureView.new())
+	for one: String in ["frame", "knots", "places", "others", "before", "speeds", "nearest", "moves"]:
+		gpu.owned.append(gpu[one])
+	_moves.texture_rd_rid = gpu.moves
+	return true
+
+
+## Buffers for the body, which changes with its shape and what is worn.
+func _dress(gpu: Dictionary, given: Dictionary, all: int) -> void:
+	for one: String in ["skins", "shapes", "bones", "amounts", "samples"]:
+		if gpu.has(one):
+			gpu.owned.erase(gpu[one])
+			_rd.free_rid(gpu[one])  # and the sets that use it
+		gpu[one] = _rd.storage_buffer_create(given[one].size(), given[one]) if given.has(one) else _rd.storage_buffer_create(all * 64)
+		gpu.owned.append(gpu[one])
+	gpu.sets = {}
+
+
+func _dispatch(gpu: Dictionary, passes: Array) -> void:
+	var list := _rd.compute_list_begin()
+	for one: Array in passes:
+		var pipeline: Array = gpu.pipelines[one[0]]
+		if not gpu.sets.has(one[0]):
+			var uniforms: Array[RDUniform] = []
+			for binding in NAMES.size():
+				var uniform := RDUniform.new()
+				uniform.binding = binding
+				uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if binding == 0 else (RenderingDevice.UNIFORM_TYPE_IMAGE if NAMES[binding] == "moves" else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER)
+				uniform.add_id(gpu[NAMES[binding]])
+				uniforms.append(uniform)
+			gpu.sets[one[0]] = _rd.uniform_set_create(uniforms, pipeline[0], 0)
+		_rd.compute_list_bind_compute_pipeline(list, pipeline[1])
+		_rd.compute_list_bind_uniform_set(list, gpu.sets[one[0]], 0)
+		var number := PackedInt32Array([one[2], 0, 0, 0]).to_byte_array()
+		_rd.compute_list_set_push_constant(list, number, number.size())
+		_rd.compute_list_dispatch(list, ceili(one[1] / 64.0), 1, 1)
+		_rd.compute_list_add_barrier(list)
+	_rd.compute_list_end()
+
+
+static func _free(rd: RenderingDevice, gpu: Dictionary) -> void:
+	for rid: RID in gpu.get("owned", []):
+		if rid.is_valid():
+			rd.free_rid(rid)

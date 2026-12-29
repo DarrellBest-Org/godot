@@ -1,0 +1,126 @@
+"""Cloth that moves: the net that sew.py makes, and AaaClothMotion."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import shutil
+import struct
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from aaa_platform.config import Settings
+from aaa_platform.service import Platform
+
+pytest.importorskip("scipy")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender" / "character"))
+import net
+import sew
+
+MARK = "BUILD CLOTH MOTION "
+ROUND, WIDE, LOW, HIGH = 0.12, 0.15, 0.5, 1.1  # a post, and a skirt around it that is held at its top
+
+
+def tube(radius: np.ndarray, high: np.ndarray, around: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    angle = np.arange(around) * 2.0 * np.pi / around
+    ring = np.stack([np.sin(angle), np.zeros(around), np.cos(angle)], 1)
+    points = ring[None] * radius[:, None, None] + np.array([0.0, 1.0, 0.0]) * high[:, None, None]
+    a = np.arange(around * (len(high) - 1)).reshape(-1, around)
+    b = np.roll(a, -1, axis=1)
+    faces = np.concatenate([np.stack([a, a + around, b], -1), np.stack([b, a + around, b + around], -1)])
+    return points.reshape(-1, 3), np.tile(ring, (len(high), 1)), faces.reshape(-1, 3)
+
+
+def skirt() -> tuple[np.ndarray, np.ndarray, np.ndarray, net.Net, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    high = np.linspace(LOW, HIGH, 61)
+    close = np.clip((HIGH - high) / 0.05, 0.0, 1.0)
+    spots, normals, faces = tube(ROUND + 0.004 + (WIDE - ROUND - 0.004) * close, high, 90)
+    normals[high.repeat(90) > HIGH - 0.02] = [0.0, 1.0, 0.0]  # its top lies on something, as a shirt on shoulders
+    post = tube(np.full(41, ROUND), np.linspace(LOW - 0.2, HIGH + 0.05, 41), 48)
+    ring = np.arange(90)
+    rim = np.concatenate([np.stack([x + ring, x + (ring + 1) % 90], 1) for x in (0, len(spots) - 90)])
+    place = np.arange(len(spots))
+    made = net.make(spots, normals, faces, rim, np.zeros((len(spots), 2)), post[:2], place, HIGH - 0.02)
+    return spots, normals, faces, made, post
+
+
+def test_a_net_is_even_and_holds_at_the_top() -> None:
+    spots, _, _, made, _ = skirt()
+    at = spots[made.vertex]
+    apart = np.linalg.norm(at[made.beside[:, : net.ACROSS]] - at[:, None], axis=2)
+    apart = apart[apart > 0.0]
+    assert apart.min() > 0.9 * net.SPACING * 0.9 and np.percentile(apart, 99) < 2.5 * net.SPACING
+    own = np.arange(len(at))[:, None]
+    assert ((made.beside[:, : net.ACROSS] != own).sum(1) >= 3).all(), "no point hangs by a thread or two"
+    assert (made.loose[at[:, 1] > HIGH - 0.02] == 0.0).all()
+    assert made.loose[at[:, 1] < LOW + 0.05].min() == pytest.approx(net.SWINGS)
+    assert (made.touches == net.TRUNK).all()
+
+
+def test_every_vertex_goes_with_points_near_it() -> None:
+    spots, _, _, made, _ = skirt()
+    which, share = made.shares.astype(int), made.shares % 1.0
+    assert (share.max(1) > 0.2).all()
+    away = np.linalg.norm(spots[made.vertex][which] - spots[:, None], axis=2)
+    assert away[share > 1e-3].max() < net.REACH
+
+
+def test_the_file_says_it_all_and_the_same_each_time(tmp_path: Path) -> None:
+    for name in ("a.net", "b.net"):
+        net.write(tmp_path / name, skirt()[3])
+    data = (tmp_path / "a.net").read_bytes()
+    assert data == (tmp_path / "b.net").read_bytes()
+    assert data[:4] == b"ACN1"
+    points, vertices = struct.unpack_from("<II", data, 4)
+    made = skirt()[3]
+    assert (points, vertices) == (len(made.vertex), len(made.shares))
+    assert len(data) == 12 + points * (16 + 4 * net.BESIDE) + vertices * 16
+
+
+def test_what_a_swinging_hem_bares_is_not_hidden() -> None:
+    spots, normals, faces, made, post = skirt()
+    place = np.arange(len(spots))
+    garment = sew.Garment(spots, normals, np.zeros((len(spots), 2)), faces, place, len(faces))
+    under = SimpleNamespace(points=post[0])
+    hidden = sew.covered(garment, under, made)  # type: ignore[arg-type]
+    high = post[0][:, 1]
+    assert hidden[(high > LOW + net.SWINGS + 0.03) & (high < HIGH - 0.06)].all()
+    assert not hidden[high < LOW + net.SWINGS].any()
+    still = dataclasses.replace(made, loose=np.zeros_like(made.loose))
+    assert sew.covered(garment, under, still)[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()  # type: ignore[arg-type]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_path: Path) -> None:
+    spots, normals, faces, made, post = skirt()
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="cloth"\n')
+    meshes = {
+        name: {"points": x.ravel().tolist(), "normals": n.ravel().tolist(), "triangles": f.ravel().tolist()}
+        for name, (x, n, f) in {"skirt": (spots, normals, faces), "post": post}.items()
+    }
+    meshes["post"]["wide"] = 0.035
+    (project / "skirt.json").write_text(json.dumps({"round": ROUND, **meshes}))
+    net.write(project / "skirt.net", made)
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    given = ["res://skirt.json", "res://skirt.net"]
+    lines = here.build("res://addons/aaa_character/cloth_motion_check.gd", given, rendered=True)["lines"]
+    report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
+    assert report["rest"] < 1.0, "cloth that hangs still is as it was sewn"
+    assert report["swing"] > 30.0 and report["stretch"] < 0.22, "it swings and hardly stretches"
+    assert report["touched"] > 10 and report["inside"] < 1.0, "it lies against the post, not in it"
+    assert report["stops"] < 2.0, "it comes to rest"
+    assert report["same"], "the same movement moves it the same way"
+    assert report["wind"] > 15.0
+    assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
+    assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
+    whole, trimmed, again, back = report["under"]
+    assert 0.4 < trimmed / whole < 0.6 and again == trimmed and back == whole, "a suit is drawn only where it shows"
+    assert report["on"] and not report["far"] and report["back"] and not report["gone"]
