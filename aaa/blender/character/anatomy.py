@@ -353,9 +353,13 @@ def flanked(
     steps = np.linspace(-0.6, 0.35, 77)  # from the middle of the thigh to the waist, in lengths of the thigh
     high, far = (vertices[:, 1] - hip[1]) / long, np.abs(vertices[:, 0])
     sides = triangles[(share[triangles] > 0.9).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
-    places = np.linspace(0.0, 1.0, 9)[:, None]
-    level, off = (((1.0 - places) * v[sides[:, 0]] + places * v[sides[:, 1]]).ravel() for v in (high, far))
-    edge = np.array([np.max(off[np.abs(level - step) < 0.015], initial=0.0) for step in steps])
+    level, off = (np.concatenate([v[sides[:, 0]], v[sides].mean(1)]) for v in (high, far))
+    # The widest place at each height, and one step above and below it. This runs in every round of a fit: no loop.
+    row = np.round((level - steps[0]) / (steps[1] - steps[0])).astype(int) + 1
+    inside = (row >= 0) & (row < len(steps) + 2)
+    widest = np.zeros(len(steps) + 2)
+    np.maximum.at(widest, row[inside], off[inside])
+    edge = np.maximum(np.maximum(widest[:-2], widest[1:-1]), widest[2:])
     corners: list[int] = []  # of a string around the outside
     for i in range(len(steps)):
         while len(corners) > 1:
