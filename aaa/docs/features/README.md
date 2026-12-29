@@ -198,7 +198,7 @@ is part of the first feature that needs it.
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-### Tools, pipeline and the agent platform (average 44)
+### Tools, pipeline and the agent platform (average 45)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|

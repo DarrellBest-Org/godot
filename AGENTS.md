@@ -308,7 +308,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 
-### Tools, pipeline and the agent platform (average 44)
+### Tools, pipeline and the agent platform (average 45)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
