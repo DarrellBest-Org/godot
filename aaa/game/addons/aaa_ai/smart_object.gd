@@ -100,6 +100,10 @@ func add_slot(
 	exit_pose: Variant = null,
 	metadata: Dictionary = {},
 ) -> int:
+	# The first explicit slot reuses the identity slot. Further slots need room in the index.
+	if _local_kind != null and _index_id != 0 and is_instance_id_valid(_index_id):
+		if not bool(instance_from_id(_index_id).call(&"_can_allocate_slots", 1)):
+			return -1
 	if _local_kind == null:
 		_local_kind = Kind.new()
 	var idx := _local_kind.add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)

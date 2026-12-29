@@ -427,7 +427,20 @@ func _check_ownership() -> Dictionary:
 	kind.add_slot()
 	var extra := idx.register_place(kid, Transform3D.IDENTITY)
 	var frozen := extra.size() == 1 and idx.slot_tags(extra[0]) == PackedStringArray(["original"])
-	return {"unique": unique, "stayed": stayed and rejected, "kept": kept,
+	var recycler := SmartObjectIndex.new()
+	var single := recycler.define_kind(SmartObject.Kind.new())
+	var stale := recycler.register_place(single, Transform3D.IDENTITY)[0]
+	var live := stale
+	for i in 2047:
+		recycler.unregister_place(recycler.place_id_of(live))
+		live = recycler.register_place(single, Transform3D.IDENTITY)[0]
+	var owner := Node.new()
+	recycler.claim(live, owner)
+	var retired := not recycler.is_valid_handle(stale) and recycler.place_id_of(stale) == -1
+	var isolated := not recycler.release(stale) and recycler.slot_claimer(live) == owner
+	recycler.release(live, owner)
+	owner.free()
+	return {"retired": retired, "isolated": isolated, "unique": unique, "stayed": stayed and rejected, "kept": kept,
 		"agents": agents_ok, "frozen": frozen}
 
 

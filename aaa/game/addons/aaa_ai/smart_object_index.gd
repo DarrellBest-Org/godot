@@ -205,6 +205,8 @@ func register_place(kind_id: int, world_xform: Transform3D, is_enabled: bool = t
 		push_error("AaaSmartObjectIndex: invalid kind_id %d." % kind_id)
 		return PackedInt32Array()
 	var kind := _kinds[kind_id]
+	if not _can_allocate_slots(kind.slot_count()):
+		return PackedInt32Array()
 	var oid := _alloc_obj_id()
 	_obj_is_place[oid] = 1
 	_obj_place_enabled[oid] = 1 if is_enabled else 0
@@ -292,6 +294,8 @@ func register(obj: SmartObject) -> PackedInt32Array:
 		return handles_for(obj)
 	if obj._index_id != 0 and obj._index_id != my_id and is_instance_id_valid(obj._index_id):
 		push_error("AaaSmartObjectIndex: object '%s' is already registered in another index." % obj.name)
+		return PackedInt32Array()
+	if not _can_allocate_slots(obj.effective_slot_count()):
 		return PackedInt32Array()
 	var oid := _alloc_obj_id()
 	_obj_is_place[oid] = 0
@@ -936,6 +940,11 @@ func _alloc_obj_id() -> int:
 	return oid
 
 
+# A packed handle has 20 index bits. Check the entire allocation before linking any slots.
+func _can_allocate_slots(count: int) -> bool:
+	return count <= _free_slot_ids.size() + (_IDX_MASK + 1 - _slot_count)
+
+
 func _alloc_slot_for_node(oid: int, local_idx: int, obj: SmartObject, xf: Transform3D) -> int:
 	var res := _intern_tags(obj.effective_tags(local_idx))
 	var ov: PackedStringArray = res["overflow"]
@@ -1011,12 +1020,14 @@ func _free_slot_no_emit(s: int, obj: SmartObject, pending: Array) -> void:
 	_unlink_bucket(s)
 	_slot_overflow_tags.erase(s)
 	_slot_alive[s] = 0
-	_slot_gen[s] = 1 if _slot_gen[s] >= _MAX_GEN else _slot_gen[s] + 1
 	_slot_handle[s] = INVALID_HANDLE
 	_slot_obj[s] = -1
 	_slot_local[s] = -1
 	_slot_obj_next[s] = -1
-	_free_slot_ids.append(s)
+	# Never wrap a generation. An old handle must stay invalid for the life of this index.
+	if _slot_gen[s] < _MAX_GEN:
+		_slot_gen[s] += 1
+		_free_slot_ids.append(s)
 	_alive_slot_count -= 1
 
 
