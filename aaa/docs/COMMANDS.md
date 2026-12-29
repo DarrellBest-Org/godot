@@ -383,6 +383,9 @@ Small binary delta updates and folder-sandboxed add-on packs (T18):
     installs files via atomic `replace`. Power loss before the commit marker leaves the old build immediately intact;
     power loss at or after commit converges cleanly on `recover_build` (forward to the exact new build by default, or
     `prefer="rollback"` to the exact old build).
+      A failed directory scan stops build hashing or pack creation. Temporary files stay inside the transaction
+      folder. Recovery keeps the transaction if its journal is missing or malformed, or if the installed build
+      fails verification. Preserve that folder and restore a known-good release before trying another update.
       Directory open or write errors stop installation. On Windows and filesystems without directory sync,
       file contents are flushed but a sudden power cut can still lose directory changes. After an interruption,
       run `recover_build(build_dir)` before launch and check the build digest against the expected release.

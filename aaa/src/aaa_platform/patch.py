@@ -583,13 +583,18 @@ def _build_digest(records: list[dict[str, Any]]) -> str:
     return h.hexdigest()
 
 
+def _fail_scan(error: OSError) -> None:
+    # Never mistake a failed directory read for an empty part of a release.
+    raise error
+
+
 def hash_build(build_dir: Path) -> tuple[str, list[dict[str, Any]]]:
     """Walks a build directory deterministically (ignoring ``.aaa_patch_tx/``) and hashes every file."""
     root = build_dir.resolve()
     if not root.is_dir():
         raise AaaError("bad_path", f"Build directory does not exist: {build_dir}")
     records: list[dict[str, Any]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_fail_scan):
         cur = Path(dirpath)
         if cur == root and TX_DIR_NAME in dirnames:
             dirnames.remove(TX_DIR_NAME)
@@ -1222,29 +1227,39 @@ def _set_executable(path: Path, executable: bool) -> None:
         path.chmod(new_mode)
 
 
-def _atomic_install_from(src: Path, dst: Path, executable: bool) -> None:
+def _atomic_install_from(src: Path, dst: Path, executable: bool, tx_dir: Path) -> None:
     """Atomically places ``src`` at ``dst`` while keeping ``src`` intact (safe across POSIX same-inode links)."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists() and dst.samefile(src):
         _set_executable(dst, executable)
         return
-    swap = dst.with_name(f".{dst.name}.aaa_swap")
+    swap = tx_dir / "installing"
     _link_or_copy(src, swap)
     _set_executable(swap, executable)
     swap.replace(dst)
-    if swap.exists():
-        swap.unlink()
     _fsync_dir(dst.parent)
+    _fsync_dir(tx_dir)
 
 
 def _fsync_tree_dirs(root_dir: Path) -> None:
     """Fsyncs every directory inside ``root_dir`` (bottom-up) so newly linked/staged entries survive power loss."""
 
-    def fail_scan(error: OSError) -> None:
-        raise error
-
-    for dirpath, _dirnames, _filenames in os.walk(root_dir, topdown=False, onerror=fail_scan):
+    for dirpath, _dirnames, _filenames in os.walk(root_dir, topdown=False, onerror=_fail_scan):
         _fsync_dir(Path(dirpath))
+
+
+def _finish_transaction(root: Path, tx_dir: Path, journal: dict[str, Any], state: str) -> str:
+    """Keep the only usable backup until the installed tree has passed verification."""
+    actual, _ = hash_build(root)
+    expected = journal["new_build_sha256" if state == "done" else "old_build_sha256"]
+    if actual != expected:
+        raise AaaError("tx_dirty", "Installed build hash mismatch. Recovery material retained.")
+    if journal["state"] != state:
+        journal["state"] = state
+        _write_atomic(tx_dir / JOURNAL_NAME, json.dumps(journal, sort_keys=True).encode("utf-8"))
+    shutil.rmtree(tx_dir)
+    _fsync_dir(root)
+    return actual
 
 
 def _apply_from_journal(
@@ -1252,7 +1267,7 @@ def _apply_from_journal(
     tx_dir: Path,
     journal: dict[str, Any],
     fault: Callable[[str], None],
-) -> None:
+) -> str:
     staged_dir = tx_dir / "staged"
     replace_items: list[dict[str, Any]] = journal["replace"]
     delete_items: list[str] = journal["delete"]
@@ -1273,15 +1288,12 @@ def _apply_from_journal(
             fault("apply_replace_0")
         elif idx == len(replace_items) // 2:
             fault("apply_replace_mid")
-        _atomic_install_from(staged_dir / rel, root / rel, bool(item.get("executable", False)))
+        _atomic_install_from(staged_dir / rel, root / rel, bool(item.get("executable", False)), tx_dir)
     fault("before_cleanup")
-    journal["state"] = "done"
-    _write_atomic(tx_dir / JOURNAL_NAME, json.dumps(journal, sort_keys=True).encode("utf-8"))
-    shutil.rmtree(tx_dir)
-    _fsync_dir(root)
+    return _finish_transaction(root, tx_dir, journal, "done")
 
 
-def _rollback_from_journal(root: Path, tx_dir: Path, journal: dict[str, Any]) -> None:
+def _rollback_from_journal(root: Path, tx_dir: Path, journal: dict[str, Any]) -> str:
     backup_dir = tx_dir / "backup"
     for item in journal.get("added", []):
         rel = _validate_relpath(str(item))
@@ -1295,9 +1307,50 @@ def _rollback_from_journal(root: Path, tx_dir: Path, journal: dict[str, Any]) ->
         src = backup_dir / rel
         if not src.is_file():
             raise AaaError("tx_dirty", f"Missing backup file {rel!r} during rollback.")
-        _atomic_install_from(src, root / rel, bool(item.get("executable", False)))
-    shutil.rmtree(tx_dir)
-    _fsync_dir(root)
+        _atomic_install_from(src, root / rel, bool(item.get("executable", False)), tx_dir)
+    return _finish_transaction(root, tx_dir, journal, "rolled_back")
+
+
+def _read_journal(path: Path) -> dict[str, Any]:
+    """Validate the complete operation list before changing any live file."""
+    if not path.is_file():
+        raise AaaError("tx_dirty", "Missing transaction journal. Recovery material retained.")
+    try:
+        data = _strict_json_loads(path.read_bytes())
+        if not isinstance(data, dict) or data.get("state") not in (
+            "staging",
+            "backup",
+            "committed",
+            "done",
+            "rolled_back",
+        ):
+            raise ValueError
+        for field in ("old_build_sha256", "new_build_sha256"):
+            if not isinstance(data.get(field), str) or not re.fullmatch(r"[0-9a-f]{64}", data[field]):
+                raise ValueError
+        paths: dict[str, set[str]] = {}
+        for field in ("replace", "backed_up", "added", "delete"):
+            if not isinstance(data.get(field), list):
+                raise ValueError
+            paths[field] = set()
+            for item in data[field]:
+                if field in ("replace", "backed_up"):
+                    if not isinstance(item, dict) or not isinstance(item.get("executable"), bool):
+                        raise ValueError
+                    item = item.get("path")
+                rel = _validate_relpath(item)
+                if rel in paths[field]:
+                    raise ValueError
+                paths[field].add(rel)
+        if data["state"] in ("committed", "done", "rolled_back") and (
+            not paths["added"] <= paths["replace"]
+            or paths["delete"] & paths["replace"]
+            or paths["backed_up"] != (paths["replace"] - paths["added"]) | paths["delete"]
+        ):
+            raise ValueError
+        return data
+    except (AaaError, ValueError, RecursionError) as exc:
+        raise AaaError("tx_dirty", "Invalid transaction journal. Recovery material retained.") from exc
 
 
 def recover_build(
@@ -1319,47 +1372,18 @@ def recover_build(
     tx_dir = root / TX_DIR_NAME
     if not tx_dir.exists():
         return {"ok": True, "recovered": False, "action": "clean"}
-    journal_path = tx_dir / JOURNAL_NAME
-    if not journal_path.is_file():
-        shutil.rmtree(tx_dir)
-        _fsync_dir(root)
-        return {"ok": True, "recovered": True, "action": "aborted_uncommitted"}
-    try:
-        journal = _strict_json_loads(journal_path.read_bytes())
-    except AaaError:
-        shutil.rmtree(tx_dir)
-        _fsync_dir(root)
-        return {"ok": True, "recovered": True, "action": "aborted_corrupt_journal"}
-
-    state = journal.get("state")
-    if state in ("staging", "backup", "done"):
-        shutil.rmtree(tx_dir)
-        _fsync_dir(root)
-        return {"ok": True, "recovered": True, "action": "cleaned_" + str(state)}
+    journal = _read_journal(tx_dir / JOURNAL_NAME)
+    state = journal["state"]
     if state != "committed":
-        raise AaaError("tx_dirty", f"Unknown transaction journal state {state!r}.")
+        _finish_transaction(root, tx_dir, journal, state)
+        return {"ok": True, "recovered": True, "action": "cleaned_" + state}
 
-    # Clean up any stray swap temp files left by a mid-rename crash.
-    for dirpath, dirnames, filenames in os.walk(root):
-        cur = Path(dirpath)
-        if cur == root and TX_DIR_NAME in dirnames:
-            dirnames.remove(TX_DIR_NAME)
-        for name in filenames:
-            if name.endswith(".aaa_swap"):
-                (cur / name).unlink()
-
-    fault = _fault_hook or (lambda _stage: None)
     if prefer == "rollback":
-        _rollback_from_journal(root, tx_dir, journal)
-        cur_sha, _ = hash_build(root)
-        if cur_sha != journal.get("old_build_sha256"):
-            raise AaaError("tx_dirty", "Rollback build hash mismatch.")
+        cur_sha = _rollback_from_journal(root, tx_dir, journal)
         return {"ok": True, "recovered": True, "action": "rolled_back", "build_sha256": cur_sha}
 
-    _apply_from_journal(root, tx_dir, journal, fault)
-    cur_sha, _ = hash_build(root)
-    if cur_sha != journal.get("new_build_sha256"):
-        raise AaaError("tx_dirty", "Roll-forward build hash mismatch.")
+    fault = _fault_hook or (lambda _stage: None)
+    cur_sha = _apply_from_journal(root, tx_dir, journal, fault)
     return {"ok": True, "recovered": True, "action": "rolled_forward", "build_sha256": cur_sha}
 
 
@@ -1533,11 +1557,7 @@ def apply_patch(
     _write_atomic(tx_dir / JOURNAL_NAME, json.dumps(journal, sort_keys=True).encode("utf-8"))
     fault("after_commit")
 
-    _apply_from_journal(root, tx_dir, journal, fault)
-
-    final_sha, _ = hash_build(root)
-    if final_sha != manifest["new_build_sha256"]:
-        raise AaaError("bad_checksum", "Final patched build digest does not match manifest.")
+    final_sha = _apply_from_journal(root, tx_dir, journal, fault)
 
     return {
         "ok": True,
@@ -1742,7 +1762,7 @@ def make_pack(
 
     # Pass 1: stream each source file to compute size and MD5 without loading whole packs into RAM.
     files: list[tuple[str, Path, int, bytes]] = []  # (pck_path, src_path, size, md5)
-    for dirpath, dirnames, filenames in os.walk(src_root):
+    for dirpath, dirnames, filenames in os.walk(src_root, onerror=_fail_scan):
         cur = Path(dirpath)
         dirnames.sort()
         filenames.sort()

@@ -1076,3 +1076,121 @@ def test_godot_pack_loader_check(tmp_path: Path, keypair: tuple[str, str]) -> No
     # Budget: mounting a pack in 50 ms on a 2020 desktop core (test allows 2x = 100 ms).
     assert 0.0 <= float(report["load_ms"]) <= 100.0, report
     assert int(report["memory_bytes"]) >= 0
+
+
+@pytest.mark.parametrize("operation", ["build", "pack"])
+def test_incomplete_scan_cannot_produce_a_partial_release(
+    tmp_path: Path, keypair: tuple[str, str], monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    src = tmp_path / "content"
+    nested = src / "levels"
+    nested.mkdir(parents=True)
+    (src / "intro.txt").write_bytes(b"intro")
+    (nested / "one.txt").write_bytes(b"level")
+    scan = os.scandir
+
+    def unreadable(path: Any) -> Any:
+        if path == nested or path == str(nested):
+            raise PermissionError("unreadable levels")
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", unreadable)
+    with pytest.raises(PermissionError, match="unreadable levels"):
+        if operation == "build":
+            patch.hash_build(src)
+        else:
+            patch.make_pack(src, tmp_path / "dlc.pck", pack_id="dlc", version="1", private_key_pem=keypair[0])
+
+
+def _interrupt_install(tmp_path: Path, keypair: tuple[str, str], stage: str) -> tuple[Path, Path]:
+    old, new = tmp_path / "old", tmp_path / "new"
+    for root in (old, new):
+        root.mkdir()
+        (root / "app").write_text(root.name)
+        (root / ".app.aaa_swap").write_text("keep the nearby file")
+        (root / "notes.aaa_swap").write_text("keep the user's notes")
+    pf = tmp_path / "update.aaapatch"
+    patch.make_patch(old, new, pf, private_key_pem=keypair[0], from_version="1", to_version="2")
+
+    def stop(current: str) -> None:
+        if current == stage:
+            raise _PowerLoss(stage)
+
+    with pytest.raises(_PowerLoss):
+        patch.apply_patch(pf, old, public_key_pem=keypair[1], _fault_hook=stop)
+    return old, new
+
+
+@pytest.mark.parametrize("damage", ["missing", "broken", "shape", "digest", "paths", "state"])
+def test_bad_journal_preserves_recovery_material(tmp_path: Path, keypair: tuple[str, str], damage: str) -> None:
+    old, _ = _interrupt_install(tmp_path, keypair, "before_cleanup")
+    tx = old / patch.TX_DIR_NAME
+    path = tx / patch.JOURNAL_NAME
+    data = json.loads(path.read_bytes())
+    if damage == "missing":
+        path.unlink()
+    elif damage == "broken":
+        path.write_bytes(b"{")
+    elif damage == "shape":
+        path.write_bytes(b"[]")
+    else:
+        if damage == "digest":
+            del data["old_build_sha256"]
+        elif damage == "paths":
+            data["backed_up"] = [{}]
+        else:
+            data["state"] = "invalid"
+        path.write_text(json.dumps(data))
+    before = _tree_snapshot(tx)
+    with pytest.raises(AaaError) as exc:
+        patch.recover_build(old)
+    assert exc.value.code == "tx_dirty"
+    assert _tree_snapshot(tx) == before
+    assert (tx / "backup" / "app").read_text() == "old"
+    assert (old / "app").read_text() == "new"
+
+
+@pytest.mark.parametrize("prefer", ["forward", "rollback"])
+def test_verify_before_removing_backups(tmp_path: Path, keypair: tuple[str, str], prefer: str) -> None:
+    old, new = _interrupt_install(tmp_path, keypair, "before_cleanup")
+    unexpected = old / "unexpected"
+    unexpected.write_text("intervening edit")
+    with pytest.raises(AaaError) as exc:
+        patch.recover_build(old, prefer=prefer)
+    assert exc.value.code == "tx_dirty"
+    tx = old / patch.TX_DIR_NAME
+    assert (tx / "backup" / "app").read_text() == "old"
+    assert (tx / patch.JOURNAL_NAME).is_file()
+    unexpected.unlink()
+    assert patch.recover_build(old, prefer=prefer)["ok"]
+    assert (old / "app").read_text() == ("new" if prefer == "forward" else "old")
+    if prefer == "forward":
+        assert _tree_snapshot(old) == _tree_snapshot(new)
+    assert not tx.exists()
+
+
+def test_install_and_recovery_leave_unrelated_swap_files_alone(tmp_path: Path, keypair: tuple[str, str]) -> None:
+    old, new = _interrupt_install(tmp_path, keypair, "after_commit")
+    assert patch.recover_build(old)["ok"]
+    assert _tree_snapshot(old) == _tree_snapshot(new)
+
+
+def test_new_install_keeps_original_until_final_hash_passes(tmp_path: Path, keypair: tuple[str, str]) -> None:
+    old, new = tmp_path / "old", tmp_path / "new"
+    for root in (old, new):
+        root.mkdir()
+        (root / "app").write_text(root.name)
+    pf = tmp_path / "install.aaapatch"
+    patch.make_patch(old, new, pf, private_key_pem=keypair[0], from_version="1", to_version="2")
+
+    def interfere(stage: str) -> None:
+        if stage == "before_cleanup":
+            (old / "extra").write_text("not in the release")
+
+    with pytest.raises(AaaError) as exc:
+        patch.apply_patch(pf, old, public_key_pem=keypair[1], _fault_hook=interfere)
+    assert exc.value.code == "tx_dirty"
+    assert (old / patch.TX_DIR_NAME / "backup" / "app").read_text() == "old"
+    (old / "extra").unlink()
+    assert patch.recover_build(old, prefer="rollback")["ok"]
+    assert (old / "app").read_text() == "old"
