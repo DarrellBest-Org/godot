@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Current catalog: **83 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 45).
+Current catalog: **84 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 44).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -199,7 +199,7 @@ is part of the first feature that needs it.
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 | G29 | [Abilities, attributes and effects](G29-abilities-and-effects.md) | 45 | Add-on |
 
-### Tools, pipeline and the agent platform (average 45)
+### Tools, pipeline and the agent platform (average 44)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -220,6 +220,7 @@ is part of the first feature that needs it.
 | T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
 | T17 | [Validated data tables](T17-validated-data-tables.md) | 50 | Tools and add-on |
+| T18 | [Build patches and add-on packs](T18-build-patches-and-add-on-packs.md) | 40 | Tools and add-on |
 
 ## Sources (opened 2026-12-21)
 

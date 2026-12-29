@@ -208,7 +208,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **83 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 45).
+Current catalog: **84 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 44).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -309,7 +309,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 | G29 | [Abilities, attributes and effects](aaa/docs/features/G29-abilities-and-effects.md) | 45 | Add-on |
 
-### Tools, pipeline and the agent platform (average 45)
+### Tools, pipeline and the agent platform (average 44)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -330,3 +330,4 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
 | T17 | [Validated data tables](aaa/docs/features/T17-validated-data-tables.md) | 50 | Tools and add-on |
+| T18 | [Build patches and add-on packs](aaa/docs/features/T18-build-patches-and-add-on-packs.md) | 40 | Tools and add-on |
