@@ -20,10 +20,14 @@ EXPECTED = {
     "build_scene",
     "scene_tree",
     "scene_edit",
+    "scene_diff",
+    "scene_merge",
     "bake",
     "export",
     "export_templates",
     "validate_assets",
+    "ui_audit",
+    "audit_assets",
     "measure_loudness",
     "render_lighting_reference",
     "make_graffiti_decal",
@@ -44,11 +48,14 @@ EXPECTED = {
     "measure_motion_blur",
     "measure_impostor_swap",
     "measure_lod_pop",
+    "lod_gate",
     "measure_sky_day",
     "measure_world_stream",
+    "measure_physics_bench",
     "make_poster_texture",
     "make_crack_texture",
     "playtest",
+    "explore",
     "compare_images",
     "view_image",
     "run_start",
@@ -144,15 +151,20 @@ async def test_fit_camera_refuses_before_rendering(tmp_path: Path, reference: st
         ("bake_wear", {"scene": "res://a.tscn"}, "wear"),
         ("bake_impostor", {"model": "res://a.tscn"}, "impostor"),
         ("measure_lod_pop", {"model": "res://a.tscn"}, "lod_pop"),
+        ("lod_gate", {"paths": ["res://a.tscn"]}, "lod_gate"),
         ("measure_sky_day", {}, "sky_day"),
         ("measure_world_stream", {}, "world_stream"),
+        ("measure_physics_bench", {}, "physics_bench"),
         ("measure_impostor_swap", {"model": "res://a.tscn", "impostor": "res://b.tscn"}, "impostor_swap"),
         ("measure_ghost_trail", {}, "ghost_trail"),
         ("measure_motion_blur", {}, "motion_blur"),
+        ("audit_assets", {}, "audit"),
+        ("ui_audit", {"scene": "res://menu.tscn"}, "ui_audit"),
+        ("explore", {"scene": "res://a.tscn", "minutes": 1.0}, "explore"),
     ],
 )
 async def test_tools_that_run_godot_on_the_project_take_turns(
-    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, str], method: str
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, object], method: str
 ) -> None:
     held: list[bool] = []
 
