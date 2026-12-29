@@ -449,14 +449,11 @@ func _check_perf_200_faces() -> Dictionary:
 		m.push_pull_face(idx_w2, -0.15)
 		m.build_array_mesh(false)
 
-	# Measure best of 5 passes (10 alternating push/pull ticks per pass) so background load spikes on a shared host
-	# do not mask true per-tick cost, while every tick in the winning pass must still meet the limit.
+	# Keep all 50 ticks so a slow pass cannot disappear from the reported maximum.
 	var pass_worst: Array[float] = []
 	var pass_median: Array[float] = []
-	var best_worst_ms := INF
-	var best_median_ms := INF
-	var best_undo_ms := INF
-	var last_samples: Array[float] = []
+	var all_samples: Array[float] = []
+	var worst_undo_ms := 0.0
 	for _pass in 5:
 		var samples: Array[float] = []
 		var p_worst := 0.0
@@ -476,16 +473,10 @@ func _check_perf_200_faces() -> Dictionary:
 			samples.append(dt)
 			p_worst = maxf(p_worst, dt)
 			p_undo = maxf(p_undo, dt_undo)
-		var sorted: Array[float] = samples.duplicate()
-		sorted.sort()
-		@warning_ignore("integer_division")
-		var p_med := float(sorted[sorted.size() / 2])
+		all_samples.append_array(samples)
 		pass_worst.append(p_worst)
-		pass_median.append(p_med)
-		best_worst_ms = minf(best_worst_ms, p_worst)
-		best_median_ms = minf(best_median_ms, p_med)
-		best_undo_ms = minf(best_undo_ms, p_undo)
-		last_samples = samples
+		pass_median.append(_median_ms(samples))
+		worst_undo_ms = maxf(worst_undo_ms, p_undo)
 
 	var mem_after := OS.get_static_memory_usage()
 	var final_manifold := m.validate_manifold()
@@ -498,17 +489,25 @@ func _check_perf_200_faces() -> Dictionary:
 
 	return {
 		"face_count": f_count,
-		"cpu_ms": best_worst_ms,
-		"median_ms": best_median_ms,
-		"worst_with_snapshot_ms": best_undo_ms,
+		"cpu_ms": pass_worst.max(),
+		"median_ms": _median_ms(all_samples),
+		"worst_with_snapshot_ms": worst_undo_ms,
 		"pass_worst_ms": pass_worst,
 		"pass_median_ms": pass_median,
-		"samples_ms": last_samples,
+		"samples_ms": all_samples,
 		"memory_bytes": maxi(0, mem_after - mem_before),
 		"initial_manifold": initial_manifold["manifold"] and initial_manifold["outward"],
 		"final_manifold": final_manifold["manifold"] and final_manifold["outward"],
 		"incremental_matches_fresh": incremental_matches_fresh,
 	}
+
+
+# Both the ten-tick pass and the full sample contain an even number of measurements.
+func _median_ms(samples: Array[float]) -> float:
+	var ordered := samples.duplicate()
+	ordered.sort()
+	var half := ordered.size() >> 1
+	return (ordered[half - 1] + ordered[half]) * 0.5
 
 
 func _check_edge_cases(_work_dir: String) -> Dictionary:

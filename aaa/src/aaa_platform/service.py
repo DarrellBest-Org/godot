@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -25,8 +26,10 @@ from aaa_platform import (
     impostors,
     motion_blur,
     posefit,
+    recording,
     scan,
     splats,
+    tables,
     tilewear,
     treegrow,
     wear,
@@ -34,12 +37,16 @@ from aaa_platform import (
     world,
 )
 from aaa_platform import compare as image_compare
+from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
 from aaa_platform import loudness as audio_loudness
+from aaa_platform import patch as patch_tools
+from aaa_platform import physics_bench as phys_bench
 from aaa_platform import reference as lighting_reference
 from aaa_platform import scene_diff as scene_diff_mod
 from aaa_platform import survey as reality
 from aaa_platform import ui_audit as ui_auditor
+from aaa_platform.audit import DEFAULT_MAX_MATERIALS, DEFAULT_MAX_TEXELS_PER_METER, AssetAuditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
 from aaa_platform.config import PINNED_BLENDER, PINNED_GODOT, Settings
@@ -122,6 +129,7 @@ class Platform:
         self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
         self.validator = AssetValidator(self.settings, self.godot)
+        self.auditor = AssetAuditor(self.settings)
 
     # --- environment ----------------------------------------------------------------------------------------
 
@@ -189,6 +197,27 @@ class Platform:
             else self.settings.artifacts / "ui_audit" / Path(scene.removeprefix("res://")).stem
         )
         return ui_auditor.audit_scene(self.godot, scene, folder, expansion=expansion, rendered=rendered)
+
+    def audit(
+        self,
+        under: list[str] | None = None,
+        *,
+        max_texture: int = DEFAULT_MAX_TEXTURE,
+        max_materials: int = DEFAULT_MAX_MATERIALS,
+        max_texels_per_meter: float = DEFAULT_MAX_TEXELS_PER_METER,
+        use_cache: bool = True,
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Space- and time-waste audit extending validate: unused/unsure assets, duplicates, oversized or
+        uncompressed/unmipmapped textures, meshes without LODs, too many materials, and empty _process scripts."""
+        return self.auditor.audit(
+            under,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        )
 
     def import_assets(self) -> dict[str, Any]:
         # Fetch first, as every other Godot command does (Godot.ensure_imported): a fresh clone has the downloads'
@@ -289,6 +318,63 @@ class Platform:
             spot=spot,
             record_fps=record_fps,
             keep_frames=keep_frames,
+        )
+
+    def explore(
+        self,
+        scene: str | None = None,
+        *,
+        minutes: float = 10.0,
+        seed: int = 0,
+        cell_size: float = 1.5,
+        fall_depth: float = 6.0,
+        stop_when_explored: bool = False,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        out: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) on `scene` for up to `minutes` of game
+        time, renders the annotated coverage map PNG with marked faults, and returns the report."""
+        qa_explore.check_args(minutes, cell_size, fall_depth)
+        if scene is not None:
+            self.settings.inside_project(scene)
+        out_dir = self._path(out, write=True) if out else None
+        run_report = self.godot.explore(
+            scene=scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            quality=quality,
+            resolution=resolution,
+            headless=headless,
+            timeout=timeout,
+        )
+        artifacts = Path(run_report["artifacts"])
+        explore_json = artifacts / "explore.json"
+        if not explore_json.is_file():
+            raise AaaError("explore_failed", "The explore run wrote no explore.json.", artifacts=str(artifacts))
+        explore_data: dict[str, Any] = json.loads(explore_json.read_text(encoding="utf-8"))
+        destination = out_dir if out_dir is not None else artifacts
+        destination.mkdir(parents=True, exist_ok=True)
+        coverage_map = qa_explore.render_coverage_map(
+            explore_data,
+            destination / "coverage_map.png",
+            title=f"Explore: {scene or 'main'} (seed {seed})",
+        )
+        if out_dir is not None and out_dir != artifacts:
+            shutil.copy2(explore_json, out_dir / "explore.json")
+            explore_json = out_dir / "explore.json"
+        return qa_explore.summarize(
+            run_report,
+            explore_data,
+            scene=scene,
+            minutes=minutes,
+            coverage_map=coverage_map,
+            explore_json=explore_json,
         )
 
     def session(
@@ -421,6 +507,21 @@ class Platform:
         return splats.convert_ply(
             ply_path, destination, min_opacity=min_opacity, source=source, author=author, licence=licence
         )
+
+    def data_check(self, manifest: str) -> dict[str, Any]:
+        """Validates every CSV/JSON game data table in ``manifest`` against its schema and cross-table links."""
+        manifest_path = self._path(manifest)
+        return tables.check_tables(manifest_path, readable=self.settings.readable)
+
+    def data_build(self, manifest: str, out: str | None = None) -> dict[str, Any]:
+        """Validates every table in ``manifest`` and compiles them into one compact ``.aaatab`` binary."""
+        manifest_path = self._path(manifest)
+        destination = (
+            self._path(out, write=True)
+            if out
+            else self.settings.writable(self.settings.artifacts / "tables" / f"{manifest_path.stem}.aaatab")
+        )
+        return tables.build_tables(manifest_path, destination, readable=self.settings.readable)
 
     def foliage_reduce(
         self,
@@ -819,6 +920,81 @@ class Platform:
         report["plot"] = str(world.plot(run, flight, title, folder / "world_stream.png"))
         report |= {"folder": str(folder), "log": log}
         (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def physics_bench(
+        self,
+        *,
+        scenes: list[str] | None = None,
+        counts: list[int] | None = None,
+        seed: int = phys_bench.DEFAULT_SEED,
+        warmup_steps: int = phys_bench.DEFAULT_WARMUP_STEPS,
+        steps: int = phys_bench.DEFAULT_STEPS,
+        limit_ms: float = phys_bench.DEFAULT_LIMIT_MS,
+        limit_bodies: int = phys_bench.DEFAULT_LIMIT_BODIES,
+        rendered: bool = False,
+        record_fps: int | None = None,
+        keep_frames: bool = False,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """60 Hz 3D physics benchmark (G13, ``addons/aaa_harness/physics_bench.gd``): measures falling boxes, stacked
+        wall, ragdolls, moving characters and ray casts, reports engine, processor, thread count, active body counts,
+        step timings, memory and an honest pass/fail check against the 5,000-body 4 ms/step bar. Headless unless
+        ``rendered`` or ``record_fps`` is set; ``record_fps`` captures ``clip.mp4`` and ``sheet.png`` of the debug
+        view."""
+        config = phys_bench.BenchConfig(
+            scenes=tuple(scenes) if scenes else phys_bench.SCENES,
+            counts=tuple(counts) if counts is not None else None,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered or record_fps is not None,
+            record_fps=record_fps,
+        )
+        config.check()
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "physics_bench"
+        folder.mkdir(parents=True, exist_ok=True)
+        raw_file = folder / "raw.json"
+        raw_file.unlink(missing_ok=True)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(config.request(raw_file), indent=2), encoding="utf-8")
+        # The encoder may remove its complete input directory. Never reuse a prior run's frames.
+        frames_dir = Path(tempfile.mkdtemp(prefix="frames-", dir=folder)) if record_fps is not None else None
+        godot_args = (
+            recording.movie_args(frames_dir, record_fps) if frames_dir is not None and record_fps is not None else None
+        )
+        timeout = 1800.0 if record_fps is not None else 600.0
+        try:
+            script_result = self.godot.run_script(
+                "res://addons/aaa_harness/physics_bench.gd",
+                [str(request_file)],
+                timeout=timeout,
+                rendered=config.rendered,
+                godot_args=godot_args,
+            )
+        except AaaError as error:
+            if frames_dir is not None and record_fps is not None:
+                error.details["recording"] = recording.finish(
+                    frames_dir, record_fps, keep_frames=keep_frames, complete=False
+                )
+            raise
+        if not raw_file.is_file():
+            raise AaaError(
+                "physics_bench_failed",
+                "physics_bench.gd wrote no report.",
+                tail=script_result["lines"][-20:],
+                log=script_result["log"],
+            )
+        raw = json.loads(raw_file.read_text(encoding="utf-8"))
+        report = phys_bench.summarise(raw, limit_ms=limit_ms, limit_bodies=limit_bodies)
+        if frames_dir is not None and record_fps is not None:
+            report["recording"] = recording.finish(frames_dir, record_fps, keep_frames=keep_frames, complete=True)
+        summary_path = folder / "SUMMARY.md"
+        summary_path.write_text(phys_bench.summary_markdown(report), encoding="utf-8")
+        report |= {"folder": str(folder), "summary": str(summary_path), "log": script_result["log"]}
+        (folder / "physics_bench.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def sky_day(
@@ -1362,6 +1538,93 @@ class Platform:
         }
         (out / "stability.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
+
+    # --- delta patches and signed add-on packs (T18) -------------------------------------------------------
+
+    def patch_keygen(self, private_out: str, public_out: str, *, bits: int = 2048) -> dict[str, Any]:
+        """Generates an RSA signing keypair and writes private and public PEM files."""
+        priv_path = self._path(private_out, write=True)
+        pub_path = self._path(public_out, write=True)
+        priv_pem, pub_pem = patch_tools.generate_keypair(bits=bits)
+        priv_path.parent.mkdir(parents=True, exist_ok=True)
+        pub_path.parent.mkdir(parents=True, exist_ok=True)
+        priv_path.write_text(priv_pem, encoding="utf-8")
+        pub_path.write_text(pub_pem, encoding="utf-8")
+        key_id = patch_tools.public_key_id(patch_tools.load_public_key(pub_pem))
+        return {"ok": True, "private_key": str(priv_path), "public_key": str(pub_path), "bits": bits, "key_id": key_id}
+
+    def patch_make(
+        self,
+        old_dir: str,
+        new_dir: str,
+        out_patch: str,
+        *,
+        key_path: str,
+        from_version: str = "1.0.0",
+        to_version: str = "1.0.1",
+    ) -> dict[str, Any]:
+        """Builds a signed, checksummed binary delta patch from ``old_dir`` to ``new_dir``."""
+        old_p = self._path(old_dir)
+        new_p = self._path(new_dir)
+        out_p = self._path(out_patch, write=True)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Private key file not found: {key_p}")
+        return patch_tools.make_patch(
+            old_p,
+            new_p,
+            out_p,
+            private_key_pem=key_p.read_text(encoding="utf-8"),
+            from_version=from_version,
+            to_version=to_version,
+        )
+
+    def patch_check(self, patch_path: str, *, key_path: str, build_dir: str | None = None) -> dict[str, Any]:
+        """Verifies a patch's RSA signature, payload checksums and optional compatibility with ``build_dir``."""
+        patch_p = self._path(patch_path)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Public key file not found: {key_p}")
+        build_p = self._path(build_dir) if build_dir is not None else None
+        return patch_tools.check_patch(patch_p, public_key_pem=key_p.read_text(encoding="utf-8"), build_dir=build_p)
+
+    def patch_apply(self, patch_path: str, build_dir: str, *, key_path: str, dry_run: bool = False) -> dict[str, Any]:
+        """Verifies and crash-safely applies a signed patch to ``build_dir``."""
+        patch_p = self._path(patch_path)
+        build_p = self._path(build_dir, write=not dry_run)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Public key file not found: {key_p}")
+        return patch_tools.apply_patch(
+            patch_p, build_p, public_key_pem=key_p.read_text(encoding="utf-8"), dry_run=dry_run
+        )
+
+    def patch_pack(
+        self,
+        source_dir: str,
+        out_pck: str,
+        *,
+        pack_id: str,
+        version: str,
+        key_path: str,
+        game_version: str = "1.0.0",
+        allowed_folder: str | None = None,
+    ) -> dict[str, Any]:
+        """Builds a folder-scoped Godot ``.pck`` archive and signed ``.aaapack.json`` manifest."""
+        src_p = self._path(source_dir)
+        out_p = self._path(out_pck, write=True)
+        key_p = self._path(key_path)
+        if not key_p.is_file():
+            raise AaaError("bad_key", f"Private key file not found: {key_p}")
+        return patch_tools.make_pack(
+            src_p,
+            out_p,
+            pack_id=pack_id,
+            version=version,
+            private_key_pem=key_p.read_text(encoding="utf-8"),
+            game_version=game_version,
+            allowed_folder=allowed_folder,
+        )
 
     # --- helpers --------------------------------------------------------------------------------------------
 

@@ -8,6 +8,7 @@ import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import pytest
@@ -344,6 +345,15 @@ def test_push_pull_200_face_room_meets_cost_budget(blockout_report: tuple[Path, 
     perf = report["perf"]
     assert perf["face_count"] >= 200, perf
     assert perf["initial_manifold"] and perf["final_manifold"] and perf["incremental_matches_fresh"], perf
+    samples = perf["samples_ms"]
+    assert len(samples) == 50
+    assert report["cpu_ms"] == perf["cpu_ms"] == max(samples)
+    assert perf["median_ms"] == pytest.approx(median(samples))
+    assert perf["worst_with_snapshot_ms"] >= report["cpu_ms"]
+    passes = [samples[i : i + 10] for i in range(0, 50, 10)]
+    assert perf["pass_worst_ms"] == [max(group) for group in passes]
+    assert perf["pass_median_ms"] == pytest.approx([median(group) for group in passes])
+    print(f"Push/pull on {perf['face_count']} faces in ms, median {perf['median_ms']}, max {perf['cpu_ms']}")
     # Single worst tick must stay within 2x of the 5 ms desktop budget (10 ms), median within 5 ms, memory < 32 MiB.
     assert report["cpu_ms"] <= PUSH_PULL_TEST_LIMIT_MS, perf
     assert perf["median_ms"] <= PUSH_PULL_DESKTOP_BUDGET_MS, perf
