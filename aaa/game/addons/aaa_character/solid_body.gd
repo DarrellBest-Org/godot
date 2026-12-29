@@ -13,6 +13,7 @@ const LEAN := 1.1  # the most (radians) that a hand turns in the wrist to lie on
 const HOME := 0.12  # seconds in which most of the way back to the animation is done
 const AHEAD := 0.08  # seconds that an arm looks ahead, and takes to give way
 const CUT := 0.3  # metres that a hand moves in one frame only when the animation jumps
+const START := 150.0  # and how fast (metres a second, every second) it speeds up only then: twice a boxer's punch
 
 ## For each bone the tube of skin around it: `low` and `high` along the bone, whether it `ends` there, and `far`, how far
 ## out the skin is.
@@ -161,13 +162,14 @@ func _clear(rig: Skeleton3D, arm: Dictionary, delta: float) -> void:
 	arm.ahead = hand.basis.y.normalized()  # to the fingertips
 	var pose: Array[Vector3] = [lower.origin, hand.origin, hand.origin + arm.ahead * arm.reach]
 	var by: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]  # how far elbow, wrist and fingertips move
+	var jumped := arm.has("pose") and _jumps(arm, pose[1], delta)
 	if quickest > 0.0 and arm.has("goal") and delta == 0.0:  # the skeleton is brought up to date within a frame
 		for k in 3:
 			by[k] = arm.by[k]
 		_look(0.0)
 		_solve(arm, pose, by)
 		arm.by = by
-	elif quickest > 0.0 and arm.has("goal") and pose[1].distance_to(arm.pose[1]) < CUT:
+	elif quickest > 0.0 and arm.has("goal") and not jumped:
 		# Where they will have to be: from where they had to be, on the way back to where the animation has them.
 		var later := AHEAD / delta
 		var then: Array[Vector3] = []
@@ -203,6 +205,7 @@ func _clear(rig: Skeleton3D, arm: Dictionary, delta: float) -> void:
 		arm.speed = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 	arm.by = by
 	if delta > 0.0 or not arm.has("pose"):
+		arm.step = pose[1] - arm.pose[1] if arm.has("pose") and not jumped else Vector3.ZERO
 		arm.pose = pose
 		arm.was = upper.origin
 	if by[0] == Vector3.ZERO and by[1] == Vector3.ZERO and by[2] == Vector3.ZERO:
@@ -217,6 +220,12 @@ func _clear(rig: Skeleton3D, arm: Dictionary, delta: float) -> void:
 	rig.set_bone_pose_rotation(arm.bones[0], up.inverse() * first)
 	rig.set_bone_pose_rotation(arm.bones[1], first.inverse() * second)
 	rig.set_bone_pose_rotation(arm.bones[2], second.inverse() * third)
+
+
+## Whether a hand is somewhere else than an arm could have brought it since the last frame.
+func _jumps(arm: Dictionary, wrist: Vector3, delta: float) -> bool:
+	var step: Vector3 = wrist - arm.pose[1]
+	return step.length() > CUT or (delta > 0.0 and (step - arm.get("step", Vector3.ZERO)).length() > START * delta * delta)
 
 
 ## Changes `by`, how far elbow, wrist and fingertips are from `pose`, until the arm is out of the body.
