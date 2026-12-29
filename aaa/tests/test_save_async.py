@@ -118,6 +118,36 @@ def test_live_world_mutation_during_save_does_not_change_file(
 
 
 @pytest.mark.godot
+def test_queued_packed_sections_keep_their_submitted_values(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    packed = report["packed_sections"]
+    assert packed["queued"] and packed["saved"], packed
+    assert (packed["byte"], packed["name"]) == (7, "before"), packed
+    assert packed["typed_header_unchanged"]
+    assert packed["async_dimensions"] == packed["sync_dimensions"] == [16, 9]
+    assert packed["typed_thumbnail"] and packed["typed_bytes"] and packed["typed_sync_matches"], packed
+
+
+@pytest.mark.godot
+def test_cancelling_a_detached_middle_job_preserves_fifo(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    chain = report["detached_cancel"]
+    assert chain["cancelled"] and chain["saved"] and chain["idle"], chain
+    assert chain["drained"] and chain["order"] == [1, 3], chain
+
+
+@pytest.mark.godot
+def test_shutdown_rejects_saves_from_finish_callbacks(async_save_report: tuple[Path, dict[str, Any]]) -> None:
+    _, report = async_save_report
+    shutdown = report["shutdown_callbacks"]
+    assert shutdown["finished"] and shutdown["idle"], shutdown
+    assert shutdown["codes"] == ["shutting_down", "shutting_down"], shutdown
+    assert shutdown["sync_codes"] == ["shutting_down"], shutdown
+    assert shutdown["sibling_when_notified"] == ["cancelled"], shutdown
+    assert not shutdown["wrote_retry"] and shutdown["reusable"], shutdown
+
+
+@pytest.mark.godot
 def test_two_saves_queue_in_fifo_order(async_save_report: tuple[Path, dict[str, Any]]) -> None:
     _, report = async_save_report
     q = report["queue"]
@@ -254,7 +284,10 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
         str(kill_dir),
         "kill_mid_save",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # An undrained Windows pipe can block the child before the save even starts.
+    log_path = kill_dir / "interrupted-save.log"
+    with log_path.open("wb") as stream:
+        proc = subprocess.Popen(cmd, stdout=stream, stderr=subprocess.STDOUT)
     flag_path = kill_dir / "kill_now.flag"
     tmp_path_file = kill_dir / "kill_slot.aaasave.tmp"
     deadline = time.monotonic() + 60.0
@@ -274,11 +307,12 @@ def test_quit_and_sigkill_mid_save_leave_last_good_save(tmp_path: Path) -> None:
             time.sleep(0.001)
         if not killed and proc.poll() is None:
             proc.kill()
-        out, _ = proc.communicate(timeout=15)
+        proc.wait(timeout=15)
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+    out = log_path.read_text(encoding="utf-8", errors="replace")
     assert killed and proc.returncode != 0 and "UNEXPECTED_COMPLETE" not in out, (killed, proc.returncode, out)
 
     good_sha = json.loads((kill_dir / "kill_ready.json").read_text(encoding="utf-8"))["good_sha"]
