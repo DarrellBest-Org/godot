@@ -286,32 +286,43 @@ def settled(points: np.ndarray, posed: np.ndarray, at: Joint, reach: float, near
     outside = _step(-0.02, 0.05, off @ ahead) * (at.share > 0.0)
     much = 0.4 + 0.6 * _step(0.2 * reach, reach, off @ down)
     out = posed + (much * outside)[:, None] * (straight(points, at) - posed)
-    # As the thigh sees it: along it, behind it and across it.
-    seen = Rotation.from_rotvec(-at.turn).apply(out - at.centre)
-    along, high, beside = seen @ down, seen @ ahead, seen @ axis
-    here = np.flatnonzero(
-        (off @ ahead > -0.01)
-        & (along > -0.06)
-        & (along < 0.36)
-        & (high > 0.0)
-        & (np.abs(beside) < 0.13)
-        & (at.share > 0)
-    )
-    steps, rows = np.arange(-0.04, 0.3405, 0.005), np.arange(-0.11, 0.1105, 0.005)
-    skin = LinearNDInterpolator(np.c_[along, beside][here], high[here])(*np.meshgrid(steps, rows, indexing="ij"))
-    more = np.zeros_like(skin)
-    for k in range(len(rows)):
-        got = np.flatnonzero(~np.isnan(skin[:, k]))
-        if len(got) > 2:
-            more[got, k] = _taut(steps[got], skin[got, k]) - skin[got, k]
-    more *= _step(0.0, np.radians(80.0), np.linalg.norm(at.turn)) * _step(0.11, 0.05, np.abs(rows))
-    more = gaussian_filter1d(gaussian_filter1d(more, 2.0, axis=0), 2.0, axis=1)
-    adds = np.zeros(len(points))
-    adds[here] = RegularGridInterpolator((steps, rows), more, bounds_error=False, fill_value=0.0)(
-        np.c_[along, beside][here]
-    )
-    adds = spread(adds * _step(0.0, 0.04, high) * outside, near, points, 0.004)
-    return out + adds[:, None] * Rotation.from_rotvec(at.turn).apply(ahead)
+    # Seen from the thigh, a string pulled along it from the knee over the buttock leaves no dent: first over its back,
+    # then over its outer side, where the hollow behind the hip's bone lies.
+    much = _step(0.0, np.radians(50.0), np.linalg.norm(at.turn))
+    aside = axis * (np.sign(axis[0] * at.centre[0]) or 1.0)
+    for way, across, low in ((ahead, axis, -0.03), (aside, ahead, 0.0)):
+        seen = Rotation.from_rotvec(-at.turn).apply(out - at.centre)
+        along, high, beside = seen @ down, seen @ way, seen @ across
+        here = np.flatnonzero(
+            (off @ way > low - 0.02)
+            & (off @ ahead > -0.05)
+            & (along > -0.06)
+            & (along < 0.36)
+            & (high > low)
+            & (np.abs(beside) < 0.17)
+            & (at.share > 0)
+        )
+        steps, rows = np.arange(-0.04, 0.3405, 0.005), np.arange(-0.15, 0.1505, 0.005)
+        skin = LinearNDInterpolator(np.c_[along, beside][here], high[here])(*np.meshgrid(steps, rows, indexing="ij"))
+        more = np.zeros_like(skin)
+        for k in range(len(rows)):
+            got = np.flatnonzero(~np.isnan(skin[:, k]))
+            if len(got) > 2:
+                # Flesh is rounder than a string: no corners either, but for the ends, which stay.
+                string = _taut(steps[got], skin[got, k])
+                ends = _step(0.0, 0.04, steps[got] - steps[got[0]]) * _step(0.0, 0.06, steps[got[-1]] - steps[got])
+                round_ = gaussian_filter1d(string, 6.0, mode="nearest")
+                more[got, k] = string + ends * (round_ - string) - skin[got, k]
+        # The groin in front stays a fold.
+        more *= much * (_step(0.15, 0.10, np.abs(rows)) if way is ahead else _step(-0.05, 0.0, rows))
+        more = gaussian_filter1d(gaussian_filter1d(more, 2.0, axis=0), 2.0, axis=1)
+        adds = np.zeros(len(points))
+        adds[here] = RegularGridInterpolator((steps, rows), more, bounds_error=False, fill_value=0.0)(
+            np.c_[along, beside][here]
+        )
+        adds = spread(adds * _step(low, low + 0.05, high) * (at.share > 0.0), near, points, 0.004)
+        out = out + adds[:, None] * Rotation.from_rotvec(at.turn).apply(way)
+    return out
 
 
 def two_rows(posed: np.ndarray, at: Joint, apart: float) -> np.ndarray:

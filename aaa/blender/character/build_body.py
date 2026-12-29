@@ -187,6 +187,15 @@ class Maker:
     def body(self, settings: np.ndarray) -> np.ndarray:
         pairs = {file: float(x) for (files, _), x in zip(PAIRS.values(), settings[3:], strict=True) for file in files}
         out = make_human.person(self.sex, *settings[:3], pairs)
+        joints = dict(zip(self.rig.names, self.rig.heads @ out, strict=True))
+        shown = np.zeros(len(out), bool)  # the points that say where the joints are stay
+        shown[self.skin] = shown[self.cloth] = True
+        moves = np.zeros_like(out)
+        for side in ("Left", "Right"):
+            share = np.where(shown, self.rig.weights[:, self.rig.names.index(side + "UpperLeg")], 0.0)
+            hip, knee = joints[side + "UpperLeg"], joints[side + "LowerLeg"]
+            moves += anatomy.laid(out, self.triangles, share, hip, knee, float(settings[0]))
+        out = out + moves
         return out - [0.0, out[self.skin, 1].min(), 0.0]
 
     def fit(self, wanted: dict[str, float], start: np.ndarray | None = None) -> tuple[np.ndarray, dict[str, float]]:

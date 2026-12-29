@@ -1656,6 +1656,9 @@ Before those, five modifiers change what an animation left undone, by what was m
 | `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 
+`AaaFist.close(body.skeleton, "Left")` closes a hand to a fist: fingertips on the palm, the thumb across index and middle
+finger. A third argument from 0 to 1 closes it partly.
+
 On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaJointLimits`, `AaaPelvis` and
 `AaaCollarbones` need only the humanoid bones, `AaaForearms` the twist bones, `AaaSolidBody` the `tubes` and `forearm` of a `body.json` (`solids.py`).
 

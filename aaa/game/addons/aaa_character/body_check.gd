@@ -59,6 +59,7 @@ func _run() -> void:
 		report.collarbones = await _collarbones(body)
 		report.pelvis = await _pelvis(body)
 		report.limits = await _limits(body)
+		report.fist = await _fist(body)
 		report.forearms = await _forearms(body)
 		report.pushed = await _pushed(body)
 		report.led = await _led(body)
@@ -159,6 +160,31 @@ func _pelvis(body: AaaBody) -> Dictionary:
 			off.append(rad_to_deg(posed[k].basis.get_rotation_quaternion().angle_to(seen[k].basis.get_rotation_quaternion())))
 		var moved := maxf(posed[2].origin.distance_to(seen[2].origin), posed[3].origin.distance_to(seen[3].origin))
 		out["%s %d" % [pose[0], int(pose[1])]] = [snappedf(off[0], 0.1), snappedf(maxf(off[1], maxf(off[2], off[3])), 0.01), snappedf(moved, 0.0001)]
+		rig.reset_bone_poses()
+	return out
+
+
+## Closes both hands: where the thumb's tip lies along the middle finger's segment between the knuckles (0 to 1), and how
+## far (metres) it and that segment, and the fingertips' and the palm's bones, are apart.
+func _fist(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	for side: String in ["Left", "Right"]:
+		AaaFist.close(rig, side)
+		var at := {}
+		var look := func() -> void:
+			for bone: String in ["Hand", "ThumbDistal", "MiddleIntermediate", "MiddleDistal"]:
+				at[bone] = rig.get_bone_global_pose(rig.find_bone(side + bone))
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		var tip: Vector3 = at.ThumbDistal * Vector3(0.0, 0.024, 0.0)
+		var from: Vector3 = at.MiddleIntermediate.origin
+		var to: Vector3 = at.MiddleDistal.origin
+		var finger: Vector3 = at.Hand.affine_inverse() * (at.MiddleDistal * Vector3(0.0, 0.02, 0.0))
+		var share := (tip - from).dot(to - from) / (to - from).length_squared()
+		out[side] = [snappedf(share, 0.01), snappedf(tip.distance_to(from.lerp(to, share)), 0.0001), snappedf(finger.z, 0.0001)]
 		rig.reset_bone_poses()
 	return out
 
