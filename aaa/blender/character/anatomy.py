@@ -303,6 +303,9 @@ def relief(
     return raised
 
 
+FLANK = 0.6  # how much of the dip between waist and thigh fills up
+
+
 def laid(
     vertices: np.ndarray, triangles: np.ndarray, share: np.ndarray, hip: np.ndarray, knee: np.ndarray, muscle: float
 ) -> np.ndarray:
@@ -337,3 +340,35 @@ def laid(
     moves = np.interp(high, steps, less) * ahead_of + np.interp(high, steps, more) * (1.0 - ahead_of)
     moves *= np.clip(share, 0.0, 1.0) * ((high > 0.0) & (high < 1.0))
     return -moves[:, None] * ahead
+
+
+def flanked(
+    vertices: np.ndarray, triangles: np.ndarray, share: np.ndarray, hip: np.ndarray, knee: np.ndarray
+) -> np.ndarray:
+    """How far each vertex moves outwards to give both hips a person's outline. Seen from the front it runs nearly
+    straight from the waist over the hip's bone to the middle of the thigh, with a shallow dip behind that bone.
+    MakeHuman's men are caved in there, and more so with a raised thigh. ``share`` is how much of each vertex belongs to
+    the trunk and the thighs, not to the arms; ``hip`` and ``knee`` are the left ones."""
+    long = hip[1] - knee[1]
+    steps = np.linspace(-0.6, 0.35, 77)  # from the middle of the thigh to the waist, in lengths of the thigh
+    high, far = (vertices[:, 1] - hip[1]) / long, np.abs(vertices[:, 0])
+    sides = triangles[(share[triangles] > 0.9).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    places = np.linspace(0.0, 1.0, 9)[:, None]
+    level, off = (((1.0 - places) * v[sides[:, 0]] + places * v[sides[:, 1]]).ravel() for v in (high, far))
+    edge = np.array([np.max(off[np.abs(level - step) < 0.015], initial=0.0) for step in steps])
+    corners: list[int] = []  # of a string around the outside
+    for i in range(len(steps)):
+        while len(corners) > 1:
+            a, b = corners[-2:]
+            if (edge[b] - edge[a]) * (steps[i] - steps[a]) > (edge[i] - edge[a]) * (steps[b] - steps[a]):
+                break
+            corners.pop()
+        corners.append(i)
+    dip = np.interp(steps, steps[corners], edge[corners]) - edge
+    more = gaussian_filter1d(FLANK * dip, 3.0, mode="constant")
+    within = np.clip(np.interp(high, steps, edge), 1e-6, None)
+    bone = np.interp(high, [-1.0, 0.0], [knee[0], hip[0]])  # what lies further in than the bone stays
+    part = np.clip((far - bone) / np.maximum(within - bone, 1e-6), 0.0, 1.0)
+    moves = np.zeros_like(vertices)
+    moves[:, 0] = np.sign(vertices[:, 0]) * np.interp(high, steps, more, 0.0, 0.0) * part * np.clip(share, 0.0, 1.0)
+    return moves

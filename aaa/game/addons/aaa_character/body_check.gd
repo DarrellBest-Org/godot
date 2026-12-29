@@ -59,6 +59,7 @@ func _run() -> void:
 		report.collarbones = await _collarbones(body)
 		report.pelvis = await _pelvis(body)
 		report.limits = await _limits(body)
+		report.reach = await _reach(body)
 		report.fist = await _fist(body)
 		report.forearms = await _forearms(body)
 		report.pushed = await _pushed(body)
@@ -210,6 +211,48 @@ func _limits(body: AaaBody) -> Dictionary:
 			out["%s %d %s" % [pose[0], int(pose[1]), side]] = snappedf(seen.angle, 0.1)
 			rig.reset_bone_poses()
 	body.solid_body.active = true
+	return out
+
+
+## Turns joints that move every way further than people can, around axes of the skeleton at rest (`null` is along the
+## bone): how far (degrees) they turn, all bones of a row together. The right side gets the mirror image.
+func _reach(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	body.solid_body.active = false
+	body.collarbones.active = false
+	body.pelvis.active = false
+	for pose: Array in [
+		["leg_front", ["UpperLeg"], Vector3.LEFT, 90.0], ["leg_too_far_front", ["UpperLeg"], Vector3.LEFT, 170.0], ["leg_back", ["UpperLeg"], Vector3.RIGHT, 80.0],
+		["leg_out", ["UpperLeg"], Vector3.BACK, 100.0], ["leg_in", ["UpperLeg"], Vector3.FORWARD, 90.0], ["leg_turned", ["UpperLeg"], null, 120.0],
+		["arm_front", ["UpperArm"], Vector3.DOWN, 90.0], ["arm_up", ["UpperArm"], Vector3.BACK, 130.0], ["arm_back", ["UpperArm"], Vector3.UP, 100.0], ["arm_behind", ["UpperArm"], Vector3(1.0, 1.0, 0.0), 85.0], ["arm_turned", ["UpperArm"], null, 170.0], ["arm_turned_out", ["UpperArm"], null, -170.0],
+		["toes_up", ["Toes"], Vector3.LEFT, 120.0], ["toes_down", ["Toes"], Vector3.RIGHT, 90.0],
+		["trunk_little", ["Spine", "Chest", "UpperChest"], Vector3.RIGHT, 20.0], ["trunk_front", ["Spine", "Chest", "UpperChest"], Vector3.RIGHT, 50.0], ["trunk_back", ["Spine", "Chest", "UpperChest"], Vector3.LEFT, 30.0], ["trunk_side", ["Spine", "Chest", "UpperChest"], Vector3.BACK, 30.0], ["trunk_turned", ["Spine", "Chest", "UpperChest"], null, 40.0],
+		["neck_front", ["Neck", "Head"], Vector3.RIGHT, 70.0], ["neck_back", ["Neck", "Head"], Vector3.LEFT, 70.0], ["neck_side", ["Neck", "Head"], Vector3.BACK, 60.0], ["neck_turned", ["Neck", "Head"], null, 80.0],
+	]:
+		for side: String in ["Left", "Right"] if (pose[1] as Array).size() == 1 else [""]:
+			var bones := (pose[1] as Array).map(func(n: String) -> int: return rig.find_bone(side + n))
+			for bone: int in bones:
+				var over := rig.get_bone_global_rest(bone).basis.get_rotation_quaternion()
+				var axis: Vector3 = over.inverse() * (pose[2] as Vector3) if pose[2] != null else Vector3.UP
+				if pose[2] != null and side == "Right":
+					axis = over.inverse() * ((pose[2] as Vector3) * Vector3(1.0, -1.0, -1.0))
+				var by := deg_to_rad(pose[3]) * (-1.0 if pose[2] == null and side == "Right" else 1.0)
+				rig.set_bone_pose_rotation(bone, rig.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(axis.normalized(), by))
+			var seen := {}
+			var look := func() -> void:
+				seen.angle = 0.0
+				for bone: int in bones:
+					seen.angle += rad_to_deg(rig.get_bone_rest(bone).basis.get_rotation_quaternion().angle_to(rig.get_bone_pose_rotation(bone)))
+			rig.skeleton_updated.connect(look)
+			for i in 2:
+				await process_frame
+			rig.skeleton_updated.disconnect(look)
+			out[(pose[0] + " " + side).strip_edges()] = snappedf(seen.angle, 0.1)
+			rig.reset_bone_poses()
+	body.solid_body.active = true
+	body.collarbones.active = true
+	body.pelvis.active = true
 	return out
 
 
