@@ -25,6 +25,8 @@ var joints: Array[SkeletonModifier3D] = []
 var info := {}
 ## One that build_head.py made for this body's neck, or null for the plain one.
 var head: AaaHead
+## Makes the head's hair swing. Null for hair too short for it, and for grooms without guides.
+var hair_motion: AaaHairMotion
 
 var _parts := {}  # what it wears of its own clothes, by slot
 var _folder := ""
@@ -91,7 +93,11 @@ static func from(folder: String) -> AaaBody:
 	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
 		if out._parts.erase(slot):
 			out.solid_body.worn = out._parts.values())
-	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
+	out.sliders.changed.connect(func() -> void:
+		out.solid_body.strengths = out.sliders.strengths()
+		out._lay_hair_on())
+	out.wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
+	out.wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
 	out.forearms = AaaForearms.new()
 	out.forearms.name = "Forearms"
 	out.skeleton.add_child(out.forearms)
@@ -175,7 +181,33 @@ func put_on_head(folder: String) -> bool:
 	head = new
 	if not skeleton.skeleton_updated.is_connected(_bend_neck):
 		skeleton.skeleton_updated.connect(_bend_neck)
+	_move_hair()
 	return true
+
+
+func _move_hair() -> void:
+	hair_motion = null
+	for hair: AaaHair in head.find_children("Scalp", "AaaHair", true, false):
+		if not FileAccess.file_exists(hair.groom.get_basename() + ".guides"):
+			continue
+		hair_motion = AaaHairMotion.new()
+		hair_motion.name = "Motion"
+		hair_motion.skeleton = skeleton
+		hair_motion.head = head
+		_lay_hair_on()
+		hair.add_child(hair_motion)
+
+
+## What the hair slides over: skin, clothes, and the head's own skin.
+func _lay_hair_on() -> void:
+	if not is_instance_valid(hair_motion):
+		return
+	hair_motion.body = [skin]
+	for slot: StringName in wardrobe.slots():
+		for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			if not mesh is AaaHair and (slot != &"head" or head.is_skin(mesh)):
+				hair_motion.body.append(mesh)
+	hair_motion.refresh()
 
 
 func _bend_neck() -> void:

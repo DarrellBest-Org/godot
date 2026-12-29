@@ -1,0 +1,558 @@
+class_name AaaHairMotion
+extends Node
+## Makes the hair of an `AaaHair` swing, hang and blow, and keeps it off the skin and clothes under it. Add it as a child of
+## the hair; `AaaBody.put_on_head` does so by itself for hair that is long enough.
+##
+## About two hundred guides are moved on the graphics card (hair_motion.glsl) and every strand goes with the three it lies
+## closest to. They are in a file beside the groom, `scalp.guides`, that guides.py writes. Hair that hangs as it was
+## combed stays exactly as it was combed. The same frames give the same motion.
+
+const SHADER := "res://addons/aaa_character/shaders/hair_motion.glsl"
+const MAGIC := "AHG1"
+const SPACING := 0.014  # metres between the points that stand for the skin
+const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
+const WAIT := 250  # milliseconds that skin and clothes have to stay as they are before they are gone over again
+const SETTLES := 12  # tenths of a second that it hangs before it is first seen
+const FROM_COMBED := 128 + 16 + 12  # where in the frame's bytes it says to begin from the combed shape
+const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the hair goes along
+const SKIN_BYTES := 64
+
+## What it slides over. Meshes with a skin go with `skeleton`, others with the node they are on.
+var body: Array[MeshInstance3D] = []
+var skeleton: Skeleton3D
+## The head it grows on, if it bends its neck with a body.
+var head: AaaHead
+@export var active := true:
+	set(value):
+		active = value
+		_again = true
+		_show(active and _ready_to_move())
+## Metres a second, in the world.
+@export var wind := Vector3.ZERO
+## How much the wind swirls: 0 not at all.
+@export_range(0.0, 2.0, 0.01) var gusts := 0.6
+## How firmly it keeps the shape it was combed in. Lacquered hair has 5, wet hair 0.3.
+@export_range(0.0, 10.0, 0.01) var stiffness := 1.0
+## How firmly locks that lie side by side stay together. 0 lets each go its own way.
+@export_range(0.0, 5.0, 0.01) var cling := 1.0
+## How soon it stops swinging.
+@export_range(0.0, 10.0, 0.01) var damping := 1.0
+## How much it drags over skin and clothes.
+@export_range(0.0, 1.0, 0.01) var friction := 0.15
+## Steps a second, at least.
+@export_range(60, 960, 10) var rate := 240
+## Metres that a guide stays off the skin. Hair that was combed closer stays that close.
+@export_range(0.0, 0.03, 0.001) var gap := 0.006
+## Metres from the camera, with a field of view of 75 degrees, at which it stands still again: a head is then a few
+## dozen pixels high. It goes over into that bit by bit. 0 for never.
+@export_range(0.0, 100.0, 0.5) var far := 15.0
+
+var _hair: AaaHair
+var _guides := 0
+var _points := 0
+var _combed: PackedByteArray
+var _shares: ImageTexture
+var _turns := Texture2DRD.new()
+var _shifts := Texture2DRD.new()
+var _reach: AABB
+var _combed_at: Transform3D  # where the hair was when the skin under it was gone over
+var _size := 1.0  # heads are scaled to fit their bodies; hair moves in metres
+var _skin: PackedByteArray
+var _samples := 0
+var _bones: Array[int] = []  # of the skeleton, in the order they are sent
+var _unposed: Array[Transform3D] = []
+var _rigid: Array[Node3D] = []
+var _rigid_rest: Array[Transform3D] = []
+var _was: Array[Transform3D] = []
+var _hair_was: Transform3D
+var _time := 0.0
+var _delta := 0.0
+var _again := true
+var _stale := true
+var _changed := 0
+var _gravity := Vector3.DOWN * 9.81
+# On the render thread
+var _rd: RenderingDevice
+var _gpu := {}
+
+
+func _ready() -> void:
+	_hair = get_parent() as AaaHair
+	if _hair == null or _hair.groom == "":
+		push_error("AaaHairMotion: its parent must be an AaaHair with a groom")
+		return
+	_gravity = ProjectSettings.get_setting("physics/3d/default_gravity_vector") * ProjectSettings.get_setting("physics/3d/default_gravity")
+	if not _read(_hair.groom.get_basename() + ".guides"):
+		return
+	_rd = RenderingServer.get_rendering_device()
+	if _rd == null:  # the Compatibility renderer, or no picture at all: the hair stays as it was combed
+		return
+	RenderingServer.frame_pre_draw.connect(_send)
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_send):
+		RenderingServer.frame_pre_draw.disconnect(_send)
+	_show(false)
+	_turns.texture_rd_rid = RID()
+	_shifts.texture_rd_rid = RID()
+	if _rd != null:
+		RenderingServer.call_on_render_thread(_free.bind(_rd, _gpu))
+		_gpu = {}
+
+
+func _process(delta: float) -> void:
+	_delta += delta
+
+
+## Puts the hair back into its combed shape at the next frame: after a cut in a film, or a jump to somewhere else.
+func settle() -> void:
+	_again = true
+
+
+## How much of it is seen from here: 1 near, 0 from `far` on.
+func _seen() -> float:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or far <= 0.0:
+		return 1.0
+	return smoothstep(far, 0.7 * far, camera.global_position.distance_to(_hair.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5)))
+
+
+## Has to be called when the skin or the clothes under the hair have changed. `AaaBody` does it.
+func refresh() -> void:
+	_stale = true
+	_changed = Time.get_ticks_msec()
+
+
+## Where the program does not run, the hair stays as it was combed.
+func _give_up() -> void:
+	_guides = 0
+	_show(false)
+
+
+func _ready_to_move() -> bool:
+	return _guides > 0 and _rd != null and is_inside_tree()
+
+
+func _read(path: String) -> bool:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return false
+	if file.get_buffer(4).get_string_from_ascii() != MAGIC:
+		push_error("AaaHairMotion: %s holds no guides" % path)
+		return false
+	var guides := file.get_32()
+	_points = file.get_32()
+	var strands := file.get_32()
+	if file.get_length() != 16 + guides * _points * 16 + strands * 16 or _points > 32:
+		push_error("AaaHairMotion: %s is damaged" % path)
+		return false
+	_combed = file.get_buffer(guides * _points * 16)
+	var numbers := _combed.to_float32_array()
+	_reach = AABB(Vector3(numbers[0], numbers[1], numbers[2]), Vector3.ZERO)
+	for i in guides * _points:
+		_reach = _reach.expand(Vector3(numbers[i * 4], numbers[i * 4 + 1], numbers[i * 4 + 2]))
+	var wide := 2048
+	var rows := ceili(strands / float(wide))
+	var shares := file.get_buffer(strands * 16)
+	shares.resize(wide * rows * 16)
+	_shares = ImageTexture.create_from_image(Image.create_from_data(wide, rows, false, Image.FORMAT_RGBAF, shares))
+	_guides = guides
+	return true
+
+
+func _show(on: bool) -> void:
+	if _hair == null or not _hair.material_override is ShaderMaterial:
+		return
+	var material := _hair.material_override as ShaderMaterial
+	material.set_shader_parameter("guided", on)
+	if on:
+		material.set_shader_parameter("guide_shares", _shares)
+		material.set_shader_parameter("guide_turns", _turns)
+		material.set_shader_parameter("guide_shifts", _shifts)
+		material.set_shader_parameter("guide_count", _guides)
+		material.set_shader_parameter("guide_points", _points)
+		material.set_shader_parameter("strand_points", _hair.points)
+		_hair.custom_aabb = _hair.mesh.get_aabb().merge(AABB(_hair.mesh.get_aabb().get_center(), Vector3.ZERO).grow(_reach.size.length()))
+	else:
+		for map: String in ["guide_turns", "guide_shifts"]:
+			material.set_shader_parameter(map, null)
+		_hair.custom_aabb = AABB()
+
+
+## Goes over the skin and clothes near the hair for the points that stand for them, in the space of the skeleton at rest.
+func _gather() -> void:
+	_stale = false
+	_bones.clear()
+	_unposed.clear()
+	_rigid.clear()
+	_rigid_rest.clear()
+	var slots := {}
+	var cells := {}
+	var out := StreamPeerBuffer.new()
+	_combed_at = _rest_of(_hair).orthonormalized()
+	var near := (_combed_at * AABB(_reach.position * _size, _reach.size * _size)).grow(0.12)
+	for mesh in body:
+		if not is_instance_valid(mesh) or mesh.mesh == null or not mesh.is_visible_in_tree():
+			continue
+		var bound: Array[int] = []
+		var binds: Array[Transform3D] = []
+		var rest := Transform3D.IDENTITY
+		var neck := -1
+		var built_at_rest := true
+		var mine := {}
+		if mesh.skin != null and skeleton != null:
+			for i in mesh.skin.get_bind_count():
+				var named := mesh.skin.get_bind_name(i)
+				var bone := skeleton.find_bone(named) if named != &"" else mesh.skin.get_bind_bone(i)
+				if not slots.has(bone):
+					slots[bone] = _bones.size()
+					_bones.append(bone)
+					_unposed.append(skeleton.get_bone_global_rest(bone).affine_inverse())
+				bound.append(slots[bone])
+				binds.append(skeleton.get_bone_global_rest(bone) * mesh.skin.get_bind_pose(i))
+				built_at_rest = built_at_rest and binds[-1].is_equal_approx(Transform3D.IDENTITY)
+		else:
+			rest = _rest_of(mesh)
+			bound = [-1 - _rigid.size()]
+			_rigid.append(mesh)
+			_rigid_rest.append(rest.affine_inverse())
+			if head != null and head.is_ancestor_of(mesh) and head.has_neck():
+				neck = -1 - _rigid.size()
+				_rigid.append(head)
+				_rigid_rest.append(_rest_of(head).affine_inverse())
+		var own := 1.0 if head != null and head.is_ancestor_of(mesh) else 0.0
+		var names := PackedStringArray()  # a TrimmedMesh does not say them itself
+		for property in mesh.get_property_list():
+			if property.name.begins_with("blend_shapes/"):
+				names.append(property.name.trim_prefix("blend_shapes/"))
+		for surface in mesh.mesh.get_surface_count():
+			var arrays := mesh.mesh.surface_get_arrays(surface)
+			var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if arrays[Mesh.ARRAY_NORMAL] == null:
+				continue
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(places.size()))
+			var shapes := []
+			var all_shapes := []  # slow to ask for
+			for i in mesh.get_blend_shape_count():
+				var much := mesh.get_blend_shape_value(i)
+				if much != 0.0 and not names[i].begins_with("left_") and not names[i].begins_with("right_"):
+					if all_shapes.is_empty():
+						all_shapes = mesh.mesh.surface_get_blend_shape_arrays(surface)
+					shapes.append([much, all_shapes[i][Mesh.ARRAY_VERTEX]])
+			var relative: bool = mesh.mesh is not ArrayMesh or (mesh.mesh as ArrayMesh).blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
+			var held: Variant = arrays[Mesh.ARRAY_BONES]
+			var weights: Variant = arrays[Mesh.ARRAY_WEIGHTS]
+			var per := 0 if held == null else int(held.size() / places.size())
+			var done := PackedByteArray()
+			done.resize(places.size())
+			for v in index:
+				if done[v] == 1:
+					continue
+				done[v] = 1
+				var place := places[v]
+				for shape: Array in shapes:
+					place += shape[0] * (shape[1][v] if relative else shape[1][v] - places[v])
+				var cell := Vector3i.ZERO
+				if built_at_rest:  # as it nearly always is: most of the vertices need no more than this
+					var there := rest * place
+					cell = Vector3i((there / SPACING).floor())
+					if mine.has(cell) or not near.has_point(there):
+						continue
+				var normal := normals[v]
+				var four := [[0.0, 0], [0.0, 0], [0.0, 0], [0.0, 0]]
+				if per > 0 and not binds.is_empty():
+					var all := []
+					for k in per:
+						all.append([weights[v * per + k], held[v * per + k]])
+					all.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+					var to := Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3.ZERO)
+					var whole := 0.0
+					for k in 4:
+						whole += all[k][0]
+					for k in 4:
+						var much: float = all[k][0] / maxf(whole, 1e-6)
+						var bind := binds[all[k][1]]
+						to = Transform3D(Basis(to.basis.x + bind.basis.x * much, to.basis.y + bind.basis.y * much, to.basis.z + bind.basis.z * much), to.origin + bind.origin * much)
+						four[k] = [much, bound[all[k][1]]]
+					place = to * place
+					normal = (to.basis * normal).normalized()
+				else:
+					var goes: float = head.neck_share(arrays, v) if neck != -1 else 0.0
+					four[0] = [1.0 - goes, bound[0]]
+					four[1] = [goes, neck if neck != -1 else bound[0]]
+					place = rest * place
+					normal = (rest.basis * normal).normalized()
+				if not near.has_point(place):
+					continue
+				cell = Vector3i((place / SPACING).floor())
+				mine[cell] = true
+				# Of skin and cloth, or two clothes, in one place the outer one counts.
+				if cells.has(cell) and cells[cell][0].dot(cells[cell][1]) >= place.dot(cells[cell][1]) - 0.002:
+					continue
+				cells[cell] = [place, normal, four, own]
+	for cell: Vector3i in cells:
+		var one: Array = cells[cell]
+		if _covered(cells, cell, one):
+			continue
+		_put4(out, one[0], one[3])
+		_put4(out, one[1], 0.0)
+		for k in 4:  # nodes come after the bones
+			out.put_u32(one[2][k][1] if one[2][k][1] >= 0 else _bones.size() - 1 - one[2][k][1])
+		for k in 4:
+			out.put_float(one[2][k][0])
+	_skin = out.data_array
+	_samples = _skin.size() / SKIN_BYTES
+
+
+## Whether something else is worn just over this, or this is the inside of a hem or a collar.
+func _covered(cells: Dictionary, cell: Vector3i, one: Array) -> bool:
+	var with := 0
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for z in range(-1, 2):
+				var other: Variant = cells.get(cell + Vector3i(x, y, z))
+				if other == null or is_same(other, one):
+					continue
+				var alike := (other[1] as Vector3).dot(one[1])
+				with += int(alike > 0.3) - int(alike < -0.3)
+				if alike > 0.7:
+					var to: Vector3 = other[0] - one[0]
+					var up := to.dot(one[1])
+					if up > 0.003 and up > 0.75 * to.length():
+						return true
+	return with < 0
+
+
+## Where a node is in the skeleton's space when that is at rest.
+func _rest_of(node: Node3D) -> Transform3D:
+	var out := Transform3D.IDENTITY
+	var at: Node = node
+	while at is Node3D and at != skeleton:
+		if at is BoneAttachment3D and skeleton != null:
+			return skeleton.get_bone_global_rest(skeleton.find_bone(at.bone_name)) * out
+		out = (at as Node3D).transform * out
+		at = at.get_parent()
+	return out if skeleton != null else node.global_transform
+
+
+func _send() -> void:
+	if not active or not _ready_to_move() or not _hair.is_visible_in_tree():
+		_again = true
+		return
+	if _hair.points == 0:
+		return
+	var share := _seen()
+	if share <= 0.0:  # too small to tell: it goes back to its combed shape on the way there, and nothing is worked out
+		if not _again:
+			_show(false)
+		_again = true
+		return
+	var begin := _gpu.is_empty()
+	var size := _hair.global_basis.get_scale().x
+	if not is_equal_approx(size, _size):
+		_size = size
+		_stale = true
+		begin = true
+	# While somebody drags a slider it goes by the skin as it was.
+	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
+		_gather()
+		_again = true
+		begin = true
+	var here := _hair.global_transform.orthonormalized()
+	var now := _posed()
+	var delta := minf(_delta, LONGEST)
+	_delta = 0.0
+	if not _again and here.origin.distance_to(_hair_was.origin) > JUMP:
+		# As if all had stood there already.
+		var by := here * _hair_was.affine_inverse()
+		for i in _was.size():
+			_was[i] = by * _was[i]
+		_hair_was = here
+	if _again or _was.size() != now.size():
+		_was = now.duplicate()
+		_hair_was = here
+	if delta <= 0.0 and not _again:
+		return
+	_time += delta
+	# It was combed on somebody who stood; without a skeleton, upright in its own axes.
+	var down := (_combed_at.basis.inverse() if skeleton != null else Basis.IDENTITY) * _gravity
+	var steps := maxi(ceili(delta * rate - 1e-3), 1)
+	var frame := StreamPeerBuffer.new()
+	var origin := here.origin
+	_put(frame, Transform3D(here.basis, Vector3.ZERO))
+	_put(frame, Transform3D(_hair_was.basis, Vector3.ZERO))
+	_put4(frame, origin - _hair_was.origin, 0.1 if _again else delta)
+	_put4(frame, _gravity, 0.0)
+	_put4(frame, down, 4.0 * damping)
+	_put4(frame, wind, gusts)
+	frame.put_float(2.4 * stiffness)
+	frame.put_float(28.0 * stiffness)
+	frame.put_float(friction)
+	frame.put_float(_time)
+	for number: int in [_guides, _points, _samples, maxi(ceili(0.1 * rate), 1) if _again else steps]:
+		frame.put_32(number)
+	_put4(frame, Vector3(gap, now.size(), 20.0 * cling), _size)
+	var bones := StreamPeerBuffer.new()
+	for all: Array[Transform3D] in [now, _was]:
+		for one in all:
+			_put(bones, Transform3D(one.basis, one.origin - origin))
+	var rest := PackedByteArray()
+	if _again:  # its room is measured where it was combed
+		var standing := StreamPeerBuffer.new()
+		for twice in 2:
+			for one in now:
+				_put(standing, Transform3D(Basis.IDENTITY, -_combed_at.origin))
+		rest = standing.data_array
+	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, rest, _combed_at.basis,
+		_skin if begin else PackedByteArray(), _samples, _again, _size))
+	if _again:
+		_show(true)
+	(_hair.material_override as ShaderMaterial).set_shader_parameter("guide_share", share)
+	_again = false
+	_was = now
+	_hair_was = here
+
+
+func _posed() -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	for i in _bones.size():
+		out.append(skeleton.global_transform * skeleton.get_bone_global_pose(_bones[i]) * _unposed[i])
+	for i in _rigid.size():
+		var bent := head.neck_movement if _rigid[i] == head else Transform3D.IDENTITY
+		out.append(_rigid[i].global_transform * bent * _rigid_rest[i])
+	if out.is_empty():
+		out.append(Transform3D.IDENTITY)
+	return out
+
+
+static func _put(out: StreamPeerBuffer, by: Transform3D) -> void:
+	for column: Vector3 in [by.basis.x, by.basis.y, by.basis.z]:
+		_put4(out, column, 0.0)
+	_put4(out, by.origin, 1.0)
+
+
+static func _put4(out: StreamPeerBuffer, three: Vector3, last: float) -> void:
+	out.put_float(three.x)
+	out.put_float(three.y)
+	out.put_float(three.z)
+	out.put_float(last)
+
+
+# From here on the render thread.
+
+func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest: PackedByteArray, upright: Basis, skin: PackedByteArray, samples: int, again: bool, size: float) -> void:
+	if not gpu.has("pipelines") and not _build(gpu):
+		_give_up.call_deferred()
+		return
+	if not skin.is_empty() or not gpu.has("sets"):
+		_dress(gpu, skin, bones.size(), samples)
+	if again:
+		var combed := _combed.to_float32_array()
+		for i in combed.size():
+			if i % 4 < 3:
+				combed[i] *= size
+		_rd.buffer_update(gpu.combed, 0, _combed.size(), combed.to_byte_array())
+		var standing := StreamPeerBuffer.new()
+		_put(standing, Transform3D(upright, Vector3.ZERO))
+		var first := standing.data_array + frame.slice(64)
+		first.encode_float(FROM_COMBED, 1.0)
+		_rd.buffer_update(gpu.frame, 0, first.size(), first)
+		_rd.buffer_update(gpu.bones, 0, rest.size(), rest)
+		_dispatch(gpu, [[&"skin", samples], [&"near", _guides * _points], [&"room", _guides * _points], [&"lay", _guides]])
+	var after := [[&"clear", _guides * _points], [&"clear", _guides * _points], [&"show", _guides]]
+	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
+	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
+	if again:
+		# It has hung there for a while already when it is first seen.
+		var passes := [[&"place", _guides * _points]]
+		for round in SETTLES:
+			passes.append_array([[&"near", _guides * _points], [&"move", _guides]])
+		_dispatch(gpu, [[&"skin", samples]] + passes + after)
+	else:
+		_dispatch(gpu, [[&"skin", samples], [&"near", _guides * _points], [&"move", _guides]] + after)
+
+
+func _build(gpu: Dictionary) -> bool:
+	var file := load(SHADER) as RDShaderFile
+	if file == null or not file.base_error.is_empty():
+		push_error("AaaHairMotion: %s" % (SHADER if file == null else file.base_error))
+		return false
+	gpu.owned = []
+	var pipelines := {}
+	for version: StringName in file.get_version_list():
+		var spirv := file.get_spirv(version)
+		if not spirv.compile_error_compute.is_empty():
+			push_error("AaaHairMotion: %s" % spirv.compile_error_compute)
+			return false
+		var shader := _rd.shader_create_from_spirv(spirv)
+		gpu.owned.append(shader)
+		gpu.shader = shader
+		pipelines[version] = [shader, _rd.compute_pipeline_create(shader)]
+	gpu.pipelines = pipelines
+	var blank := PackedByteArray()
+	blank.resize(_guides * _points * 16)
+	gpu.frame = _rd.uniform_buffer_create(272)
+	gpu.combed = _rd.storage_buffer_create(_combed.size(), _combed)
+	gpu.places = _rd.storage_buffer_create(blank.size(), blank)
+	gpu.speeds = _rd.storage_buffer_create(blank.size(), blank)
+	for one: String in ["nearest", "friends", "clings", "laid"]:
+		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
+	for kind: String in ["turns", "shifts"]:
+		var format := RDTextureFormat.new()
+		format.width = _points
+		format.height = _guides
+		format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
+		format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+		gpu[kind] = _rd.texture_create(format, RDTextureView.new())
+	for one: String in ["frame", "combed", "places", "speeds", "nearest", "friends", "clings", "laid", "turns", "shifts"]:
+		gpu.owned.append(gpu[one])
+	_turns.texture_rd_rid = gpu.turns
+	_shifts.texture_rd_rid = gpu.shifts
+	return true
+
+
+## Buffers for what it slides over, which changes with the clothes.
+func _dress(gpu: Dictionary, skin: PackedByteArray, bones: int, samples: int) -> void:
+	for one: String in ["skin", "bones", "samples"]:
+		if gpu.has(one):
+			gpu.owned.erase(gpu[one])
+			_rd.free_rid(gpu[one])  # and the sets that use it
+	var some := skin if not skin.is_empty() else PackedByteArray([])
+	if some.is_empty():
+		some.resize(SKIN_BYTES)
+	gpu.skin = _rd.storage_buffer_create(some.size(), some)
+	gpu.bones = _rd.storage_buffer_create(bones)
+	gpu.samples = _rd.storage_buffer_create(maxi(samples, 1) * 64)
+	for one: String in ["skin", "bones", "samples"]:
+		gpu.owned.append(gpu[one])
+	gpu.sets = {}
+
+
+func _dispatch(gpu: Dictionary, passes: Array) -> void:
+	var list := _rd.compute_list_begin()
+	for one: Array in passes:
+		if one[1] == 0:
+			continue
+		var pipeline: Array = gpu.pipelines[one[0]]
+		if not gpu.sets.has(one[0]):
+			var uniforms: Array[RDUniform] = []
+			for binding in 13:
+				var uniform := RDUniform.new()
+				uniform.binding = binding
+				uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if binding == 0 else (RenderingDevice.UNIFORM_TYPE_IMAGE if binding in [8, 9] else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER)
+				uniform.add_id(gpu[["frame", "combed", "places", "speeds", "skin", "bones", "samples", "nearest", "turns", "shifts", "friends", "clings", "laid"][binding]])
+				uniforms.append(uniform)
+			gpu.sets[one[0]] = _rd.uniform_set_create(uniforms, pipeline[0], 0)
+		_rd.compute_list_bind_compute_pipeline(list, pipeline[1])
+		_rd.compute_list_bind_uniform_set(list, gpu.sets[one[0]], 0)
+		_rd.compute_list_dispatch(list, ceili(one[1] / 64.0), 1, 1)
+		_rd.compute_list_add_barrier(list)
+	_rd.compute_list_end()
+
+
+static func _free(rd: RenderingDevice, gpu: Dictionary) -> void:
+	for rid: RID in gpu.get("owned", []):
+		if rid.is_valid():
+			rd.free_rid(rid)

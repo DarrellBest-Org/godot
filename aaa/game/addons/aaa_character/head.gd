@@ -120,6 +120,23 @@ func follow_neck(neck: Transform3D, head: Transform3D, neck_rest: Transform3D, h
 	neck_movement = here.affine_inverse() * neck * neck_rest.affine_inverse() * at_rest
 
 
+## Whether it was built for a body's neck, and bends with it.
+func has_neck() -> bool:
+	return _rig != null and mount != Transform3D.IDENTITY
+
+
+## Whether one of its meshes is skin, and not eyes, mouth or hair.
+func is_skin(mesh: MeshInstance3D) -> bool:
+	var material := mesh.get_surface_override_material(0) as ShaderMaterial if mesh.get_surface_override_material_count() > 0 else null
+	return material != null and material.shader.resource_path == SHADERS % "skin"
+
+
+## How much a vertex of one of its meshes, given the arrays of that mesh, goes with `neck_movement`.
+func neck_share(arrays: Array, vertex: int) -> float:
+	var rides: Variant = arrays[Mesh.ARRAY_TEX_UV2]
+	return _rig.neck_share(roundi(rides[vertex].x)) if rides != null else 0.0
+
+
 func _get_property_list() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for expression in _names:

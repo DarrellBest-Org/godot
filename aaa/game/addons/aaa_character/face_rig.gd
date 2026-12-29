@@ -16,6 +16,8 @@ const MOST := 16
 var expressions := 0
 var _parameters := {}
 var _materials: Array[ShaderMaterial] = []
+var _corners: Image
+var _rest: Image
 
 
 ## The rig in a file, or null (with an error) if it is missing or not one.
@@ -82,3 +84,16 @@ func bend_neck(movement: Transform3D) -> void:
 	for material in _materials:
 		material.set_shader_parameter("rig_neck_moved", not movement.is_equal_approx(Transform3D.IDENTITY))
 		material.set_shader_parameter("rig_neck", Projection(movement))
+
+
+## How much a triangle of the rig goes with the neck: 0 for the head, 1 for the end of the neck.
+func neck_share(triangle: int) -> float:
+	if _corners == null:
+		_corners = (_parameters.rig_corners as ImageTexture).get_image()
+		_rest = (_parameters.rig_rest as ImageTexture).get_image()
+	var corner := _corners.get_pixel(triangle % WIDE, triangle / WIDE)
+	var out := 0.0
+	for number: float in [corner.r, corner.g, corner.b]:
+		var at := roundi(number)
+		out += _rest.get_pixel(at % WIDE, at / WIDE).a / 3.0
+	return out

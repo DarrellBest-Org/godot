@@ -1467,6 +1467,14 @@ The parts also work alone, on any mesh:
   the way it came (0 to all sides alike; such heads get 1): a gold edge on blond hair with a lamp behind it, deeper colour in front.
   `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
+- `AaaHairMotion` + `hair_motion.glsl`: hair that swings, hangs, blows in the wind and slides over skin and clothes. Add it
+  under an `AaaHair`; `AaaBody.put_on_head` does it by itself (`body.hair_motion`). About 200 guide hairs are moved on
+  the graphics card and each strand goes with the three nearest; a plait goes by its own line. `guides.py <head dir>`
+  picks them into `scalp.guides` beside `scalp.hair` (build_head.py runs it; hair without that file stays still).
+  `body` lists the meshes it slides over. `wind` in metres a second and `gusts`; `stiffness`, `cling` (locks that stay
+  together), `damping`, `friction`. `settle()` after a cut in a film, `refresh()` after a change of clothes (`AaaBody`
+  calls it). Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
+  stays as it was combed. The same frames give the same motion. Check: `tests/test_hair_motion.py`.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
 `AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:

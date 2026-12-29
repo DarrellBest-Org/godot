@@ -41,6 +41,10 @@ class Strands:
     # Where on the head each strand belongs, if not where it starts: hair in a plait goes with the plait's root.
     stands: np.ndarray | None = None
     skin: np.ndarray | None = None  # the skin's normals there, if not ``normals``: a plait's hair has the plait's own
+    # Of plaits: their lines, and for each strand which of them and from where to where on it; -1 for loose hair.
+    lines: np.ndarray | None = None
+    follows: np.ndarray | None = None
+    tie: tuple[np.ndarray, float] | None = None  # where hair is tied, and the size of the bun there, 0 for none
 
     @property
     def held(self) -> np.ndarray:
@@ -301,6 +305,11 @@ def _grow_made_up(
         colour = _pigment(len(round_), base, _share(who.grey, 0.5 * temple), rng, 0.12)
         colour *= rng.lognormal(0.0, 0.14 if cut.over_edge else 0.08, made.lock.max() + 1)[made.lock, None]
         out["scalp"] = Strands(made.points, made.normals, colour, made.roots, surface.above(made.roots)[1])
+        out["scalp"].tie = made.tie
+        if made.along is not None:
+            loose = made.along[:, 0] < 0.0
+            out["scalp"].lines = made.lines
+            out["scalp"].follows = np.column_stack([np.where(loose, -1.0, made.lock), made.along])
 
     if who.beard > 0.0:
         rng = streams["beard"]

@@ -30,12 +30,20 @@ const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
 			rebuild()
 
 
+## Points along each strand of the groom that is drawn.
+var points := 0
+
+
 func _ready() -> void:
 	rebuild()
 
 
 func rebuild() -> void:
 	mesh = build(groom, density) if groom != "" else null
+	if mesh != null:
+		var file := FileAccess.open(groom, FileAccess.READ)
+		file.seek(8)
+		points = file.get_32()
 	if material_override == null:
 		var material := ShaderMaterial.new()
 		material.shader = load(SHADER)
