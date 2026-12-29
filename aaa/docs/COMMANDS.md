@@ -75,6 +75,9 @@ review), 2 usage error or missing tool.
 | `aaa patch check PATCH --key PUB.pem [--build DIR]` | Verifies a patch's signature and checksums without modifying files; with `--build`, reports whether `DIR` matches `old`, `new`, `dirty_tx` or `mismatch` |
 | `aaa patch keygen PRIV_OUT PUB_OUT [--bits 2048]` | Generates an RSA signing keypair (PKCS#1 private PEM + SPKI public PEM, directly verifiable by Godot `CryptoKey`) |
 | `aaa patch pack DIR OUT --id PACK_ID --version VER --key PRIV.pem [--game-version V] [--folder F]` | Builds a deterministic folder-scoped Godot `.pck` (V2) archive and signed `.aaapack.json` manifest for `AaaPackLoader` |
+| `aaa reports serve [--store DIR] [--host 127.0.0.1] [--port 8765] [--max-bytes N] [--rate-limit N]` | Stdlib HTTP crash/error report collector (`POST /v1/reports`, `GET /health`): size limits, rate limits, path-trick checks, never stores client IP |
+| `aaa reports list [--store DIR] [--version V] [--kind crash\|error]` | Lists collected crash/error groups by fingerprint with counts per version |
+| `aaa reports show ID [--store DIR] [--symbols PATH]` | Shows a stored report or group (by `report_id` or `fingerprint`), optionally symbolising its engine backtrace via `addr2line` |
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
