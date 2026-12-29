@@ -2,6 +2,7 @@ class_name AaaBody
 extends Node3D
 ## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
 
+const CLOTH := 0.008  # metres that arms stay off the body with a sewn garment between them
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
 
 var skeleton: Skeleton3D
@@ -187,8 +188,31 @@ func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
 	motion.name = "Motion"
 	motion.net = _folder.path_join(part + ".net")
 	motion.skeleton = skeleton
+	motion.balls = _hands()
+	solid_body.gap = maxf(solid_body.gap, CLOTH)
 	cloth_motion[slot] = motion
 	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
+
+
+## Balls that fill hands and forearms, for clothes to give way to.
+func _hands() -> Array:
+	var out := []
+	for k in 2:
+		for ball: Array in solid_body.hands[k]:
+			if skeleton.find_bone(ball[0]) >= 0:
+				out.append([skeleton.find_bone(ball[0]), Vector3(ball[1], ball[2], ball[3]), float(ball[4])])
+		var side: String = ["Left", "Right"][k]
+		var lower := skeleton.find_bone(side + "LowerArm")
+		var hand := skeleton.find_bone(side + "Hand")
+		if lower < 0 or hand < 0:
+			continue
+		var wrist := (skeleton.get_bone_global_rest(lower).affine_inverse() * skeleton.get_bone_global_rest(hand)).origin
+		var wide := solid_body.forearm
+		for i in 9:
+			var at := i / 8.0 * (wide.size() - 1.0)
+			var low := mini(int(at), wide.size() - 2)
+			out.append([lower, wrist * (i / 8.0), lerpf(wide[low], wide[low + 1], at - low)])
+	return out
 
 
 ## What each of the moving clothes lies on: the skin and what was put on before it.

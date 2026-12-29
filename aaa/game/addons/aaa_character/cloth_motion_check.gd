@@ -71,6 +71,17 @@ func _run() -> void:
 	report["narrowest"] = _narrowest(_places(), Vector3.ZERO) * 1000.0
 	_post.set("blend_shapes/left_wide", 0.0)
 	await _frames(240)
+	# A ball comes to rest just off the post, where the skirt hangs, and goes away again.
+	var hung := _places()
+	var ball := Vector3(0.0, 0.62, _round + 0.045)
+	report["ball_before"] = _in_ball(hung, ball, 0.035)
+	_motion.balls = [[0, ball, 0.035]]
+	await _frames(30)
+	report["ball"] = _in_ball(_places(), ball, 0.035)
+	report["ball_inside"] = (_round - _narrowest(_places(), Vector3.ZERO)) * 1000.0
+	_motion.balls = []
+	await _frames(240)
+	report["ball_gone"] = _furthest(_places(), hung)
 	var plain := _carried()
 	var aside := Aside.new()
 	_rig.add_child(aside)
@@ -236,6 +247,14 @@ func _read(buffer: String, wide: int) -> PackedVector3Array:
 	for i in _motion.get("_points"):
 		out.append(Vector3(numbers[wide * i], numbers[wide * i + 1], numbers[wide * i + 2]))
 	return out
+
+
+## How deep the deepest point is in a ball.
+static func _in_ball(places: PackedVector3Array, ball: Vector3, big: float) -> float:
+	var most := 0.0
+	for at in places:
+		most = maxf(most, big - at.distance_to(ball))
+	return most * 1000.0
 
 
 static func _narrowest(places: PackedVector3Array, axis: Vector3) -> float:

@@ -1770,7 +1770,8 @@ In the game it swings, blows and slides over the body: `AaaBody.wear` puts an `A
 (`cloth_motion.glsl`). Cloth that hangs still is as it was sewn. `wind` in metres a second and `gusts`; `stiffness`, `bend`,
 `damping`, `friction`, `gap`. `settle()` after a cut in a film, `refresh()` after a change of the body or of what is under it
 (`AaaBody` calls it). Beyond `far` metres it goes with the body alone and costs nothing. Forward+ and Mobile. The same
-frames give the same motion. Check: `tests/test_cloth_motion.py`.
+frames give the same motion. Hands and forearms push it towards the body: `balls` lists what does, for each the number of a
+bone, where from there, and how big. Check: `tests/test_cloth_motion.py`.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

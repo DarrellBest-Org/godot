@@ -15,16 +15,19 @@ const SPACING := 0.02  # metres between the points that stand for what is under 
 const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that a body has to stay as it is before it is gone over again
 const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the cloth goes along
+const MOST_BALLS := 128
 const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
-const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves"]
+const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]
 
 ## The file with its net.
 var net := ""
 ## What it is worn over: the skin first, and other clothes. Their hidden parts count too.
 var body: Array[MeshInstance3D] = []
 var skeleton: Skeleton3D
+## What pushes it aside from outside, as hands do: for each the number of its bone, where it is from there, and how big.
+var balls: Array = []
 @export var active := true:
 	set(value):
 		active = value
@@ -69,6 +72,7 @@ var _bones: Array[int] = []
 var _was: Array[Transform3D] = []
 var _amounts_was: PackedFloat32Array
 var _origin_was: Vector3
+var _balls_was := PackedVector3Array()
 var _time := 0.0
 var _delta := 0.0
 var _again := true
@@ -360,16 +364,23 @@ func _send() -> void:
 	for named in _shape_names:
 		var from: Array = _shape_numbers[named]
 		amounts.append((from[0] as MeshInstance3D).get_blend_shape_value(from[1]) if is_instance_valid(from[0]) else 0.0)
+	var held := PackedVector3Array()
+	for ball: Array in balls:
+		held.append(skeleton.global_transform * (_drawn.pose(ball[0]) * (ball[1] as Vector3)))
 	var delta := minf(_delta, LONGEST)
 	_delta = 0.0
 	if not _again and origin.distance_to(_origin_was) > JUMP:
 		for i in _was.size():
 			_was[i].origin += origin - _origin_was
+		for i in _balls_was.size():
+			_balls_was[i] += origin - _origin_was
 		_origin_was = origin
 	if _again or _was.size() != now.size():
 		_was = now.duplicate()
 		_amounts_was = amounts
 		_origin_was = origin
+	if _again or _balls_was.size() != held.size():
+		_balls_was = held
 	if delta <= 0.0 and not _again:
 		return
 	delta = maxf(delta, 1e-4)
@@ -384,16 +395,20 @@ func _send() -> void:
 		frame.put_float(number)
 	for number: int in [_points, _samples, steps, _shape_names.size()]:
 		frame.put_32(number)
-	_put4(frame, Vector3(gap, now.size(), maxi(_bones.find(skeleton.find_bone("Spine")), 0)), 0.0)
+	_put4(frame, Vector3(gap, now.size(), maxi(_bones.find(skeleton.find_bone("Spine")), 0)), minf(held.size(), MOST_BALLS))
 	_put4(frame, _mesh.global_position - origin, 0.0)
 	var bones := StreamPeerBuffer.new()
 	for all: Array[Transform3D] in [now, _was]:
 		for one in all:
 			_put(bones, Transform3D(one.basis, one.origin - origin))
+	var pushes := StreamPeerBuffer.new()
+	for i in mini(held.size(), MOST_BALLS):
+		_put4(pushes, held[i] - origin, balls[i][2])
+		_put4(pushes, _balls_was[i] - origin, balls[i][2])
 	var much := amounts + _amounts_was
 	if much.is_empty():
 		much.append(0.0)
-	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, much.to_byte_array(),
+	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, much.to_byte_array(), pushes.data_array,
 		_skins if begin else PackedByteArray(), _deltas if begin else PackedByteArray(), _points, _samples, steps, rounds, _again))
 	if _again:
 		_show(true)
@@ -405,6 +420,7 @@ func _send() -> void:
 	_was = now
 	_amounts_was = amounts
 	_origin_was = origin
+	_balls_was = held
 
 
 static func _put(out: StreamPeerBuffer, by: Transform3D) -> void:
@@ -427,7 +443,7 @@ func _give_up() -> void:
 
 # From here on the render thread.
 
-func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amounts: PackedByteArray, skins: PackedByteArray, deltas: PackedByteArray, points: int, samples: int, steps: int, often: int, again: bool) -> void:
+func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amounts: PackedByteArray, pushes: PackedByteArray, skins: PackedByteArray, deltas: PackedByteArray, points: int, samples: int, steps: int, often: int, again: bool) -> void:
 	if not gpu.has("pipelines") and not _build(gpu, points):
 		_give_up.call_deferred()
 		return
@@ -436,6 +452,8 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amoun
 	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
 	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
 	_rd.buffer_update(gpu.amounts, 0, amounts.size(), amounts)
+	if not pushes.is_empty():
+		_rd.buffer_update(gpu.balls, 0, pushes.size(), pushes)
 	var passes := [[&"skin", points + samples, 0]]
 	if again:
 		passes.append([&"start", points, 0])
@@ -474,13 +492,14 @@ func _build(gpu: Dictionary, points: int) -> bool:
 	gpu.knots = _rd.storage_buffer_create(_knots.size(), _knots)
 	for one: String in ["places", "others", "before", "speeds", "nearest"]:
 		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
+	gpu.balls = _rd.storage_buffer_create(MOST_BALLS * 32)
 	var format := RDTextureFormat.new()
 	format.width = points
 	format.height = 3
 	format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	gpu.moves = _rd.texture_create(format, RDTextureView.new())
-	for one: String in ["frame", "knots", "places", "others", "before", "speeds", "nearest", "moves"]:
+	for one: String in ["frame", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]:
 		gpu.owned.append(gpu[one])
 	_moves.texture_rd_rid = gpu.moves
 	return true

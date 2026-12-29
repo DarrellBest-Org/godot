@@ -23,7 +23,7 @@ show = "#define SHOW";
 //   start  puts the net where the body carries it
 //   begin  a short step: speed, weight and wind
 //   there, back  bring the threads back to their length, from one buffer to the other (Mueller, "Position Based Dynamics", 2007)
-//   end    keeps it off the body and works out its speed
+//   end    pushes it aside where hands are, keeps it off the body and works out its speed
 //   clear  takes out what still got into the body, wherever that is by now
 //   show   how far each point has moved, and turned, from where the body carries it: what the cloth's vertices follow
 //
@@ -34,6 +34,10 @@ layout(local_size_x = 64) in;
 
 const int BESIDE = 16;
 const int ACROSS = 9;  // from this neighbour on they lie across a fold
+const float ROOM = 0.006;  // metres between a hand and the net, which is coarser than fingers
+const float PRESSED = 0.003;  // metres that cloth keeps off the body where a hand presses it down
+const float GIVES = 12.0;  // metres a second that a hand pushes cloth at most: more than its threads pull it back
+const float OVER = 0.06;  // metres that cloth may hang over a hand and still be pushed back under it
 const float FAST = 6.0;  // metres a second past the body that cloth moves at most
 
 struct Skin {
@@ -65,7 +69,7 @@ layout(set = 0, binding = 0, std140) uniform Frame {
 	vec4 wind;  // metres a second; in w how uneven it is
 	vec4 firm;  // how firmly it is drawn to its place, how firmly folds open; friction; seconds since the start
 	ivec4 counts;  // points, points of skin, steps, shapes
-	vec4 more;  // metres that it stays off the skin; how many bones there are; the bone of the trunk
+	vec4 more;  // metres that it stays off the skin; how many bones there are; the bone of the trunk; how many balls
 	vec4 at;  // where the garment's mesh has its origin
 } frame;
 
@@ -80,6 +84,7 @@ layout(set = 0, binding = 8, std430) buffer Others { vec4 others[]; };
 layout(set = 0, binding = 9, std430) buffer Before { vec4 before[]; };
 layout(set = 0, binding = 10, std430) buffer Speeds { vec4 speeds[]; };
 layout(set = 0, binding = 11, std430) buffer Nearest { uvec4 nearest[]; };
+layout(set = 0, binding = 13, std430) readonly buffer Balls { vec4 balls[]; };  // hands: where each is, where it was; in w how big
 layout(set = 0, binding = 12, rgba32f) uniform writeonly image2D moves;  // rows: how far, how it turned, and from where
 
 layout(push_constant, std430) uniform Step { int number; int pad0; int pad1; int pad2; } step_;
@@ -298,7 +303,30 @@ void main() {
 	float may = 0.0;
 	if (frame.counts.y > 0) {
 		vec3 goes;
-		float off = off_skin(at, nearest[i], late(), out_, goes) - min(knots[i].off, frame.more.x);
+		float room = min(knots[i].off, frame.more.x);
+		float off = off_skin(at, nearest[i], late(), out_, goes);
+		if (knots[i].touches == 1u) {  // a sleeve goes with its own arm
+			float push = 0.0;
+			for (int b = 0; b < int(frame.more.w + 0.5); b++) {
+				vec4 ball = mix(balls[2 * b + 1], balls[2 * b], late());
+				vec3 to = at - ball.xyz;
+				float up = dot(to, out_);
+				float beside = dot(to, to) - up * up;
+				float round_ = (ball.w + ROOM) * (ball.w + ROOM);
+				// Hands are outside of clothes: the cloth goes towards the body, also where it already hangs over them.
+				if (beside < round_ && length(to) < ball.w + OVER) {
+					push = max(push, up + sqrt(round_ - beside));
+				}
+			}
+			if (push > 0.0) {
+				push = min(push, GIVES * h);
+				at -= out_ * push;
+				start -= out_ * push;  // it is moved, not thrown
+				off -= push;
+				room = min(room, PRESSED);
+			}
+		}
+		off -= room;
 		if (off < 0.0) {
 			may = max(dot(at - start, out_), dot(goes, out_) / float(frame.counts.z)) / h;
 			at -= out_ * off;
