@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import process
+from aaa_platform import physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -429,6 +429,43 @@ async def measure_world_stream(
 
 
 @server.tool()
+async def measure_physics_bench(
+    scenes: list[str] | None = None,
+    counts: list[int] | None = None,
+    seed: int = physics_bench.DEFAULT_SEED,
+    warmup_steps: int = physics_bench.DEFAULT_WARMUP_STEPS,
+    steps: int = physics_bench.DEFAULT_STEPS,
+    limit_ms: float = physics_bench.DEFAULT_LIMIT_MS,
+    limit_bodies: int = physics_bench.DEFAULT_LIMIT_BODIES,
+    rendered: bool = False,
+    record_fps: int | None = None,
+    keep_frames: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Benchmarks 60 Hz 3D physics (G13, addons/aaa_harness/physics_bench.gd) across falling_boxes, stacked_wall,
+    ragdolls, characters and ray_casts. Reports median/p95/max step_ms, active body counts, memory_bytes, setup
+    load_ms, engine, physics_engine, processor, thread_count, a Markdown table and limit_check against the
+    5,000-body 4 ms/step bar (reporting the truth, pass or fail). Headless unless rendered or record_fps is set;
+    record_fps captures clip.mp4 and sheet.png of the speed-colored MultiMesh debug view."""
+    return await _call(
+        lambda: platform().physics_bench(
+            scenes=scenes,
+            counts=counts,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+            out=out,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
 async def audit_animation(
     target: str,
     sample_fps: float = 60.0,
@@ -596,6 +633,33 @@ async def ui_audit(
     return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
 
 
+@server.tool()
+async def audit_assets(
+    folders: list[str] | None = None,
+    max_texture: int = 4096,
+    max_materials: int = 8,
+    max_texels_per_meter: float = 2048.0,
+    use_cache: bool = True,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Audits the project (or the given res:// folders) for wasted disk space, VRAM and frame time without
+    starting Godot (cached by mtime+size): unused assets (with computed-path matches listed separately as
+    unsure, never unused), duplicate files, textures larger than they can show, missing mipmaps or VRAM
+    compression, meshes without LODs, too many materials per model/node, and scripts with empty _process or
+    _physics_process callbacks. Each finding carries its size in bytes, savings and fix."""
+    return await _call(
+        lambda: platform().audit(
+            folders,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        ),
+        _project_lock,
+    )
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
@@ -652,6 +716,35 @@ async def playtest(
             camera_samples=camera_samples,
             camera_shutter=camera_shutter,
             camera_fstop=camera_fstop,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def explore(
+    scene: str | None = None,
+    minutes: float = 10.0,
+    seed: int = 0,
+    cell_size: float = 1.5,
+    fall_depth: float = 6.0,
+    stop_when_explored: bool = False,
+    headless: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Runs the exploratory QA bot (addons/aaa_harness/explorer.gd) on a scene for up to `minutes` of game time
+    using real inputs, going where it has not been and reporting falls out of the world, stuck spots, floor holes
+    and errors, each with a reproducible `--spot`, plus a coverage map PNG with the faults marked."""
+    return await _call(
+        lambda: platform().explore(
+            scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            headless=headless,
+            out=out,
         ),
         _project_lock,
     )
