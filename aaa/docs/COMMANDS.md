@@ -1154,6 +1154,33 @@ Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
 
+## Vehicles (`addons/aaa_vehicle`)
+
+Raycast 4-wheel vehicles on Jolt Physics, with zero per-frame cost when unused or asleep (no autoload, no `_physics_process`).
+
+- `AaaVehicleSetup` (`vehicle_setup.gd`, `Resource`): shared read-only vehicle specification (mass, wheelbase, track width,
+  centre-of-mass height, suspension frequency and damping ratio, per-axle anti-roll stiffness, Pacejka longitudinal and
+  lateral tyre parameters, engine torque curve, gear ratios, final drive, drive bias, ABS/brake force, aero drag, rolling
+  resistance, hill-hold, and sleep thresholds). Analytical helpers (`predicted_zero_to_100_s`,
+  `predicted_braking_distance_m`, `predicted_turning_circle_m`, `performance_figures`) compute independent performance
+  targets directly from the physical parameters.
+- `AaaVehicle` (`vehicle.gd`, `RigidBody3D`): runs inside `_integrate_forces`, which Jolt skips completely once the body
+  sleeps (0 ms/step asleep). Uses 4 disabled child `RayCast3D` nodes (`force_raycast_update()`, stack `RayResult`, zero
+  `Dictionary` allocations) and fixed 4-wheel buffers (no per-step heap allocations while driving). Uses critically
+  damped contact-patch stick anchors for hill-hold/parking (zero creep on a 10-degree slope even while awake), Ackermann
+  steering, Kamm's-circle combined slip, timestep-clamped spring/damper stability across 30–144 Hz, and optional lazy
+  `debug_draw` (suspension struts, contact patches, normal/longitudinal/lateral force vectors, velocity; disabled
+  automatically while asleep). Signals: `gear_changed(gear)`, `sleep_changed(asleep)`. Call
+  `set_controls(throttle, brake, steer, handbrake, reverse)` and read `get_telemetry()` for speed, slip, and suspension
+  plots.
+- Headless check: `godot --headless --path game --script res://addons/aaa_vehicle/vehicle_check.gd` (`tests/test_vehicle.py`,
+  prints `BUILD VEHICLE {json}`). Budgets: 0.05 ms/step driving, 0 ms asleep, 40 driving in 2.0 ms (tests allow 2x for
+  slower CI cores). Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code
+  `28d7c1475862`): 8 tests passed; single median/p95 0.030/0.056 ms and 40-vehicle median/p95
+  0.534/0.895 ms, no asleep integration, 0–100 km/h in 5.32 s and approximately 37.17 m to stop
+  from 100.18 km/h. The nominal 0.05 ms single-car median target passed; p95 was slightly above it.
+  These timings are integration CPU time, not whole-frame GPU results.
+
 ## Wear volumes
 
 `aaa wear res://slices/pool/pool.tscn` (MCP `bake_wear`) bakes where wear goes from the scene's own shape, so
