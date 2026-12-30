@@ -108,16 +108,50 @@ def read(folder: Path, part: str = "body") -> Body:
     )
 
 
+def _of_arm(bone: str) -> bool:
+    """Fingers are named after themselves, not after the hand."""
+    return any(part in bone for part in ("Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"))
+
+
 def measured(body: Body) -> dict[str, float]:
     """The body's measurements, and from its skeleton the width of its shoulders (over the bones' ends)."""
     apart = body.joint("LeftUpperArm")[0] - body.joint("RightUpperArm")[0]
     return body.info["measured"] | {"shoulders": float(apart)}
 
 
+def _bent(
+    first: np.ndarray, corner: np.ndarray, last: np.ndarray, down: np.ndarray, soft: float = 0.08
+) -> tuple[np.ndarray, np.ndarray]:
+    """Points ``down`` metres along an arm, and the way on from there. The corner is rounded over ``soft`` metres to
+    each side of it, so that a sleeve does not start with a kink."""
+    bend = np.linalg.norm(corner - first)
+    ways = [(corner - first) / bend, (last - corner) / np.linalg.norm(last - corner)]
+    share = np.clip((down - bend) / (2.0 * soft) + 0.5, 0.0, 1.0)[:, None]
+    way = (1.0 - share) * ways[0] + share * ways[1]
+    past = np.maximum(down - bend - soft, 0.0)[:, None]
+    before = np.minimum(down, bend - soft)[:, None]
+    turned = 2.0 * soft * ((share - 0.5 * share**2) * ways[0] + 0.5 * share**2 * ways[1])
+    return first + before * ways[0] + turned + past * ways[1], way / np.linalg.norm(way, axis=1, keepdims=True)
+
+
+def _wrapped(at: np.ndarray, deep: float) -> tuple[np.ndarray, np.ndarray]:
+    """Half a ring, ``deep`` from front to middle, whose quarters are a little over 1 long: how far across and how far
+    out it is ``at`` -1 to 1 along it."""
+    turn = np.linspace(0.0, 0.5 * np.pi, 400)
+    low, high = 0.0, 2.0
+    for _ in range(40):
+        wide = 0.5 * (low + high)
+        long = patterns.length(np.stack([wide * np.sin(turn), deep * np.cos(turn)], 1))
+        low, high = (wide, high) if long < 1.03 else (low, wide)
+    line = patterns.evenly(np.stack([wide * np.sin(turn), deep * np.cos(turn)], 1), 400)
+    steps = np.linspace(0.0, 1.0, 401)
+    return np.sign(at) * np.interp(np.abs(at), steps, line[:, 0]), np.interp(np.abs(at), steps, line[:, 1])
+
+
 def around(pattern: patterns.Pattern, cloth: patterns.Cloth, body: Body) -> np.ndarray:
     """Where the pieces hang before they are sewn: around the part of the body that they are for, touching nothing."""
     out, sizes = np.zeros((len(cloth.points), 3)), pattern.sizes
-    neck, arms = body.joint("Neck"), body.weights[:, [("Arm" in n or "Hand" in n) for n in body.names]].sum(1)
+    neck, arms = body.joint("Neck"), body.weights[:, [_of_arm(n) for n in body.names]].sum(1)
     trunk = body.points[(arms < 0.1) & (body.points[:, 1] > neck[1] - 0.6) & (body.points[:, 1] < neck[1] - 0.05)]
     top = neck[1] + 0.02
     for number, name in enumerate(cloth.names):
@@ -125,44 +159,58 @@ def around(pattern: patterns.Pattern, cloth: patterns.Cloth, body: Body) -> np.n
         x, y = cloth.points[here].T
         match pattern.about[name]["on"]:
             case "chest" | "back" as side:
-                z = trunk[:, 2].max() + 0.03 if side == "chest" else trunk[:, 2].min() - 0.03
-                out[here] = np.stack([x, y - sizes["long"] + top, np.full(len(x), z)], 1)
+                ends = trunk[:, 2].max() + 0.03, trunk[:, 2].min() - 0.03
+                edge = np.concatenate([cloth.edges[key] for key in cloth.edges if key[0] == name and "side" in key[1]])
+                edge = cloth.points[edge]
+                edge = np.abs(edge[np.argsort(edge[:, 1])])
+                wide = np.interp(y, edge[:, 1], edge[:, 0])
+                deep = 0.5 * (ends[0] - ends[1])
+                across, along = _wrapped(x / wide, deep / edge[:, 0].min())
+                # Round all the way up, so that nothing is stretched at the start: what is throws the cloth about.
+                z = (1.0 if side == "chest" else -1.0) * wide * along + 0.5 * (ends[0] + ends[1])
+                out[here] = np.stack([wide * across, y - sizes["long"] + top, z], 1)
             case "arm":
                 left = name.endswith("+")
                 side = "Left" if left else "Right"
                 shoulder, elbow = body.joint(side + "UpperArm"), body.joint(side + "LowerArm")
-                along = (elbow - shoulder) / np.linalg.norm(elbow - shoulder)
-                up = np.array([0.0, 1.0, 0.0]) - along * along[1]
-                up /= np.linalg.norm(up)
-                front = np.array([0.0, 0.0, 1.0]) - along * along[2]
-                front /= np.linalg.norm(front)
-                wide = np.abs(x).max()
-                turn, far = np.pi * x / wide * (1.0 if left else -1.0), 1.04 * wide / np.pi
-                out[here] = (
-                    shoulder
-                    + np.outer(-y + 0.01, along)
-                    + far * (np.outer(np.cos(turn), up) + np.outer(np.sin(turn), front))
-                )
+                # Below the cap it narrows towards the cuff, and is closed all the way down.
+                widest = int(np.abs(x).argmax())
+                cuff = np.abs(x[y < y.min() + 1e-6]).max()
+                part = np.clip((y[widest] - y) / (y[widest] - y.min()), 0.0, 1.0)
+                wide = np.abs(x[widest]) * (1.0 - part) + cuff * part
+                turn, far = np.pi * x / wide * (1.0 if left else -1.0), (1.04 * wide / np.pi)[:, None]
+                middle, along = _bent(shoulder, elbow, body.joint(side + "Hand"), 0.01 - y)
+                up = np.array([0.0, 1.0, 0.0]) - along * along[:, 1:2]
+                up /= np.linalg.norm(up, axis=1, keepdims=True)
+                front = np.array([0.0, 0.0, 1.0]) - along * along[:, 2:]
+                front /= np.linalg.norm(front, axis=1, keepdims=True)
+                out[here] = middle + far * (np.cos(turn)[:, None] * up + np.sin(turn)[:, None] * front)
             case "neck_front" | "neck_back" as side:
                 turn, way = np.arcsin(x / np.abs(x).max()), 1.0 if side == "neck_front" else -1.0
                 far = sizes["neck"] / (2.0 * np.pi) + 0.035
                 ring = np.stack([far * np.sin(turn), y - sizes["long"], way * far * np.cos(turn)], 1)
                 out[here] = ring + np.array([0.0, top + 0.01, neck[2] + 0.01])
+            case "neck":  # all around, from the middle of the back to both sides of the front
+                turn, far = 0.97 * np.pi * x / np.abs(x).max(), sizes["neck"] / (2.0 * np.pi) + 0.04
+                ring = np.stack([far * np.sin(turn), y + top + 0.01, neck[2] + 0.01 - far * np.cos(turn)], 1)
+                out[here] = ring
     return out
 
 
 def solid(body: Body, under: list[Body]) -> drape.Solid:
     """The body from the knees up and what it wears already, as something that cloth cannot enter."""
 
-    def skin(of: Body) -> tuple[np.ndarray, np.ndarray]:
+    def skin(of: Body) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         spots, weld = np.unique(of.points.round(6), axis=0, return_inverse=True)
         normals = build_body.normals(spots, weld.reshape(-1)[of.triangles])
         above = spots[:, 1] > body.joint("LeftLowerLeg")[1]
-        return spots[above], normals[above]
+        ends = -from_edge(spots, normals, rim(weld.reshape(-1)[of.triangles]))
+        return spots[above], normals[above], ends[above]
 
-    out = drape.Solid(*skin(body))
+    out = drape.Solid(*skin(body)[:2])
     for part in under:
-        out = out.over(*skin(part))
+        points, normals, ends = skin(part)
+        out = out.over(points, normals, ends=ends)
     return out
 
 
@@ -388,7 +436,7 @@ def raised(part: Body, turn: float) -> drape.Solid:
     """The trunk and thighs of a body, or of what is worn on it, with both legs raised by ``turn`` degrees."""
     joint = part.joint("LeftUpperLeg")
     share = thighs(part.weights, part.names)
-    arms = sum(part.weights[:, i] for i, name in enumerate(part.names) if "Arm" in name or "Hand" in name)
+    arms = sum(part.weights[:, i] for i, name in enumerate(part.names) if _of_arm(name))
     moves = mixed_shapes({name: shape[0] for name, shape in part.shapes.items()}, turn)
     points = leaned(part.points + moves, share, joint, turn)
     spots, weld = np.unique(part.points.round(6), axis=0, return_inverse=True)
@@ -561,7 +609,7 @@ def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Bod
     spots[garment.place], normals[garment.place] = garment.points, garment.normals
     arms = np.zeros((len(spots), 2))
     for side, begins in enumerate(("Left", "Right")):
-        some = [i for i, bone in enumerate(body.names) if bone.startswith(begins) and ("Arm" in bone or "Hand" in bone)]
+        some = [i for i, bone in enumerate(body.names) if bone.startswith(begins) and _of_arm(bone)]
         arms[garment.place, side] = weights[:, some].sum(1)
     faces = garment.place[garment.triangles][: garment.sheet]
     lies_on = [np.concatenate(x) for x in zip(*(faced(part) for part in under), strict=True)]

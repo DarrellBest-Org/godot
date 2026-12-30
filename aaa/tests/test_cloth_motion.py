@@ -122,6 +122,7 @@ def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_p
     assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
     assert report["ball_before"] > 5.0 and report["ball"] < 0.5, "a hand pushes the cloth out of its way"
     assert report["ball_inside"] < 1.0 and report["ball_gone"] < 2.0, "not into the body, and it comes back"
+    assert report["parts"] == [2, 4, 2, 4, 1, 1, 1], "fingers belong to the arm, not to what a shirt lies on"
     assert abs(report["aside"] - 50.0) < 0.1, "it goes by the bones as they are drawn, after the modifiers"
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     whole, trimmed, again, back = report["under"]

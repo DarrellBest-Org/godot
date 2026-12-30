@@ -19,6 +19,7 @@ const MOST_BALLS := 128
 const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
+const ARM: Array[String] = ["Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"]  # in the names of an arm's bones
 const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]
 
 ## The file with its net.
@@ -178,6 +179,13 @@ func _seen() -> float:
 	return smoothstep(far, 0.7 * far, camera.global_position.distance_to(_mesh.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5)))
 
 
+## Which part of a person a bone belongs to: TRUNK, LEFT or RIGHT for an arm down to its fingers.
+static func part_of(bone: String) -> int:
+	if ARM.any(func(part: String) -> bool: return part in bone):
+		return LEFT if bone.begins_with("Left") else RIGHT
+	return TRUNK
+
+
 static func _names(mesh: MeshInstance3D) -> PackedStringArray:
 	var out := PackedStringArray()  # a TrimmedMesh does not say them itself
 	for property in mesh.get_property_list():
@@ -284,7 +292,7 @@ func _go_over(mesh: MeshInstance3D, slots: Dictionary, take: Callable, room := A
 			slots[bone] = _bones.size()
 			_bones.append(bone)
 		bound.append(slots[bone])
-		sides.append((LEFT if named.begins_with("Left") else RIGHT) if "Arm" in named or "Hand" in named else TRUNK)
+		sides.append(part_of(named))
 	var names := _names(mesh)
 	var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
 	var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE

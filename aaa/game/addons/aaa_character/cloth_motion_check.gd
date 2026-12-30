@@ -82,6 +82,7 @@ func _run() -> void:
 	_motion.balls = []
 	await _frames(240)
 	report["ball_gone"] = _furthest(_places(), hung)
+	report["parts"] = ["LeftThumbDistal", "RightLittleProximal", "LeftUpperArm", "RightHand", "Chest", "LeftUpperLeg", "LeftToes"].map(AaaClothMotion.part_of)
 	var plain := _carried()
 	var aside := Aside.new()
 	_rig.add_child(aside)

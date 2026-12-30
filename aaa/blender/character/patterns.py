@@ -11,6 +11,7 @@ A garment is a JSON file:
   edge there are rows of stitches. A collar has ``rib`` (the edge its ribs start at), ``thick`` and ``stiff``.
 - ``fabric``: ``weight`` in kg a square metre, ``stretch`` and ``bend``.
 - ``seams``: pairs of edges that are sewn together, start to start, or start to end if a third word says ``turned``.
+  ``across`` sews an edge of a pair's left piece to the same edge of its right one, as down the front of a coat.
 
 An expression can use an edge's length: ``front.neck``.
 """
@@ -152,8 +153,10 @@ def draw(garment: dict, measured: dict[str, float]) -> Pattern:
 
     seams = []
     for one, other, *way in garment["seams"]:
-        for side in "+-":
+        for side in "+" if way == ["across"] else "+-":
             pair = named(one, side), named(other, side), way == ["turned"]
+            if way == ["across"]:
+                pair = named(one, "+"), named(other, "-"), True  # the right one is drawn the other way round
             for piece, edge in pair[:2]:
                 if edge not in dict(outlines[piece]):
                     raise ValueError(f"seam {one} to {other}: {piece} has no edge {edge}")
