@@ -14,6 +14,9 @@ const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
 var current: Node3D = null
 var _beds: Dictionary[Node3D, AudioStreamPlayer] = {}
 var _reverb: AudioEffectReverb = null
+var _reverb_target: Dictionary = {}
+var _base_predelay_msec := 150.0
+var _base_predelay_feedback := 0.4
 var _settled := false
 
 
@@ -23,6 +26,8 @@ func _ready() -> void:
 		for effect_index in AudioServer.get_bus_effect_count(index):
 			_reverb = AudioServer.get_bus_effect(index, effect_index) as AudioEffectReverb
 			if _reverb != null:
+				_base_predelay_msec = _reverb.predelay_msec
+				_base_predelay_feedback = _reverb.predelay_feedback
 				break
 
 
@@ -42,16 +47,23 @@ func _physics_process(delta: float) -> void:
 		if level <= 0.0001 and bed.playing:
 			bed.stop()
 	if _reverb != null:
-		var wet: float = current.get(&"reverb_wet") if current != null else open_reverb_wet
+		var wet: float = _reverb_target.get("wet", open_reverb_wet) if current != null else open_reverb_wet
 		_reverb.wet = move_toward(_reverb.wet, wet, step)
 		if current != null:
-			_reverb.room_size = move_toward(_reverb.room_size, current.get(&"reverb_room_size"), step)
-			_reverb.damping = move_toward(_reverb.damping, current.get(&"reverb_damping"), step)
+			_reverb.room_size = move_toward(_reverb.room_size, float(_reverb_target.get("room_size", 0.5)), step)
+			_reverb.damping = move_toward(_reverb.damping, float(_reverb_target.get("damping", 0.5)), step)
+		var target_ms: float = float(_reverb_target.get("predelay_msec", _base_predelay_msec)) \
+				if current != null else _base_predelay_msec
+		var target_fb: float = float(_reverb_target.get("predelay_feedback", _base_predelay_feedback)) \
+				if current != null else _base_predelay_feedback
+		_reverb.predelay_msec = move_toward(_reverb.predelay_msec, target_ms, step * 500.0)
+		_reverb.predelay_feedback = move_toward(_reverb.predelay_feedback, target_fb, step)
 
 
 func _enter(zone: Node3D) -> void:
 	current = zone
 	_settled = true
+	_reverb_target = zone.call(&"reverb_params") if zone != null and zone.has_method(&"reverb_params") else {}
 	if zone != null and zone.get(&"ambience") != null and not _beds.has(zone):
 		var bed := AudioStreamPlayer.new()
 		bed.name = "Bed_%s" % zone.name
@@ -70,8 +82,8 @@ func _enter(zone: Node3D) -> void:
 		harness.call(&"record_event", "audio_zone", {
 			"zone": String(zone.name) if zone != null else "",
 			"ambience": zone.get(&"ambience").resource_path if zone != null and zone.get(&"ambience") != null else "",
-			"reverb_wet": zone.get(&"reverb_wet") if zone != null else open_reverb_wet,
-			"reverb_room_size": zone.get(&"reverb_room_size") if zone != null else 0.0,
+			"reverb_wet": _reverb_target.get("wet", open_reverb_wet) if zone != null else open_reverb_wet,
+			"reverb_room_size": _reverb_target.get("room_size", 0.0) if zone != null else 0.0,
 		})
 
 
