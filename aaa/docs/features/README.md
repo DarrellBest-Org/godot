@@ -185,7 +185,7 @@ is part of the first feature that needs it.
 | G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 46 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
-| G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
+| G17 | [Audio](G17-audio.md) | 52 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 59 | Add-on |
 | G19 | [Networking](G19-networking.md) | 45 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
