@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LimbCollisionSolver3D" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Keeps arms and other limbs out of the body of the same skeleton.
+	</brief_description>
+	<description>
+		Animations made for another body, or several that are mixed, push hands and forearms into the trunk or the legs. This solver moves such a limb onto the skin, and changes its pose as little as that takes. A limb that touches nothing is left exactly as it is.
+		The body is described by tubes: tables of how far the skin is from a bone, along and around it. A limb is three bones, such as upper arm, forearm and hand, with a thickness along the second one and balls that fill the third. The Y axis of all these bones must point along them.
+		Call [method solve] once per frame, from a [SkeletonModifier3D]:
+		[codeblock]
+		extends SkeletonModifier3D
+
+		var solver = LimbCollisionSolver3D.new()
+
+		func _ready():
+			var skeleton = get_skeleton()
+			var radii = PackedFloat32Array()
+			radii.resize(2 * 8) # 2 rows of 8 columns.
+			radii.fill(0.15)
+			solver.add_tube(skeleton.find_bone("Spine"), 0.0, 0.5, 8, radii)
+			var arm = ["LeftUpperArm", "LeftLowerArm", "LeftHand"].map(skeleton.find_bone)
+			var limb = solver.add_limb(arm[0], arm[1], arm[2], [0.045, 0.03])
+			solver.add_limb_ball(limb, arm[2], Vector3(0, 0.08, 0), 0.04)
+
+		func _process_modification_with_delta(delta):
+			solver.solve(get_skeleton(), delta)
+		[/codeblock]
+		The solver remembers where a limb was, so a hand that the animation leads through a leg slides over it, and it gives way a moment before it touches. Lengths are those of a skeleton in meters.
+		[b]Note:[/b] Limbs do not avoid each other, and this does not use the physics engine.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_limb">
+			<return type="int" />
+			<param index="0" name="upper_bone" type="int" />
+			<param index="1" name="lower_bone" type="int" />
+			<param index="2" name="end_bone" type="int" />
+			<param index="3" name="radii" type="PackedFloat32Array" />
+			<description>
+				Adds a limb of three bones, each the parent of the next, and returns its index. [param radii] is how thick the limb is along [param lower_bone], at even distances from its start to its end. It needs at least 2 values.
+			</description>
+		</method>
+		<method name="add_limb_ball">
+			<return type="void" />
+			<param index="0" name="limb" type="int" />
+			<param index="1" name="bone" type="int" />
+			<param index="2" name="offset" type="Vector3" />
+			<param index="3" name="radius" type="float" />
+			<description>
+				Adds a ball to the end of the limb with index [param limb], to fill a hand, for example. It moves with the bone with index [param bone], which can be the limb's end bone or one below it, such as a finger. [param offset] is its center in that bone's space.
+			</description>
+		</method>
+		<method name="add_tube">
+			<return type="int" />
+			<param index="0" name="bone" type="int" />
+			<param index="1" name="low" type="float" />
+			<param index="2" name="high" type="float" />
+			<param index="3" name="columns" type="int" />
+			<param index="4" name="radii" type="PackedFloat32Array" />
+			<param index="5" name="ends" type="bool" default="false" />
+			<param index="6" name="round" type="bool" default="false" />
+			<description>
+				Adds the skin around the bone with index [param bone], and returns the index of the tube. It goes from [param low] to [param high] along the bone's Y axis.
+				[param radii] holds how far the skin is from that axis, for one row after the other, the first at [param low]. Each row has [param columns] values, at least 3, and there must be at least 2 rows. All must be finite. The first is in the direction of the bone's Z axis, and they go around towards its X axis.
+				If [param ends] is [code]true[/code], the tube has an end at [param high] that limbs can lie on, such as the top of a shoulder. If [param round] is [code]true[/code], it is rounded at both ends, which suits legs, and [param ends] has no effect.
+			</description>
+		</method>
+		<method name="clear_limbs">
+			<return type="void" />
+			<description>
+				Removes all limbs, and what the solver remembers of them.
+			</description>
+		</method>
+		<method name="clear_tubes">
+			<return type="void" />
+			<description>
+				Removes all tubes. What the solver remembers of the limbs stays, so tubes can be replaced while a body changes its shape.
+			</description>
+		</method>
+		<method name="get_limb_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of limbs.
+			</description>
+		</method>
+		<method name="get_limb_depth" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="skeleton" type="Skeleton3D" />
+			<param index="1" name="limb" type="int" />
+			<description>
+				Returns how deep the deepest point of the limb with index [param limb] is in a tube with the current pose of [param skeleton], with [member margin] added, or [code]0[/code] if it is outside of all. This does not need [method solve], and changes nothing for it.
+			</description>
+		</method>
+		<method name="get_tube_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of tubes.
+			</description>
+		</method>
+		<method name="reset">
+			<return type="void" />
+			<description>
+				Forgets where the limbs were. Call this when the pose has nothing to do with the last one. The next [method solve] then starts afresh, also in a frame that [member interval] would skip. A jump of the end bone is noticed without it, but only when the limb is next solved.
+			</description>
+		</method>
+		<method name="set_tube_bend">
+			<return type="void" />
+			<param index="0" name="tube" type="int" />
+			<param index="1" name="bone" type="int" />
+			<param index="2" name="angle" type="float" />
+			<param index="3" name="radii" type="PackedFloat32Array" />
+			<param index="4" name="full_angle" type="float" />
+			<param index="5" name="full_radii" type="PackedFloat32Array" />
+			<description>
+				Makes the skin of the tube with index [param tube] thicker as the bone with index [param bone] turns away from its rest, such as a thigh when the knee bends. [param radii] is added at [param angle] (in radians), and fades in up to there. [param full_radii] is added at [param full_angle]. Both need as many values as the tube has.
+			</description>
+		</method>
+		<method name="solve">
+			<return type="void" />
+			<param index="0" name="skeleton" type="Skeleton3D" />
+			<param index="1" name="delta" type="float" />
+			<description>
+				Moves the limbs of [param skeleton] out of its tubes, by changing the rotations of their three bones. [param delta] is the time since the last frame, in seconds. At [code]0[/code] nothing moves on, for a skeleton that is updated again within a frame.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="interval" type="int" setter="set_interval" getter="get_interval" default="1">
+			Solves only one frame in so many, which saves time for characters farther away. In between, limbs are moved on to where they were last solved to be, so they are late by less than this many frames and can sink in a little.
+		</member>
+		<member name="margin" type="float" setter="set_margin" getter="get_margin" default="0.002">
+			The room that stays between limbs and tubes. A negative value lets them sink in.
+		</member>
+		<member name="max_end_bend" type="float" setter="set_max_end_bend" getter="get_max_end_bend" default="0.95">
+			The most that the solver bends the end bone away from the direction of the lower bone (in radians), unless the pose bends it further.
+		</member>
+		<member name="return_speed" type="float" setter="set_return_speed" getter="get_return_speed" default="1.0">
+			How fast a limb goes back to its pose, and slides over the body on its way there. At [code]0[/code] each frame stands for itself: limbs move at once, and nothing is remembered.
+		</member>
+	</members>
+</class>
