@@ -12,7 +12,7 @@ All lengths are metres, y is up, and the foot of the trunk is the origin.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,8 @@ SUNK = 0.35  # metres of trunk under the ground
 UP = np.array([0.0, 1.0, 0.0])
 GOLDEN = 2.399963  # radians between one sprig and the next round a twig
 MAX_STEPS = 400
+AIR_CELL = 0.14  # metres: leaves are counted in cubes of this size to find how much sky a point sees
+AIR_WAYS = 48  # directions looked in
 
 
 @dataclass(frozen=True)
@@ -50,9 +52,9 @@ class Skeleton:
 def build(recipe_path: Path, out: Path, seed: int = 0) -> dict[str, Any]:
     """Grows ``recipe_path``'s species and writes it as a .glb: ``<name>_bark`` and ``<name>_leaves`` surfaces."""
     recipe = read(recipe_path)
-    tree = grow(recipe, seed)
     bark = _bark(recipe["bark"])
     leaf = sprigs.compose(recipe, recipe_path.parent)
+    tree = grow(recipe, seed, float(np.mean(np.asarray(leaf[0].getchannel("A")) > 127)))
     parts = [
         glb.Surface(f"{out.stem}_bark", tree.wood, *bark),
         glb.Surface(f"{out.stem}_leaves", tree.leaves, *leaf, roughness=0.6, cut_out=True),
@@ -104,12 +106,14 @@ def _bark(rules: dict[str, Any]) -> tuple[Image.Image, Image.Image]:
     return picture, Image.open(normal).convert("RGB")
 
 
-def grow(recipe: dict[str, Any], seed: int = 0) -> Tree:
+def grow(recipe: dict[str, Any], seed: int = 0, leafy: float = 0.4) -> Tree:
+    """``leafy``: the share of a sprig's card its leaves cover."""
     rng = np.random.default_rng(seed)
     skeleton = _skeleton(recipe, rng)
     chains = _chains(skeleton)
     wood = _tubes(skeleton, chains, recipe, rng)
     leaves, count = _sprigs(skeleton, chains, recipe, rng)
+    leaves, wood = _in_shade(leaves, leaves, leafy), _in_shade(wood, leaves, leafy)
     top = max(float(wood.points[:, 1].max()), float(leaves.points[:, 1].max()))
     reach = leaves.points[:, [0, 2]]
     return Tree(
@@ -422,8 +426,9 @@ def _sprigs(
     width = length * rules.get("aspect", 1.0)
     droop = rules.get("droop", 0.15) * rng.uniform(0.4, 1.6, count)
     cup = rules.get("cup", 0.12) * rng.uniform(0.0, 1.5, count)
-    # Three rows of three: the card bends down along its length and folds up a little at its sides.
-    u, v = (g.reshape(-1) for g in np.meshgrid([-1.0, 0.0, 1.0], [0.0, 0.5, 1.0]))
+    # Rows of three: the card folds up a little at its sides and, with ``bends`` above 1, bends down along its length.
+    bends = int(rules.get("bends", 2))
+    u, v = (g.reshape(-1) for g in np.meshgrid([-1.0, 0.0, 1.0], np.linspace(0.0, 1.0, bends + 1)))
     place = (
         seat[:, None]
         + across[:, None] * (u[None] * width[:, None] * 0.5)[:, :, None]
@@ -440,8 +445,9 @@ def _sprigs(
     mirror = np.where(rng.uniform(size=count) < 0.5, -1.0, 1.0)
     cu = (u[None] * mirror[:, None] * 0.5 + 0.5 + (cell % columns)[:, None]) / columns
     cv = (1.0 - v[None] + (cell // columns)[:, None]) / rows
-    grid = np.array([[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [3, 4, 7], [3, 7, 6], [4, 5, 8], [4, 8, 7]])
-    faces = (grid[None] + np.arange(count)[:, None, None] * 9).reshape(-1, 3)
+    pair = np.array([[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]])
+    grid = np.concatenate([pair + 3 * row for row in range(bends)])
+    faces = (grid[None] + np.arange(count)[:, None, None] * len(u)).reshape(-1, 3)
     points = place.reshape(-1, 3)
     corner = points[faces]
     turned = np.einsum(
@@ -466,3 +472,37 @@ def _open_air(points: np.ndarray, bunch: float) -> np.ndarray:
     away = -np.stack([ndimage.map_coordinates(slope[..., k], at.T - 0.5, order=1) for k in range(3)], axis=1)
     size = np.linalg.norm(away, axis=1, keepdims=True)
     return np.asarray(away / np.maximum(size, np.percentile(size, 60)))
+
+
+def _in_shade(part: Part, leaves: Part, leafy: float) -> Part:
+    """``part`` with how much of the sky before it the crown hides, 0 to 1, as the x of its second UVs: what no
+    screen-space shade can know, and what makes the inside of a crown dark. Leaves that face every way let through
+    exp(-area / 2) of what crosses them (Beer's law, as in plant science's leaf area index)."""
+    corner = leaves.points[leaves.triangles]
+    area = np.linalg.norm(np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1) / 2 * leafy
+    low = leaves.points.min(axis=0) - 2 * AIR_CELL
+    shape = np.ceil((leaves.points.max(axis=0) - low) / AIR_CELL).astype(int) + 2
+    bins = [np.arange(n + 1) for n in shape]
+    thick = np.histogramdd((corner.mean(axis=1) - low) / AIR_CELL, bins=bins, weights=area)[0]
+    thick = ndimage.gaussian_filter(thick, 0.7) / AIR_CELL**2 / 2  # what one cube takes off, as an exponent
+    turn = np.arange(AIR_WAYS) * GOLDEN
+    height = 1.0 - (2 * np.arange(AIR_WAYS) + 1) / AIR_WAYS
+    ways = np.stack([np.cos(turn), height, np.sin(turn)], axis=1)
+    ways[:, [0, 2]] *= np.sqrt(1.0 - height**2)[:, None]
+    seen, whole = np.zeros(len(part.points)), np.zeros(len(part.points))
+    start = (part.points - low) / AIR_CELL
+    for way in ways:
+        facing = np.maximum(part.normals @ way, 0.0)
+        passed = np.zeros(len(start))
+        going = np.flatnonzero(facing)
+        for step in range(1, int(np.linalg.norm(shape))):
+            at = np.floor(start[going] + way * step).astype(int)
+            inside = np.all((at >= 0) & (at < shape), axis=1)
+            going, at = going[inside], at[inside]
+            if not len(going):
+                break
+            passed[going] += thick[at[:, 0], at[:, 1], at[:, 2]]
+        seen += facing * np.exp(-passed)
+        whole += facing
+    hidden = 1.0 - seen / np.maximum(whole, 1e-6)
+    return replace(part, second_uvs=np.stack([hidden, np.zeros_like(hidden)], axis=1))

@@ -2,7 +2,7 @@
 #version 450
 // Share of the sun that reaches a height through the air, over (sun height, height above ground).
 
-// air.glslinc 24f96049c831
+// air.glslinc aba7892d0c89
 #include "air.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;

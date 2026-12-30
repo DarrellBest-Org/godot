@@ -33,12 +33,17 @@ uniform float roughness : hint_range(0.0, 1.0) = 0.9;
 uniform float specular : hint_range(0.0, 1.0) = 0.5;
 // Light coming through thin parts (leaves) from behind.
 uniform vec3 backlight : source_color = vec3(0.0);
-// For plants: which texels are leaves (red; the baker writes it for a model with cut-out surfaces), and for those the
+// For plants: how much of the sky the plant hides from a texel (green), and which texels are leaves (red; the baker writes it for a model with cut-out surfaces), and for those the
 // leaf shader's own tint and light through the blade (aaa_foliage's leaf.gdshader), to match a mesh drawn with it.
 uniform sampler2D leaf_atlas : hint_default_black, filter_linear_mipmap, repeat_disable;
 uniform vec4 leaf_tint : source_color = vec4(1.0);
 uniform vec3 leaf_transmission_tint : source_color = vec3(0.86, 0.95, 0.30);
 uniform float leaf_transmission : hint_range(0.0, 4.0) = 0.0;
+// How much of that hidden sky counts. Leave at 0 for a model whose UV2 holds something else.
+uniform float crown_shade : hint_range(0.0, 1.0) = 0.0;
+// The least a leaf may face the camera, as the cosine (leaf.gdshader's least_facing): shading normals bent past the
+// crown's edge would mirror the sky in full.
+uniform float least_facing : hint_range(0.0, 0.8) = 0.0;
 
 #ifdef IMPOSTOR_LIT
 // Shade the model casts on itself, found in the stored depth (0 turns it off).
@@ -191,10 +196,12 @@ void fragment() {
 		+ frame_sample(normal_atlas, frame_base + ivec2(0, 1), uv01).rgb * weights.z
 		+ frame_sample(normal_atlas, frame_base + ivec2(1, 1), uv11).rgb * weights.w;
 	// The baker bleeds each frame's colour into its clear pixels, so the blend does not darken the edges.
-	float leaf = frame_sample(leaf_atlas, frame_base, uv00).r * weights.x
-		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 0), uv10).r * weights.y
-		+ frame_sample(leaf_atlas, frame_base + ivec2(0, 1), uv01).r * weights.z
-		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 1), uv11).r * weights.w;
+	vec2 plant = frame_sample(leaf_atlas, frame_base, uv00).rg * weights.x
+		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 0), uv10).rg * weights.y
+		+ frame_sample(leaf_atlas, frame_base + ivec2(0, 1), uv01).rg * weights.z
+		+ frame_sample(leaf_atlas, frame_base + ivec2(1, 1), uv11).rg * weights.w;
+	float leaf = plant.r;
+	AO = 1.0 - plant.g * crown_shade;
 	ALBEDO = albedo.rgb * mix(vec3(1.0), leaf_tint.rgb, leaf);
 	// Averaged alpha in smaller mips falls under the cut and thin parts vanish with distance; scaling it by the
 	// mip level keeps the covered area about the same (Ben Golus, "Anti-aliased alpha test", 2017). The level
@@ -219,6 +226,10 @@ void fragment() {
 	}
 	vec3 world_normal = normalize(normal * 2.0 - 1.0);
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_normal, 0.0)).xyz);
+	float away = (least_facing - dot(NORMAL, VIEW)) * leaf;
+	if (least_facing > 0.0 && away > 0.0) {
+		NORMAL = normalize(NORMAL + VIEW * away);
+	}
 	ROUGHNESS = roughness;
 	SPECULAR = specular;
 	float leaf_luma = max(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722)), 0.0);

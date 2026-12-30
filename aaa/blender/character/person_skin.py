@@ -202,20 +202,21 @@ def paint(atlas: Atlas, regions: Regions, who: Person) -> dict[str, np.ndarray]:
     melanin += marks * skin
 
     # Blood.
-    patchy = 0.30 + 0.95 * smooth(-0.35, 0.40, patches + 0.5 * mid)
-    flush = 0.85 * at.cheeks * patchy + 1.05 * at.nose + 0.55 * at.wings + 1.30 * at.ears + 0.12 * at.neck
-    flush += 0.25 * at.mouth * patchy - 0.10 * at.forehead
+    patchy = 0.55 + 0.45 * smooth(-0.70, 0.70, patches + 0.5 * mid)
+    flush = 0.85 * at.cheeks * patchy + 0.85 * at.nose + 0.55 * at.wings + 1.30 * at.ears + 0.12 * at.neck
+    flush += 0.32 * at.mouth * patchy - 0.10 * at.forehead
     # Even a face that never flushes has a redder nose, ears and cheeks than forehead.
     blood = 0.10 + 0.25 * who.redness + (0.25 + who.redness) * flush
     blood += 0.80 * at.lids + 0.55 * at.rims + 0.45 * at.under_eyes
     # Skin is mottled from a millimetre up, where blood pools in the small vessels: photographs of cheeks have as much
     # contrast in red as in light at 1 to 3 mm.
     mottled = 0.22 * noise.octaves(p, 3.1, 2) + 0.24 * noise.octaves(p, 6.3, 2) + 0.16 * noise(p, 13.0, 7.0)
-    blood += 0.18 * other + 0.20 * mid + 0.17 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
+    # Broad patches stay faint: under an open sky they read as blotches.
+    blood += 0.09 * other + 0.10 * mid + 0.09 * patches + (1.0 + 0.9 * who.redness) * mottled + 0.12 * grain
     blood += _spots_of_blood(p, at, who, noise)
 
     # The middle of the face is pink to lilac, its rim yellow.
-    yellow = 0.22 * wide + 0.24 * other + 0.18 * mid - 0.16 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
+    yellow = 0.13 * wide + 0.12 * other + 0.09 * mid - 0.08 * patches + 0.06 * small + 0.10 * grain + 0.08 * dust
     yellow += 0.12 * noise.octaves(p, 4.7, 2)
     yellow += 0.02 + 0.06 * at.lids - 0.20 * at.under_eyes - 0.20 * at.nose - 0.14 * at.cheeks * patchy + 0.15 * old
 

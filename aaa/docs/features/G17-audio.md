@@ -1,8 +1,8 @@
 # G17 Audio
 
-**Rating: 46 / 100.** Goal: 100. Sound.
+**Rating: 52 / 100.** Goal: 100. Sound.
 
-**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor. 42 to 44 (2026-12-21): the pool route's mix, recorded by Movie Maker, meets the loudness target and is checked by a test: it read -14.91 LUFS with peaks at 0 dBFS (the steps clipped), now -23.91 LUFS, peak -8.01 dBFS as measured by that test (not computed), from a -9 dB Master trim (balance unchanged). Needs a listen. 44 to 46 (2026-12-21): one-shot scatter (`one_shot_scatter.gd`): a box that plays a random take of a sound set at a random point every few seconds; the pool drips into its basin water (3-9 s apart) and its roof creaks (12-30 s apart), from takes we synthesise (`sources/make_oneshots.py`); seeded, logged as harness events, checked by tests; the pool route mix still reads -23.9 LUFS, peak -8.0 dBFS with them in. Never heard: the takes were checked on spectrograms only.
+**Rating basis:** Stock buses and 3D audio plus our footsteps, room tone, reverb zones and loudness tool (merged). Never heard on Thor. 42 to 44 (2026-12-21): the pool route's mix, recorded by Movie Maker, meets the loudness target and is checked by a test: it read -14.91 LUFS with peaks at 0 dBFS (the steps clipped), now -23.91 LUFS, peak -8.01 dBFS as measured by that test (not computed), from a -9 dB Master trim (balance unchanged). Needs a listen. 44 to 46 (2026-12-21): one-shot scatter (`one_shot_scatter.gd`): a box that plays a random take of a sound set at a random point every few seconds; the pool drips into its basin water (3-9 s apart) and its roof creaks (12-30 s apart), from takes we synthesise (`sources/make_oneshots.py`); seeded, logged as harness events, checked by tests; the pool route mix still reads -23.9 LUFS, peak -8.0 dBFS with them in. Never heard: the takes were checked on spectrograms only. 46 to 52 (PR #305): name-based layered events, 2D/3D voice pool with virtual playback, ducking and profiling/capture. Custom 4.7.2 fork: 10 tests passed; 500 logical voices / 64 physical, 0.211 ms p95 pool-step CPU (not mixer CPU), zero new nodes or loop memory growth; offline WAV mix -23.6 LUFS/-16.4 dBFS peak. Actual AudioServer CC0 demo records 9.94 s of stereo without clipping, with voice virtualization/rejoin and -10 dB ducking; recording is pre-Master-fader. Human listening review and acoustics PR #281 are separate, so neither gets credit here.
 
 ## What 100 looks like
 
@@ -27,13 +27,14 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Evidence that proves it
 
-- Recorded A/B clips
+- [Deterministic offline mix](../images/sound-events-test-mix.ogg) and [voice timeline](../images/sound-events-test-timeline.png) from #305.
+- [Actual audio mixer demo](../images/sound-events-live-mix.ogg) and [timeline](../images/sound-events-live-timeline.png), from the reference project's CC0 sounds. Human ear review pending.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Buses, reverb, 3D players, interactive music.
-- **Ours:** `aaa_audio` and `aaa loudness` (merged); the pool route mix at -23.9 LUFS, peak -8.0 dBFS (`test_the_pool_route_mix_meets_the_loudness_target`); one-shot scatter (`one_shot_scatter.gd`; the pool's drips and creaks, `test_oneshot.py`); light-path room acoustics and portal propagation (`acoustics.gd`, `audio_portal.gd`, `sound_propagation.gd`, `audio_zone.gd` `auto_reverb` + `audio_director.gd` predelay/RT60 mapping, with `external_solver` seam for Steam Audio; verified by `propagation_check.gd` and `tests/test_acoustics.py`, including Movie Maker one-wall A/B).
-- **Gap to 100:** HRTF, full wave/ray acoustic simulation (Steam Audio), procedural sound graphs, listen on Thor.
+- **Ours:** #305 sound events, physical/virtual voice pool, ducking and mixer evidence are merged, alongside the existing baseline `aaa_audio`, loudness and scatter tools. #281 adds room/portal occlusion, automatic reverb and mass-law tracing (`propagation_check.gd`, `tests/test_acoustics.py`), including prior standalone Movie Maker wall A/B evidence; this branch is not yet merged and pooled-voice routing and gain ownership must be verified together. The merged #305 rating is unchanged until that integrated evidence exists.
+- **Gap to 100:** Integrated occlusion/propagation with the voice pool, HRTF, full wave/ray acoustic simulation (Steam Audio), procedural sound graphs and production soundscape/listening validation.
 
 ## How it gets built
 

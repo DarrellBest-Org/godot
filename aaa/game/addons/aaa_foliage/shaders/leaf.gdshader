@@ -27,6 +27,12 @@ uniform float specular : hint_range(0.0, 1.0) = 0.25;
 /// For cards of many leaves: how far apart the leaves of a card face (mean square slope). Past the distance where they
 /// blur into one normal, their glints spread by as much, or the whole card would flash like one leaf.
 uniform float facing_spread : hint_range(0.0, 1.0) = 0.0;
+/// How much of the crown's own shade on the sky's light counts, for a plant mesh whose UV2.x says how much of the sky the
+/// rest of the plant hides from that point (`aaa grow-tree` writes it). Leave at 0 for a mesh with another UV2.
+uniform float crown_shade : hint_range(0.0, 1.0) = 0.0;
+/// For shading normals bent towards a crown's round shape: the least a face you see may face you, as the cosine. Bent
+/// past the edge, a leaf would mirror the sky as fully as still water does at a slant, and a whole card turns milky.
+uniform float least_facing : hint_range(0.0, 0.8) = 0.0;
 uniform vec3 dry_colour : source_color = vec3(0.36, 0.22, 0.10);
 uniform float alpha_cut : hint_range(0.05, 0.95) = 0.45;
 /// For cards of many leaves: past the distance where a leaf is a pixel or two wide, how far the cut varies from texel to
@@ -41,6 +47,7 @@ uniform vec3 wind_direction = vec3(1.0, 0.0, 0.35);
 varying flat float v_dry;
 varying flat float v_open;
 varying flat vec3 v_tint;
+varying float v_sky;  // share of the sky a point of the plant sees
 
 varying flat float dissolved;
 
@@ -61,6 +68,7 @@ void vertex() {
 		v_tint = COLOR.rgb;
 		v_open = COLOR.a;
 	}
+	v_sky = instanced ? 1.0 : 1.0 - clamp(UV2.x, 0.0, 1.0) * crown_shade;
 	// A slow gust that travels, and a flutter of each leaf about its stalk (the mesh origin).
 	vec3 at = MODEL_MATRIX[3].xyz;
 	float gust = sin(TIME * wind_speed + dot(at, vec3(0.7, 0.3, 0.5)) + phase * 1.5);
@@ -106,13 +114,17 @@ void fragment() {
 		colour = mix(colour, vec3(luma) * vec3(0.95, 1.05, 0.85), 0.25) * 1.1;
 	}
 	ALBEDO = colour;
+	float away = least_facing - dot(NORMAL, VIEW);
+	if (least_facing > 0.0 && away > 0.0) {
+		NORMAL = normalize(NORMAL + VIEW * away);
+	}
 	NORMAL_MAP = texture(normal_texture, UV).xyz;
 	NORMAL_MAP_DEPTH = FRONT_FACING ? normal_strength : -normal_strength;
 	float gloss = pow(pow(roughness, 4.0) + 2.0 * facing_spread * smoothstep(0.0, 3.0, level), 0.25);
 	ROUGHNESS = mix(min(gloss, 1.0), 0.9, max(dry, FRONT_FACING ? 0.0 : 0.6));
 	SPECULAR = mix(specular, 0.12, dry);
-	AO = mix(0.12, 1.0, v_open);
-	AO_LIGHT_AFFECT = 0.6;
+	AO = mix(0.12, 1.0, v_open) * v_sky;
+	AO_LIGHT_AFFECT = instanced ? 0.6 : 0.0;  // a plant mesh has its own shadows
 	vec3 through = colour / max(max(colour.r, colour.g), 0.02);
 	BACKLIGHT = through * transmission_tint * transmission * sqrt(max(luma, 0.0)) * mix(1.0, 0.2, dry);
 }

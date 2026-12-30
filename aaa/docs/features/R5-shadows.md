@@ -40,10 +40,11 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Where we are
 
-- **Stock Godot 4.7.2:** Cascaded shadow maps, soft shadows, contact shadows, AreaLight3D shadows (4.7).
+- **Stock Godot 4.7.2:** Cascaded shadow maps, soft shadows, AreaLight3D shadows (4.7). No contact shadows: screen-space ones for directional lights are on this fork's master (`rendering/lights_and_shadows/contact_shadow/enabled`), not in 4.7.2 or `aaa/4.7`.
 - **Ours:** `AaaStainedGlass`: coloured, shadowed sunlight through stained glass (lights carrying a photograph of the windows).
 - **Ours (PR 120):** `rendering/ray_tracing/sun_shadows` (on by default when ray tracing is on): one ray per pixel towards the sun disc (`light_angular_distance`), denoised over 32 frames and a spatial filter. Shadow maps are still drawn for transparent surfaces, fog, reflection probes and other lights, so its cost comes on top of theirs for now. [Pool, shadow map vs ray traced](../images/rt-step3-pool-view3.jpg), [close up](../images/rt-step3-pool-view3-crop.jpg).
-- **Gap to 100:** Virtual or cached shadows, ray traced shadows for spot, point and area lights, steady shadows in motion, dynamic-over-baked, GPU timings.
+- **Ours:** `AaaShadowTuning` (sub-feature 5, partial): bias, normal bias and blur for the sun. On a scene of real assets (railing, fence, ladder, crate, chairs, plants, 960x540, no MSAA) it cuts the shadow-pixel error against a 16384 shadow map from 0.0435 to 0.0197 (a reviewer reproduced it). The fork master's engine contact shadows, at every length, thickness and blur tried, make it worse (0.044 to 0.064) and cost +3.1 ms at length 2 on an iGPU; a screen-space add-on built for this gained nothing on those assets and was left out (fork #203, commit 8a44751d5b). So tune the shadow map first. No Cycles comparison. [Numbers and how to reproduce](../COMMANDS.md#shadow-tuning-aaashadowtuning-and-contact-shadows), [frames](../images/contact-shadows-assets.png).
+- **Gap to 100:** Contact shadows inside the lighting pass for every light (backport master's), virtual or cached shadows, ray traced shadows for spot, point and area lights, steady shadows in motion, dynamic-over-baked, GPU timings.
 
 ## How it gets built
 

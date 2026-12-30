@@ -31,3 +31,5 @@ iNaturalist rows: photographer and licence were read from iNaturalist's open dat
 | `cherry-walnut-vs-photos.jpg`, top left | Hollyleaf cherry | Jesse Rorabaugh, iNaturalist [photo 5565212](https://www.inaturalist.org/photos/5565212), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `cherry-walnut-vs-photos.jpg`, bottom left | Southern California black walnut | Machiko Yasuda, iNaturalist [photo 218120573](https://www.inaturalist.org/photos/218120573), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | `cherry-walnut-vs-photos.jpg`, right; `leaf-shine-before-after.jpg` | Our renders, no photographs | This repository | As the repository |
+| `crown-density-vs-photos.jpg`, left | Hollyleaf cherry, Southern California black walnut | The two photographs of `cherry-walnut-vs-photos.jpg` (Jesse Rorabaugh, Machiko Yasuda), cropped and resized | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| `crown-density-vs-photos.jpg`, middle and right; `crown-shade-before-after.jpg` | Our renders, no photographs | This repository | As the repository |
