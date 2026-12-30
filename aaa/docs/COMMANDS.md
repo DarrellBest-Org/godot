@@ -22,6 +22,7 @@ review), 2 usage error or missing tool.
 | `aaa scene diff A B` | Human-readable semantic diff of two `.tscn` files (no Godot run needed). Ignores reordered/renumbered resource IDs, `load_steps` and regenerated node `unique_id`s. See "Scene diff and merge" |
 | `aaa scene merge BASE OURS THEIRS [--out FILE]` | Three-way semantic merge of `.tscn` files (no Godot run needed). Clean merges write `--out` (or return `merged`); conflicting edits to the same property or node return named conflicts (exit 1) and never write `--out`. See "Scene diff and merge" |
 | `aaa bake res://SCENE.tscn [--quality low\|medium\|high\|ultra] [--texel-scale F]` | Bakes LightmapGI through the editor. On Godot 4.7 (stock and our `aaa/4.7`), whose lightmapper reads the sky 180 degrees off, it corrects the scene's sky for the bake (`BAKE SKY` line); a LightmapGI custom sky is only warned about (`BAKE WARNING`) |
+| `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` | Merges `AaaBlockout` nodes in a scene into one static `MeshInstance3D` with `ConcavePolygonShape3D` collision, non-overlapping lightmap UV2 and level-metre UV1, removing the source editor blockout nodes. See "Level blockout" |
 | `aaa export [linux\|windows\|macos] [--mode release\|debug] [--preset NAME] [--smoke S]` | Packaged build into `artifacts/exports/<run>/`, smoked where it can run; exit 1 if the smoke fails |
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
@@ -31,11 +32,15 @@ review), 2 usage error or missing tool.
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa lod-gate res://PATH ... [--max-drop D] [--threshold PX]` | The LOD gate: `lod-pop` for every model under the folders or models given that is imported with automatic LODs (`meshes/generate_lods=true`), worst `worst_switch_drop` first; exit 1 when any is over `--max-drop` (G1's POP budget, 0.02) or a run failed. On an RTX 3080 about 27 s for the first model and 7 s a model after (the pool's kit and Poly Haven folders, 62 models: 7 min 20 s) |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
+| `aaa physics-bench [--scene S ...] [--count N ...] [--seed N] [--warmup-steps N] [--steps N] [--limit-ms MS] [--limit-bodies N] [--rendered] [--record FPS [--keep-frames]] [--out DIR]` | 60 Hz 3D physics benchmark (G13) across `falling_boxes`, `stacked_wall`, `ragdolls`, `characters` and `ray_casts`: median/p95/max `step_ms`, active body counts, memory, engine, processor, thread count, Markdown table and honest pass/fail against the 5,000-body 4 ms/step bar; `--record` captures `clip.mp4` and `sheet.png` of the debug view. See "Physics benchmark" |
+| `aaa anim-audit TARGET [--fps HZ] [--ground-y M] [--foot-sole-offset M] [--plant-height-cm CM] [--max-slide-cm CM] [--max-penetration-cm CM] [--max-loop-pos-cm CM] [--max-loop-deg DEG] [--pop-pos-cm CM] [--pop-deg DEG] [--foot-bone NAME ...] [--stride-velocity VX VY VZ] [--limits JSON] [--no-default-limits] [--no-root-motion] [--no-plot] [--out DIR]` | Audits every `Skeleton3D` animation clip in a `res://` scene/model or folder (headless): foot slide while planted, feet through the ground, loops that do not close, joints past their limits, pops and non-finite keyframes, plus foot height and speed PNG plots; exit 1 on any fault. See "Animation audit" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
+| `aaa data check MANIFEST.json` | Validates CSV and JSON game data tables against their schema (types, finiteness, ranges, enums, duplicate keys, cross-table `ref` links); every error names `file`, `row` and `column`; exit 1 on any error. See "Data tables" |
+| `aaa data build MANIFEST.json [--out res://FILE.aaatab]` | Validates every table in `MANIFEST.json` and compiles them atomically into one deterministic `ATAB` v1 binary pack for `AaaTable`; leaves any existing output untouched on validation errors. See "Data tables" |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
@@ -47,8 +52,10 @@ review), 2 usage error or missing tool.
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 profile (Types A, B, C) to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
+| `aaa audit [res://FOLDER ...] [--max-texture PX] [--max-materials N] [--max-texels-per-meter PX] [--no-cache] [--strict]` | Space- and time-waste audit (extends `aaa validate`, Godot-free with incremental cache): unused assets (computed paths listed as `unsure`, never `unused`), duplicate files, textures larger than they can show, missing mipmaps or VRAM compression, meshes without LODs, too many materials, scripts with empty `_process`/`_physics_process`. Each finding carries `size_bytes`, `savings_bytes`, `vram_savings_bytes` and `fix`; `--strict` exits 1 on any finding |
 | `aaa ui-audit res://SCENE.tscn [--expansion F] [--rendered] [--out DIR]` | Walks gamepad focus with D-pad events (unreachable controls, focus traps), tests popup close focus restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text for clipped labels, and draws `focus_map.png`; exit 1 on any fault. See "UI audit" |
 | `aaa playtest [--scene res://...] [--spot X,Y,Z,YAW[,PITCH]] [--no-shots] [--camera-path [NAME]] [--camera-preroll FRAMES] [--camera-samples N [--camera-shutter DEG] [--camera-fstop F]] [--route [NAME]] [--perf S] [--smoke S] [--quality Q] [--resolution WxH] [--set N:P=V] [--set-shader RES:P=V] [--headless] [--timeout S] [--record FPS [--keep-frames]]` | One scripted run. `--timeout` caps the whole run; without it the start and the steps after it get 1800 s each (3600 s for the steps of a recording, which draws every frame, times `--camera-samples`), plus the `--perf` and `--smoke` seconds for the steps, and a game that hangs while starting is stopped sooner (`not_ready`, see SETUP.md). `--record` adds clip.mp4 and sheet.png. `--camera-path` plays a camera path (`aaa_cinematics/camera_path.gd`, group `aaa_camera_path`) or a sequence of them (`camera_sequence.gd`: its path children are shots, a hard cut between them) after the shots; a key's metadata `fov` (degrees) and `focus` (metres to the sharp plane) make zooms and focus pulls, its `hold` (seconds) stops the camera on it, and a path's `seconds` sets the shot's length and its `shake` (degrees, with `shake_speed` and `shake_seed`) makes it handheld (camera_path.json then gives each shot's `shake` and, for a handheld shot's frames, `wander`, the degrees of pitch, yaw and roll added, and `steady_forward`, the aim without it; a key's `pose_forward` is always without it); a shot's `aim_at` (a Node3D, as a path from the shot's node) keeps the camera looking at that node, `aim_offset` metres from its origin, at `aim_frame` in the picture ((0.5, 0.5) the middle, (0.33, 0.5) the left third; a target far above or below slides from it, up to 70 degrees is safe on a third at 60 degrees of view), with a level horizon, wherever the node is that frame: the camera still rides the keys' positions, their headings are not used (camera_path.json then gives the shot's `aim_frame`, `aim_at` and each frame's `aim_target`, the point aimed at, and a key's `pose_forward` is the aim at the target there; a key's `focus` stays a distance in metres and does not follow the target; a shot whose `aim_at` names no Node3D, or the shot itself or one of its keys, fails with that reason); a path with the metadata `take_of` is another take of that shot, played with `--set PATH/TO/SHOT:metadata/take=NAME`; every frame's shot, pose, fov, focus and sharp range goes to camera_path.json, and the step fails if a 0.25 m sphere at the camera touches collision geometry (it looked through a wall); with `--record` the clip is the fly-through. `--camera-preroll N` (0 to 600) makes the run a trailer: each shot's first pose is drawn N frames before the shot starts, so exposure, fog and reflections have settled when it does, and with `--record` the clip and the sheet hold the path's own frames only (no warm-up, no pre-roll, nothing after; `recording.frames_recorded` counts all that were drawn). A recording is as large as `--resolution` asks (`recording.size`): Godot's Movie Maker takes its size from the project settings, so the harness sets the window size override in memory before the movie starts. Godot ignores that for a project whose stretch mode is `viewport` (its movie is the base viewport size); `recording.size_warning` says when the size is not the one asked for. A 4K recording writes a PNG of about 3 s a frame: pass `--timeout` (a 30 s trailer at 4K needs more than the 3600 s a recording's steps get by default). `--camera-samples N` (with `--camera-path` and `--record`) draws N frames per clip frame and averages those inside the shutter: see "Accumulated recordings". `--perf` (not headless) starts the game with `--gpu-profile`, so the perf summary also has `passes_gpu_ms` (every render pass's median and p95 GPU ms, as `viewport N/<pass>`, slowest first), `viewports_gpu_ms` (each viewport's passes summed) and `main_viewport` (the one matching the measured GPU time; others are mirrors, probes, SubViewports). Timestamps lag the sampled frame by the frames in flight: compare medians. `timestamp_read_ms` is the main-thread cost of reading them; after the first 20 frames only as many frames are read as keep it under 0.05 ms a frame on average. Also in the summary: `gpu_total_ms` (every pass of every viewport), `process_ms`, `physics_ms`, `threads`, `first_frame_ms`, peaks of memory and draw calls, `record_ms` (what recording cost a frame) and `conditions`; see "Performance gate". Vsync is off in these runs; GPU time with and without the timestamps was the same within run-to-run noise (RTX 3080). A project needs `debug/settings/profiler/max_timestamp_query_elements` above Godot's 256 if a frame draws more passes (the pool: 2048), or each frame logs an error |
+| `aaa explore [res://SCENE.tscn] [--minutes M] [--seed N] [--cell M] [--fall-depth M] [--stop-when-explored] [--headless] [--quality Q] [--resolution WxH] [--out DIR] [--timeout S]` | Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) for up to `--minutes` of game time using real inputs, visiting unexplored areas and reporting falls out of the world, stuck spots, floor holes and script/engine errors, each with a reproducible `--spot`, plus an annotated `coverage_map.png`. With `--headless` passes `--fixed-fps 60` so 60 Hz physics runs at full CPU speed. Exit 1 if any fault is found. See "Exploratory QA bot" |
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
@@ -63,6 +70,14 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
+| `aaa patch make OLD NEW OUT --key PRIV.pem [--from-version V] [--to-version V]` | Signed, checksummed binary delta patch (`*.aaapatch`) between two build directories using content-defined chunking (T18). See "Patches and add-on packs" |
+| `aaa patch apply PATCH BUILD --key PUB.pem [--dry-run]` | Verifies RSA-2048 signature, payload/chunk SHA-256 and source build digest, then crash-safely updates `BUILD` byte for byte |
+| `aaa patch check PATCH --key PUB.pem [--build DIR]` | Verifies a patch's signature and checksums without modifying files; with `--build`, reports whether `DIR` matches `old`, `new`, `dirty_tx` or `mismatch` |
+| `aaa patch keygen PRIV_OUT PUB_OUT [--bits 2048]` | Generates an RSA signing keypair (PKCS#1 private PEM + SPKI public PEM, directly verifiable by Godot `CryptoKey`) |
+| `aaa patch pack DIR OUT --id PACK_ID --version VER --key PRIV.pem [--game-version V] [--folder F]` | Builds a deterministic folder-scoped Godot `.pck` (V2) archive and signed `.aaapack.json` manifest for `AaaPackLoader` |
+| `aaa reports serve [--store DIR] [--host 127.0.0.1] [--port 8765] [--max-bytes N] [--rate-limit N]` | Stdlib HTTP crash/error report collector (`POST /v1/reports`, `GET /health`): size limits, rate limits, path-trick checks, never stores client IP |
+| `aaa reports list [--store DIR] [--version V] [--kind crash\|error]` | Lists collected crash/error groups by fingerprint with counts per version |
+| `aaa reports show ID [--store DIR] [--symbols PATH]` | Shows a stored report or group (by `report_id` or `fingerprint`), optionally symbolising its engine backtrace via `addr2line` |
 
 The one-command smoke test: `aaa playtest --route --smoke 10`.
 
@@ -92,10 +107,12 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scene_diff` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
 | `scene_merge` | service, CLI and MCP (`tests/test_scene_diff.py`, `tests/test_mcp.py`) | see "Scene diff and merge" |
 | `bake` | CLI `aaa bake` (LOW, 1025 s) | the MCP wrapper calls the same service method |
+| `blockout_bake` | CLI `aaa blockout bake` (`tests/test_blockout.py`) | see "Level blockout" |
 | `export` | yes (`tests/test_export.py`, Linux release and debug) | needs installed templates |
 | `export_templates` | CLI `aaa templates` | |
 | `validate_assets` | service and CLI (`tests/test_validate.py`) | see "Asset validation" |
 | `ui_audit` | service, CLI and MCP (`tests/test_ui_audit.py`) | see "UI audit" |
+| `audit_assets` | service, CLI and MCP (`tests/test_audit.py`) | see "Asset audit" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
@@ -112,6 +129,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
+| `explore` | unit + check (`tests/test_explore.py`) | exploratory QA bot (`addons/aaa_harness/explorer.gd`), coverage map PNG and `--spot` fault reports |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
 | `perf_gate`, `perf_approve` | service, CLI and MCP (`tests/test_perf_gate.py`) | see "Performance gate" |
 | `survey` | service yes (tests), MCP wrapper no | |
@@ -129,6 +147,8 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
+| `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
+| `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -156,6 +176,7 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |
+| `explore` | `minutes`, `seed`, `cell_size`, `fall_depth`, `stop_when_explored` | exploratory QA result: faults with `--spot`, coverage, `cpu_ms`, `memory_bytes` |
 | `perf` | `seconds`, `samples` | frame time summary |
 | `pause`, `resume` | | paused |
 | `reset` | | reloads the scene, state |
@@ -180,6 +201,34 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 the scene root (`.` is the root). `value` is JSON; `value_text` is a Godot literal such as
 `"Vector3(1, 2, 3)"` and wins when both are given. A JSON array sets a vector, colour, quaternion or rect
 from its numbers; a `res://` string loads a resource into a resource property. The first failing op stops the batch and nothing is saved.
+
+## Level blockout (`addons/aaa_blockout`)
+
+Editor-only greybox modelling inside Godot: draw rooms, push and pull faces, cut doors and windows (including doors
+through two walls, touching or separated by a cavity), add stairs and ramps, and bake everything into one static mesh
+with collision, lightmap UVs and level-metre coordinates. Nothing of the add-on ships in an export.
+For nested blockouts, bake individual nodes from the deepest child up. The CLI rejects a parent that still contains another blockout before changing the scene.
+
+- `blockout_mesh.gd` (`AaaBlockoutMesh`, pure mesh logic, no editor dependencies): stores interior-disjoint closed
+  convex cells and resolves their exposed boundary via plane-bucketed 2D coplanar subtraction, O(E) axis-hashed
+  T-junction stitching, and convex ear clipping so every operation leaves a closed, outward-wound (Godot CW) 2-manifold
+  with zero internal faces. World-scale metre UVs (`UV`, 1.0 unit = 1.0 m) are computed per planar face; lightmap UVs
+  (`UV2`) use deterministic shelf packing into `[0, 1]^2` with uniform texel density and 2-texel gutters. Undo/redo
+  stores canonical little-endian binary snapshots (`AAAB`), so undo and redo restore byte-identical geometry.
+- `blockout_node.gd` (`AaaBlockout`, `@tool` `Node3D`): persists `mesh_bytes`, draws a procedural 1 m grid preview
+  (`blockout_grid.gdshader`, no external textures) and an on-demand wireframe + outward-normal debug view (`debug_view`).
+  Costs nothing when idle: no autoload, no `_process` or `_physics_process`, and no per-frame allocation.
+- `plugin.gd` (`EditorPlugin`): 3D spatial toolbar and viewport face picking wired to `EditorUndoRedoManager`, plus an
+  `EditorExportPlugin` (`AaaBlockoutExportStrip`) that skips `res://addons/aaa_blockout/*` and strips any unbaked
+  `AaaBlockout` nodes during export. `aaa export`'s temporary presets also set `exclude_filter="addons/aaa_blockout/*"`.
+- `aaa blockout bake res://SCENE.tscn [--out res://OUT.tscn] [--node PATH] [--texel-size M]` (MCP `blockout_bake`):
+  merges all `AaaBlockout` nodes in a scene (or `--node`) into one static `MeshInstance3D` (`GI_MODE_STATIC`) with a
+  `StaticBody3D` + `ConcavePolygonShape3D` child, lightmap `UV2` at `--texel-size` m (default 0.1 m) and metre `UV1`,
+  and removes the source `AaaBlockout` nodes.
+- Headless check: `godot --headless --path game --script res://addons/aaa_blockout/blockout_check.gd -- <work_dir>`
+  (`tests/test_blockout.py`). The desktop target for push/pull plus a mesh rebuild is 5 ms per tick on a room
+  with at least 200 faces. The test records all 50 timed edits across five passes after warmup. It requires a
+  median at or below 5 ms and allows up to 10 ms for the slowest individual tick. Snapshot time is reported separately.
 
 ## The harness contract (any game)
 
@@ -208,6 +257,23 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
   and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
 - `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
   bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+- `sound_event.gd` (`AaaSoundEvent`): data resource for playing one sound by name with layers (`make_layer`,
+  `add_sound_set_layer`), random pitch and level jitter, no-repeat take windows, onset delays, and optional
+  intro / looping body / outro phases. Immutable at run time so multiple pools share one asset without cross-talk.
+- `voice_pool.gd` (`AaaVoicePool`): priority-arbitrated player pool enforcing global (`max_voices`) and per-event
+  physical limits across pre-allocated `AudioStreamPlayer` / `AudioStreamPlayer3D` nodes (zero nodes made during
+  play, `set_process(false)` when idle, zero per-frame allocation). Over-limit or stolen voices advance virtually
+  and rejoin physical playback at their playhead within 20 ms. Exposes `pulse_ducking` / `set_ducking_trigger`,
+  rolling timeline sampling (`enable_timeline`), and opt-in offline stereo WAV mix capture (`start_mix_capture`,
+  `save_mix_wav` — reads live player properties and the `AudioServer` bus/mute/amplify chain for 16-bit
+  `AudioStreamWAV` streams; compressed Ogg/MP3 and live reverb use Movie Maker `--record`).
+- `ducking.gd` (`AaaAudioDucking`): frame-rate-independent bus ducking (attack, hold, release in seconds, depth
+  in dB) applied via per-instance `AudioEffectAmplify` effects so base bus levels are preserved and cleaned up on
+  detach.
+- `voice_timeline.gd` (`AaaVoiceTimeline`): idle-free debug overlay and headless `render_image()` renderer for
+  per-voice physical/virtual/intro/outro lanes, voice counts against the limit line, and ducking curves. Check:
+  `godot --headless --path game --script res://addons/aaa_audio/sound_events_check.gd -- <work_dir>` (`tests/test_sound_events.py`).
+  Real mixer playback check: `godot --headless --max-fps 120 --path game --script res://addons/aaa_audio/sound_events_live_check.gd -- OUTPUT_DIR` (existing absolute directory). Uses the project's CC0 ambience/footsteps/drips/creaks, recording the Master effect chain before its fader. Allows the mixer to drain before shutdown; emits WAV, timeline and runtime event summary.
 - Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
   `audio/CREDITS.md` (all CC0, from the owner's packs).
 
@@ -332,6 +398,36 @@ again on a quiet machine then: gates against such a baseline mostly say `cannot_
 GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
 nothing could be checked the gate cannot tell.
 
+## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
+
+60 Hz 3D physics benchmark for G13 (`aaa physics-bench`, MCP `measure_physics_bench`). Not an autoload: it runs only
+when invoked as a `SceneTree` script and costs nothing when unused.
+
+- **Scenes (defaults):** `falling_boxes` (5,000 active `RigidBody3D` cubes dropping into a walled arena),
+  `stacked_wall` (500 active bricks in running bond struck by a heavy sphere), `ragdolls` (50 articulated 10-body,
+  9-`ConeTwistJoint3D` ragdolls = 500 active bodies tumbling over steps), `characters` (200 moving `CharacterBody3D`
+  capsules calling `move_and_slide()` through a pillar arena) and `ray_casts` (2,000 `intersect_ray()` queries per step
+  against 400 static box colliders, reusing one `PhysicsRayQueryParameters3D`; Godot's `intersect_ray()` allocates a
+  return Dictionary per hit).
+- **Measurements:** brackets `_physics_process` callbacks + `PhysicsServer3D::step()` per 60 Hz step with a
+  pre-allocated microsecond `StepProbe` (zero per-step GDScript allocations; avoids Godot's stale 1-second
+  `Performance.TIME_PHYSICS_PROCESS` maximum; `PhysicsServer3D::sync()` / `flush_queries()` precede `_physics_process`
+  and are outside the bracket). Queries `PhysicsServer3D.BODY_STATE_SLEEPING` and `BODY_STATE_TRANSFORM` outside the
+  timed loop so active/moving counts work on both Jolt Physics (where `get_process_info()` returns 0, reported as
+  `null` for pairs/islands) and GodotPhysics3D. Reports `engine`, `physics_engine`, `physics_hz`, `processor`,
+  `thread_count`, `worker_threads`, static memory delta (`memory_bytes`), setup time (`load_ms`), `orphans_after`, a
+  Markdown table (`SUMMARY.md`) and `limit_check` against the G13 bar (5,000 active bodies at 4 ms or less per 60 Hz
+  step). The headline requires all requested bodies awake at the start and end of measurement. Both the
+  median and p95 must fit the budget before rounding. A run below the target count does not measure the gate.
+  A recording can group steps within a movie frame. Its timing_mode is recording. Both recordings and
+  below-target workloads report an unmeasured gate and a null pass value unless a count check fails.
+  Run headless for a per_step measurement. Kept frames use a separate frames-* folder per invocation.
+- **Debug view:** headless by default (no meshes or visual updates). With `--rendered` or `--record FPS`, draws all
+  bodies in one speed-colored `MultiMeshInstance3D` per scene (updated after physics timing) with a HUD overlay and
+  writes `clip.mp4` + `sheet.png` via Movie Maker.
+- **Checks:** `tests/test_physics_bench.py` (pure-Python validation, table/limit logic, CLI/MCP wiring, plus
+  `pytest.mark.godot` headless benchmark checks and `pytest.mark.render` debug view check).
+
 ## Reality survey
 
 A manifest lists spots: `{"spots": [{"id": "s01", "reference": "photos/s01.jpg", "camera": {"position": [x, y, z],
@@ -356,6 +452,60 @@ Godot packs resources only; a file it has no loader for (`.bin`, `.hair`) is lef
 filter lists it, and the game finds nothing there. `left_out` names each such file that an exported script or scene
 names, with that script (`{"file": "data/level.bin", "named_in": "main.gd"}`), and `ok` is then false. Files matched by
 the preset's exclude filter do not count. A name put together from pieces without the file's extension is not seen.
+
+## Patches and add-on packs (`patch.py`, `addons/aaa_packs`)
+
+Small binary delta updates and folder-sandboxed add-on packs (T18):
+
+- **`src/aaa_platform/patch.py` (`aaa patch make|apply|check|keygen|pack`)**:
+  - **Delta format (`*.aaapatch`, `AAAP` v1)**: content-defined chunking (4-byte multiplicative hash in NumPy with
+    16 KiB..128 KiB bounds, plus exact prefix/suffix trimming and coalesced copy spans), optional per-chunk zlib
+    compression (falls back to raw when incompressible), full file and payload SHA-256 checksums, and an RSA-2048
+    RSASSA-PKCS1-v1_5 SHA-256 signature over the canonical manifest (pure stdlib ASN.1/PEM, zero extra dependencies,
+    directly verifiable by Godot 4's `Crypto.verify`).
+  - **Crash-safe application**: `apply_patch` verifies signature, every chunk checksum and the exact source build
+    digest before touching any live file; stages every modified/added file with `fsync` in `.aaa_patch_tx/staged/`,
+    backs up replaced/deleted files in `.aaa_patch_tx/backup/`, atomically commits `.aaa_patch_tx/journal.json`, and
+    installs files via atomic `replace`. Power loss before the commit marker leaves the old build immediately intact;
+    power loss at or after commit converges cleanly on `recover_build` (forward to the exact new build by default, or
+    `prefer="rollback"` to the exact old build).
+      A failed directory scan stops build hashing or pack creation. Temporary files stay inside the transaction
+      folder. Recovery keeps the transaction if its journal is missing or malformed, or if the installed build
+      fails verification. Preserve that folder and restore a known-good release before trying another update.
+      Directory open or write errors stop installation. On Windows and filesystems without directory sync,
+      file contents are flushed but a sudden power cut can still lose directory changes. After an interruption,
+      run `recover_build(build_dir)` before launch and check the build digest against the expected release.
+      Restore a known-good build if recovery fails or the digest matches neither release.
+  - **Signed packs (`make_pack` / `verify_pack`)**: packs a content directory into a deterministic Godot `.pck` (V2)
+    scoped to `<allowed_root>/<pack_id>/` beside a signed `.aaapack.json` manifest.
+- **`addons/aaa_packs/pack_loader.gd` (`AaaPackLoader`, `RefCounted`)**:
+  - Zero idle cost (no autoload, no `_process`, no per-frame allocation; multiple independent instances supported).
+  - Verifies the RSA-2048 signature (`Crypto.verify`), `game_version`, exact archive byte length and streaming
+    SHA-256 (`Crypto.constant_time_compare`), then inspects every entry in the `.pck` (V2/V3/V4) or `.zip` directory
+    table BEFORE calling `ProjectSettings.load_resource_pack`. Refuses encrypted PCK directories, sparse bundles,
+    `PACK_FILE_REMOVAL`/`PACK_FILE_DELTA` flags, embedded NULs, `..` traversal, sibling prefixes and any path outside
+    `<allowed_root>/<pack_id>/`.
+- **`addons/aaa_packs/pack_debug_view.gd` (`AaaPackDebugView`, `PanelContainer`)**:
+  - Event-driven overlay displaying mounted packs, versions, scopes, entry counts, sizes, hashes and mount times
+    (`load_ms`). Disables `_process` and `_physics_process` (zero per-frame work/allocation) and disconnects cleanly on
+    `_exit_tree`.
+- **Headless check**: `godot --headless --path game --script res://addons/aaa_packs/pack_check.gd -- <work_dir>`
+  (`tests/test_patch.py`), printing `BUILD PACKS {json}` with `load_ms`, `cpu_ms` and `memory_bytes`.
+
+Measured on a real 1,090.5 MB (1,040 MiB) build (512 MiB monolithic `game.pck` + two 256 MiB world packs + 16 MiB
+executable + config, Linux CPU, `tests/test_patch.py::test_one_gb_build_three_changes_and_3mb_limit`, verified byte
+for byte after apply):
+
+| Change kind (1,090.5 MB build) | Patch size | Share of build | `make` time | `apply` time |
+|---|---|---|---|---|
+| 2 MiB incompressible texture swap (+4 KiB shift, header & dir tail in 512 MiB PCK) | 2.454 MB (2,454,021 B) | 0.225 % | 3.93 s | 3.20 s |
+| Script + config hotfix (32 KiB shifted in PCK + 16 KiB JSON) | 38.1 KB (38,095 B) | 0.0035 % | 1.43 s | 3.85 s |
+| New 4 MiB signed add-on pack (`dlc_01.pck` + `.aaapack.json` + config) | 4.207 MB (4,206,934 B) | 0.386 % | 1.63 s | 1.72 s |
+
+Limits:
+- Godot's `PackedData` cannot unload a `.pck`/`.zip` once mounted via `ProjectSettings.load_resource_pack`;
+  `unregister_pack` removes the record from `AaaPackLoader`'s registry only.
+- `apply_patch` hashes the build before and after applying, so on a 1 GB build I/O dominates the ~1.7–3.8 s apply time.
 
 ## Motion recordings
 
@@ -401,6 +551,41 @@ Limits: the run takes N times as long. FPS x N must divide the
 tonemapping, so a lamp brighter than white streaks dimmer than on film. Bodies move once per physics step: at rates
 above it a fast one shows as copies unless physics interpolation is on.
 
+## Animation audit (`addons/aaa_motion`, `aaa anim-audit`)
+
+Offline animation quality checker for `Skeleton3D` clips (G10). Runs headless without mutating the skeleton or
+`AnimationPlayer`, without requiring nodes to enter the `SceneTree`, and costs zero CPU or memory when unused (no
+autoload, no `_process`, no background threads).
+
+- `AaaAnimAudit` (`addons/aaa_motion/anim_audit.gd`, `RefCounted`): evaluates `Animation` tracks directly against
+  `Skeleton3D` rest poses at `sample_fps` (default 60 Hz) and reports every fault with `clip`, `bone`, `time` (s),
+  measured value and limit:
+  - `foot_slide`: cumulative horizontal travel during a contiguous planted contact (`sole_y <= ground_y + plant_height_m`,
+    default 2 cm) above `max_foot_slide_m` (default 1.5 cm, so a 1 cm slide passes and a 2 cm slide fails). Contacts split
+    across a `LOOP_LINEAR` seam merge cleanly using the clip's horizontal root displacement. Set `stride_velocity` for
+    in-place clips.
+  - `ground_penetration`: foot sole below `ground_y - max_penetration_m` (default 0.5 cm).
+  - `loop_mismatch`: for `LOOP_LINEAR` clips, bone position (> 1 cm in character-space metres, ignoring root XZ when
+    `allow_root_motion_xz` is true), rotation (> 2 deg) or scale (> 0.01) gap between `t = 0` and `t = length`.
+  - `joint_limit`: angular deviation from rest pose beyond explicit per-bone `joint_limits` (gimbal-free rotation-vector
+    `min`/`max` degrees and/or `max_angle_deg`) or conservative axis-agnostic humanoid defaults (`use_default_limits`).
+  - `pop`: central third-difference discontinuity on local scaled bone positions and local bone rotations
+    (`dp[i] - 0.5 * (dp[i-1] + dp[i+1])` above 4 cm or 15 deg, FPS-invariant across 30/60/144 Hz, without propagating
+    ancestor pops to untouched child bones) or instantaneous speed above 12 m/s / 900 deg/s.
+  - `non_finite`: NaN, infinity or zero-length quaternion keyframes (detected before engine interpolation so no
+    `ERROR:` is emitted).
+- `AaaAnimAudit.build_debug_mesh(clip_report)`: builds an on-demand `ArrayMesh` (`PRIMITIVE_LINES`, unshaded
+  vertex colours: green planted, cyan swing, red sliding, magenta reported ground penetration, yellow pop markers)
+  with zero per-frame work.
+- `aaa anim-audit <scene or folder>` (MCP `audit_animation`, via packaged `aaa_platform/gdscripts/anim_audit_run.gd`
+  so it runs on any `AAA_PROJECT`): scans a `res://` scene/model (`.tscn`, `.scn`, `.glb`, `.gltf`, `.fbx`) or
+  recursively scans a `res://` folder (skipping symlinked subdirectories, collecting unloadable files in
+  `load_errors`), writes `report.json` and per-clip foot height/speed PNG plots (`anim_audit.py`), and exits 1 when
+  any fault or load error is found.
+- Budget: a 10 s clip (65 bones, 64 keyed tracks, 601 samples at 60 Hz) audited in 2 s or less on one 2020 desktop core.
+- Headless check: `godot --headless --path game --script res://addons/aaa_motion/anim_audit_check.gd`
+  (`tests/test_anim_audit.py`).
+
 ## Device input
 
 `device` names one control: `{"device": "key", "key": "W"}`, `{"device": "pad_button", "button": "a"}`
@@ -411,6 +596,35 @@ dpad_down, dpad_left, dpad_right, or an index), `{"device": "pad_axis", "axis": 
 `{"device": "mouse_motion", "x": 200, "y": 0}` (the mouse moved by that many screen pixels, sent once).
 An unknown name fails as `unknown_control`. A control still held when the client goes away or the run resets
 is released, sticks included.
+
+## Haptics (`addons/aaa_input`)
+
+Controller rumble patterns with per-motor curves, layers, priority, 3D distance falloff, strength scaling, and automatic
+shutoff on pause, unplug, exit-tree, and quit. Not an autoload: add `AaaHapticsPlayer` only where haptics are wanted;
+`_process` stays disabled whenever no voice is playing and turns off again as soon as the last pattern stops.
+
+- `haptic_pattern.gd` (`AaaHapticPattern`, extends `Resource`): independent `weak_curve` (high-frequency) and
+  `strong_curve` (low-frequency) `Curve`s over normalized `[0, 1]` time, `duration` (seconds), `loop`, `priority`, and
+  time-offset layers (`add_layer(weak, strong, start_s, duration_s, weak_scale, strong_scale, layer_priority)`).
+  Overlapping layers combine by screen blend (`1 - prod(1 - s_i)`), with optional `layer_priority_ducking`. `bake()`
+  compiles layers into flat typed arrays and bakes curves once so `sample(time_s)` allocates nothing. Optional
+  `left_trigger_mode` / `right_trigger_mode` capture adaptive trigger intent on the asset.
+- `haptics_player.gd` (`AaaHapticsPlayer`, extends `Node`): `play(pattern, gain, device, priority_override)` and
+  `play_at(pattern, world_position, max_distance_m, falloff_power, gain, device, source_node)` mix concurrent voices per
+  device via screen blend so combined output never exceeds `1.0`, scale by global `strength` (at `0.0`, nothing is sent
+  to any device), and attenuate spatial sources by `(1 - d / max_distance_m)^falloff_power` against `listener`, the
+  active `Camera3D`, or `listener_position`. Midpoint overlap sampling keeps total motor impulse and duration consistent
+  at 30 and 144 fps. `NOTIFICATION_PAUSED` (when `stop_on_pause`), `Input.joy_connection_changed(..., false)`,
+  `NOTIFICATION_WM_CLOSE_REQUEST`, `NOTIFICATION_EXIT_TREE`, and `NOTIFICATION_PREDELETE` all halt motors immediately.
+  `supports_adaptive_triggers()` returns `false` and `set_trigger_effect()` returns `{"ok": false, "supported": false,
+  "code": "unsupported"}` until the engine exposes adaptive trigger output. All voice slots and scratch buffers are
+  preallocated in `_init()` (zero per-frame allocation; budget 0.05 ms/frame with 8 active patterns).
+- `haptics_debug_view.gd` (`AaaHapticsDebugView`, extends `Control`): live weak/strong scrolling waveform oscilloscope,
+  motor level bars, active voice count, master strength, and adaptive-trigger status; disables `_process` when hidden or
+  detached.
+- Headless check: `godot --headless --path game --script res://addons/aaa_input/haptics_check.gd` (`tests/test_haptics.py`,
+  which also plots the five recorded proof patterns to `haptics_patterns.png` with a recording fake device; needs a feel
+  check on a real pad).
 
 ## Camera fitting
 
@@ -451,6 +665,62 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Asset audit
+
+`aaa audit` (MCP `audit_assets`, `src/aaa_platform/audit.py`) extends `aaa validate` to find what wastes disk space,
+VRAM and frame time without launching Godot. It keeps an incremental per-file cache (keyed on `mtime_ns` and file
+size under `artifacts/audit_cache/`, disabled with `--no-cache`) so a 10,000-file project runs cold in under 20 s
+and warm in under 3 s.
+
+| Kind | Meaning | Size / savings |
+|---|---|---|
+| `unused` | An asset that no scene, resource (including compressed `RSCC` binary `.res`/`.scn`), script, config or used `.gltf`/`.lmbake` references directly or transitively | Disk size and estimated VRAM saved by deleting it |
+| `unsure` | Unreferenced asset matched by a computed path in a script (`%`, `+`, `.format`, `.path_join`, `DirAccess`, `Path.Combine`) — listed under `unsure`, never as `unused`, and excluded from guaranteed savings | File size reported under `unsure_bytes` |
+| `duplicate` | Byte-identical file (or matching Git LFS SHA-256 OID) keeping one canonical copy (preferring a used copy) | Disk bytes saved by removing extra copies |
+| `oversized_texture` | Texture (including `.hdr`/`.exr`) larger than it can show: exceeds import `process/size_limit`, `--max-texture` (default 4096), or every bounded UI (`TextureRect` with `expand_mode!=0`, `TextureButton` with `ignore_texture_size=true`, `NinePatchRect`), scaled `Sprite2D`, or 3D (`Decal`/`Sprite3D`/primitive `MeshInstance3D` at `--max-texels-per-meter`, default 2048 px/m, including ancestor scale) display size | Estimated disk and VRAM bytes saved by downscaling |
+| `missing_mipmaps` | 2D texture (`importer="texture"`, >= 32 px) with `mipmaps/generate=false` | File size; fix enables mipmaps |
+| `uncompressed_texture` | 2D texture (`importer="texture"`, >= 32 px) with `compress/mode` neither 2 (VRAM Compressed) nor 4 (Basis Universal) | File size and estimated VRAM bytes saved by switching to `compress/mode=2` |
+| `no_lods` | Imported 3D mesh (`.glb`/`.gltf`/`.obj`) with LOD generation disabled (skipping `.glb` models with their own `_mid`/`_far` meshes) | Model file size; fix enables LODs |
+| `too_many_materials` | Model (`.glb`/`.gltf`/`.obj`) or scene mesh node exceeding `--max-materials` (default 8) | File size; fix merges materials |
+| `empty_process` | GDScript `_process` / `_physics_process` or C# `_Process` / `_PhysicsProcess` body that does nothing (`pass`, bare `return`, comments/docstrings only) | Script file size; fix removes the callback |
+
+Every finding includes `size_bytes`, `savings_bytes`, `vram_savings_bytes`, `detail` and `fix`. Top-level
+`disk_savings_bytes` and `vram_savings_bytes` deduplicate per file path so no file is double-counted, and
+`elapsed_ms`, `cpu_ms` and `memory_bytes` report the audit's own cost. Pass `--strict` to exit 1 when any
+actionable finding exists.
+
+## Data tables (`addons/aaa_data`, `aaa data check|build`)
+
+Typed game data authored in spreadsheets (CSV, RFC 4180 with UTF-8 BOM support) or JSON (`[{...}]` or `{"rows": [...]}`),
+validated offline and compiled into one deterministic columnar binary (`*.aaatab`, magic `ATAB` v1) with a trailing SHA-256
+checksum.
+
+- **Manifest (`MANIFEST.json`)**: `{"tables": [{"name": "items", "source": "items.csv", "key": "id", "columns": [...]}]}`.
+  Column types: `int` (signed 64-bit, optional `min`/`max`), `float` (finite IEEE-754 float64, optional `min`/`max`),
+  `bool`, `string` (optional `min_length`/`max_length`), `enum` (`values: [...]`), and `ref` (`target: "<table_name>"`,
+  pre-resolved to target row indices at build time). Keys are `string` or `int`.
+  String cells must contain no NUL and must not start with U+FEFF. The reader would truncate the
+  value or remove the first character. Validation reports the offending row and column before publishing.
+- **Validation (`aaa data check MANIFEST.json`)**: reports every error with `file`, `table`, `row` (CSV header = 1,
+  first data row = 2; JSON 1-based), `column`, `code` (`wrong_type`, `non_finite`, `out_of_range`, `missing_value`,
+  `empty_key`, `duplicate_key`, `invalid_enum`, `missing_ref`, `missing_column`, `unknown_column`, `empty_file`), and
+  `message`. `aaa data build` refuses to write or overwrite `--out` if any error exists.
+- **Runtime (`addons/aaa_data/table_schema.gd` `AaaTableSchema`, `addons/aaa_data/table.gd` `AaaTable`)**: plain
+  `RefCounted` classes with zero idle cost (no autoload, no `_process`, no per-frame allocation). String keys use a
+  pre-built open-addressing 31-bit DJB2 hash index matching Godot's `String.hash() & 0x7FFFFFFF`; integer keys use
+  sorted `PackedInt64Array.bsearch()`. Sibling tables in the same pack (`get_table(name)`, `resolve_ref(key, col)`)
+  share storage without reference cycles (`WeakRef`).
+- **Live reload**: `reload()` and `reload_if_changed()` check file size, mtime and the 32-byte SHA-256 trailer
+  (catching same-second, same-size rebuilds), then verify the header, SHA-256, schema, bounds, float finiteness,
+  and enum/ref index ranges into temporary stores before swapping `self` and all sibling handles atomically and
+  emitting `reloaded(generation)`. Both Python and GDScript report the verified 32-byte trailer digest as `sha256`.
+  Any failure keeps the previous table and generation intact and emits nothing; recursive reloads from inside a
+  `reloaded` listener are refused as `reload_in_progress`.
+- **Exports**: include `*.aaatab` in the export preset's non-resource filters.
+- **Limits & check**: target 100,000 rows loaded in <= 100 ms and key lookup in <= 1 us (tests allow 2x for slower
+  machines). Headless check:
+  `godot --headless --path game --script res://addons/aaa_data/aaa_data_check.gd -- <work_dir>` (`tests/test_tables.py`).
 
 ## Climbers (`addons/aaa_foliage/vine.gd`)
 
@@ -1444,6 +1714,41 @@ Check: `tests/test_crowd.py`. 1,000 walkers in two head-on streams with pillars 
 
 Not yet: general paths round large obstacles and mazes (narrow doorways in walls are handled directly; multi-room routes still need waypoints from a navigation path), height from the ground (`heights` is the caller's), sitting, talking or standing groups, a distant sprite level.
 
+## Motion matching (fork engine, `aaa/4.7`)
+
+`MotionMatcher` picks, ten times a second, the frame of recorded motion that best goes on from the current pose towards
+where the player wants to go, and blends to it by inertialization. There is no state machine to draw. `MotionDatabase`
+holds the recordings. Both are engine classes, documented in the editor's help.
+
+```gdscript
+var database := MotionDatabase.new()
+database.animation_library = preload("res://motion/library.res")   # clips with root motion in the hips
+database.animation_tags = {"crouch_idle": ["crouch"]}              # optional, to include or exclude clips
+database.build(skeleton)                                           # once; save it as .res to load it built
+var matcher := MotionMatcher.new()
+matcher.database = database
+skeleton.add_child(matcher)                                        # the skeleton's parent is what moves
+matcher.desired_velocity = Vector3(0, 0, 1.4)                      # each frame, from input or a navigation path
+```
+
+- The data decides how it looks. Record starts, stops, turns at several angles and curved walks; mirrored clips have to be
+  added as clips of their own.
+- `foot_lock` keeps a planted toe where it stands and takes a small step when the body gets too far from it. It takes the
+  ground to be flat: for slopes and stairs put an IK modifier after the matcher.
+- The matcher is a `SkeletonModifier3D`: springs, IK and ragdolls that come after it in the skeleton build on its pose, and
+  `influence` blends it with an `AnimationMixer`.
+
+Check: `tests/test_motion_matching.py`; the engine's `tests/checks/motion_matching` also films a course and plots the feet.
+Measured on a shared 4-core 2.3 GHz Xeon, headless and without a skinned mesh:
+
+| What | Measured | Limit |
+|---|---|---|
+| search, 10 minutes of motion at 30 Hz | 0.003 to 0.009 ms median, 0.013 ms 99th percentile | 0.2 ms |
+| 50 characters, whole frame | 0.50 to 0.65 ms; 0.93 ms with 122 bones each | 10 ms |
+| planted foot, farthest slide over nine courses | 1.5 cm (45 cm without the lock) | 2 cm |
+| path error at 1 s, while the input stays the same | 7.6 cm | 10 cm |
+| memory, 10 minutes of motion | 2.9 MB | |
+
 ## People (`addons/aaa_character`)
 
 `AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
@@ -1461,6 +1766,61 @@ The parts also work alone, on any mesh:
   `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+
+`AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:
+
+```gdscript
+var wardrobe := AaaWardrobe.new()
+wardrobe.skeleton = $Body/Skeleton3D
+wardrobe.body = $Body/Skeleton3D/Skin
+add_child(wardrobe)
+wardrobe.wear(&"coat", preload("res://coat.glb").instantiate(), [covered])  # covered: a byte per vertex of the skin
+wardrobe.wear(&"hat", preload("res://hat.glb").instantiate(), [], &"Head")  # no bones of its own: fixed to one
+var coat := wardrobe.take_off(&"coat")                                       # as it was, to free or wear again
+```
+
+- A part follows the body's bones with the same names, also what hangs on a `BoneAttachment3D`. It has to be modelled on
+  the same rig; other bones, their order and where the rig is in its scene don't matter.
+- Bones that only the part has are added to the body's skeleton and stay there after it is taken off.
+- Skin covered by any part is left out of the body, in every level of detail. With an engine that has `TrimmedMesh` the
+  body's memory is shared; otherwise each change copies the body. Working out what a part covers is up to you for now.
+- Not done: a `SkeletonModifier3D` in a part goes on moving the part's own skeleton, not the body's.
+
+`AaaBodySliders` changes the shape of a body, everything worn on it and its bones together:
+
+```gdscript
+var sliders := AaaBodySliders.new()
+sliders.skeleton = $Body/Skeleton3D
+sliders.wardrobe = wardrobe                                                   # what is put on later gets the same shape
+sliders.sliders = {"height": ["height_down", "height_up"]}                    # blend shapes shown at -1 and 1
+sliders.bone_moves = {"height_up": {"Hips": Vector3(0, 0.07, 0)}}             # and where they put the bones, in metres
+add_child(sliders)
+sliders.set_slider("height", 0.6)                                             # also a property, slider/height
+```
+
+- Body and parts need blend shapes with the same names. A part without them keeps its form and goes with the bones, so it
+  fits only small changes. Hard things (a badge) go with their bone, not outward with a fuller body, unless they have the shapes.
+- A bone without a move goes with the one above it. `AaaBodySliders.measure_moves(body, skeleton, shapes)` works the moves out
+  from the skin if a body came without them. On one body half of the bones were within about 2 mm, the worst 2.3 cm off.
+- The skeleton's rests change. An animation that sets bone positions, not only rotations, overrides that for its bones.
+
+`AaaSkinLook` gives one character a skin of its own, although characters from one scene share their materials:
+
+```gdscript
+var look := AaaSkinLook.new()
+look.character = $Body
+look.wardrobe = wardrobe                          # skin that comes with a coat gets the tone while it is worn
+look.materials = ["skin"]                         # names of the skin materials in the model; skin.gdshader always counts
+look.painted = Color(0.73, 0.56, 0.45)            # the tone the texture was painted in
+look.tone = Color(0.37, 0.25, 0.18)               # and the one to show; freckles and lips change in proportion
+look.settings = {"roughness": 0.6}                # anything else the material has, by name
+add_child(look)
+```
+
+- Each character gets a copy of the material. Textures and shader stay shared.
+- A tone far from the painted one also stretches what the texture lacks: palms, soles and lips of a dark skin are not just
+  a darker light skin. `profile` 1 is the scattering of dark skin; there are four profiles for the whole scene.
+- `tests/test_skin_look.py` changes one of two people from one scene in every way above. The other keeps every vertex and pixel.
 
 The face moves:
 
@@ -1569,6 +1929,86 @@ path-traced edge (it leaks at narrow gaps, such as a collar with a light behind 
 the sky with its material's `energy_multiplier`, not `background_energy_multiplier`: stock Godot 4.7.2 applies that one
 twice to sky light (0.45 gives 0.2), our engine once. Pictures: `docs/images/portrait-vs-cycles.jpg`,
 `docs/images/portrait-expressions.jpg`, `docs/images/portrait-wrinkles.jpg`.
+
+## Hit reactions and ragdoll blend (`addons/aaa_motion`)
+
+Physics-driven hit reactions and full-body ragdoll hand-back layered over animation as `SkeletonModifier3D` nodes (G10).
+Both nodes are game-agnostic, carry no autoload, never enable `_process` or `_physics_process`, and set `active = false`
+whenever idle so `Skeleton3D` skips them in C++ at 0 ms cost.
+
+- `AaaHitReaction` (`hit_reaction.gd`, extends `SkeletonModifier3D`): add as a child of `Skeleton3D`, optionally tune
+  per-bone springs and swing-twist limits via `configure_bone(...)` or `configure_humanoid_defaults()`, and call
+  `apply_hit(bone_name, world_impulse, world_hit_point, propagation_depth, propagation_falloff)` or
+  `apply_local_angular_impulse(bone_idx, local_omega)`. Impulses inject angular velocity into the struck bone and
+  attenuate up parent joints and to immediate children; multiple hits add linearly inside joint limits. Active bones
+  integrate an exact closed-form damped harmonic oscillator in bone-local exponential-map coordinates (one analytical
+  step per bone inside limits, fine per-bone substepping only on ticks crossing a swing/twist limit, so 30 and 144 fps
+  agree within 5 mm), clamp strictly to anatomical swing-twist limits, and blend back to the underlying animation within
+  `blend_out_time` (default 0.5 s, within 1 mm). Zero per-frame heap allocation; budget <= 0.05 ms per active hit
+  character, 0 ms when idle. Signals: `hit_applied`, `hit_finished`. Set `debug_draw = true` to draw per-bone strain
+  colors and the last impulse vector (zero cost when false or idle).
+- `AaaRagdollBlend` (`ragdoll_blend.gd`, extends `SkeletonModifier3D`): add as a child of `Skeleton3D` after
+  `PhysicalBoneSimulator3D` and bind `simulator`, `animation_player`, and `character_root` via `setup(...)` or NodePath
+  exports. `start_ragdoll(world_impulse, hit_bone_name, world_hit_point)` clears any sibling `AaaHitReaction`, zeroes
+  stale body velocities, activates `PhysicalBoneSimulator3D`, tracks pelvis speed until settled (`ragdoll_settled`), and
+  caches live world-space bone poses. `start_get_up(clip_override)` snapshots every bone in world space, detects supine
+  vs prone from `hips_forward_axis`, samples the opening `clip_match_window` of `get_up_back` / `get_up_front` to match
+  start time and spine yaw, probes the floor beneath the hips, moves `character_root` to match (preserving scale),
+  re-expresses the captured ragdoll pose in the new skeleton space (0 mm frame-0 pop), stops physics, and smoothsteps
+  into the get-up clip (capped by `max_blend_speed` and per-frame `max_frame_jump_m` so no bone jumps > 5 cm in a
+  frame at 30 or 60 fps). Signals: `ragdoll_started`, `ragdoll_settled`,
+  `get_up_started`, `get_up_finished`, `state_changed`. Set `debug_draw = true` to draw live ragdoll/blended skeletons,
+  captured ghost pose, and root alignment arrow.
+- Headless check: `godot --headless --path game --script res://addons/aaa_motion/hit_check.gd` (prints
+  `BUILD HITREACTION {json}`; tested by `tests/test_hit_reaction.py`).
+
+## State replication and bandwidth (`addons/aaa_net`, G19)
+
+`AaaReplicator` is an opt-in RefCounted host/client replicator: no autoload or idle process hook.
+Create one replicator per endpoint, register object types in the **same order and with the same field schema**
+on host and clients, and bind a connected/connecting Godot `MultiplayerPeer` using a dedicated channel.
+Only call `step_server(delta)` on the authority and `step_client(delta)` on clients.
+
+```gdscript
+var host := AaaReplicator.new(true)
+host.tick_rate_hz = 20.0
+host.bytes_per_tick_budget = 320
+host.relevance_radius_m = 250.0
+var fields: Array[Dictionary] = [
+    AaaBitStream.field_pos3(&"pos", Vector3(-250, -20, -250), Vector3(250, 80, 250), 0.01, true),
+    AaaBitStream.field_quat(&"rot", 10, true),
+    AaaBitStream.field_int(&"value", 0, 100),
+    AaaBitStream.field_bool(&"active"),
+]
+var type_id := host.register_type(&"object", fields)
+host.reserve(1000)
+host.bind_multiplayer_peer(enet_peer)
+var object_id := host.spawn_object(type_id, Vector3.ZERO)
+host.set_field(object_id, 1, Quaternion.IDENTITY)
+host.set_field(object_id, 2, 20)
+# Each client registers the identical schema and uses AaaReplicator.new(false).
+# Host can set_client_view(peer_id, position) to update relevance.
+# Client reads get_field_authoritative(object_id, field_index) or get_field_interpolated(...).
+```
+
+Call `reset_bandwidth_stats()` before sampling a fixed-rate, fixed-client-count window.
+`get_bandwidth_report()` provides `per_client_kbps` (time-averaged snapshot payload),
+`per_client_peak_kbps` and `peak_client_kbps` (maximum single-client tick-normalized payload rate
+over the entire measurement, not just the retained graph), and `peak_client_mean_kbps`
+(highest individual time average). `peak_tick_kbps_per_client` is the peak across ticks of the
+**aggregate mean** over clients. Rate is kbit/s decimal; 320 bytes × 20 updates/s × 8 = 51.2 kbit/s.
+These metrics include snapshot protocol headers/padding but **not** ENet/UDP/IP transport overhead or
+client ACK traffic. Use a separate packet capture for total wire usage; no anti-cheat or prediction/rollback
+is provided. A shared peer/channel must be polled by the application if other channels are queued.
+
+Deterministic loss/reordering/jitter verification: `aaa build res://addons/aaa_net/net_check.gd`,
+`pytest -q tests/test_net.py`. Real LAN smoke (eight independent ENet clients in one process on another
+machine; choose an unused UDP port and use a private bind address):
+```sh
+godot --headless --max-fps 120 --path game --script res://addons/aaa_net/net_lan_check.gd -- server BIND_IP PORT
+godot --headless --max-fps 120 --path game --script res://addons/aaa_net/net_lan_check.gd -- client SERVER_IP PORT
+```
+The LAN harness verifies exact final state for 8,000 object/client pairs and movement reception, not WAN loss or security.
 
 ## Shadow tuning (`AaaShadowTuning`) and contact shadows
 
@@ -2038,6 +2478,36 @@ flat surface Gaussians vs the unshaded textured mesh at 1280 x 720 on llvmpipe: 
 bar, silhouette IoU 0.9742 / 0.9738 against a 0.97 bar; set `AAA_KEEP_PICTURES` to a folder to keep `view1/mesh.png`,
 `view1/splats.png`, `view2/mesh.png`, `view2/splats.png` and `closeup.png`).
 
+## Smart objects (`addons/aaa_ai`)
+
+Places in the world that advertise how AI agents can use them (`sit`, `hide`, `search`, `repair`, or any game-defined
+tags), with exclusive slot claims, enter/exit poses, deterministic spatial queries and an on-demand 3D debug view (G15).
+
+- `AaaSmartObject` (`smart_object.gd`, a `Node3D`): carries object-wide `tags`, `enabled`, an optional shared
+  `AaaSmartObject.Kind` template (`kind`, one record shared by many objects), or bespoke local-space slots
+  (`add_slot(pose, slot_tags, enter_pose, exit_pose, metadata)`), each with `world_pose`, `world_enter_pose` and
+  `world_exit_pose`. Defines no `_process` or `_physics_process`; transform notifications stay off until registered in an
+  index and turn back off on unregister, so unused objects cost nothing.
+- `AaaSmartObjectIndex` (`smart_object_index.gd`, a `RefCounted`): supports both `AaaSmartObject` nodes (`register()`)
+  and node-less packed places (`define_kind()` + `register_place()` / `move_place()` / `unregister_place()`), storing
+  per-place and per-slot state in flat packed arrays on an XZ spatial hash (`cell_size` 12 m by default) with O(1)
+  doubly-linked bucket updates, same-frame move detection (synchronous `NOTIFICATION_LOCAL_TRANSFORM_CHANGED` plus a
+  deduplicated watched-parent table for moving ancestors), 64-bit tag bitmasks, generational 32-bit slot handles, and
+  deterministic ordering (ascending 3D distance squared, ties broken by registration order). `query_into()` and
+  `query_nearest()` run with zero hot-path allocation.
+- Exclusive claims and lifecycle: `claim(handle, agent, timeout_sec)` reserves a `STATE_FREE` slot (`STATE_CLAIMED`),
+  `begin_use(handle, agent, use_timeout_sec)` marks it `STATE_USED`, `renew_claim()` extends travel timeout, and
+  `release()` / `release_all_for_agent()` free it. Agents are tracked by `Object.get_instance_id()` (no strong
+  reference), so freed `Node` or `RefCounted` agents release automatically on query, claim, state check, `prune()` or
+  deterministic `advance(delta_sec)`. Emits `slot_claimed`, `slot_used` and `slot_released(handle, obj, idx, reason)`.
+- Debug view: `build_debug_mesh()` / `update_debug_mesh(target)` builds a single-draw-call unshaded `ArrayMesh` showing
+  free (green), claimed (amber), used (red) and disabled (grey) slots, `-Z` facing arrows, height-coded beacons, and
+  cyan/violet enter/exit markers. Costs nothing until created.
+- Budget and checks (`tests/test_smart_objects.py`, `addons/aaa_ai/smart_object_check.gd`):
+  - Target limit: 200 queries over 5,000 objects in <= 1.0 ms on one 2020 desktop core (test allows 2.0 ms).
+  - Headless check: `godot --headless --path game --script res://addons/aaa_ai/smart_object_check.gd`.
+  - Rendered debug picture: `godot --path game --script res://addons/aaa_ai/smart_object_check.gd -- debug <out_dir>`.
+
 ## State trees (`addons/aaa_ai`)
 
 How a character decides. An `AaaStateTree` is a Resource, one for each kind of character: states nested in states, each
@@ -2088,6 +2558,36 @@ The limit is 1 ms for 100 agents, mean and p99; the test allows twice that.
 
 Not yet: a graph editor, saving a running agent, trees inside trees, ready-made movement tasks.
 
+## Abilities, attributes and effects (`addons/aaa_abilities`)
+
+Game-agnostic attribute, effect and ability framework with zero idle cost (no autoload; `_process` turns off whenever
+no timed/repeating effect, cooldown or active timed ability is running).
+
+- `attribute_set.gd` (`AaaAttributeSet`): named attributes (`base`, `current`, optional `min`/`max` and linked
+  `max_attribute`) with `ADD`, `PERCENT_ADD`, `MULTIPLY` and priority-resolved `OVERRIDE` modifiers. Active modifier
+  values are sorted before accumulation so evaluation is bit-for-bit order-independent and removing all modifiers
+  restores the exact `base` value.
+- `effect.gd` (`AaaEffect`): `Resource` for `INSTANT`, `TIMED` and `INFINITE` effects with optional phase-drift-free
+  repeating ticks (`period`, `periodic_modifiers`), reference-counted `granted_tags`, `required_tags`, `blocked_tags`,
+  `cancel_effects_with_tags` and stacking policies (`NONE`, `AGGREGATE_BY_SOURCE`, `AGGREGATE_BY_TARGET`; duration
+  `REFRESH_ON_STACK`, `NEVER_REFRESH`, `EXTEND_ON_STACK`; expiration `CLEAR_ALL`, `REMOVE_SINGLE`; overflow `KEEP_MAX`,
+  `REJECT`).
+- `ability.gd` (`AaaAbility`): `Resource` with attribute `costs`, `cooldown` (and optional `cooldown_tag`),
+  `active_duration`, `ability_tags`, `activation_required_tags`, `activation_blocked_tags`, `cancel_abilities_with_tags`,
+  `block_abilities_with_tags` and `effects_on_activate`.
+- `ability_owner.gd` (`AaaAbilityOwner`): `Node` per actor with an O(1) `_next_wake_time` fast path and chronological
+  zero-allocation discrete-event `step(delta)`, re-entrancy-safe signal dispatch with snapshotted ability/cooldown
+  tags, `WeakRef` source tracking safe across freed owners, atomic JSON-safe `save_state()`/`load_state()` (plus
+  `aaa_save_state`/`aaa_load_state` for `AaaWorldState`), `get_recent_events(limit)` and opt-in co-op command
+  recording (`record_events`, `set_event_sink`, `replay_events`).
+- `debug_panel.gd` (`AaaAbilityDebugPanel`): signal-driven `PanelContainer` overlay showing attributes, tags, active
+  effects, abilities/cooldowns and recent events (reading only the tail `max_event_lines`); `_process` stays off while
+  hidden, unbound or idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_abilities/abilities_check.gd` (or
+  `-- --capture <png_path>` with a renderer to capture the debug panel proof image; `tests/test_abilities.py`),
+  printing one `BUILD ABILITIES {json}` line with `cpu_ms`, `cpu_ms_p95`, `cpu_ms_max`, `memory_bytes` and the co-op
+  `event_list`. Budget: 1,000 owners with 5 effects each within 1 ms on a 2020 desktop core (test allows 2 ms).
+
 ## Save and world state (`addons/aaa_save`)
 
 - `save_file.gd` (`AaaSaveFile`): versioned `*.aaasave` container (`AAAS` magic, format version, game version, sorted
@@ -2095,17 +2595,38 @@ Not yet: a graph editor, saving a running agent, trees inside trees, ready-made 
   loading section bodies, and compressed named sections with length caps and per-section SHA-256). Writes to `<path>.tmp`,
   flushes, rotates `.bak.1`..`.bak.N`, and renames into place; `load_file` falls back to the newest intact backup on
   damage and emits cloud-copy signals (`cloud_upload_ready`, `cloud_pull_requested`, `save_loaded`) with path and
-  SHA-256. **`*.aaasave` holds no cryptographic signature: checksums find damage (truncation, bit flips), not tampering.**
-  Plain-Variant binary decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and
-  `allowed_scenes` keep untrusted files from running code or exhausting memory, but do not prove who wrote the data.
+  SHA-256. Accepts an optional `Image` thumbnail (encoded as lossless PNG in the `_thumbnail` section; readable without
+  decompressing world sections via `read_thumbnail` or from a loaded result via `extract_thumbnail`). **`*.aaasave` holds
+  no cryptographic signature: checksums find damage (truncation, bit flips), not tampering.** Plain-Variant binary
+  decoding (no `str_to_var` or object decoding), length caps before decompression/allocation, and `allowed_scenes` keep
+  untrusted files from running code or exhausting memory, but do not prove who wrote the data.
+- `save_job.gd` (`AaaSaveJob`) is the handle returned by `AaaSaveFile.save_file_async(...)`. By default it snapshots
+  mutable containers on the main thread, including packed arrays passed as entire sections. Packed arrays and thumbnail
+  pixels use copy-on-write. Use `clone_sections = false` only when no caller will modify the sections or any nested
+  data until the job finishes. The worker handles PNG
+  encoding, Variant serialization, Zstd/Deflate compression, SHA-256 hashing, chunked `.tmp` and `.bak.1.tmp` writes,
+  backup rotation and atomic rename on `WorkerThreadPool` through a self-contained worker with no back-reference.
+  Use one `AaaSaveFile` per destination. Each instance runs one worker at a time, in submission order. A successful
+  job produces the same bytes as `save_file()` and emits `cloud_upload_ready` and `job.finished` on the main thread
+  when collected. Keep a handle and call `poll()` or `wait()` to finish earlier jobs in order even if the owner was
+  dropped and an intervening job was cancelled.
+  `cancel_pending()` marks all queued jobs cancelled before notifying their listeners. `shutdown()` also waits for
+  the active worker. During shutdown, a callback that tries to save on the same instance gets `shutting_down`
+  (a failed result or an already failed job). The instance accepts saves again after `shutdown()` returns.
+  Cancellation during preparation leaves the primary and backups intact. Once backup rotation begins, cancellation
+  cannot interrupt the rename sequence. An OS failure or process kill during that sequence can leave partial rotation.
+  The shutdown guard is removed when idle. There is no autoload or polling node. Budget for a 20 MiB
+  world: <= 2 ms main-thread work in any frame and <= 1 s load. `AaaSaveJob.render_frame_time_chart()` renders a
+  before/after frame-time comparison PNG on demand.
 - `save_migrations.gd` (`AaaSaveMigrations`): registry of `n -> n + 1` Callables; `newer_version`, `missing_step`, and
   `step_failed` each return their own error code and leave the file on disk untouched.
 - `world_state.gd` (`AaaWorldState`): diff-based persistence for nodes in group `aaa_world_state` (`aaa_save_state` /
   `aaa_load_state`, keyed by stable ID). Stores only field-level diffs (`changed`, `removed`, allow-listed `spawned`
   with `parent_id` tracking), preserves unknown IDs across saves, and validates all removals, ID conflicts, parents,
   and scenes before mutating `world_root`.
-- Headless check: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
-  (`tests/test_save.py`).
+- Headless checks: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
+  (`tests/test_save.py`) and `godot --headless --path game --script res://addons/aaa_save/save_async_check.gd -- <work_dir> main`
+  (`tests/test_save_async.py`).
 
 ## World streaming (`addons/aaa_world`)
 
@@ -2197,6 +2718,35 @@ telling each moved node that wants to know, `render` the rendering server's cull
 | a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
 | boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
 
+## Perception (`addons/aaa_perception`)
+
+Game-agnostic creature sight, hearing, memory and lazy debug drawing (G15 step 1).
+
+- `AaaPerceptionManager` (`perception_manager.gd`, a `Node`): schedules all `AaaPerceiver` sight looks and budgeted
+  `AaaStimulus` (`perception_stimulus.gd`) noise events in deterministic node-path order within a hard per-frame ray
+  budget (`max_rays_per_frame`, default 64). The test checks net object growth. Ray queries and paths can allocate.
+  Sight resumes at the next sample after exhausting the budget. If a full frame cannot resolve the direct sound path,
+  `incomplete_hearing_checks` counts it. An unresolved path does not establish audibility. Reports `last_rays_used`,
+  `peak_rays_used`, `oldest_look_age_seconds`, `oldest_look_late_frames`, and `last_step_usec`; joins `aaa_state`.
+  Buffers `noticed`, `lost`, and `heard` signals and flushes them after each `step(delta)` so callbacks may add or
+  remove perceivers and targets safely.
+- `AaaPerceiver` (`perceiver.gd`, a `Node3D`): looks down `-Z` in a cone (`fov_degrees`, `sight_range_m`) with an
+  all-round close zone (`near_radius_m`). Notice rate scales with `(1 / base_notice_seconds) * visibility *
+  (1 - d / sight_range_m)^distance_falloff_power * angle_factor * illumination` across target sample points on
+  `sight_mask`. Hearing evaluates budgeted noise events (position, dB at 1 m, tag), taking the louder of the
+  connected `navigation_map` path length and the straight line through walls, minus `wall_loss_db` per wall crossed on
+  `hearing_mask`. Fixed-capacity packed-array memory stores last position, time and linearly fading certainty per
+  target (`memory_duration_seconds`). Signals: `noticed`, `lost`, `heard` (also logged to `Harness` when present).
+- `AaaPerceptionTarget` (`perception_target.gd`, a `Node3D`): sight sample points (`sample_offsets`), reported
+  brightness (`illumination` 0 to 1, default 1), own-collider check, and `emit_noise(loudness_db, tag)`.
+- `AaaPerceptionDebug` (`perception_debug.gd`): draws cone, near circle, latest sample rays, fading memory markers,
+  and a billboarded state label. Off by default (`debug_draw = false`) and creates no nodes or per-frame work while off.
+- Example scene: `res://examples/perception/perception_example.tscn` (lit corridor, central pillar, dark corner
+  alcove, L-shaped navmesh, two perceivers and an intruder).
+- Headless check: `godot --headless --path game --script res://addons/aaa_perception/perception_check.gd`
+  (`tests/test_perception.py`).
+
+
 So visiting nodes is cheap; each **visible mesh instance** that has to tell the rendering server is what costs. **Guideline:** for
 a cheap shift build tiles of few `VisualInstance3D` nodes: merge repeated meshes into a `MultiMeshInstance3D` a tile and static
 ones into one mesh (at the price of culling and LOD by the tile, not by the object). Folders, one common parent and bodies
@@ -2230,6 +2780,36 @@ Limits:
   default stays 1 until the flight tests have been rerun with more.
 - A single node is never split, a load cannot be called off, and there is no memory budget and no far stand-in (HLOD) for
   tiles beyond the load radius.
+
+## Subtitles and captions (`addons/aaa_text`)
+
+Game-agnostic subtitle and closed-caption overlay with zero cost when unused (no autoload, `_process` disabled while
+idle or stopped, pooled row widgets, zero per-frame heap allocation on steady active frames).
+
+- `subtitle_track.gd` (`AaaSubtitleTrack`, extends `Resource`): timed cue track stored in parallel packed arrays sorted
+  stably by start time with a running-maximum end prefix for O(log N + k) zero-allocation active queries
+  (`fill_active`, `fill_constancy_window`). Imports SubRip (`load_srt` / `parse_srt`) and W3C WebVTT (`load_vtt` /
+  `parse_vtt`, supporting `NOTE`/`STYLE`/`REGION` blocks, `<v Speaker>` voice spans, `<c.sfx>` sound captions, and cue
+  settings) via `load_file` / `parse_text`; malformed files return `{"ok": false, "code", "line", "message"}` with the
+  1-based line number and never crash. Includes deterministic balanced line wrapping (`wrap_lines`, default 42
+  characters per line) and UAX #9 Unicode right-to-left detection (`is_rtl_text`).
+- `subtitle_view.gd` (`AaaSubtitleView`, extends `Control`): binds to any `AudioStreamPlayer`, `AudioStreamPlayer2D`,
+  or `AudioStreamPlayer3D` (`bind_audio`, `play_audio`, `pause_audio`, `seek_audio`, `stop_audio`, `sync_audio`) or a
+  manual clock (`set_time`), keeping cues synchronized through play, pause (`stream_paused`), seek, and stop. Stacks
+  overlapping speakers vertically (up to `max_visible_cues`, default 4) with per-speaker colours (custom or
+  deterministic high-contrast palette), four viewport-scaled `TextSize` presets (`SMALL`, `DEFAULT`, `LARGE`,
+  `EXTRA_LARGE`, enforcing `<= 42` visual characters per line at `DEFAULT`), four `BackgroundStyle` modes (`NONE`,
+  `SHADOW_ONLY`, `TRANSLUCENT_BOX`, `SOLID_BOX`), configurable `reading_speed_cps` / `min_cue_duration_sec` extension
+  (clamped so one speaker never self-overlaps), RTL layout and text direction, and directional sound captions
+  (`push_sound_caption`, `compute_bearing_deg`, vector arrow rotating to static bearings or live `Node3D` sources).
+  Setting `debug_overlay = true` draws the title-safe rectangle and row bounds for visual verification.
+- Stated budget: `<= 0.1 ms/frame` with 4 lines shown on a 2,000-cue track (2020 desktop core; test gate 0.2 ms),
+  `0.0 ms/frame` when idle.
+- Headless check: `godot --headless --path game --script res://addons/aaa_text/subtitle_check.gd -- <work_dir> main`
+  (`BUILD SUBTITLES {json}`, `tests/test_subtitles.py`).
+- Rendered debug-view proof pictures (`1280x720` and `1280x800`, smallest and largest size; honours
+  `AAA_KEEP_PICTURES`): `godot --path game --script res://addons/aaa_text/subtitle_check.gd -- <out_dir> render`
+  (`BUILD SUBTITLES_RENDER {json}`).
 
 ## UI audit (`addons/aaa_harness/ui_audit.gd`)
 
@@ -2279,3 +2859,37 @@ Reads and writes Godot 4 text scenes (`.tscn`, format 3 and 4) directly in Pytho
   Zero runtime cost in Godot (offline Python tool, no autoload).
 - **Limits:** binary scenes (`.scn`) are not supported; without `unique_id`s, a node that is simultaneously renamed and has
   every one of its properties replaced cannot be distinguished from a remove plus add.
+
+## Exploratory QA bot (`addons/aaa_harness/explorer.gd`, `aaa explore`)
+
+An automated frontier-exploration bot (T12) that drives any game's `aaa_player` exclusively through real Godot inputs
+(`move_forward`, `move_back`, `move_left`, `move_right`, `sprint`, `jump` and `InputEventMouseMotion`), visits
+unexplored areas, and reports four classes of faults, each with a reproducible `--spot` and CLI `reproduce` command:
+
+- **`fall_out_of_world`**: the player drops more than `fall_depth` (default 6.0 m) below the lowest confirmed safe floor
+  while falling. The `--spot` points at the drop entry rim; the cell is marked as a hazard and the bot recovers to its
+  last safe spot to keep exploring.
+- **`hole`**: either a sheer floor pit drop (`>= 1.8` m below the floor, confirmed on two waist-guarded downward rays) or
+  a narrow void seam/crack in the floor collider (confirmed 8 cm apart with solid floor across or on both sides, so
+  zero-width modular tile seams never trigger false reports).
+- **`stuck`**: when forward progress stalls for 1.1 s, the bot runs a five-phase real-input escape sequence (back,
+  left+back+jump, right+back+jump, turn +90 deg + forward + jump, turn +180 deg + forward + jump, 3.25 s total). Normal
+  walls and corners escape cleanly and only mark the blocked cell edge; only places where the player remains trapped
+  within 0.85 m are reported as `stuck`.
+- **`error`**: any engine or script error captured by `ErrorLog` during exploration, reported with the player's `--spot`
+  and the error message.
+
+**Efficiency and determinism:**
+- Not an autoload: `explorer.gd` is instantiated only on demand and keeps `_process` and `_physics_process` disabled
+  (with zero grid buffers allocated) until `begin()` is called.
+- Zero per-frame heap allocation: flat pre-allocated `PackedByteArray` / `PackedInt32Array` / `PackedFloat32Array` grid
+  (default 128 x 128 cells at 1.5 m = 192 m x 192 m, ~0.45 MB), generation-stamped BFS frontier planner, one reused
+  `PhysicsRayQueryParameters3D`, and a 4-slot `InputEventMouseMotion` ring.
+- Budget: 0.5 ms per physics tick for bot logic on a 2020 desktop core (test allows 2x = 1.0 ms); 20 seeded faults in
+  10 minutes of game time.
+- Same seed gives the same exploration path and fault list on fixed-step physics.
+- Proof / debug view: `coverage_map.png` (annotated top-down map with visited cells, hazards, bot trail, spawn diamond,
+  and color-coded fault pins `F`, `H`, `S`, `E`) plus `explore.json`.
+
+Headless check (20 seeded faults, identical clean copy, spot reproduction, determinism, idle cost and CPU/memory budget):
+`godot --headless --path game --script res://addons/aaa_harness/explorer_check.gd -- <work_dir>` (`tests/test_explore.py`).
