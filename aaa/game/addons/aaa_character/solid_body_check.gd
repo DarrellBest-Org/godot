@@ -41,13 +41,13 @@ func _compare(folder: String, every: int) -> Dictionary:
 	_deep = [0.0, 0.0]
 	var most := 0.0
 	var sum := 0.0
-	var pose := 0.0
+	var in_pose := 0.0
 	var asked := _asked(bodies)
 	for frame in FRAMES:
 		for body in bodies:
-			_pose(body.skeleton, frame / 60.0)
+			pose(body.skeleton, frame / 60.0)
 		for body in bodies:
-			pose = maxf(pose, maxf(body.solid_body.deepest(0), body.solid_body.deepest(1)))
+			in_pose = maxf(in_pose, maxf(body.solid_body.deepest(0), body.solid_body.deepest(1)))
 			body.skeleton.advance(1.0 / 60.0)
 		await process_frame
 		for body in bodies:
@@ -62,7 +62,7 @@ func _compare(folder: String, every: int) -> Dictionary:
 	var left := await _settled(bodies)
 	for body in bodies:
 		body.free()
-	return {"after_settle": left * 1000.0, "most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": deep[0] * 1000.0, "engine_deep": deep[1] * 1000.0, "pose_deep": pose * 1000.0, "asked": asked * 1000.0}
+	return {"after_settle": left * 1000.0, "most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": deep[0] * 1000.0, "engine_deep": deep[1] * 1000.0, "pose_deep": in_pose * 1000.0, "asked": asked * 1000.0}
 
 
 ## The wrists all around the lower half of the thighs while the knees bend, which makes the thighs thicker there: nothing is
@@ -94,7 +94,7 @@ func _settled(bodies: Array[AaaBody]) -> float:
 	for step in 5:
 		for frame in 8 + step:
 			for body in bodies:
-				_pose(body.skeleton, 0.0)
+				pose(body.skeleton, 0.0)
 				Crowd.turn(body.skeleton, "LeftUpperArm", Vector3.FORWARD, 75.0)
 				Crowd.turn(body.skeleton, "LeftLowerArm", Vector3.UP, -100.0)
 				body.skeleton.advance(1.0 / 60.0)
@@ -118,7 +118,7 @@ func _see(which: int, body: AaaBody) -> void:
 		_deep[which] = maxf(_deep[which], body.solid_body.deepest(arm))
 
 
-func _pose(rig: Skeleton3D, time: float) -> void:
+static func pose(rig: Skeleton3D, time: float) -> void:
 	Crowd.stride(rig, time * 5.5)
 	Crowd.turn(rig, "LeftUpperLeg", Vector3.RIGHT, -60.0 + 55.0 * sin(time * 1.1))
 	for side: String in ["Left", "Right"]:
