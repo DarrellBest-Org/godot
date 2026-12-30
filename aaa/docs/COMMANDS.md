@@ -2628,6 +2628,32 @@ no timed/repeating effect, cooldown or active timed ability is running).
   (`tests/test_save.py`) and `godot --headless --path game --script res://addons/aaa_save/save_async_check.gd -- <work_dir> main`
   (`tests/test_save_async.py`).
 
+## Tiled dynamic navigation (`addons/aaa_nav`)
+
+Rebuilds only the navmesh tiles touched by destruction or landed debris, off the main thread (G15).
+
+- `AaaNavTiles` (`nav_tiles.gd`, a `Node3D`): add under the world root, call `setup_grid(world_bounds)` to create a square
+  grid of `NavigationRegion3D` tiles (`tile_size = 16.0` m by default, voxel-aligned Recast `border_size` and
+  `filter_baking_aabb` so adjacent tile seams meet without gaps), then `bake_all(false)` for initial setup or
+  `bake_all(true)` to bake asynchronously across frames.
+- Automatically connects to `AaaFractureBody.broken` under the source root (`auto_watch_fractures = true`, plus
+  `watch_fracture_body` / `watch_subtree`). Any node can mark a changed volume with `mark_dirty(world_aabb)`.
+- Dirty boxes from the same frame are merged via fixed-point AABB union (`merge_dirty_boxes`), mapped to touched tiles
+  (including the Recast agent-radius erosion margin), and deduplicated into a queue. For each dirty tile, source colliders
+  (`StaticBody3D` and optional frozen `RigidBody3D` fracture chunks) are queried spatially via
+  `PhysicsDirectSpaceState3D.intersect_shape` over only that tile's expanded baking AABB (O(colliders in tile), independent
+  of total world size) and baked into a fresh staging `NavigationMesh` via
+  `NavigationServer3D.bake_from_source_geometry_data_async`, swapping atomically on completion while untouched tiles keep
+  their existing `NavigationMesh`.
+- Zero cost when unused or idle: no autoload, `set_process(false)` whenever idle or waiting for worker slots, cached
+  physics query objects (no per-frame allocation), and no debug nodes allocated until `debug_enabled = true`. With
+  `debug_enabled = true`, draws the tile grid, per-tile navmesh polygons (rebuilt tiles highlighted), and the active path
+  ribbon (`set_debug_path`); `make_top_view_camera()` builds an orthographic top-down camera framing the grid for
+  before/after captures.
+- Budgets: 16 m tile ready within 50 ms, main thread 0.5 ms or less in any frame (test allows 2x headroom).
+- Headless check: `godot --headless --path game --script res://addons/aaa_nav/nav_check.gd` (`tests/test_nav.py`, emits
+  `BUILD NAV {json}`).
+
 ## World streaming (`addons/aaa_world`)
 
 Worlds bigger than memory: scene tiles on a square grid, loaded round moving points and let go behind them.
