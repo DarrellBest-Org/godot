@@ -46,3 +46,5 @@ Next steps, in order:
 
 1. Building outlines and kerbs taken from the scene, for the rules that read them
 2. An editor view of the graph
+
+Native debug geometry: ![Spline proof](../images/g26-spline-native-proof.png)
