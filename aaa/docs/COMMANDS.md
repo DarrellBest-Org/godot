@@ -982,6 +982,36 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Splines (`addons/aaa_spline`)
+
+Procedural meshes, repeated props and ground-following curves along `Curve3D` paths (G26, G6), with zero per-frame work
+when idle (`_process` is enabled only while a `WorkerThreadPool` build is in flight).
+
+- `AaaSplineMesh` (`spline_mesh.gd`, `@tool`, `Node3D`): bends `source_mesh` along `curve` (or parent `Path3D.curve` when
+  null) with optional `start_cap_mesh`, `end_cap_mesh`, `join_mesh`, parabolic cable `sag_height` / `sag_span_length`,
+  and per-span `ConcavePolygonShape3D` collision (`generate_collision`). Uses double-reflection Rotation Minimizing Frames
+  (Wang et al., 2008) with closed-loop twist distribution (`FrameMode.RMF`) so vertical and 3D loops never flip and close
+  within 1 mm, plus `FrameMode.WORLD_UP` for level roads and kerbs on hills. Splits geometry into stable ~100 m spans
+  (`span_length`) with one `MeshInstance3D` per span and one `ArrayMesh` surface per unique material (one draw call per
+  material and 100 m span); editing one control point hashes each span's frames and rebuilds only the changed span(s).
+  `rebuild_async()` runs all curve evaluation, frame transport, vertex bending and collision extraction off the main thread
+  in a self-contained `RefCounted` job with generation checks and clean cancellation on `_exit_tree` / `PREDELETE`.
+  `debug_view = true` draws a static line overlay (centerline and RMF right/up ticks) rebuilt only on demand.
+- `AaaSplineScatter` (`spline_scatter.gd`, `@tool`, `Node3D`): scatters `meshes` (posts, lamps, bollards) along a `Curve3D`
+  in the same 100 m spans, producing at most one `MultiMeshInstance3D` draw call per mesh and span. Supports lateral/vertical
+  offsets, `both_sides`, `face_inward`, `align_to_slope`, weighted mesh picks and SplitMix64 seeded yaw/scale/offset jitter,
+  with off-thread evaluation and partial-span rebuilds.
+- `AaaGroundFollow` (`ground_follow.gd`, `@tool`, `Node3D`): projects a `Curve3D` (and optionally its Bézier handles onto
+  the ground tangent plane) via `snap_to_physics`, `snap_to_callable`, `conform_to_physics` or `conform_to_callable`,
+  automatically excluding collision bodies owned by sibling/child `AaaSplineMesh` nodes.
+- Editor plugin (`plugin.cfg`, `plugin.gd`): watches selected `Path3D` curves via `Curve3D.changed` (coalesced per frame,
+  no polling) and rebuilds dependent `AaaSplineMesh` and `AaaSplineScatter` spans as points move; adds "Rebuild Spline" and
+  "Snap to Ground" buttons to the 3D viewport toolbar.
+- Budget and headless check: target 1 km of fence in 50 ms off the main thread (one 2020 desktop core), one draw call per
+  material and 100 m span, < 1 mm join gap, < 1 cm collision error. Run headless:
+  `godot --headless --path game --script res://addons/aaa_spline/spline_check.gd` (`tests/test_spline.py`), or pass
+  `-- --render <out.png>` under a renderer to capture the road, kerb, fence and sagging cable proof view over a hill.
+
 ## Procedural placement (`addons/aaa_pcg`)
 
 `AaaPcgGraph` (`addons/aaa_pcg/pcg_graph.gd`) is a Resource holding typed `AaaPcgNode` Resources wired by `node_name`,
