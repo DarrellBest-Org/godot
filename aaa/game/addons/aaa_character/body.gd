@@ -132,6 +132,7 @@ static func from(folder: String, full := false) -> AaaBody:
 func _add_joints(bends: Dictionary) -> void:
 	if not ClassDB.class_exists(&"PoseDriver3D"):
 		return
+	var axes := {}
 	for bone: String in bends:
 		var driver: SkeletonModifier3D = ClassDB.instantiate(&"PoseDriver3D")
 		driver.name = bone + "Shapes"
@@ -142,11 +143,12 @@ func _add_joints(bends: Dictionary) -> void:
 			var first: Array = bends[bone][0].rotation
 			var built := skeleton.get_bone_rest(skeleton.find_bone(bone)).basis.get_rotation_quaternion()
 			var turn := (built.inverse() * Quaternion(first[0], first[1], first[2], first[3])).normalized()
-			joint_limits.axes[bone] = (-turn if turn.w < 0.0 else turn).get_axis()
+			axes[bone] = (-turn if turn.w < 0.0 else turn).get_axis()
 		for pose: Dictionary in bends[bone]:
 			var r: Array = pose.rotation
 			driver.call("add_pose", Quaternion(r[0], r[1], r[2], r[3]).normalized(), StringName(pose.shape))
 		joints.append(driver)
+	joint_limits.axes = axes
 	wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
 	wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
 	_drive()
