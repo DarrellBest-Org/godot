@@ -258,6 +258,7 @@ def test_localized_collision_corner_hole_and_freed_body(report: dict[str, Any]) 
 @pytest.mark.godot
 def test_slot_exhaustion_and_post_ready_resize(report: dict[str, Any]) -> None:
     se = report["slot_exhaustion"]
+    assert se["farthest_cache_ok"], "cached farthest tile must preserve exact eviction ordering across mutations"
     assert se["idle_a"] and se["under_a"] and se["loaded_a"] == 16
     assert se["idle_b"] and se["under_b"] and se["loaded_b"] == 16
     rs = report["post_ready_resize"]

@@ -1,0 +1,17 @@
+config_version=5
+[application]
+config/name="PR309 matched terrain benchmark"
+run/main_scene="res://Bench.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+[display]
+window/size/viewport_width=2560
+window/size/viewport_height=1440
+window/vsync/vsync_mode=0
+[dotnet]
+project/assembly_name="TerrainBench"
+[rendering]
+renderer/rendering_method="forward_plus"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.12,0.17,0.23,1)
+[physics]
+3d/physics_engine="Jolt Physics"

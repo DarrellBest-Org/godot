@@ -154,6 +154,10 @@ var _collision_settled := true
 var _last_cam_xz := Vector2(NAN, NAN)
 var _stream_settled := false
 var _scratch_unload: Array[Vector2i] = []
+# Exact per-camera farthest residency result, invalidated whenever membership changes.
+var _stream_far_valid := false
+var _stream_far_cam := Vector2.ZERO
+var _stream_far_result := Vector3(0.0, -1.0, 0.0)
 var _scratch_done: Array[Vector2i] = []
 var _scratch_best_coords: Array[Vector2i] = []
 var _scratch_best_scores := PackedFloat64Array()
@@ -319,6 +323,7 @@ func reset_tiles() -> void:
 		if not tile.dirty:
 			_tile_pool.append(tile)
 	_loaded_tiles.clear()
+	_stream_far_valid = false
 	_edited_tiles.clear()
 	_clear_all_collision()
 	_last_body_cells.clear()
@@ -958,9 +963,18 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 
 	# 1. Unload farthest tiles past unload_radius (up to budget).
 	_scratch_unload.clear()
+	_stream_far_cam = cam_xz
+	var far_d_exact := -1.0
+	var far_coord_exact := Vector2i.ZERO
 	for coord: Vector2i in _loaded_tiles:
-		if _tile_distance(coord, cam_xz.x, cam_xz.y) > eff_unload:
+		var d := _tile_distance(coord, cam_xz.x, cam_xz.y)
+		if d > eff_unload:
 			_scratch_unload.append(coord)
+		if d > far_d_exact:
+			far_d_exact = d
+			far_coord_exact = coord
+	_stream_far_result = Vector3(float(far_coord_exact.x), far_d_exact, float(far_coord_exact.y))
+	_stream_far_valid = true
 
 	while unloads < budget and not _scratch_unload.is_empty():
 		var far_i := 0
@@ -1009,6 +1023,7 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 		tile.gpu_slot = slot
 		_upload_tile(tile, slot)
 		_loaded_tiles[coord] = tile
+		_stream_far_valid = false
 		_page_image.set_pixel(coord.x, coord.y, Color(float(slot), 0.0, 0.0, 1.0))
 		page_dirty = true
 		loads += 1
@@ -1024,27 +1039,32 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 	_scratch_best_coords.clear()
 	_scratch_best_scores.resize(0)
 	var more_to_load := false
-	for tz in range(tz0, tz1 + 1):
-		for tx in range(tx0, tx1 + 1):
-			var coord := Vector2i(tx, tz)
-			if _loaded_tiles.has(coord) or _pending_tasks.has(coord):
-				continue
-			var d_now := _tile_distance(coord, cam_xz.x, cam_xz.y)
-			if d_now > load_radius:
-				continue
-			var prio := d_now + _tile_distance(coord, cam_xz.x + vx * 2.0, cam_xz.y + vz * 2.0)
-			if _scratch_best_coords.size() < budget:
-				_scratch_best_coords.append(coord)
-				_scratch_best_scores.append(prio)
-			else:
-				more_to_load = true
-				var worst := 0
-				for k in range(1, _scratch_best_scores.size()):
-					if _scratch_best_scores[k] > _scratch_best_scores[worst]:
-						worst = k
-				if prio < _scratch_best_scores[worst]:
-					_scratch_best_coords[worst] = coord
-					_scratch_best_scores[worst] = prio
+	# No new async tile can be dispatched when all worker slots are occupied.
+	# Edited tiles still require the synchronous scan. Pending work keeps this step unsettled.
+	if async_tile_loads and _pending_tasks.size() >= MAX_IN_FLIGHT_TASKS and _edited_tiles.is_empty():
+		more_to_load = true
+	else:
+		for tz in range(tz0, tz1 + 1):
+			for tx in range(tx0, tx1 + 1):
+				var coord := Vector2i(tx, tz)
+				if _loaded_tiles.has(coord) or _pending_tasks.has(coord):
+					continue
+				var d_now := _tile_distance(coord, cam_xz.x, cam_xz.y)
+				if d_now > load_radius:
+					continue
+				var prio := d_now + _tile_distance(coord, cam_xz.x + vx * 2.0, cam_xz.y + vz * 2.0)
+				if _scratch_best_coords.size() < budget:
+					_scratch_best_coords.append(coord)
+					_scratch_best_scores.append(prio)
+				else:
+					more_to_load = true
+					var worst := 0
+					for k in range(1, _scratch_best_scores.size()):
+						if _scratch_best_scores[k] > _scratch_best_scores[worst]:
+							worst = k
+					if prio < _scratch_best_scores[worst]:
+						_scratch_best_coords[worst] = coord
+						_scratch_best_scores[worst] = prio
 
 	# Sort tiny candidate list (size <= budget) so closest/best priority goes first.
 	for i in range(1, _scratch_best_coords.size()):
@@ -1081,6 +1101,7 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 			tile.gpu_slot = slot
 			_upload_tile(tile, slot)
 			_loaded_tiles[coord] = tile
+			_stream_far_valid = false
 			_page_image.set_pixel(coord.x, coord.y, Color(float(slot), 0.0, 0.0, 1.0))
 			page_dirty = true
 			loads += 1
@@ -1109,6 +1130,7 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 func _evict_loaded_tile(coord: Vector2i) -> void:
 	var tile: Tile = _loaded_tiles[coord]
 	_loaded_tiles.erase(coord)
+	_stream_far_valid = false
 	if tile.gpu_slot > 0:
 		_push_free_slot(tile.gpu_slot)
 		tile.gpu_slot = 0
@@ -1138,6 +1160,8 @@ func _acquire_slot_for(want_d: float, cam_xz: Vector2) -> int:
 
 ## Returns `Vector3(coord.x, distance_m, coord.y)` of the farthest loaded tile, or `y = -1.0` when none are loaded.
 func _farthest_loaded_tile(cam_xz: Vector2) -> Vector3:
+	if _stream_far_valid and _stream_far_cam == cam_xz:
+		return _stream_far_result
 	var best_d := -1.0
 	var best_c := Vector2i.ZERO
 	for coord: Vector2i in _loaded_tiles:
@@ -1145,7 +1169,10 @@ func _farthest_loaded_tile(cam_xz: Vector2) -> Vector3:
 		if d > best_d:
 			best_d = d
 			best_c = coord
-	return Vector3(float(best_c.x), best_d, float(best_c.y))
+	_stream_far_cam = cam_xz
+	_stream_far_result = Vector3(float(best_c.x), best_d, float(best_c.y))
+	_stream_far_valid = true
+	return _stream_far_result
 
 
 func _has_edited_neighbor(coord: Vector2i) -> bool:

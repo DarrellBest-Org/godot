@@ -436,6 +436,29 @@ func _check_collision() -> Dictionary:
 	}
 
 
+## Independent brute force reference for cached farthest tile, including camera changes and resident mutations.
+func _check_farthest_reference(t: Terrain, cam: Vector2) -> bool:
+	var expected_coord := Vector2i.ZERO
+	var expected_d := -1.0
+	var width := t.tile_world_size()
+	for coord: Vector2i in t._loaded_tiles:
+		var x0 := t.terrain_origin.x + float(coord.x) * width
+		var z0 := t.terrain_origin.y + float(coord.y) * width
+		var dx := cam.x - clampf(cam.x, x0, x0 + width)
+		var dz := cam.y - clampf(cam.y, z0, z0 + width)
+		var d := sqrt(dx * dx + dz * dz)
+		if d > expected_d:
+			expected_d = d
+			expected_coord = coord
+	var expected := Vector3(float(expected_coord.x), expected_d, float(expected_coord.y))
+	var first := t._farthest_loaded_tile(cam)
+	var again := t._farthest_loaded_tile(cam)
+	var ok := first.x == expected.x and first.z == expected.z and absf(first.y - expected.y) < 1e-5 and again == first
+	if not ok:
+		print("CACHE_MISMATCH cam=", cam, " expected=", expected, " first=",first," again=",again," delta=",absf(first.y-expected.y))
+	return ok
+
+
 func _check_slot_exhaustion() -> Dictionary:
 	var t := Terrain.new()
 	t.auto_follow_camera = false
@@ -453,16 +476,27 @@ func _check_slot_exhaustion() -> Dictionary:
 	var idle_a := bool(t.step(Vector3(1024.0, 80.0, 1024.0), 0.016)["idle"])
 	var under_a := t.is_tile_loaded(Vector2i(8, 8))
 	var loaded_a := int(t.stats()["loaded_tiles"])
+	var far_ok := _check_farthest_reference(t, Vector2(1024.0, 1024.0))
+	far_ok = _check_farthest_reference(t, Vector2(1025.25, 1019.5)) and far_ok
 
 	# Move within unload_radius to (1400, 1024): new close tiles must evict farther ones and then settle idle.
 	t.flush_streaming(Vector3(1400.0, 80.0, 1024.0), 128)
 	var idle_b := bool(t.step(Vector3(1400.0, 80.0, 1024.0), 0.016)["idle"])
 	var under_b := t.is_tile_loaded(Vector2i(10, 8))
 	var loaded_b := int(t.stats()["loaded_tiles"])
+	var cam := Vector2(1400.0, 1024.0)
+	far_ok = _check_farthest_reference(t, cam) and far_ok
+	var far := t._farthest_loaded_tile(cam)
+	if far.y >= 0.0:
+		t._evict_loaded_tile(Vector2i(int(far.x), int(far.z)))
+	far_ok = _check_farthest_reference(t, cam) and far_ok
+	t.reset_tiles()
+	far_ok = _check_farthest_reference(t, cam) and far_ok
 
 	root.remove_child(t)
 	t.free()
 	return {
+		"farthest_cache_ok": far_ok,
 		"idle_a": idle_a,
 		"under_a": under_a,
 		"loaded_a": loaded_a,
