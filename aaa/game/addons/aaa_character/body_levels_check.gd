@@ -5,10 +5,12 @@ extends SceneTree
 
 const POSES := {"rest": {}, "bent": {"LeftUpperLeg": [Vector3.RIGHT, -80.0], "LeftLowerLeg": [Vector3.RIGHT, 100.0], "RightLowerArm": [Vector3.UP, 100.0], "RightUpperArm": [Vector3.FORWARD, 60.0]}}
 
+const LEFT_OUT := "right_knee_45"
 const Arms := preload("res://addons/aaa_character/solid_body_check.gd")
 
 var _camera := Camera3D.new()
 var _deep := 0.0
+var _left_out := {}  # what the lightest suit lacked as it was built, and what then
 
 
 func _initialize() -> void:
@@ -36,9 +38,8 @@ func _run() -> void:
 			report.levels[-1].every = body.solid_body.every
 			report.levels[-1].joints = not body.joint_limits.resting
 			report.levels[-1].deep = await _arms(body)
-		_camera.position = Vector3(0.0, 0.9, 100.0)
-		await create_timer(2.0 * AaaBody.FADE).timeout
-		report.tiny = not body.solid_body.resting
+		body.fixed_level = 0
+		report.walk = await _walk(body)
 		body.fixed_level = 0
 		for size: float in [0.4, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 16.0, 8.0, 4.0, 2.0, 1.0]:  # metres, away and back
 			_camera.position = Vector3(0.0, 0.9, size)
@@ -50,6 +51,7 @@ func _run() -> void:
 		report.awake = not body.solid_body.resting and body.solid_body.influence == 1.0
 		report.kept = await _kept(body)
 		report.under = await _under(body)
+		report.left_out = _left_out
 		body.fixed_level = 0
 		body.wardrobe.take_off(&"suit").free()
 		full.wardrobe.take_off(&"suit").free()
@@ -112,6 +114,53 @@ func _arms(body: AaaBody) -> float:
 	return _deep * 1000.0
 
 
+## The same while the camera goes away and comes back, stays where the last level begins and ends, and cuts from near to
+## far, on a small and on a 4K screen. Returns for each part how deep the arms were (mm), that in pixels, and which levels
+## were shown.
+func _walk(body: AaaBody) -> Dictionary:
+	var out := {}
+	var rig := body.skeleton
+	var now := {}
+	var see := func() -> void: now.deep = maxf(body.solid_body.deepest(0), body.solid_body.deepest(1))
+	var size := root.size
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	rig.skeleton_updated.connect(see)
+	for screen: Vector2i in [Vector2i(1000, 1000), Vector2i(3840, 2160)]:
+		root.size = screen
+		_camera.position = Vector3(0.0, 0.9, 1.0)
+		var edge: float = body.pixels_per_metre(_camera) * float(body.info.levels.body[-1].off) / body.pixels
+		for way: String in ["out", "back", "edge", "cuts"]:
+			var deepest := 0.0
+			var pixels := 0.0
+			var levels := {}
+			for frame in 240:
+				var share := frame / 239.0
+				var away := edge * lerpf(0.5, 20.0, share * share)
+				match way:
+					"back":
+						away = edge * lerpf(20.0, 0.5, sqrt(share))
+					"edge":
+						away = edge * (1.0 + 0.25 * sin(frame * 0.4))
+					"cuts":
+						away = edge * (0.3 if frame % 40 < 20 else 3.0)
+				_camera.position = Vector3(0.0, 0.9, away)
+				Arms.pose(rig, frame / 30.0)
+				await process_frame
+				rig.advance(1.0 / 30.0)
+				await process_frame
+				levels[body.level] = true
+				if frame > 3:
+					deepest = maxf(deepest, now.deep)
+					pixels = maxf(pixels, now.deep * body.pixels_per_metre(_camera))
+			out["%s %d" % [way, screen.y]] = {"deep": deepest * 1000.0, "pixels": pixels, "levels": levels.keys()}
+	root.size = size
+	rig.skeleton_updated.disconnect(see)
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
+	rig.reset_bone_poses()
+	body.solid_body.settle()
+	return out
+
+
 ## Walks through all levels and back with sliders, bent joints and a change of clothes at once, after a game has turned some
 ## modifiers off and others down. Returns what did not stay as the game or the pose had it.
 func _kept(body: AaaBody) -> Array[String]:
@@ -144,12 +193,15 @@ func _kept(body: AaaBody) -> Array[String]:
 	if off != null and (bent.is_empty() or bent.values().max() <= 0.1):
 		wrong.append("no joint shows a shape, so this tells nothing")
 	var numbers := range(2, last + 1) + range(last - 1, 0, -1)
+	var omitted := []
 	for i in numbers.size():
 		body.fixed_level = numbers[i]
 		if numbers[i] == last - 1:  # new clothes on the way out and on the way back
 			body.wardrobe.take_off(&"suit").free()
 			body.wear("suit")
-			_without_a_knee(body)
+			omitted = _without_a_knee(body)
+			if LEFT_OUT not in omitted:
+				wrong.append("the suit had no %s to leave out" % LEFT_OUT)
 		await create_timer(wait).timeout
 		var where := "level %d, step %d: " % [numbers[i], i]
 		for j in helpers.size():
@@ -160,13 +212,26 @@ func _kept(body: AaaBody) -> Array[String]:
 				wrong.append("%s%s has %s, not %s" % [where, body.joints[j].name, [body.joints[j].active, body.joints[j].influence], joints[j]])
 		var now := _bent(body)
 		for shape: String in bent:
-			if not now.has(shape) and numbers[i] == last and shape.begins_with("suit "):
-				continue  # too small to have been kept
+			if numbers[i] == last and shape.trim_prefix("suit ") in omitted:
+				if now.has(shape):
+					wrong.append("%s%s is there, so this tells nothing" % [where, shape])
+				continue
 			if absf(now.get(shape, -1.0) - bent[shape]) > 0.001:
 				wrong.append("%s%s shows %.3f, not %.3f" % [where, shape, now.get(shape, -1.0), bent[shape]])
 		var told := _told(body)
 		if absf(told.weight - 0.6) > 0.001 or absf(told.get("suit_weight", 0.0) - 0.6) > 0.001:
 			wrong.append(where + "the weight is lost")
+	# Near again, the shape that was missing far away has to follow the knee, not only have its old strength.
+	var knee := body.skeleton.find_bone("RightLowerLeg")
+	var before := _bent(body)
+	body.skeleton.set_bone_pose_rotation(knee, body.skeleton.get_bone_rest(knee).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, deg_to_rad(45.0)))
+	await _frames(3)
+	var follows := _bent(body)
+	for shape: String in follows:
+		if shape == "suit " + LEFT_OUT and absf(follows[shape] - before.get(shape, 0.0)) < 0.1:
+			wrong.append("%s does not follow the knee: %.3f, then %.3f" % [shape, before.get(shape, 0.0), follows[shape]])
+		if shape.begins_with("suit ") and absf(follows[shape] - follows["skin " + shape.trim_prefix("suit ")]) > 0.001:
+			wrong.append("%s is %.3f, but not on the skin" % [shape, follows[shape]])
 	# A game that changes its mind while they let go, while they rest, and while they come back.
 	body.fixed_level = last
 	await _frames(2)
@@ -191,16 +256,21 @@ func _kept(body: AaaBody) -> Array[String]:
 
 
 ## The lightest suit without the first shape of the right knee, as `build_body.py` leaves out what moves too little on it.
-func _without_a_knee(body: AaaBody) -> void:
+## Returns all that the finest suit has and this one now lacks, or nothing if the finest lacks that shape.
+func _without_a_knee(body: AaaBody) -> Array[String]:
 	var meshes: Array = body._worn_meshes.get(&"suit", [])
-	if meshes.is_empty() or meshes[-1].get_blend_shape_name(0) == &"":
-		return
+	var omitted: Array[String] = []
+	if meshes.is_empty():
+		return omitted
 	var full: ArrayMesh = meshes[-1]
+	if LEFT_OUT not in _shapes(meshes[0]):
+		return omitted
+	var lacked := _shapes(meshes[0]).filter(func(shape: String) -> bool: return shape not in _shapes(full))
 	var fewer := ArrayMesh.new()
 	fewer.blend_shape_mode = full.blend_shape_mode
 	var kept := []
 	for i in full.get_blend_shape_count():
-		if full.get_blend_shape_name(i) != &"right_knee_45":
+		if full.get_blend_shape_name(i) != StringName(LEFT_OUT):
 			kept.append(i)
 			fewer.add_blend_shape(full.get_blend_shape_name(i))
 	for i in full.get_surface_count():
@@ -214,6 +284,15 @@ func _without_a_knee(body: AaaBody) -> void:
 			mesh.mesh = fewer
 	meshes[-1] = fewer
 	body.wardrobe.put_on.emit(&"suit", body.wardrobe.worn(&"suit"))  # as if it came like that
+	for shape in _shapes(meshes[0]):
+		if shape not in _shapes(fewer):
+			omitted.append(shape)
+	_left_out = {"built": lacked, "now": omitted}
+	return omitted
+
+
+func _shapes(mesh: ArrayMesh) -> Array:
+	return range(mesh.get_blend_shape_count()).map(func(i: int) -> String: return mesh.get_blend_shape_name(i))
 
 
 ## How strong the shapes of the knees are, on the skin and on the suit.

@@ -2057,8 +2057,8 @@ with it (`thinner.py`) from the same measurements:
 A lighter version has some of the full one's points, and none is moved, so maps, bones, sliders, joint shapes, the neck's ring
 and the list of covered skin stay right. "Off" is what 99.9% of the skin stays within, in bent poses and other sizes too.
 `AaaBody` picks the level by the size on the screen, so that it is no more than `pixels` (1) off, and its suit goes with it.
-`fixed_level` keeps one. At level 4 the helpers below rest, but `solid_body` only for somebody so small that an arm in a leg cannot be
-seen (5 cm less than `pixels`). In an engine without `LimbCollisionSolver3D` it is slow, so there it rests at level 4 too, and works every other frame at level 3;
+`fixed_level` keeps one. At level 4 the helpers below rest, all but `solid_body`. In an engine without `LimbCollisionSolver3D` that
+is slow, so there it rests at level 4 too, and works every other frame at level 3;
 `far_helpers = true` keeps them all at work. Resting and changes of level leave `active` and `influence` of these helpers and
 of the joints as a game set them; `influence` is less only in the quarter of a second in which a helper lets go or comes back. The level goes by the camera of the viewport that the body is in. Real heads, hair
 and clothes sewn from patterns have no lighter versions yet. `body_levels_check.gd` compares the levels, `aaa body-bench` times
