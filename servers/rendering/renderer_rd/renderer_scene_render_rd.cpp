@@ -1167,6 +1167,10 @@ void RendererSceneRenderRD::_render_buffers_debug_draw(const RenderDataRD *p_ren
 	}
 
 	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_RAY_TRACING && ray_tracing_scene.has_current_tlas()) {
+		// Mobile has no probe pass. Its only consumer of ray lighting is this view.
+		if (!is_dynamic_gi_supported()) {
+			_ray_tracing_set_frame_lighting(p_render_data);
+		}
 		_render_ray_tracing_debug(p_render_data);
 	}
 
@@ -1719,9 +1723,6 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 	}
 
 	//calls _pre_opaque_render between depth pre-pass and opaque pass
-	if (ray_tracing_scene.has_current_tlas()) {
-		_ray_tracing_set_frame_lighting(&render_data);
-	}
 	_render_scene(&render_data, clear_color);
 }
 

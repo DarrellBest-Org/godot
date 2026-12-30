@@ -2416,6 +2416,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	// obtain cluster builder
+	bool relight_probes = false;
 	if (light_storage->owns_reflection_probe_instance(p_render_data->reflection_probe)) {
 		current_cluster_builder = light_storage->reflection_probe_instance_get_cluster_builder(p_render_data->reflection_probe, &cluster_builder_shared);
 
@@ -2437,23 +2438,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		gi.setup_voxel_gi_instances(p_render_data, p_render_data->render_buffers, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances, p_render_data->voxel_gi_count);
-
-		// Relight this world's probe GI volumes (once per frame, whatever the number of viewports).
-		if (gi.probe_gi.has_enabled_volumes()) {
-			RID env = p_render_data->environment;
-			gi.probe_gi.update(env, env.is_valid() ? sky.sky_owner.get_or_null(environment_get_sky(env)) : nullptr, &ray_tracing_scene);
-		}
+		relight_probes = gi.probe_gi.has_enabled_volumes();
 	} else {
 		ERR_PRINT("No render buffer nor reflection atlas, bug"); // Should never happen!
 		current_cluster_builder = nullptr;
 		return; // No point in continuing, we'll just crash.
-	}
-
-	{
-		// After the relight, which may have replaced the textures.
-		RendererRD::ProbeGI::ActiveVolumes probe_volumes;
-		gi.probe_gi.get_active_volumes(probe_volumes);
-		probe_volume_uniforms.set_volumes(probe_volumes);
 	}
 
 	ERR_FAIL_NULL(current_cluster_builder);
@@ -2567,7 +2556,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			using_voxelgi = true;
 		}
 
-		if (gi.probe_gi.has_active_volumes() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		if (relight_probes && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
 			using_probe_gi = true;
 		}
 
@@ -2783,7 +2772,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 
 		// setup sky if used for ambient, reflections, or background
-		if (draw_sky || draw_sky_fog_only || (reflection_source == RSE::ENV_REFLECTION_SOURCE_BG && bg_mode == RSE::ENV_BG_SKY) || reflection_source == RSE::ENV_REFLECTION_SOURCE_SKY || environment_get_ambient_source(p_render_data->environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
+		if (draw_sky || draw_sky_fog_only || ((relight_probes || reflection_source == RSE::ENV_REFLECTION_SOURCE_BG) && bg_mode == RSE::ENV_BG_SKY) || reflection_source == RSE::ENV_REFLECTION_SOURCE_SKY || environment_get_ambient_source(p_render_data->environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
 			RENDER_TIMESTAMP("Setup Sky");
 			RD::get_singleton()->draw_command_begin_label("Setup Sky");
 
@@ -2815,6 +2804,25 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		}
 	} else {
 		clear_color = p_default_bg_color;
+	}
+
+	// Sky setup can replace the radiance map. Bind the current one for ray hits.
+	if (ray_tracing_scene.has_current_tlas()) {
+		_ray_tracing_set_frame_lighting(p_render_data);
+	}
+
+	// Relight once per world and frame, after the sky has filled its radiance map. On
+	// the first frame a newly allocated map is black and would seed the probe history.
+	if (relight_probes) {
+		RID env = p_render_data->environment;
+		gi.probe_gi.update(env, env.is_valid() ? sky.sky_owner.get_or_null(environment_get_sky(env)) : nullptr, &ray_tracing_scene);
+	}
+
+	{
+		// After the relight, which may have replaced the textures.
+		RendererRD::ProbeGI::ActiveVolumes probe_volumes;
+		gi.probe_gi.get_active_volumes(probe_volumes);
+		probe_volume_uniforms.set_volumes(probe_volumes);
 	}
 
 	RSE::ViewportMSAA msaa = rb->get_msaa_3d();

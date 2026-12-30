@@ -155,6 +155,7 @@ private:
 	enum Mode {
 		MODE_TRACE,
 		MODE_BLEND_IRRADIANCE,
+		MODE_BLEND_IRRADIANCE_SKY,
 		MODE_BLEND_DEPTH,
 		MODE_BORDER_IRRADIANCE,
 		MODE_BORDER_DEPTH,
@@ -192,6 +193,7 @@ private:
 		RID ubo;
 
 		uint32_t probe_offset = 0;
+		uint32_t sky_refresh_left = 0;
 		VolumeUBO last_ubo = {};
 		uint64_t last_update_frame = UINT64_MAX;
 	};

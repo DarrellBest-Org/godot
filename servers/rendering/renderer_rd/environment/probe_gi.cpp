@@ -192,6 +192,7 @@ void ProbeGI::init(SkyRD *p_sky) {
 	Vector<String> modes;
 	modes.push_back("\n#define MODE_TRACE\n");
 	modes.push_back("\n#define MODE_BLEND_IRRADIANCE\n");
+	modes.push_back("\n#define MODE_BLEND_IRRADIANCE\n#define REFRESH_SKY\n");
 	modes.push_back("\n#define MODE_BLEND_DEPTH\n");
 	modes.push_back("\n#define MODE_BORDER_IRRADIANCE\n");
 	modes.push_back("\n#define MODE_BORDER_DEPTH\n");
@@ -460,6 +461,7 @@ void ProbeGI::_ensure_textures(Volume *p_volume) {
 		rd->texture_clear(p_volume->irradiance_atlas, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		rd->texture_clear(p_volume->depth_atlas, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		rd->texture_clear(p_volume->probe_offsets, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		p_volume->sky_refresh_left = 0;
 		p_volume->needs_clear = false;
 	}
 }
@@ -633,6 +635,17 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 			}
 			ubo.ray_rotation[r * 4 + 3] = 0.0;
 		}
+		// A large sky energy step invalidates old sky lighting. Visit each probe once even
+		// if the grid takes several frames to refresh or the last batch wraps around.
+		const float last_energy = volume->last_ubo.sky_energy;
+		if (sky_mode == 0 || sky_mode != volume->last_ubo.sky_mode) {
+			volume->sky_refresh_left = 0;
+		} else if (Math::abs(ubo.sky_energy - last_energy) > 0.25f * MAX(ubo.sky_energy, last_energy)) {
+			volume->sky_refresh_left = ubo.probe_count;
+		}
+		const uint32_t refresh = MIN(per_frame, volume->sky_refresh_left);
+		volume->sky_refresh_left -= refresh;
+		ubo.ray_rotation[3] = float(refresh); // Unused w of the first rotation row.
 		rd->buffer_update(volume->ubo, 0, sizeof(VolumeUBO), &ubo);
 		volume->last_ubo = ubo;
 
@@ -680,7 +693,8 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 			rd->compute_list_dispatch_threads(list, volume->params.rays_per_probe, per_frame, 1);
 			rd->compute_list_end();
 		}
-		const Mode blend_modes[2] = { MODE_BLEND_IRRADIANCE, MODE_BLEND_DEPTH };
+		// Keep sky visibility accounting out of the steady-state per-ray loop.
+		const Mode blend_modes[2] = { refresh > 0 ? MODE_BLEND_IRRADIANCE_SKY : MODE_BLEND_IRRADIANCE, MODE_BLEND_DEPTH };
 		const RID atlases[2] = { volume->irradiance_atlas, volume->depth_atlas };
 		{
 			RD::ComputeListID list = rd->compute_list_begin();
