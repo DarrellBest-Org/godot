@@ -82,7 +82,11 @@ func _init() -> void:
 ## Forgets where the arms were, for a pose that has nothing to do with the last one.
 func settle() -> void:
 	for arm in _arms:
-		arm.erase("goal")
+		for what: String in ["goal", "pose", "step", "last", "now"]:  # without "now", the next frame is not skipped
+			arm.erase(what)
+	for solid in _solids:
+		solid.erase("pose")
+	_since = 0.0
 	if _solver != null:
 		_solver.reset()
 

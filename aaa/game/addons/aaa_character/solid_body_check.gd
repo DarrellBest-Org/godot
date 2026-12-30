@@ -2,7 +2,8 @@ extends SceneTree
 ## Moves the arms of two equal bodies in and out of them, one with `AaaSolidBody`'s script and one with the engine's
 ## `LimbCollisionSolver3D`: godot --headless --path . -s res://addons/aaa_character/solid_body_check.gd -- <body folder>
 ## Prints "BUILD SOLID <json>": how far apart (mm) their hands and elbows ever are, how deep each got, how deep the pose is,
-## and how far apart what they say of that pose ever is before they work on it.
+## how far apart what they say of that pose ever is before they work on it, and how far a hand is
+## from a pose that touches nothing, right after `settle()`.
 
 const Crowd := preload("res://addons/aaa_character/body_crowd.gd")
 const SEEN: Array[String] = ["LeftLowerArm", "RightLowerArm", "LeftHand", "RightHand", "LeftIndexDistal", "RightIndexDistal"]
@@ -57,9 +58,11 @@ func _compare(folder: String, every: int) -> Dictionary:
 			var off: float = (_at[0][bone] as Vector3).distance_to(_at[1][bone]) * 1000.0
 			most = maxf(most, off)
 			sum += off
+	var deep := _deep.duplicate()
+	var left := await _settled(bodies)
 	for body in bodies:
 		body.free()
-	return {"most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": _deep[0] * 1000.0, "engine_deep": _deep[1] * 1000.0, "pose_deep": pose * 1000.0, "asked": asked * 1000.0}
+	return {"after_settle": left * 1000.0, "most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": deep[0] * 1000.0, "engine_deep": deep[1] * 1000.0, "pose_deep": pose * 1000.0, "asked": asked * 1000.0}
 
 
 ## The wrists all around the lower half of the thighs while the knees bend, which makes the thighs thicker there: nothing is
@@ -82,6 +85,29 @@ func _asked(bodies: Array[AaaBody]) -> float:
 					out = maxf(out, absf(bodies[0].solid_body.deepest(arm) - bodies[1].solid_body.deepest(arm)))
 	for body in bodies:
 		body.skeleton.reset_bone_poses()
+	return out
+
+
+## The arms jump from inside the body to where they touch nothing, in whichever of the skipped frames that happens.
+func _settled(bodies: Array[AaaBody]) -> float:
+	var out := 0.0
+	for step in 5:
+		for frame in 8 + step:
+			for body in bodies:
+				_pose(body.skeleton, 0.0)
+				Crowd.turn(body.skeleton, "LeftUpperArm", Vector3.FORWARD, 75.0)
+				Crowd.turn(body.skeleton, "LeftLowerArm", Vector3.UP, -100.0)
+				body.skeleton.advance(1.0 / 60.0)
+			await process_frame
+		var hands: Array[Vector3] = []
+		for body in bodies:
+			body.skeleton.reset_bone_poses()
+			hands.append(body.skeleton.get_bone_global_pose(body.skeleton.find_bone("LeftHand")).origin)
+			body.solid_body.settle()
+			body.skeleton.advance(1.0 / 60.0)
+		await process_frame
+		for i in 2:
+			out = maxf(out, hands[i].distance_to(_at[i]["LeftHand"]))
 	return out
 
 

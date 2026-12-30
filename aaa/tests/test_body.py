@@ -532,6 +532,7 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
     for every in ("every_1", "every_2"):  # millimetres
         assert report[every]["pose_deep"] > 50, "or the arms would not touch anything"
         assert report[every]["asked"] < 0.1, "both tell how deep the pose of now is, not that of the last frame"
+        assert report[every]["after_settle"] < 0.01, "a pose that has nothing to do with the last one is left alone"
         assert report[every]["most"] < 0.5 and report[every]["mean"] < 0.01
         assert report[every]["engine_deep"] == pytest.approx(report[every]["script_deep"], abs=0.1)
     assert report["every_1"]["engine_deep"] < 3
