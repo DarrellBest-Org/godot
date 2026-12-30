@@ -30,6 +30,7 @@ EXPECTED = {
     "ui_audit",
     "audit_assets",
     "measure_loudness",
+    "generate_lipsync",
     "render_lighting_reference",
     "make_graffiti_decal",
     "make_leaf_texture",
