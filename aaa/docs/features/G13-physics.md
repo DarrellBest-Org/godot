@@ -1,8 +1,8 @@
 # G13 Physics
 
-**Rating: 60 / 100.** Goal: 100. Rigid bodies, joints, ragdolls, vehicles.
+**Rating: 65 / 100.** Goal: 100. Rigid bodies, joints, ragdolls, vehicles.
 
-**Rating basis:** 55 points for the built-in Jolt integration and 5 for the reproducible five-scene benchmark with active counts, step timings and a debug recording. The 4 ms target remains open.
+**Rating basis:** 55 points for the built-in Jolt integration, 5 for the reproducible five-scene benchmark with active counts, step timings and a debug recording, and 5 for the tested raycast-vehicle add-on and its repeatable acceleration, braking and sleep checks. The general 4 ms physics target remains open.
 
 ## What 100 looks like
 
@@ -27,6 +27,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Evidence that proves it
 
 - Benchmark video and timings
+- Vehicle acceleration, braking, contact and sleep traces, plus an in-game handling comparison on the reference hardware.
 
 ## Where we are
 
@@ -39,7 +40,15 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   All 5,000 bodies were awake. Median 5.871 ms, p95 6.711 ms, maximum 7.32 ms. The gate failed as expected.
   The interval from the first physics callback to the process callback excludes the preceding sync and query flush.
   Record the movement separately with `--record 30`. Movie frames can group physics ticks, so their timing does not qualify for a verdict.
-- **Gap to 100:** The 4 ms target, reference hardware verification, vehicles, animation, determinism and pooling.
+- **Vehicle evidence (PR #298, 2026-12-30):** eight tests passed on Thor using custom Godot 4.7.2 Mono
+  (engine `ce658197e`, integrated code `28d7c1475862`). The Jolt raycast vehicle accelerated from 0 to 100 km/h
+  in 5.32 s (analytical target 5.29 s), and stopped in 37.17 m from 100.18 km/h (analytical target for that
+  initial speed 36.73 m). Single-vehicle integration median/p95: 0.030/0.056 ms; 40-vehicle integration
+  median/p95: 0.534/0.895 ms. Asleep: no integration steps and 0 ms. The 30 and 144 Hz test reports
+  5.97 and 6.15 m/s respectively, with finite results; it is not a cross-rate braking test. Identical-run
+  telemetry matched in the local fixture, not proof of cross-platform or network determinism.
+- **Gap to 100:** The 4 ms general physics target, real-game vehicle handling and rendered whole-frame
+  performance on the reference hardware, physics-driven animation, deterministic mode and debris pooling.
 
 ## How it gets built
 
@@ -49,3 +58,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Profile the 5,000-body scene on reference hardware and compare both physics backends.
+2. Measure vehicle handling and whole-frame performance in representative rendered environments, including different surfaces and braking at multiple physics rates.

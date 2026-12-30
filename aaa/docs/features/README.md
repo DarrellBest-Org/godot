@@ -181,7 +181,7 @@ is part of the first feature that needs it.
 | G10 | [Animation](G10-animation.md) | 54 | Engine C++ for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
-| G13 | [Physics](G13-physics.md) | 60 | Add-on |
+| G13 | [Physics](G13-physics.md) | 65 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 46 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |

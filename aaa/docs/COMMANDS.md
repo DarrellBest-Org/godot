@@ -1145,7 +1145,11 @@ Raycast 4-wheel vehicles on Jolt Physics, with zero per-frame cost when unused o
   plots.
 - Headless check: `godot --headless --path game --script res://addons/aaa_vehicle/vehicle_check.gd` (`tests/test_vehicle.py`,
   prints `BUILD VEHICLE {json}`). Budgets: 0.05 ms/step driving, 0 ms asleep, 40 driving in 2.0 ms (tests allow 2x for
-  slower CI cores).
+  slower CI cores). Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code
+  `28d7c1475862`): 8 tests passed; single median/p95 0.030/0.056 ms and 40-vehicle median/p95
+  0.534/0.895 ms, no asleep integration, 0–100 km/h in 5.32 s and approximately 37.17 m to stop
+  from 100.18 km/h. The nominal 0.05 ms single-car median target passed; p95 was slightly above it.
+  These timings are integration CPU time, not whole-frame GPU results.
 
 ## Wear volumes
 
