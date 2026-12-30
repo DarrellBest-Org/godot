@@ -48,6 +48,15 @@ static Quaternion _get_rotation_between(const Vector3 &p_from, const Vector3 &p_
 	return from.is_zero_approx() || to.is_zero_approx() ? Quaternion() : Quaternion(from, to);
 }
 
+static bool _are_finite(const PackedFloat32Array &p_values) {
+	for (const float value : p_values) {
+		if (!Math::is_finite(value)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 // Between the four nearest values.
 double LimbCollisionSolver3D::_sample(const LocalVector<float> &p_table, double p_row, double p_column, int p_rows, int p_columns) {
 	const int row = MIN((int)p_row, p_rows - 2);
@@ -60,7 +69,7 @@ double LimbCollisionSolver3D::_sample(const LocalVector<float> &p_table, double 
 }
 
 // How deep a ball is in a tube, at a point of the bone's space. Not above 0 when it is outside.
-double LimbCollisionSolver3D::_get_depth(const Tube &p_tube, const Vector3 &p_at, double p_radius) {
+double LimbCollisionSolver3D::_get_depth(const Tube &p_tube, const Bend &p_bend, const Vector3 &p_at, double p_radius) {
 	const double level = CLAMP((double)p_at.y, p_tube.low, p_tube.high);
 	const double over = p_at.y - level;
 	if (over != 0.0 && !p_tube.round) {
@@ -76,15 +85,26 @@ double LimbCollisionSolver3D::_get_depth(const Tube &p_tube, const Vector3 &p_at
 	}
 	const double column = Math::fposmod(Math::atan2((double)p_at.x, (double)p_at.z) / Math::TAU, 1.0) * p_tube.columns;
 	double skin = _sample(p_tube.radii, row, column, p_tube.rows, p_tube.columns);
-	if (p_tube.bend > 0.0) {
+	if (p_bend.bend > 0.0) {
 		double more = _sample(p_tube.bent, row, column, p_tube.rows, p_tube.columns);
-		if (p_tube.close > 0.0) {
-			more = Math::lerp(more, _sample(p_tube.closed, row, column, p_tube.rows, p_tube.columns), p_tube.close);
+		if (p_bend.close > 0.0) {
+			more = Math::lerp(more, _sample(p_tube.closed, row, column, p_tube.rows, p_tube.columns), p_bend.close);
 		}
-		skin += p_tube.bend * more;
+		skin += p_bend.bend * more;
 	}
 	const double depth = skin + p_radius - away;
 	return p_tube.ends && !p_tube.round ? MIN(depth, (p_tube.high - p_at.y) * END_SLOPE) : depth;
+}
+
+// How much of what a bent joint adds to a tube is there in the skeleton's pose of now.
+LimbCollisionSolver3D::Bend LimbCollisionSolver3D::_get_bend(const Tube &p_tube, const Skeleton3D *p_skeleton) {
+	Bend out;
+	if (p_tube.bend_bone >= 0) {
+		const double angle = p_skeleton->get_bone_pose_rotation(p_tube.bend_bone).angle_to(p_skeleton->get_bone_rest(p_tube.bend_bone).basis.get_rotation_quaternion());
+		out.bend = Math::smoothstep(0.0, p_tube.bend_angle, angle);
+		out.close = p_tube.full_angle > p_tube.bend_angle ? CLAMP(Math::inverse_lerp(p_tube.bend_angle, p_tube.full_angle, angle), 0.0, 1.0) : 0.0;
+	}
+	return out;
 }
 
 void LimbCollisionSolver3D::_update_reach(Tube &r_tube) {
@@ -113,11 +133,8 @@ void LimbCollisionSolver3D::_place_tubes(const Skeleton3D *p_skeleton, bool p_mo
 		}
 		tube.pose = pose;
 		tube.placed = true;
-		if (tube.bend_bone >= 0) {
-			const double angle = p_skeleton->get_bone_pose_rotation(tube.bend_bone).angle_to(p_skeleton->get_bone_rest(tube.bend_bone).basis.get_rotation_quaternion());
-			tube.bend = Math::smoothstep(0.0, tube.bend_angle, angle);
-			tube.close = tube.full_angle > tube.bend_angle ? CLAMP(Math::inverse_lerp(tube.bend_angle, tube.full_angle, angle), 0.0, 1.0) : 0.0;
-		}
+		tube.bend = _get_bend(tube, p_skeleton);
+
 	}
 }
 
@@ -149,7 +166,7 @@ Vector3 LimbCollisionSolver3D::_get_push(const LocalVector<uint32_t> &p_near, co
 	for (const uint32_t i : p_near) {
 		const Tube &tube = tubes[i];
 		const Vector3 at = tube.to_local.xform(p_point + push);
-		const double depth = _get_depth(tube, at, p_radius);
+		const double depth = _get_depth(tube, tube.bend, at, p_radius);
 		if (depth > 0.0) {
 			Vector3 away(at.x, 0, at.z);
 			if (tube.round) {
@@ -386,7 +403,8 @@ int LimbCollisionSolver3D::add_tube(int p_bone, double p_low, double p_high, int
 	ERR_FAIL_COND_V(p_bone < 0, -1);
 	ERR_FAIL_COND_V_MSG(!(p_low < p_high), -1, "A tube must be higher at its end than at its start.");
 	ERR_FAIL_COND_V_MSG(p_columns < 3, -1, "A tube needs at least 3 columns.");
-	ERR_FAIL_COND_V_MSG(p_radii.size() < 2 * p_columns || p_radii.size() % p_columns != 0, -1, "A tube needs at least 2 rows, each with a radius for every column.");
+	ERR_FAIL_COND_V_MSG(p_radii.size() / p_columns < 2 || p_radii.size() % p_columns != 0, -1, "A tube needs at least 2 rows, each with a radius for every column.");
+	ERR_FAIL_COND_V_MSG(!Math::is_finite(p_high - p_low) || !_are_finite(p_radii), -1, "The ends and radii of a tube must be finite.");
 	Tube tube;
 	tube.bone = p_bone;
 	tube.low = p_low;
@@ -407,6 +425,7 @@ void LimbCollisionSolver3D::set_tube_bend(int p_tube, int p_bone, double p_angle
 	Tube &tube = tubes[p_tube];
 	ERR_FAIL_COND_MSG(!(p_angle > 0.0) || !(p_full_angle >= p_angle), "The angles of a bend must be above 0, and the second not below the first.");
 	ERR_FAIL_COND_MSG(p_radii.size() != (int)tube.radii.size() || p_full_radii.size() != (int)tube.radii.size(), "A bend needs as many values as the tube has radii.");
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_full_angle) || !_are_finite(p_radii) || !_are_finite(p_full_radii), "The angles and radii of a bend must be finite.");
 	tube.bend_bone = p_bone;
 	tube.bend_angle = p_angle;
 	tube.full_angle = p_full_angle;
@@ -426,6 +445,7 @@ void LimbCollisionSolver3D::clear_tubes() {
 int LimbCollisionSolver3D::add_limb(int p_upper, int p_lower, int p_end, const PackedFloat32Array &p_radii) {
 	ERR_FAIL_COND_V(p_upper < 0 || p_lower < 0 || p_end < 0, -1);
 	ERR_FAIL_COND_V_MSG(p_radii.size() < 2, -1, "A limb needs at least 2 radii along its lower bone.");
+	ERR_FAIL_COND_V_MSG(!_are_finite(p_radii), -1, "The radii of a limb must be finite.");
 	Limb limb;
 	limb.bones[0] = p_upper;
 	limb.bones[1] = p_lower;
@@ -440,6 +460,7 @@ int LimbCollisionSolver3D::add_limb(int p_upper, int p_lower, int p_end, const P
 void LimbCollisionSolver3D::add_limb_ball(int p_limb, int p_bone, const Vector3 &p_offset, double p_radius) {
 	ERR_FAIL_INDEX(p_limb, (int)limbs.size());
 	ERR_FAIL_COND(p_bone < 0);
+	ERR_FAIL_COND_MSG(!p_offset.is_finite() || !Math::is_finite(p_radius), "The offset and radius of a ball must be finite.");
 	Ball ball;
 	ball.bone = p_bone;
 	ball.offset = p_offset;
@@ -456,6 +477,7 @@ void LimbCollisionSolver3D::clear_limbs() {
 }
 
 void LimbCollisionSolver3D::set_margin(double p_margin) {
+	ERR_FAIL_COND(!Math::is_finite(p_margin));
 	margin = p_margin;
 }
 
@@ -538,7 +560,7 @@ void LimbCollisionSolver3D::reset() {
 	}
 }
 
-double LimbCollisionSolver3D::get_limb_depth(Skeleton3D *p_skeleton, int p_limb) {
+double LimbCollisionSolver3D::get_limb_depth(Skeleton3D *p_skeleton, int p_limb) const {
 	ERR_FAIL_NULL_V(p_skeleton, 0.0);
 	ERR_FAIL_INDEX_V(p_limb, (int)limbs.size(), 0.0);
 	if (!_are_bones_valid(p_skeleton)) {
@@ -550,11 +572,12 @@ double LimbCollisionSolver3D::get_limb_depth(Skeleton3D *p_skeleton, int p_limb)
 	double deepest = 0.0;
 	for (const Tube &tube : tubes) {
 		const Transform3D to_local = p_skeleton->get_bone_global_pose(tube.bone).affine_inverse();
+		const Bend bend = _get_bend(tube, p_skeleton); // Not the one from the last solve, which was another pose.
 		for (uint32_t i = 0; i < limb.radii.size(); i++) {
-			deepest = MAX(deepest, _get_depth(tube, to_local.xform(middle.lerp(end, i / (limb.radii.size() - 1.0))), limb.radii[i] + margin));
+			deepest = MAX(deepest, _get_depth(tube, bend, to_local.xform(middle.lerp(end, i / (limb.radii.size() - 1.0))), limb.radii[i] + margin));
 		}
 		for (const Ball &ball : limb.balls) {
-			deepest = MAX(deepest, _get_depth(tube, to_local.xform(p_skeleton->get_bone_global_pose(ball.bone).xform(ball.offset)), ball.radius + margin));
+			deepest = MAX(deepest, _get_depth(tube, bend, to_local.xform(p_skeleton->get_bone_global_pose(ball.bone).xform(ball.offset)), ball.radius + margin));
 		}
 	}
 	return deepest;

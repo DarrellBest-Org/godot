@@ -62,7 +62,7 @@
 			<param index="6" name="round" type="bool" default="false" />
 			<description>
 				Adds the skin around the bone with index [param bone], and returns the index of the tube. It goes from [param low] to [param high] along the bone's Y axis.
-				[param radii] holds how far the skin is from that axis, for one row after the other, the first at [param low]. Each row has [param columns] values. The first is in the direction of the bone's Z axis, and they go around towards its X axis.
+				[param radii] holds how far the skin is from that axis, for one row after the other, the first at [param low]. Each row has [param columns] values, at least 3, and there must be at least 2 rows. All must be finite. The first is in the direction of the bone's Z axis, and they go around towards its X axis.
 				If [param ends] is [code]true[/code], the tube has an end at [param high] that limbs can lie on, such as the top of a shoulder. If [param round] is [code]true[/code], it is rounded at both ends, which suits legs, and [param ends] has no effect.
 			</description>
 		</method>
@@ -84,12 +84,12 @@
 				Returns the number of limbs.
 			</description>
 		</method>
-		<method name="get_limb_depth">
+		<method name="get_limb_depth" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="skeleton" type="Skeleton3D" />
 			<param index="1" name="limb" type="int" />
 			<description>
-				Returns how deep the deepest point of the limb with index [param limb] is in a tube with the current pose of [param skeleton], with [member margin] added, or [code]0[/code] if it is outside of all.
+				Returns how deep the deepest point of the limb with index [param limb] is in a tube with the current pose of [param skeleton], with [member margin] added, or [code]0[/code] if it is outside of all. This does not need [method solve], and changes nothing for it.
 			</description>
 		</method>
 		<method name="get_tube_count" qualifiers="const">

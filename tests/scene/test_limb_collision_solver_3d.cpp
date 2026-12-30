@@ -155,6 +155,54 @@ TEST_CASE("[SceneTree][LimbCollisionSolver3D] The skin that a bent joint adds co
 	CHECK(depths[2] > depths[1] + 0.03);
 }
 
+TEST_CASE("[SceneTree][LimbCollisionSolver3D] The depth is that of the pose of now, solved or not") {
+	Rig rig;
+	const int knee = rig.add("knee", rig.trunk, Transform3D());
+	rig.skeleton->reset_bone_poses();
+	rig.solver->set_tube_bend(0, knee, Math::PI / 2.0, filled(24, 0.05f), Math::PI, filled(24, 0.1f));
+	const Quaternion half = Quaternion(Vector3(1, 0, 0), Math::PI / 2.0);
+	const Quaternion most = Quaternion(Vector3(1, 0, 0), Math::PI * 0.999);
+
+	// Before anything was solved.
+	rig.pose(60);
+	const double straight = rig.depth();
+	rig.skeleton->set_bone_pose_rotation(knee, half);
+	const double bent = rig.depth();
+	rig.skeleton->set_bone_pose_rotation(knee, most);
+	const double closed = rig.depth();
+	CHECK(straight > 0.1);
+	CHECK(bent > straight + 0.03);
+	CHECK(closed > bent + 0.03);
+
+	// After a solve with the joint closed, and with another skeleton that was never solved.
+	rig.solver->solve(rig.skeleton, FRAME);
+	rig.pose(60);
+	CHECK(rig.depth() == doctest::Approx(closed));
+	rig.skeleton->set_bone_pose_rotation(knee, half);
+	CHECK(rig.depth() == doctest::Approx(bent));
+	rig.skeleton->set_bone_pose_rotation(knee, Quaternion());
+	CHECK(rig.depth() == doctest::Approx(straight));
+	Rig other;
+	other.add("knee", other.trunk, Transform3D());
+	other.skeleton->reset_bone_poses();
+	other.pose(60);
+	rig.skeleton->set_bone_pose_rotation(knee, most);
+	CHECK(rig.solver->get_limb_depth(other.skeleton, 0) == doctest::Approx(straight));
+
+	// Asking does not change what is solved next.
+	Rig asked;
+	Rig silent;
+	for (int i = 0; i < 20; i++) {
+		asked.pose(20 + i * 2);
+		silent.pose(20 + i * 2);
+		asked.depth();
+		asked.solver->solve(asked.skeleton, FRAME);
+		silent.solver->solve(silent.skeleton, FRAME);
+		asked.depth();
+	}
+	CHECK(asked.at(asked.hand) == silent.at(silent.hand));
+}
+
 TEST_CASE("[SceneTree][LimbCollisionSolver3D] A hand led through a tube goes around it without a jump, and back to the pose") {
 	Rig rig;
 	Vector3 last;
@@ -222,6 +270,30 @@ TEST_CASE("[SceneTree][LimbCollisionSolver3D] Wrong descriptions are refused") {
 	CHECK(rig.solver->add_tube(0, 1.0, 1.0, 8, filled(24, 0.1f)) == -1);
 	CHECK(rig.solver->add_tube(0, 0.0, 1.0, 8, filled(8, 0.1f)) == -1);
 	CHECK(rig.solver->add_tube(0, 0.0, 1.0, 8, filled(23, 0.1f)) == -1);
+	CHECK(rig.solver->add_tube(0, 0.0, 1.0, 8, PackedFloat32Array()) == -1);
+	for (const int columns : { INT_MAX, INT_MAX - 1, INT_MAX / 2 + 1, INT_MAX / 2, 0, -8, INT_MIN }) {
+		CHECK(rig.solver->add_tube(0, 0.0, 1.0, columns, PackedFloat32Array()) == -1);
+		CHECK(rig.solver->add_tube(0, 0.0, 1.0, columns, filled(24, 0.1f)) == -1);
+	}
+	for (const double wrong : { Math::NaN, Math::INF, -Math::INF }) {
+		PackedFloat32Array radii = filled(24, 0.1f);
+		radii.set(13, wrong);
+		CHECK(rig.solver->add_tube(0, 0.0, 1.0, 8, radii) == -1);
+		CHECK(rig.solver->add_tube(0, wrong, 1.0, 8, filled(24, 0.1f)) == -1);
+		CHECK(rig.solver->add_tube(0, 0.0, wrong, 8, filled(24, 0.1f)) == -1);
+		CHECK(rig.solver->add_limb(rig.upper, rig.lower, rig.hand, filled(3, wrong)) == -1);
+		// None of these may change the tube, the limb or the margin.
+		rig.pose(60);
+		const double depth = rig.depth();
+		rig.solver->set_tube_bend(0, rig.hand, 1.0, radii, 2.0, filled(24, 0.1f));
+		rig.solver->set_tube_bend(0, rig.hand, 1.0, filled(24, 0.1f), 2.0, radii);
+		rig.solver->set_tube_bend(0, rig.hand, 1.0, filled(24, 0.1f), wrong, filled(24, 0.1f));
+		rig.solver->add_limb_ball(0, rig.hand, Vector3(0, wrong, 0), 0.03);
+		rig.solver->add_limb_ball(0, rig.hand, Vector3(), wrong);
+		rig.solver->set_margin(wrong);
+		rig.skeleton->set_bone_pose_rotation(rig.hand, Quaternion(Vector3(0, 1, 0), 1.5));
+		CHECK(rig.depth() == doctest::Approx(depth));
+	}
 	CHECK(rig.solver->add_limb(rig.upper, -1, rig.hand, filled(3, 0.1f)) == -1);
 	CHECK(rig.solver->add_limb(rig.upper, rig.lower, rig.hand, filled(1, 0.1f)) == -1);
 	CHECK(rig.solver->get_tube_count() == 1);

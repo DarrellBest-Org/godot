@@ -38,6 +38,12 @@
 class LimbCollisionSolver3D : public RefCounted {
 	GDCLASS(LimbCollisionSolver3D, RefCounted);
 
+	// How much of the skin that a bent joint adds to a tube is there, from 0 to 1.
+	struct Bend {
+		double bend = 0.0;
+		double close = 0.0; // How much of that is as at the full angle.
+	};
+
 	// The skin around a bone, as distances from the bone's Y axis: rows along it, columns around it.
 	struct Tube {
 		int bone = -1;
@@ -57,8 +63,7 @@ class LimbCollisionSolver3D : public RefCounted {
 		double full_angle = 0.0;
 		LocalVector<float> bent;
 		LocalVector<float> closed;
-		double bend = 0.0;
-		double close = 0.0;
+		Bend bend; // When it was last placed.
 
 		bool placed = false;
 		Transform3D pose;
@@ -117,7 +122,8 @@ class LimbCollisionSolver3D : public RefCounted {
 	uint64_t skeleton_id = 0;
 
 	static double _sample(const LocalVector<float> &p_table, double p_row, double p_column, int p_rows, int p_columns);
-	static double _get_depth(const Tube &p_tube, const Vector3 &p_at, double p_radius);
+	static double _get_depth(const Tube &p_tube, const Bend &p_bend, const Vector3 &p_at, double p_radius);
+	static Bend _get_bend(const Tube &p_tube, const Skeleton3D *p_skeleton);
 	static void _update_reach(Tube &r_tube);
 
 	void _place_tubes(const Skeleton3D *p_skeleton, bool p_moved);
@@ -154,7 +160,7 @@ public:
 
 	void solve(Skeleton3D *p_skeleton, double p_delta);
 	void reset();
-	double get_limb_depth(Skeleton3D *p_skeleton, int p_limb);
+	double get_limb_depth(Skeleton3D *p_skeleton, int p_limb) const;
 
 	LimbCollisionSolver3D();
 };
