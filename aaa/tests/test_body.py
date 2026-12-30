@@ -522,6 +522,20 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
 
 
 @pytest.mark.godot
+def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD SOLID "))[len("BUILD SOLID ") :])
+    if not report["engine"]:
+        pytest.skip("this engine has no LimbCollisionSolver3D, so the script does the work")
+    for every in ("every_1", "every_2"):  # millimetres
+        assert report[every]["pose_deep"] > 50, "or the arms would not touch anything"
+        assert report[every]["most"] < 0.5 and report[every]["mean"] < 0.01
+        assert report[every]["engine_deep"] == pytest.approx(report[every]["script_deep"], abs=0.1)
+    assert report["every_1"]["engine_deep"] < 3
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = Platform(dataclasses.replace(settings, artifacts=tmp_path, read_paths=(*settings.read_paths, body)))

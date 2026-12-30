@@ -5,6 +5,7 @@ extends SkeletonModifier3D
 ## that takes. An arm that touches nothing is left exactly as it is. It remembers on which side of a leg a hand is, so a hand
 ## that the animation leads through a leg slides over it, and it gives way a moment before it touches. `AaaBody` has one,
 ## from the outline that `build_body.py` measured (`tubes`, `forearm`, `hands`). Before `AaaForearms` and `PoseDriver3D`.
+## An engine that has `LimbCollisionSolver3D` (`aaa/4.7`) does the work itself, much faster; elsewhere this script does.
 
 const ROUNDS := 8
 const CAP := 2.0  # where a tube ends, one metre from its end lets a point be this many metres deep
@@ -23,12 +24,17 @@ var tubes := {}:
 		tubes = value
 		_of = null
 ## How thick the forearm is from elbow to wrist (metres).
-var forearm := PackedFloat32Array([0.045, 0.045, 0.038, 0.03, 0.027])
+var forearm := PackedFloat32Array([0.045, 0.045, 0.038, 0.03, 0.027]):
+	set(value):
+		forearm = value
+		_of = null
+		_limbs_of = null
 ## Balls that fill the left and the right hand: for each its bone, where it is from there, and its radius.
 var hands := [[], []]:
 	set(value):
 		hands = value
 		_of = null
+		_limbs_of = null
 ## Works out only one frame in so many, for people farther away. In between an arm is on its way to where it was pushed.
 var every := 1
 ## Which clothes the body wears of those that its tubes know, such as "suit".
@@ -47,7 +53,17 @@ var strengths := {}:
 		strengths = value
 		_of = null
 
+## Whether the engine does the work, if it can. Only to compare the two.
+var in_engine := ClassDB.class_exists("LimbCollisionSolver3D"):
+	set(value):
+		in_engine = value and ClassDB.class_exists("LimbCollisionSolver3D")
+		_of = null
+		_limbs_of = null
+
 static var _made := 0
+
+var _solver: RefCounted  # a `LimbCollisionSolver3D`
+var _limbs_of: Skeleton3D  # whose arms it knows
 
 var _turn := 0  # which of `every` frames this is
 var _since := 0.0  # seconds since an arm was last worked out
@@ -65,6 +81,8 @@ func _init() -> void:
 func settle() -> void:
 	for arm in _arms:
 		arm.erase("goal")
+	if _solver != null:
+		_solver.reset()
 
 
 func _find(rig: Skeleton3D) -> void:
@@ -138,6 +156,31 @@ func _find(rig: Skeleton3D) -> void:
 		if before.size() > _arms.size():  # the same arm on a body of another shape
 			arm.merge(before[_arms.size()])
 		_arms.append(arm)
+	_tell(rig)
+
+
+## Hands the outline to the engine. What it remembers of the arms stays as long as they are the same.
+func _tell(rig: Skeleton3D) -> void:
+	if not in_engine:
+		_solver = null
+		return
+	if _solver == null:
+		_solver = ClassDB.instantiate("LimbCollisionSolver3D")
+		_solver.max_end_bend = WRIST
+		_limbs_of = null
+	_solver.clear_tubes()
+	for solid in _solids:
+		var tube: int = _solver.add_tube(solid.bone, solid.low, solid.high, solid.columns, solid.far, solid.ends, solid.round)
+		if not solid.bent.is_empty() and solid.below >= 0:
+			_solver.set_tube_bend(tube, solid.below, solid.angles[0], solid.bent[0], solid.angles[-1], solid.bent[-1])
+	if rig == _limbs_of:
+		return
+	_limbs_of = rig
+	_solver.clear_limbs()
+	for arm in _arms:
+		var limb: int = _solver.add_limb(arm.bones[0], arm.bones[1], arm.bones[2], forearm)
+		for ball: Array in arm.balls:
+			_solver.add_limb_ball(limb, ball[0], ball[1], ball[2])
 
 
 func _process_modification_with_delta(delta: float) -> void:
@@ -146,6 +189,12 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	if rig != _of:
 		_find(rig)
+	if _solver != null:
+		_solver.margin = gap
+		_solver.return_speed = quickest
+		_solver.interval = every
+		_solver.solve(rig, delta)
+		return
 	_since += delta
 	if delta > 0.0:
 		_turn = (_turn + 1) % every
@@ -417,6 +466,9 @@ func deepest(which: int) -> float:
 	var rig := get_skeleton()
 	if rig != _of:
 		_find(rig)
+	if _solver != null:
+		_solver.margin = gap
+		return _solver.get_limb_depth(rig, which)
 	for solid in _solids:
 		solid.back = rig.get_bone_global_pose(solid.bone).affine_inverse()
 	var arm := _arms[which]
