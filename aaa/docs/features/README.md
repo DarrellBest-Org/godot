@@ -183,7 +183,7 @@ is part of the first feature that needs it.
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 60 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
-| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 46 | Add-on |
+| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 49 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](G17-audio.md) | 52 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 59 | Add-on |
