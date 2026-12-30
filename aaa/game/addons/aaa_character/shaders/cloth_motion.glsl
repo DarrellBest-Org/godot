@@ -1,6 +1,7 @@
 #[versions]
 
 skin = "#define SKIN";
+block = "#define BLOCKS";
 near = "#define NEAR";
 start = "#define START";
 begin = "#define BEGIN";
@@ -19,6 +20,7 @@ show = "#define SHOW";
 //
 //   skin   where the body carries the net's points, and the points that stand for what is under the cloth, at the start and
 //          at the end of this frame
+//   block  how far each 16 of those reach
 //   near   which of those each point of the net is closest to
 //   start  puts the net where the body carries it
 //   begin  a short step: speed, weight and wind
@@ -33,6 +35,7 @@ show = "#define SHOW";
 layout(local_size_x = 64) in;
 
 const int BESIDE = 16;
+const uint BLOCK = 16u;  // points of the skin that lie together, in the order they come in
 const int ACROSS = 9;  // from this neighbour on they lie across a fold
 const float ROOM = 0.006;  // metres between a hand and the net, which is coarser than fingers
 const float PRESSED = 0.003;  // metres that cloth keeps off the body where a hand presses it down
@@ -85,6 +88,7 @@ layout(set = 0, binding = 9, std430) buffer Before { vec4 before[]; };
 layout(set = 0, binding = 10, std430) buffer Speeds { vec4 speeds[]; };
 layout(set = 0, binding = 11, std430) buffer Nearest { uvec4 nearest[]; };
 layout(set = 0, binding = 13, std430) readonly buffer Balls { vec4 balls[]; };  // hands: where each is, where it was; in w how big
+layout(set = 0, binding = 14, std430) buffer Blocks { vec4 blocks[]; };  // the middle of each and how far it reaches
 layout(set = 0, binding = 12, rgba32f) uniform writeonly image2D moves;  // rows: how far, how it turned, and from where
 
 layout(push_constant, std430) uniform Step { int number; int pad0; int pad1; int pad2; } step_;
@@ -148,11 +152,35 @@ void main() {
 }
 #endif
 
+#ifdef BLOCKS
+void main() {
+	uint block = gl_GlobalInvocationID.x;
+	uint first = uint(frame.counts.x) + block * BLOCK;
+	uint last = min(first + BLOCK, uint(frame.counts.x + frame.counts.y));
+	if (first >= last) {
+		return;
+	}
+	vec3 low = vec3(1e9);
+	vec3 high = vec3(-1e9);
+	for (uint s = first; s < last; s++) {
+		low = min(low, min(samples[s].place.xyz, samples[s].place_was.xyz));
+		high = max(high, max(samples[s].place.xyz, samples[s].place_was.xyz));
+	}
+	vec3 middle = 0.5 * (low + high);
+	float wide = 0.0;
+	for (uint s = first; s < last; s++) {
+		wide = max(wide, max(distance(middle, samples[s].place.xyz), distance(middle, samples[s].place_was.xyz)));
+	}
+	blocks[block] = vec4(middle, wide + 1e-5);
+}
+#endif
+
 #if defined(NEAR) || defined(CLEAR)
-uvec4 closest(vec3 at, uint touches, float when) {
-	uvec4 best = uvec4(uint(frame.counts.x));
-	vec4 far = vec4(1e9);
-	for (uint s = uint(frame.counts.x); s < uint(frame.counts.x + frame.counts.y); s++) {
+/** Goes over one block for points that are closer than those found so far. */
+void look(uint block, vec3 at, uint touches, float when, inout uvec4 best, inout vec4 far) {
+	uint first = uint(frame.counts.x) + block * BLOCK;
+	uint last = min(first + BLOCK, uint(frame.counts.x + frame.counts.y));
+	for (uint s = first; s < last; s++) {
 		if ((uint(samples[s].place.w + 0.5) & touches) == 0u) {
 			continue;
 		}
@@ -169,6 +197,44 @@ uvec4 closest(vec3 at, uint touches, float when) {
 			best[k] = s;
 		}
 	}
+}
+
+/** The four points of the skin that are closest to a place, `when` that much of the frame has gone by. Blocks that lie
+ * further away than the fourth so far are left out. `last` are four that were close a moment ago, or anything: how far
+ * they are now is where it begins. */
+uvec4 closest(vec3 at, uint touches, float when, uvec4 last) {
+	uvec4 best = uvec4(uint(frame.counts.x));
+	vec4 far = vec4(1e9);
+	uint count = (uint(frame.counts.y) + BLOCK - 1u) / BLOCK;
+	uint next = count;
+	bool good = last.x != last.y && last.x != last.z && last.x != last.w && last.y != last.z && last.y != last.w && last.z != last.w;
+	float reach = 0.0;
+	for (int k = 0; k < 4 && good; k++) {
+		good = last[k] >= uint(frame.counts.x) && last[k] < uint(frame.counts.x + frame.counts.y) && (uint(samples[last[k]].place.w + 0.5) & touches) != 0u;
+		if (good) {
+			vec3 to = at - mix(samples[last[k]].place_was.xyz, samples[last[k]].place.xyz, when);
+			reach = max(reach, dot(to, to));
+		}
+	}
+	if (good) {
+		far = vec4(reach * 1.0001 + 1e-9);
+	} else {
+		float least = 1e9;
+		for (uint b = 0u; b < count; b++) {
+			float d = distance(at, blocks[b].xyz) + blocks[b].w;  // no point of it is further away
+			if (d < least) {
+				least = d;
+				next = b;
+			}
+		}
+		look(next, at, touches, when, best, far);
+	}
+	for (uint b = 0u; b < count; b++) {
+		float d = max(distance(at, blocks[b].xyz) - blocks[b].w, 0.0);
+		if (b != next && d * d < far.w) {
+			look(b, at, touches, when, best, far);
+		}
+	}
 	return best;
 }
 #endif
@@ -181,7 +247,7 @@ void main() {
 	}
 	// Where the body has it in the middle of the frame, with what it had left of that before.
 	vec3 at = goal(i, 0.5) + places[i].xyz - frame.moved.xyz - samples[i].place_was.xyz;
-	nearest[i] = closest(at, knots[i].touches, 0.5);
+	nearest[i] = closest(at, knots[i].touches, 0.5, nearest[i]);
 }
 #endif
 
@@ -191,7 +257,7 @@ void main() {
 	if (i >= uint(frame.counts.x)) {
 		return;
 	}
-	nearest[i] = closest(places[i].xyz, knots[i].touches, 1.0);
+	nearest[i] = closest(places[i].xyz, knots[i].touches, 1.0, nearest[i]);
 	vec3 way;
 	vec3 goes;
 	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - 0.5 * min(knots[i].off, frame.more.x);

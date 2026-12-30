@@ -14,8 +14,9 @@ const FRAMES := 240
 const Arms := preload("res://addons/aaa_character/solid_body_check.gd")
 
 var _bodies: Array[AaaBody] = []
-var _motions: Array[AaaHairMotion] = []
+var _motions: Array[Node] = []
 var _camera := Camera3D.new()
+var _clock := 0.0  # goes on from way to way: an arm that is suddenly elsewhere may be in anything
 
 
 func _initialize() -> void:
@@ -37,19 +38,12 @@ func _run() -> void:
 		body.fixed_level = 1 - i
 		body.far_helpers = true  # or the arms of the two differ
 		body.skeleton.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
-		var on := BoneAttachment3D.new()
-		on.bone_name = "Head"
-		body.skeleton.add_child(on)
-		var hair := AaaHair.new()
-		hair.groom = args[1]
-		on.add_child(hair)
-		var motion := AaaHairMotion.new()
-		motion.skeleton = body.skeleton
-		motion.body.append(body.skin)
-		motion.body.append_array(AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"))
-		motion.finest = body._show_finest
+		var motion := _put_on(body, args[1])
+		if motion == null:
+			push_error("%s cannot be put on" % args[1])
+			quit(1)
+			return
 		motion.at_once = true
-		hair.add_child(motion)
 		motion.set_process(false)
 		_bodies.append(body)
 		_motions.append(motion)
@@ -59,8 +53,29 @@ func _run() -> void:
 	var report := {}
 	for way: String in ["out", "back", "to and fro", "cuts"]:
 		report[way] = await _walk(way)
-	print("BUILD HAIR LEVELS ", JSON.stringify(report))
+	print(_mark(), JSON.stringify(report))
 	quit()
+
+
+func _mark() -> String:
+	return "BUILD HAIR LEVELS "
+
+
+## Gives a body what moves, and returns that.
+func _put_on(body: AaaBody, what: String) -> Node:
+	var on := BoneAttachment3D.new()
+	on.bone_name = "Head"
+	body.skeleton.add_child(on)
+	var hair := AaaHair.new()
+	hair.groom = what
+	on.add_child(hair)
+	var motion := AaaHairMotion.new()
+	motion.skeleton = body.skeleton
+	motion.body.append(body.skin)
+	motion.body.append_array(AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"))
+	motion.finest = body._show_finest
+	hair.add_child(motion)
+	return motion
 
 
 func _walk(way: String) -> Dictionary:
@@ -73,13 +88,15 @@ func _walk(way: String) -> Dictionary:
 		}[way]
 		_camera.position = Vector3(0.0, 1.2, away)
 		for body in _bodies:
-			Arms.pose(body.skeleton, frame * STEP)
+			Arms.pose(body.skeleton, _clock)
 			var neck := body.skeleton.find_bone("Neck")
-			body.skeleton.set_bone_pose_rotation(neck, Quaternion(Vector3.UP, 0.6 * sin(TAU * frame * STEP)) * body.skeleton.get_bone_rest(neck).basis.get_rotation_quaternion())
-			body.position.x = 0.15 * sin(TAU * 0.7 * frame * STEP)
+			body.skeleton.set_bone_pose_rotation(neck, Quaternion(Vector3.UP, 0.6 * sin(TAU * _clock)) * body.skeleton.get_bone_rest(neck).basis.get_rotation_quaternion())
+			body.position.x = 0.15 * sin(TAU * 0.7 * _clock)
+		_clock += STEP
 		await process_frame  # it chooses its level
 		for body in _bodies:
 			body.skeleton.advance(STEP)
+		_same_shapes()
 		for motion in _motions:
 			motion.set("_delta", STEP)
 			if frame == FRAMES / 2:
@@ -90,7 +107,7 @@ func _walk(way: String) -> Dictionary:
 		out.bones = maxf(out.bones, _bones_off(_bodies[0], _motions[0]))  # the other one goes by the same
 		var places: Array[PackedFloat32Array] = []
 		for i in 2:
-			var found := _hair(_motions[i])
+			var found := _found(_motions[i])
 			places.append(found[0])
 			if frame > 3:
 				out.deep[i] = maxf(out.deep[i], found[1])
@@ -101,24 +118,28 @@ func _walk(way: String) -> Dictionary:
 	return out
 
 
+func _same_shapes() -> void:
+	pass
+
+
 ## How far (mm) a bone that the hair goes by is from where the skin was drawn with it, after all modifiers of the skeleton.
-func _bones_off(body: AaaBody, motion: AaaHairMotion) -> float:
+func _bones_off(body: AaaBody, motion: Node) -> float:
 	var most := 0.0
 	var skin := body.skin.skin
 	var drawn := body.skin.get_skin_reference().get_skeleton()
 	var used: Array[int] = motion.get("_bones")
-	var posed: Array[Transform3D] = motion.call("_posed")
+	var seen: AaaDrawnPoses = motion.get("_drawn")
 	for i in skin.get_bind_count():
 		var named := skin.get_bind_name(i)
 		var bone := body.skeleton.find_bone(named) if named != &"" else skin.get_bind_bone(i)
 		var at := body.skeleton.get_bone_global_rest(bone).origin
 		if bone in used:
-			most = maxf(most, (posed[used.find(bone)] * at).distance_to(body.skeleton.global_transform * RenderingServer.skeleton_bone_get_transform(drawn, i) * at) * 1000.0)
+			most = maxf(most, (seen.pose(bone) * body.skeleton.get_bone_global_rest(bone).affine_inverse() * at).distance_to(RenderingServer.skeleton_bone_get_transform(drawn, i) * at) * 1000.0)
 	return most
 
 
 ## Where its guides are, how deep (mm) the free part of any is in what it lies on, and how many points lie against it.
-func _hair(motion: AaaHairMotion) -> Array:
+func _found(motion: Node) -> Array:
 	var device := RenderingServer.get_rendering_device()
 	var gpu: Dictionary = motion.get("_gpu")
 	var places := device.buffer_get_data(gpu.places).to_float32_array()

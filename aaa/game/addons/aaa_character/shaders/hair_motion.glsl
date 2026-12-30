@@ -1,6 +1,7 @@
 #[versions]
 
 skin = "#define SKIN";
+block = "#define BLOCKS";
 near = "#define NEAR";
 room = "#define ROOM";
 lay = "#define LAY";
@@ -17,6 +18,7 @@ show = "#define SHOW";
 // Moves the guide hairs of a groom (AaaHairMotion). Places are in the axes of the world, from where the hair's origin is.
 //
 //   skin  the points that stand for skin and clothes, at the start and at the end of this frame
+//   block how far each 16 of them reach
 //   near  the ones that each point of a guide is closest to
 //   near  also where the guides around it would have it: hair clings together
 //   room  how far a guide lies off them in the shape it was combed in: there it does not touch
@@ -33,6 +35,7 @@ layout(local_size_x = 64) in;
 
 const int MOST = 32;  // points of a guide, at most
 const int TOUCH = 4;
+const uint BLOCK = 16u;  // points of the skin that lie together, in the order they come in
 const float LEAST = 0.001;  // metres off the skin that loose hair stays, however close it was combed
 const float RECOIL = 0.9;
 const float GRAZE = 0.004;  // metres that hair may be combed into the skin: the points that stand for it are no more exact
@@ -76,6 +79,7 @@ layout(set = 0, binding = 7, std430) buffer Nearest { uvec4 nearest[]; };
 layout(set = 0, binding = 10, std430) buffer Friends { uvec4 friends[]; };  // the closest points of other guides, combed
 layout(set = 0, binding = 11, std430) buffer Clings { vec4 clings[]; };  // in w how much it does
 layout(set = 0, binding = 12, std430) buffer Laid { vec4 laid[]; };  // the guides as they lie at rest; in w as in combed
+layout(set = 0, binding = 13, std430) buffer Blocks { vec4 blocks[]; };  // the middle of each and how far it reaches
 layout(set = 0, binding = 8, rgba32f) uniform writeonly image2D turns;
 layout(set = 0, binding = 9, rgba32f) uniform writeonly image2D shifts;
 
@@ -158,19 +162,36 @@ void main() {
 }
 #endif
 
-#ifdef NEAR
+#ifdef BLOCKS
 void main() {
-	uint i = gl_GlobalInvocationID.x;
-	if (i >= uint(frame.counts.x * frame.counts.y)) {
+	uint block = gl_GlobalInvocationID.x;
+	uint first = block * BLOCK;
+	uint last = min(first + BLOCK, uint(frame.counts.z));
+	if (first >= last) {
 		return;
 	}
-	// Where it will be in the middle of the frame if it goes on as it does.
-	vec3 at = frame.gravity.w > 0.0 ? mat3(frame.hair) * combed[i].xyz : places[i].xyz - frame.moved.xyz + 0.5 * frame.moved.w * speeds[i].xyz;
-	float late = frame.gravity.w > 0.0 ? 1.0 : 0.5;
-	uvec4 best = uvec4(0u);
-	vec4 far = vec4(1e9);
-	for (int s = 0; s < frame.counts.z; s++) {
-		vec3 to = at - mix(samples[s].place_was.xyz, samples[s].place.xyz, late);
+	vec3 low = vec3(1e9);
+	vec3 high = vec3(-1e9);
+	for (uint s = first; s < last; s++) {
+		low = min(low, min(samples[s].place.xyz, samples[s].place_was.xyz));
+		high = max(high, max(samples[s].place.xyz, samples[s].place_was.xyz));
+	}
+	vec3 middle = 0.5 * (low + high);
+	float wide = 0.0;
+	for (uint s = first; s < last; s++) {
+		wide = max(wide, max(distance(middle, samples[s].place.xyz), distance(middle, samples[s].place_was.xyz)));
+	}
+	blocks[block] = vec4(middle, wide + 1e-5);
+}
+#endif
+
+#if defined(NEAR) || defined(LAY) || defined(CLEAR)
+/** Goes over one block for points that are closer than those found so far. */
+void look(uint block, vec3 at, float when, inout uvec4 best, inout vec4 far) {
+	uint first = block * BLOCK;
+	uint last = min(first + BLOCK, uint(frame.counts.z));
+	for (uint s = first; s < last; s++) {
+		vec3 to = at - mix(samples[s].place_was.xyz, samples[s].place.xyz, when);
 		float d = dot(to, to);
 		if (d < far.w) {
 			int k = 3;
@@ -180,10 +201,47 @@ void main() {
 				k--;
 			}
 			far[k] = d;
-			best[k] = uint(s);
+			best[k] = s;
 		}
 	}
-	nearest[i] = best;
+}
+
+/** The four points of the skin that are closest to a place, `when` that much of the frame has gone by. Blocks that lie
+ * further away than the fourth so far are left out. */
+uvec4 closest(vec3 at, float when) {
+	uvec4 best = uvec4(0u);
+	vec4 far = vec4(1e9);
+	uint count = (uint(frame.counts.z) + BLOCK - 1u) / BLOCK;
+	uint next = 0u;
+	float least = 1e9;
+	for (uint b = 0u; b < count; b++) {
+		float d = distance(at, blocks[b].xyz) - blocks[b].w;
+		if (d < least) {
+			least = d;
+			next = b;
+		}
+	}
+	look(next, at, when, best, far);
+	for (uint b = 0u; b < count; b++) {
+		float d = max(distance(at, blocks[b].xyz) - blocks[b].w, 0.0);
+		if (b != next && d * d < far.w) {
+			look(b, at, when, best, far);
+		}
+	}
+	return best;
+}
+#endif
+
+#ifdef NEAR
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x * frame.counts.y)) {
+		return;
+	}
+	// Where it will be in the middle of the frame if it goes on as it does.
+	vec3 at = frame.gravity.w > 0.0 ? mat3(frame.hair) * combed[i].xyz : places[i].xyz - frame.moved.xyz + 0.5 * frame.moved.w * speeds[i].xyz;
+	float late = frame.gravity.w > 0.0 ? 1.0 : 0.5;
+	nearest[i] = closest(at, late);
 	vec4 sum = vec4(0.0);
 	if (frame.gravity.w == 0.0) {
 		for (int k = 0; k < 4; k++) {
@@ -241,22 +299,7 @@ void main() {
 #if defined(LAY) || defined(CLEAR)
 /** How far a place is off the skin, whichever points of it are the closest. */
 float off_any(vec3 at, out vec3 way, out bool of_head) {
-	uvec4 best = uvec4(0u);
-	vec4 far = vec4(1e9);
-	for (int s = 0; s < frame.counts.z; s++) {
-		vec3 to = at - samples[s].place.xyz;
-		float d = dot(to, to);
-		if (d < far.w) {
-			int k = 3;
-			while (k > 0 && d < far[k - 1]) {
-				far[k] = far[k - 1];
-				best[k] = best[k - 1];
-				k--;
-			}
-			far[k] = d;
-			best[k] = uint(s);
-		}
-	}
+	uvec4 best = closest(at, 1.0);
 	of_head = samples[best[0]].normal.w > 0.5;
 	vec3 goes;
 	return off_skin(at, best, 1.0, way, goes);

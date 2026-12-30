@@ -20,7 +20,9 @@ const MOST_BALLS := 128
 const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
-const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]
+const ARM: Array[String] = ["Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"]  # in the names of an arm's bones
+const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls", "blocks"]
+const BLOCK := 16  # points for the body that the shader goes over or leaves out together
 
 ## The file with its net.
 var net := ""
@@ -195,6 +197,13 @@ func _seen() -> float:
 	return smoothstep(far, 0.7 * far, camera.global_position.distance_to(_mesh.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5)))
 
 
+## Which part of a person a bone belongs to: TRUNK, LEFT or RIGHT for an arm down to its fingers.
+static func part_of(bone: String) -> int:
+	if ARM.any(func(part: String) -> bool: return part in bone):
+		return LEFT if bone.begins_with("Left") else RIGHT
+	return TRUNK
+
+
 static func _names(mesh: MeshInstance3D) -> PackedStringArray:
 	var out := PackedStringArray()  # a TrimmedMesh does not say them itself
 	for property in mesh.get_property_list():
@@ -249,7 +258,7 @@ func _collect() -> Search:
 				slots[bone] = search.bones.size()
 				search.bones.append(bone)
 			bound.append(slots[bone])
-			sides.append((LEFT if named.begins_with("Left") else RIGHT) if "Arm" in named or "Hand" in named else TRUNK)
+			sides.append(part_of(named))
 		var names := _names(mesh)
 		var fixed := {}
 		var driven: Array[int] = []
@@ -316,9 +325,12 @@ static func _sift(search: Search) -> void:
 				cells[cell] = one, room)
 	if search.stop:
 		return
-	for cell: Vector4i in cells:
-		if not _covered(cells, cell, cells[cell]):
-			found.append(cells[cell])
+	var kept := cells.keys().filter(func(cell: Vector4i) -> bool: return not _covered(cells, cell, cells[cell]))
+	for what: int in [TRUNK, LEFT, RIGHT]:  # cloth that does not touch arms has no use for theirs
+		var some := kept.filter(func(cell: Vector4i) -> bool: return cell.w == what)
+		var at := PackedVector3Array(some.map(func(cell: Vector4i) -> Vector3: return cells[cell][0]))
+		for i in AaaHairMotion.together(at):
+			found.append(cells[some[i]])
 	search.samples = found.size() - search.points
 	var used := {}
 	for one: Array in found:
@@ -561,6 +573,7 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amoun
 	if again:
 		passes.append([&"start", points, 0])
 	if samples > 0:
+		passes.append([&"block", ceili(samples / float(BLOCK)), 0])
 		passes.append([&"near", points, 0])
 	for number in range(1, steps + 1):
 		passes.append([&"begin", points, number])
@@ -616,6 +629,11 @@ func _dress(gpu: Dictionary, given: Dictionary, all: int) -> void:
 			_rd.free_rid(gpu[one])  # and the sets that use it
 		gpu[one] = _rd.storage_buffer_create(given[one].size(), given[one]) if given.has(one) else _rd.storage_buffer_create(all * 64)
 		gpu.owned.append(gpu[one])
+	if gpu.has("blocks"):
+		gpu.owned.erase(gpu.blocks)
+		_rd.free_rid(gpu.blocks)
+	gpu.blocks = _rd.storage_buffer_create(maxi(ceili(all / float(BLOCK)), 1) * 16)
+	gpu.owned.append(gpu.blocks)
 	gpu.sets = {}
 
 

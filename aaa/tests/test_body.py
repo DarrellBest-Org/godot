@@ -654,3 +654,30 @@ def test_hair_lies_the_same_on_a_body_that_changes_its_level(
         assert found["apart"] < 0.01, f"{way_of_it}: the level that is shown makes no difference to the hair"
         assert found["bones"] < 0.1, "it goes by the bones as they are drawn, not as the animation had them"
         assert max(found["deep"]) < 4.0, f"{way_of_it}: it stays out of the skin"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_clothes_lie_the_same_on_a_body_that_changes_its_level(
+    tools: None, settings: Settings, body: Path, tmp_path: Path
+) -> None:
+    import sew
+
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="cloth"\n')
+    shutil.copytree(body, project / "woman")
+    sew.make(project / "woman", "t_shirt", "t_shirt", spacing=0.02, over=["suit"])
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    lines = here.build(
+        "res://addons/aaa_character/cloth_levels_check.gd", ["res://woman", "t_shirt"], rendered=True
+    )["lines"]
+    mark = "BUILD CLOTH LEVELS "
+    report = json.loads(next(line[len(mark) :] for line in lines if line.startswith(mark)))
+    for way, found in report.items():
+        assert len(found["levels"]) > 1, f"{way}: it changed its level"
+        assert found["touched"] > 1000 and found["bones"] < 0.1
+        assert found["apart"] < 0.01, f"{way}: the level that is shown makes no difference to the cloth"
+        assert max(found["deep"]) < 10.0, f"{way}: it stays out of the body"
+        assert found["hand_in_body"] < 3.0, f"{way}: and hands do"

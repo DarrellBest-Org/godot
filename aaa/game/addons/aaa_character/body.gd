@@ -253,7 +253,7 @@ func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
 	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
 
 
-## Balls that fill hands and forearms, for clothes to give way to.
+## Balls that fill hands and arms, for clothes to give way to.
 func _hands() -> Array:
 	var out := []
 	for k in 2:
@@ -271,6 +271,11 @@ func _hands() -> Array:
 			var at := i / 8.0 * (wide.size() - 1.0)
 			var low := mini(int(at), wide.size() - 2)
 			out.append([lower, wrist * (i / 8.0), lerpf(wide[low], wide[low + 1], at - low)])
+		var upper := skeleton.find_bone(side + "UpperArm")
+		if upper >= 0:  # not its top, which is part of the shoulder
+			var elbow := (skeleton.get_bone_global_rest(upper).affine_inverse() * skeleton.get_bone_global_rest(lower)).origin
+			for i in 6:
+				out.append([upper, elbow * (0.4 + 0.1 * i), wide[0]])
 	return out
 
 
