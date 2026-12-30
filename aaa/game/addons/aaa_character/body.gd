@@ -4,6 +4,7 @@ extends Node3D
 
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
+const DEEP := 0.05  # metres that an animation made for somebody else leads an arm into a leg: smaller than `pixels`, nobody sees it
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
 
 var skeleton: Skeleton3D
@@ -36,12 +37,14 @@ var fixed_level := 0
 ## How far (pixels) the outline of a lighter version may be from that of the full one. Less keeps finer ones for longer.
 var pixels := 1.0
 ## Whether `solid_body`, `joint_limits` and the others work as well for somebody far away as nearby. Otherwise
-## `solid_body` has every other frame at the last level but one, and at the last they all rest.
+## they rest at the last level, `solid_body` only for somebody so small that an arm in a leg cannot be seen. In an engine
+## without `LimbCollisionSolver3D` it takes twenty times as long: there it rests at the last level too, and has every other
+## frame at the one before.
 var far_helpers := false
 
 var _levels: Array[Dictionary] = []  # for each version of the skin: about (from body.json), mesh, numbers
 var _level := 1
-var _help := 1.0  # how much the modifiers do: less while they let go
+var _help := {}  # how much each of the modifiers does: less while it lets go
 var _own := {}  # how strong each of them was set to be, by others, before it let go
 var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
@@ -226,27 +229,40 @@ func _without_head() -> Array[PackedByteArray]:
 
 
 func _process(delta: float) -> void:
-	if fixed_level > 0:
-		show_level(fixed_level)
-	elif _levels.size() > 1 and is_inside_tree():
+	var size := INF
+	if _levels.size() > 1 and is_inside_tree():
 		var camera := get_viewport().get_camera_3d()
 		if camera != null:
-			show_level(level_at(pixels_per_metre(camera)))
-	solid_body.every = 2 if _levels.size() > 2 and _level >= _levels.size() - 1 and not far_helpers else 1
-	# What nobody can see from there is not worked out. It lets go slowly, or an arm would jump.
-	var wanted := 0.0 if _levels.size() > 1 and _level == _levels.size() and not far_helpers else 1.0
-	if _help != wanted:
-		var before := _help
-		_help = move_toward(_help, wanted, delta / FADE)
-		for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, solid_body, forearms]:
-			# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
-			if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
-				_own[helper] = helper.influence
-			helper.set("resting", _help == 0.0)
-			helper.influence = _own[helper] * (_help if _help > 0.0 else 1.0)
-			_faded[helper] = helper.influence
-		if wanted == 1.0 and _help < 0.5:
-			solid_body.settle()  # what it remembers is from before
+			size = pixels_per_metre(camera)
+	if fixed_level > 0:
+		show_level(fixed_level)
+	elif size < INF:
+		show_level(level_at(size))
+	var slow := not solid_body.in_engine and not far_helpers
+	solid_body.every = 2 if slow and _levels.size() > 2 and _level >= _levels.size() - 1 else 1
+	# What nobody can see from there is not worked out. An arm in a leg is seen from much farther than how a joint bends.
+	var last := _levels.size() > 1 and _level == _levels.size() and not far_helpers
+	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
+		_let_work(helper, not last, delta)
+	_let_work(solid_body, not last or (not slow and DEEP * size > pixels), delta)
+
+
+## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.
+func _let_work(helper: SkeletonModifier3D, works: bool, delta: float) -> void:
+	var before: float = _help.get(helper, 1.0)
+	var wanted := 1.0 if works else 0.0
+	if before == wanted:
+		return
+	var help := move_toward(before, wanted, delta / FADE)
+	_help[helper] = help
+	# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
+	if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
+		_own[helper] = helper.influence
+	helper.set("resting", help == 0.0)
+	helper.influence = _own[helper] * (help if help > 0.0 else 1.0)
+	_faded[helper] = helper.influence
+	if helper == solid_body and works and help < 0.5:
+		solid_body.settle()  # what it remembers is from before
 
 
 ## How many pixels one metre of the body has on the camera's screen, where it is nearest.

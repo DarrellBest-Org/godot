@@ -5,7 +5,10 @@ extends SceneTree
 
 const POSES := {"rest": {}, "bent": {"LeftUpperLeg": [Vector3.RIGHT, -80.0], "LeftLowerLeg": [Vector3.RIGHT, 100.0], "RightLowerArm": [Vector3.UP, 100.0], "RightUpperArm": [Vector3.FORWARD, 60.0]}}
 
+const Arms := preload("res://addons/aaa_character/solid_body_check.gd")
+
 var _camera := Camera3D.new()
+var _deep := 0.0
 
 
 func _initialize() -> void:
@@ -20,7 +23,7 @@ func _run() -> void:
 	for folder in out.slice(1):
 		var full := AaaBody.from(folder, true)
 		var body := AaaBody.from(folder)
-		var report := {"name": folder.get_file(), "full": full.level, "levels": [], "at": {}}
+		var report := {"name": folder.get_file(), "engine": ClassDB.class_exists("LimbCollisionSolver3D"), "full": full.level, "levels": [], "at": {}}
 		for one: AaaBody in [full, body]:
 			root.add_child(one)
 			one.wear("suit")
@@ -31,6 +34,11 @@ func _run() -> void:
 			report.levels.append(_told(body))
 			report.levels[-1].helpers = not body.solid_body.resting
 			report.levels[-1].every = body.solid_body.every
+			report.levels[-1].joints = not body.joint_limits.resting
+			report.levels[-1].deep = await _arms(body)
+		_camera.position = Vector3(0.0, 0.9, 100.0)
+		await create_timer(2.0 * AaaBody.FADE).timeout
+		report.tiny = not body.solid_body.resting
 		body.fixed_level = 0
 		for size: float in [0.4, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 16.0, 8.0, 4.0, 2.0, 1.0]:  # metres, away and back
 			_camera.position = Vector3(0.0, 0.9, size)
@@ -56,6 +64,25 @@ func _run() -> void:
 		full.free()
 		body.free()
 	quit()
+
+
+## How deep (mm) an animation that leads the arms through the legs and the trunk gets them there.
+func _arms(body: AaaBody) -> float:
+	_deep = 0.0
+	var rig := body.skeleton
+	var see := func() -> void: _deep = maxf(_deep, maxf(body.solid_body.deepest(0), body.solid_body.deepest(1)))
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	for frame in 300:
+		Arms.pose(rig, frame / 30.0)
+		if frame == 3:
+			rig.skeleton_updated.connect(see)
+		rig.advance(1.0 / 30.0)
+		await process_frame
+	rig.skeleton_updated.disconnect(see)
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
+	rig.reset_bone_poses()
+	body.solid_body.settle()
+	return _deep * 1000.0
 
 
 ## Walks through all levels and back with sliders, bent joints and a change of clothes at once, after a game has turned some
