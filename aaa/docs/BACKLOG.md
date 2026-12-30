@@ -341,8 +341,8 @@ the pool. Pictures with ray tracing off must stay identical when only ray tracin
 
 - Owed on Thor: GPU cost of the sun's picture (`light_projector`, PR 127): one texture read per lit pixel and per fog cell.
 - Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
-- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
-  TAA and FSR2; a run on the Mobile renderer.
+- Measure the complete `aaa_sky` cost at 1440p against 1 ms on an RTX 3080, including haze and drawing the sky.
+  #358 timed the compute passes on an RTX PRO 6000 Blackwell. Check the full sky under TAA and FSR2 and on Mobile.
 - Owed: look at the clouds' shadows fading from one map to the next on the fork's engine (only stock Godot was run).
 - Cloud types: anvils on storm towers.
 - Owed on Thor: GPU cost of `AaaRain` (40,000 drops, 6,000 splashes, the roof map) and of the finer haze grid (3.75 times the cells).

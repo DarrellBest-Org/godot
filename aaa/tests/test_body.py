@@ -529,15 +529,24 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         for number, level in enumerate(report["levels"]):
             assert level["level"] == number + 1
             assert level["weight"] == level["suit_weight"] == pytest.approx(0.6), "it keeps its shape, and so its suit"
-            assert level["helpers"] == (number < 3), "nobody sees the joints of somebody that far away"
-            assert level["every"] == (2 if number > 1 else 1), "nor each frame of an arm on a body a little nearer"
+            assert level["joints"] == (number < 3), "nobody sees the joints of somebody that far away"
+            assert level["helpers"] == (number < 3 or report["engine"]), "but an arm in a leg"
+            assert level["every"] == (2 if number > 1 and not report["engine"] else 1)
+            if report["engine"]:
+                assert level["deep"] < 3, "millimetres that an arm is in the body, however far away"
             assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
             assert level["suit"] <= about["suit"][number]["vertices"]
+        built, now = report["left_out"]["built"], report["left_out"]["now"]
+        assert set(now) - set(built) == {"right_knee_45"}, "it was there, and only it was taken from the lightest suit"
+        assert not [shape for shape in built if "knee" in shape], "so all other shapes of the knees are compared"
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
         *under, off = report["under"]
         assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
         assert off == 1.0, "and shows again without it"
+        for part, arms in report["walk"].items() if report["engine"] else []:
+            assert {3, 4} <= set(arms["levels"]) or part.startswith("cuts"), f"{part} has to cross the last change"
+            assert 4 in arms["levels"] and arms["deep"] < 3 and arms["pixels"] < 1, f"an arm in the body: {part} {arms}"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4
@@ -592,3 +601,37 @@ def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path:
     away = [jump["metres"] for jump in report["jumps"]]
     assert away == sorted(away)
     assert report["worst_switch_drop"] < 0.02, "G1's budget for POP, over the part of the picture that a person fills"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_lies_the_same_on_a_body_that_changes_its_level(
+    tools: None, settings: Settings, body: Path, tmp_path: Path
+) -> None:
+    import groom
+    import guides
+
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="hair"\n')
+    shutil.copytree(body, project / "woman")
+    round_it = np.random.default_rng(3).uniform(-2.2, 2.2, 3000)  # from ear to ear, down past the shoulders
+    way = np.column_stack([np.sin(round_it), np.zeros(3000), -np.cos(round_it)])
+    points = (way * 10.0 + [0.0, 6.0, 0.0])[:, None] + np.linspace(0.0, 1.0, 16)[None, :, None] * (
+        way[:, None] * 5.0 + [0.0, -34.0, 0.0]
+    )
+    groom.write(project / "long.hair", groom.Strands(points, way, np.full((3000, 3), 0.1)), np.zeros(3000, int))
+    guides.make(project / "long.hair")
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    lines = here.build(
+        "res://addons/aaa_character/hair_levels_check.gd", ["res://woman", "res://long.hair"], rendered=True
+    )["lines"]
+    mark = "BUILD HAIR LEVELS "
+    report = json.loads(next(line[len(mark) :] for line in lines if line.startswith(mark)))
+    for way_of_it, found in report.items():
+        assert len(found["levels"]) > 1, f"{way_of_it}: it changed its level"
+        assert found["touched"] > 1000, "it lies on the shoulders"
+        assert found["apart"] < 0.01, f"{way_of_it}: the level that is shown makes no difference to the hair"
+        assert found["bones"] < 0.1, "it goes by the bones as they are drawn, not as the animation had them"
+        assert max(found["deep"]) < 4.0, f"{way_of_it}: it stays out of the skin"
