@@ -86,12 +86,15 @@ def test_what_a_swinging_hem_bares_is_not_hidden() -> None:
     place = np.arange(len(spots))
     garment = sew.Garment(spots, normals, np.zeros((len(spots), 2)), faces, place, len(faces))
     under = SimpleNamespace(points=post[0])
-    hidden = sew.covered(garment, under, made)  # type: ignore[arg-type]
+    hidden = sew.covered(garment, under, made, chest=LOW - 1.0)  # type: ignore[arg-type]
     high = post[0][:, 1]
     assert hidden[(high > LOW + net.SWINGS + 0.03) & (high < HIGH - 0.06)].all()
     assert not hidden[high < LOW + net.SWINGS].any()
     still = dataclasses.replace(made, loose=np.zeros_like(made.loose))
-    assert sew.covered(garment, under, still)[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()  # type: ignore[arg-type]
+    hidden = sew.covered(garment, under, still, chest=LOW - 1.0)  # type: ignore[arg-type]
+    assert hidden[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()
+    hidden = sew.covered(garment, under, still, chest=LOW + 0.1)  # type: ignore[arg-type]
+    assert not hidden[high < LOW + sew.RIDES - 0.01].any(), "a hem that hardly swings still rides up with a leg"
 
 
 @pytest.mark.godot

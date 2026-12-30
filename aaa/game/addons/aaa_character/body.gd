@@ -181,7 +181,8 @@ func _drive() -> void:
 			finest[mesh] = _worn_meshes[slot][0]
 	var shapes := {}
 	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
-		var full := finest.get(mesh.mesh, mesh.mesh) as ArrayMesh
+		var whole: Mesh = _whole.get(mesh, mesh.mesh)
+		var full := finest.get(whole, whole) as ArrayMesh
 		if full != null and not mesh.is_queued_for_deletion():
 			shapes[mesh] = range(full.get_blend_shape_count()).map(func(i: int) -> StringName: return full.get_blend_shape_name(i))
 	for driver in joints:
