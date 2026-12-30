@@ -208,7 +208,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **84 features, overall 41 of 100** (rendering and lighting 37, post 42, geometry 42, tools 44).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -275,7 +275,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | P12 | [Variable rate shading](aaa/docs/features/P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](aaa/docs/features/P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 42)
+### Geometry, worlds, content and gameplay systems (average 43)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -308,8 +308,9 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G27 | [ML animation and deformers](aaa/docs/features/G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](aaa/docs/features/G28-ai-driven-characters.md) (new) | 0 | GDExtension |
 | G29 | [Abilities, attributes and effects](aaa/docs/features/G29-abilities-and-effects.md) | 45 | Add-on |
+| G30 | [Gameplay cameras](aaa/docs/features/G30-gameplay-cameras.md) (new) | 35 | Add-on |
 
-### Tools, pipeline and the agent platform (average 44)
+### Tools, pipeline and the agent platform (average 46)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|

@@ -638,6 +638,42 @@ off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degre
 (0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
 fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
 
+## Gameplay cameras (`addons/aaa_camera`)
+
+Priority-driven gameplay camera stack (no autoload, zero per-frame work when idle or disabled, multiple independent
+instances supported):
+
+- `camera_brain.gd` (`AaaCameraBrain`, extends `Node3D`): selects the highest-priority available rig (`AaaFollowRig`,
+  `AaaOrbitRig`, or any custom `Node3D` implementing `is_rig_available`, `step_rig`, `get_camera_transform` and
+  `get_pivot_position`; missing `priority` defaults to `0`) and drives a `Camera3D`. Defaults to `UpdateMode.PHYSICS`
+  (safe under single- and multi-threaded 3D physics; `UpdateMode.IDLE` with `wall_avoid_enabled = true` requires
+  single-threaded physics). Blends with quintic smootherstep (`C1`/`C2` endpoints) and inertial coasting on mid-blend
+  interruptions or freed targets/rigs, so transitions have no jump in position or speed. Signals (`active_rig_changed`,
+  `blend_started`, `blend_finished`) fire only after state updates finish, so listeners may safely register or
+  unregister rigs during callbacks. Set `debug_draw = true` to draw pivot, desired boom, resolved boom and probe sphere
+  wireframe via `ImmediateMesh` (zero nodes and zero work when false).
+- `follow_rig.gd` (`AaaFollowRig`, extends `Node3D`): third-person follow rig with shoulder offset, horizontal
+  look-ahead and an exact piecewise-linear critically damped spring so 30 fps and 144 fps track the same trajectory
+  within millimetres. Rigs never run `_process`; only the brain steps active/blending rigs.
+- `orbit_rig.gd` (`AaaOrbitRig`, extends `Node3D`): player-controlled orbit rig (`add_look_input`, `set_angles`,
+  `add_zoom`) with pitch/distance clamping and exact critically damped pivot, angle and zoom tracking.
+- `wall_avoid.gd` (`AaaCameraWallAvoid`, extends `RefCounted`): sweeps one reusable `SphereShape3D` per frame via
+  non-allocating `PhysicsDirectSpaceState3D.cast_motion_into` (falling back to `cast_motion` on Godot 4.7), paired
+  with a reusable zero-radius ray guard (`intersect_ray_into` / `intersect_ray`) so bodies overlapping the probe
+  sphere at `pivot` still block the camera. Pull-in is immediate (`skin_width` clearance); exponential recovery
+  applies only while recovering from an obstruction, so unobstructed cuts, blends and zoom-outs track `desired_pos`
+  directly.
+- `shake.gd` (`AaaCameraShake`, extends `RefCounted`): deterministic seeded trauma-based procedural shake with
+  continuous time-indexed noise and quadratic distance falloff (`add_trauma_at_distance`). Setting
+  `intensity_scale = 0.0` (or `brain.set_shake_intensity_scale(0.0)`) mutes shake to exact zero output with zero
+  noise evaluation.
+- Budget: 0.05 ms/frame CPU, 1 shape cast/frame, zero per-frame GDScript allocations. Headless check:
+  `godot --headless --path game --script res://addons/aaa_camera/camera_check.gd` (`tests/test_gameplay_camera.py`).
+  Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code `b55ea37cc332`):
+  8 tests passed, median/p95 0.009/0.014 ms across 2,000 frames, one shape cast per frame and
+  zero steady memory growth. Across 1,000 synthetic corridors / 18,000 steps, no wall incursions
+  or near clips. These timings do not establish rendered whole-frame performance.
+
 ## Loudness
 
 `aaa loudness` (MCP `measure_loudness`) measures a mix with ITU-R BS.1770 (pyloudnorm): integrated LUFS, the
