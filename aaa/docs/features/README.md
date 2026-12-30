@@ -113,7 +113,7 @@ is part of the first feature that needs it.
 | LEAK | Light leak in stops across a wall marker | `aaa seams` with `aaa reference` (to build) |
 | LUFS | Integrated loudness of a captured mix | `aaa loudness` |
 | LAT | Click-to-photon latency | PresentMon in `--perf` (to build) |
-| NET | Bandwidth per client | net harness (to build) |
+| NET | Bandwidth per client | `aaa_net` payload report / ENet LAN harness; total wire measurement outstanding |
 | COUNT | A named count from a route, log or report | stated in the line |
 
 ## Index
@@ -187,7 +187,7 @@ is part of the first feature that needs it.
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
 | G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
 | G18 | [Cinematics](G18-cinematics.md) | 59 | Add-on |
-| G19 | [Networking](G19-networking.md) | 25 | Add-on |
+| G19 | [Networking](G19-networking.md) | 45 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
 | G21 | [Save and world state](G21-save-and-world-state.md) (new) | 50 | Add-on |
 | G22 | [Localization and accessibility](G22-localization-and-accessibility.md) | 51 | Add-on and tools |

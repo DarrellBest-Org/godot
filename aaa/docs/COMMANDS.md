@@ -1915,6 +1915,54 @@ whenever idle so `Skeleton3D` skips them in C++ at 0 ms cost.
 - Headless check: `godot --headless --path game --script res://addons/aaa_motion/hit_check.gd` (prints
   `BUILD HITREACTION {json}`; tested by `tests/test_hit_reaction.py`).
 
+## State replication and bandwidth (`addons/aaa_net`, G19)
+
+`AaaReplicator` is an opt-in RefCounted host/client replicator: no autoload or idle process hook.
+Create one replicator per endpoint, register object types in the **same order and with the same field schema**
+on host and clients, and bind a connected/connecting Godot `MultiplayerPeer` using a dedicated channel.
+Only call `step_server(delta)` on the authority and `step_client(delta)` on clients.
+
+```gdscript
+var host := AaaReplicator.new(true)
+host.tick_rate_hz = 20.0
+host.bytes_per_tick_budget = 320
+host.relevance_radius_m = 250.0
+var fields: Array[Dictionary] = [
+    AaaBitStream.field_pos3(&"pos", Vector3(-250, -20, -250), Vector3(250, 80, 250), 0.01, true),
+    AaaBitStream.field_quat(&"rot", 10, true),
+    AaaBitStream.field_int(&"value", 0, 100),
+    AaaBitStream.field_bool(&"active"),
+]
+var type_id := host.register_type(&"object", fields)
+host.reserve(1000)
+host.bind_multiplayer_peer(enet_peer)
+var object_id := host.spawn_object(type_id, Vector3.ZERO)
+host.set_field(object_id, 1, Quaternion.IDENTITY)
+host.set_field(object_id, 2, 20)
+# Each client registers the identical schema and uses AaaReplicator.new(false).
+# Host can set_client_view(peer_id, position) to update relevance.
+# Client reads get_field_authoritative(object_id, field_index) or get_field_interpolated(...).
+```
+
+Call `reset_bandwidth_stats()` before sampling a fixed-rate, fixed-client-count window.
+`get_bandwidth_report()` provides `per_client_kbps` (time-averaged snapshot payload),
+`per_client_peak_kbps` and `peak_client_kbps` (maximum single-client tick-normalized payload rate
+over the entire measurement, not just the retained graph), and `peak_client_mean_kbps`
+(highest individual time average). `peak_tick_kbps_per_client` is the peak across ticks of the
+**aggregate mean** over clients. Rate is kbit/s decimal; 320 bytes × 20 updates/s × 8 = 51.2 kbit/s.
+These metrics include snapshot protocol headers/padding but **not** ENet/UDP/IP transport overhead or
+client ACK traffic. Use a separate packet capture for total wire usage; no anti-cheat or prediction/rollback
+is provided. A shared peer/channel must be polled by the application if other channels are queued.
+
+Deterministic loss/reordering/jitter verification: `aaa build res://addons/aaa_net/net_check.gd`,
+`pytest -q tests/test_net.py`. Real LAN smoke (eight independent ENet clients in one process on another
+machine; choose an unused UDP port and use a private bind address):
+```sh
+godot --headless --max-fps 120 --path game --script res://addons/aaa_net/net_lan_check.gd -- server BIND_IP PORT
+godot --headless --max-fps 120 --path game --script res://addons/aaa_net/net_lan_check.gd -- client SERVER_IP PORT
+```
+The LAN harness verifies exact final state for 8,000 object/client pairs and movement reception, not WAN loss or security.
+
 ## Shadow tuning (`AaaShadowTuning`) and contact shadows
 
 **Which to use (measured 2026-12-23, software renderer).** Tune the sun's shadow map first: `AaaShadowTuning.tighten(sun)`
