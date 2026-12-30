@@ -86,12 +86,15 @@ def test_what_a_swinging_hem_bares_is_not_hidden() -> None:
     place = np.arange(len(spots))
     garment = sew.Garment(spots, normals, np.zeros((len(spots), 2)), faces, place, len(faces))
     under = SimpleNamespace(points=post[0])
-    hidden = sew.covered(garment, under, made)  # type: ignore[arg-type]
+    hidden = sew.covered(garment, under, made, chest=LOW - 1.0)  # type: ignore[arg-type]
     high = post[0][:, 1]
     assert hidden[(high > LOW + net.SWINGS + 0.03) & (high < HIGH - 0.06)].all()
     assert not hidden[high < LOW + net.SWINGS].any()
     still = dataclasses.replace(made, loose=np.zeros_like(made.loose))
-    assert sew.covered(garment, under, still)[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()  # type: ignore[arg-type]
+    hidden = sew.covered(garment, under, still, chest=LOW - 1.0)  # type: ignore[arg-type]
+    assert hidden[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()
+    hidden = sew.covered(garment, under, still, chest=LOW + 0.1)  # type: ignore[arg-type]
+    assert not hidden[high < LOW + sew.RIDES - 0.01].any(), "a hem that hardly swings still rides up with a leg"
 
 
 @pytest.mark.godot
@@ -118,6 +121,9 @@ def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_p
     assert report["touched"] > 10 and report["inside"] < 1.0, "it lies against the post, not in it"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["same"], "the same movement moves it the same way"
+    beside = report["beside"]
+    assert beside["still"] and beside["same"], "no frame waits until it is known what it lies on, and that is the same"
+    assert beside["first"] < 0.2 and beside["last"] == 1.0, "it goes over into motion bit by bit"
     assert report["wind"] > 15.0
     assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
     assert report["narrowest_other"] == pytest.approx(report["narrowest"], abs=1.0), "a shape is known by its name"

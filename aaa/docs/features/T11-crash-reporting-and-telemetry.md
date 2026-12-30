@@ -1,8 +1,9 @@
 # T11 Crash reporting and telemetry (added 2026-12-21)
 
-**Rating: 10 / 100.** Goal: 100. Knowing when and why games crash.
+**Rating: 30 / 100.** Goal: 100. Knowing when and why games crash.
 
-**Rating basis:** Stock crash handler prints a backtrace; no collection.
+**Rating basis:** The stock handler prints a backtrace. #294 adds 20 points for local crash recovery, a redacted preview,
+explicit consent and grouping on a local collector. The acceptance criterion for named frames remains open.
 
 ## What 100 looks like
 
@@ -23,13 +24,17 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Evidence that proves it
 
-- Report link
+- [Collector and consent evidence](https://github.com/DarrellBest-Org/godot/issues/376) from
+  `pytest -q -s tests/test_reports.py`, Godot 4.7.2, i9-14900K, Ubuntu 24.04 under WSL2, 2026-12-29.
+  A forced crash reached a loopback collector in 2.87 s with consent. Refusal sent zero reports.
+  All 17 main frames had addresses. None resolved to function names in the stripped build.
+  Tick p95 was 0.001 ms. A batch of 100 local ingests took 372.5 ms with 0.16 MiB peak traced memory.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Crash handler prints a backtrace.
-- **Ours:** Nothing.
-- **Gap to 100:** Collection.
+- **Ours:** The opt-in reporter, local queue and `aaa reports` CLI. The collector uses plain HTTP. Keep it on loopback or behind HTTPS.
+- **Gap to 100:** Verify named frames with matching debug symbols and measure delivery on deployment hardware.
 
 ## How it gets built
 

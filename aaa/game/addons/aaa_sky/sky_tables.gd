@@ -19,6 +19,7 @@ const SKY_SIZE := Vector2i(256, 256)
 const NOISE_SIZE := 128
 const DETAIL_SIZE := 64
 const WEATHER_SIZE := 512
+const WEATHER_SLICES := 2
 const SHADOW_SIZE := 512
 const PARAM_VECTORS := 18
 const HALF := RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
@@ -211,7 +212,7 @@ func _create() -> void:
 		_dome_rids.append(_texture(Vector2i(dome_size, dome_size), HALF))
 		_rd.texture_clear(_dome_rids[i], Color(0.0, 0.0, 0.0, 1.0), 0, 1, 0, 1)
 		domes[i].texture_rd_rid = _dome_rids[i]
-	for size: Vector3i in [Vector3i.ONE * NOISE_SIZE, Vector3i.ONE * DETAIL_SIZE, Vector3i(WEATHER_SIZE, WEATHER_SIZE, 1)]:
+	for size: Vector3i in [Vector3i.ONE * NOISE_SIZE, Vector3i.ONE * DETAIL_SIZE, Vector3i(WEATHER_SIZE, WEATHER_SIZE, WEATHER_SLICES)]:
 		_noise_rids.append(_texture(Vector2i(size.x, size.y), HALF, size.z))
 	transmittance.texture_rd_rid = transmittance_rid
 	sky_view.texture_rd_rid = _sky_rid
@@ -238,7 +239,7 @@ func _make_noise() -> void:
 		return
 	_noise_ready = true
 	for kind in 3:
-		var depth := [NOISE_SIZE, DETAIL_SIZE, 1][kind] as int
+		var depth := [NOISE_SIZE, DETAIL_SIZE, WEATHER_SLICES][kind] as int
 		var side := [NOISE_SIZE, DETAIL_SIZE, WEATHER_SIZE][kind] as int
 		_run(&"cloud_noise", [_image(0, _noise_rids[kind])], Vector2i(side, side),
 			PackedInt32Array([kind, 0, 0, 0]).to_byte_array(), false, Vector3i(4, 4, 4), depth)

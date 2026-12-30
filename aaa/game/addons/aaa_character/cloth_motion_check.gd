@@ -54,6 +54,7 @@ func _run() -> void:
 	report["same"] = first[1] == second[1]
 	report["finest"] = _asked.duplicate()
 
+	report["beside"] = await _beside(args[1], cloth)
 	var still := _places()
 	_motion.wind = Vector3(8.0, 0.0, 0.0)
 	await _frames(60)
@@ -116,6 +117,34 @@ func _run() -> void:
 	report["under"] = _under(about.post)
 	print("BUILD CLOTH MOTION ", JSON.stringify(report))
 	quit(0)
+
+
+## The post gone over on another thread: whether what is found is the same, whether the skirt went with its bone alone until
+## then, how much of the motion was seen in its first frame, and whether one that goes in the middle of it does no harm.
+func _beside(net: String, cloth: ShaderMaterial) -> Dictionary:
+	var wanted: Array = [_motion.get("_skins"), _motion.get("_deltas")]
+	_motion.free()
+	for again in 2:
+		_motion = AaaClothMotion.new()
+		_motion.net = net
+		_motion.skeleton = _rig
+		_motion.body = [_post]
+		_skirt.add_child(_motion)
+		_motion.set_process(false)
+		await _frames(1)
+		if again == 0:
+			_motion.free()
+	var out := {"still": not cloth.get_shader_parameter("netted")}
+	var tries := 0
+	while not cloth.get_shader_parameter("netted") and tries < 600:
+		await _frames(1)
+		tries += 1
+	out.first = cloth.get_shader_parameter("net_share")
+	out.same = [_motion.get("_skins"), _motion.get("_deltas")] == wanted
+	await _frames(240)
+	out.last = cloth.get_shader_parameter("net_share")
+	_motion.at_once = true
+	return out
 
 
 ## How many corners are drawn of a suit alone, under a shirt that covers its lower half, and once the shirt is off again.
@@ -210,6 +239,7 @@ func _swing(net: String) -> Array:
 	_motion.body = [_post]
 	_asked.clear()
 	_motion.finest = _asked.append
+	_motion.at_once = true
 	_skirt.add_child(_motion)
 	_motion.set_process(false)
 	await _frames(30)

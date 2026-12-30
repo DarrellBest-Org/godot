@@ -5,7 +5,7 @@ extends Node
 ##
 ## A net of about a thousand points is moved on the graphics card (cloth_motion.glsl) and every vertex goes with the four
 ## it lies closest to. The net is in a file beside the garment, `<part>.net`. Cloth that hangs still is exactly as it was
-## sewn. The same frames give the same motion.
+## sewn. The same frames give the same motion, with `at_once`.
 
 const SHADER := "res://addons/aaa_character/shaders/cloth_motion.glsl"
 const MAGIC := "ACN1"
@@ -14,6 +14,7 @@ const POINT_BYTES := 16 + BESIDE * 4
 const SPACING := 0.02  # metres between the points that stand for what is under it
 const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that a body has to stay as it is before it is gone over again
+const GROWS := 0.3  # seconds in which it begins to move, once it knows what it lies on
 const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the cloth goes along
 const MOST_BALLS := 128
 const TRUNK := 1
@@ -57,6 +58,9 @@ var balls: Array = []
 @export_range(0.0, 0.03, 0.001) var gap := 0.01
 ## Metres from the camera, with a field of view of 75 degrees, at which it stops moving. 0 for never.
 @export_range(0.0, 100.0, 0.5) var far := 15.0
+## Goes over the body at once and not on another thread, some tenths of a second in which the game stands still: for films and
+## tests, which have to be the same each time.
+@export var at_once := false
 
 var _mesh: MeshInstance3D
 var _points := 0
@@ -80,6 +84,9 @@ var _time := 0.0
 var _delta := 0.0
 var _again := true
 var _stale := true
+var _search: Search  # going on
+var _found := false
+var _grown := 1.0  # it goes over from what the body alone does into motion
 var _changed := 0
 var _gravity := Vector3.DOWN * 9.81
 # On the render thread
@@ -106,6 +113,14 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(_send):
 		RenderingServer.frame_pre_draw.disconnect(_send)
+	if _search != null and _search.task != -1:
+		_search.stop = true
+		while not WorkerThreadPool.is_task_completed(_search.task):
+			RenderingServer.force_sync()  # it may be waiting for a mesh, which this thread has to hand over
+		WorkerThreadPool.wait_for_task_completion(_search.task)
+	_search = null
+	_found = false
+	_stale = true
 	_show(false)
 	_moves.texture_rd_rid = RID()
 	if _rd != null:
@@ -196,48 +211,127 @@ static func _names(mesh: MeshInstance3D) -> PackedStringArray:
 	return out
 
 
+## What is gone over on another thread, so that no frame waits for it: copies, and nothing of the scene but the meshes.
+class Search:
+	var meshes: Array[Dictionary] = []  # the garment first
+	var bones: Array[int] = []
+	var points := 0
+	var vertices: PackedInt32Array
+	var touches: PackedInt32Array
+	var fits := true  # whether the net is of this garment
+	var samples := 0
+	var skins: PackedByteArray
+	var deltas: PackedByteArray
+	var shape_names: PackedStringArray
+	var stop := false
+	var task := -1
+
+
 ## Goes over the garment and what is under it for the points that stand for them, in the shape that they are built in.
 func _gather() -> void:
+	var search := _collect()
+	_sift(search)
+	_take(search)
+
+
+## What it needs of the scene. The meshes are read where they are sifted: to unpack their shapes takes longer than the rest.
+func _collect() -> Search:
 	_stale = false
-	_bones.clear()
-	_shape_names.clear()
-	_shape_numbers.clear()
+	var search := Search.new()
+	search.points = _points
+	search.vertices = _vertices
+	search.touches = _touches
 	var slots := {}
+	if finest.is_valid():
+		finest.call(true)
+	for mesh: MeshInstance3D in [_mesh] + body:
+		if not is_instance_valid(mesh) or mesh.mesh == null or mesh.skin == null:
+			continue
+		var bound: Array[int] = []
+		var sides: Array[int] = []
+		for i in mesh.skin.get_bind_count():
+			var named := String(mesh.skin.get_bind_name(i))
+			var bone := skeleton.find_bone(named) if named != "" else mesh.skin.get_bind_bone(i)
+			named = skeleton.get_bone_name(bone)
+			if not slots.has(bone):
+				slots[bone] = search.bones.size()
+				search.bones.append(bone)
+			bound.append(slots[bone])
+			sides.append(part_of(named))
+		var names := _names(mesh)
+		var fixed := {}
+		var driven: Array[int] = []
+		for i in names.size():
+			if names[i].begins_with("left_") or names[i].begins_with("right_"):
+				driven.append(i)
+			elif mesh.get_blend_shape_value(i) != 0.0:
+				fixed[i] = mesh.get_blend_shape_value(i)
+		var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
+		search.meshes.append({
+			"on": mesh, "mesh": mesh.mesh, "bound": bound, "sides": sides, "names": names, "fixed": fixed, "driven": driven,
+			"relative": source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE,
+		})
+	if finest.is_valid():
+		finest.call(false)
+	return search
+
+
+## Goes by what was found from now on.
+func _take(search: Search) -> void:
+	if not search.fits:
+		push_error("AaaClothMotion: %s is not the net of %s" % [net, _mesh.name])
+		_points = 0
+		return
+	_bones = search.bones
+	_samples = search.samples
+	_skins = search.skins
+	_deltas = search.deltas
+	_shape_names = search.shape_names
+	_shape_numbers.clear()
+	for mesh in search.meshes:
+		for i: int in mesh.names.size():
+			if mesh.names[i] in _shape_names and not _shape_numbers.has(mesh.names[i]):
+				_shape_numbers[mesh.names[i]] = [mesh.on, i, mesh.mesh]
+
+
+static func _sift(search: Search) -> void:
 	var found := []  # [place, normal, what it is, bones, weights, {shape: how far}]
-	found.resize(_points)
+	found.resize(search.points)
 	var wanted := {}
-	for i in _points:
-		wanted[_vertices[i]] = i
-	_go_over(_mesh, slots, func(number: int, one: Array) -> void:
-		if wanted.has(number):
-			one[2] = _touches[wanted[number]]
-			found[wanted[number]] = one)
+	for i in search.points:
+		wanted[search.vertices[i]] = i
+	_go_over(search, search.meshes[0], wanted, func(number: int, one: Array) -> void:
+		one[2] = search.touches[wanted[number]]
+		found[wanted[number]] = one)
+	if search.stop:
+		return
+	search.fits = not null in found
+	if not search.fits:
+		return
 	var room := AABB(found[0][0], Vector3.ZERO)
-	for one: Variant in found:
-		if one == null:
-			push_error("AaaClothMotion: %s is not the net of %s" % [net, _mesh.name])
-			_points = 0
-			return
+	for one: Array in found:
 		room = room.expand(one[0])
 	room = room.grow(0.15)
 	var cells := {}
-	for mesh in body:
-		if is_instance_valid(mesh) and mesh.mesh != null:
-			_go_over(mesh, slots, func(_number: int, one: Array) -> void:
-				if not room.has_point(one[0]):
-					return
-				var cell := Vector4i((one[0] / SPACING).floor().x, (one[0] / SPACING).floor().y, (one[0] / SPACING).floor().z, one[2])
-				# Of two in one place the outer one counts.
-				if not cells.has(cell) or (cells[cell][0] as Vector3).dot(cells[cell][1]) < (one[0] as Vector3).dot(cells[cell][1]) - 0.002:
-					cells[cell] = one, room)
+	for mesh in search.meshes.slice(1):
+		_go_over(search, mesh, {}, func(_number: int, one: Array) -> void:
+			if not room.has_point(one[0]):
+				return
+			var at := Vector3i((one[0] / SPACING).floor())
+			var cell := Vector4i(at.x, at.y, at.z, one[2])
+			# Of two in one place the outer one counts.
+			if not cells.has(cell) or (cells[cell][0] as Vector3).dot(cells[cell][1]) < (one[0] as Vector3).dot(cells[cell][1]) - 0.002:
+				cells[cell] = one, room)
+	if search.stop:
+		return
 	for cell: Vector4i in cells:
 		if not _covered(cells, cell, cells[cell]):
 			found.append(cells[cell])
-	_samples = found.size() - _points
+	search.samples = found.size() - search.points
 	var used := {}
 	for one: Array in found:
 		used.merge(one[5])
-	_shape_names = PackedStringArray(used.keys())
+	search.shape_names = PackedStringArray(used.keys())
 	var skins := StreamPeerBuffer.new()
 	var deltas := StreamPeerBuffer.new()
 	for one: Array in found:
@@ -247,17 +341,12 @@ func _gather() -> void:
 			skins.put_u32(one[3][k])
 		for k in 4:
 			skins.put_float(one[4][k])
-		for named in _shape_names:
+		for named in search.shape_names:
 			_put4(deltas, one[5].get(named, Vector3.ZERO), 0.0)
-	_skins = skins.data_array
-	_deltas = deltas.data_array
-	if _deltas.is_empty():
-		_deltas.resize(16)
-	for mesh: MeshInstance3D in [_mesh] + body:
-		var names := _names(mesh)
-		for i in names.size():
-			if names[i] in _shape_names and not _shape_numbers.has(names[i]):
-				_shape_numbers[names[i]] = [mesh, i, mesh.mesh]
+	search.skins = skins.data_array
+	search.deltas = deltas.data_array
+	if search.deltas.is_empty():
+		search.deltas.resize(16)
 
 
 ## Whether something else is worn just over this, or this is the inside of a hem.
@@ -279,26 +368,14 @@ static func _covered(cells: Dictionary, cell: Vector4i, one: Array) -> bool:
 	return with < 0
 
 
-## Calls `take` with the number and what is known of each vertex of a mesh, its hidden ones too. Without `room` numbers are
-## those that sew.py gave.
-func _go_over(mesh: MeshInstance3D, slots: Dictionary, take: Callable, room := AABB()) -> void:
-	if mesh.skin == null:
-		return
-	var bound: Array[int] = []
-	var sides: Array[int] = []
-	for i in mesh.skin.get_bind_count():
-		var named := String(mesh.skin.get_bind_name(i))
-		var bone := skeleton.find_bone(named) if named != "" else mesh.skin.get_bind_bone(i)
-		named = skeleton.get_bone_name(bone)
-		if not slots.has(bone):
-			slots[bone] = _bones.size()
-			_bones.append(bone)
-		bound.append(slots[bone])
-		sides.append(part_of(named))
-	var names := _names(mesh)
-	var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
-	var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
-	var arrays := mesh.mesh.surface_get_arrays(0)  # the skin's second surface is a head
+## Calls `take` with the number and what is known of each vertex of a mesh, its hidden ones too. Without `room` it goes over
+## the garment, whose numbers are those that sew.py gave, and only the `wanted` ones count.
+static func _go_over(search: Search, mesh: Dictionary, wanted: Dictionary, take: Callable, room := AABB()) -> void:
+	var from: Mesh = mesh.mesh
+	var relative: bool = mesh.relative
+	var bound: Array[int] = mesh.bound
+	var sides: Array[int] = mesh.sides
+	var arrays := from.surface_get_arrays(0)  # the skin's second surface is a head
 	var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var held: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
@@ -307,20 +384,20 @@ func _go_over(mesh: MeshInstance3D, slots: Dictionary, take: Callable, room := A
 	var per := held.size() / places.size()
 	var fixed := []
 	var driven := {}
-	if not names.is_empty():
-		var all := mesh.mesh.surface_get_blend_shape_arrays(0)
-		for i in names.size():
-			var to: PackedVector3Array = all[i][Mesh.ARRAY_VERTEX]
-			if names[i].begins_with("left_") or names[i].begins_with("right_"):
-				driven[names[i]] = to
-			elif mesh.get_blend_shape_value(i) != 0.0:
-				fixed.append([mesh.get_blend_shape_value(i), to])
+	if not mesh.fixed.is_empty() or not mesh.driven.is_empty():
+		var shapes := from.surface_get_blend_shape_arrays(0)
+		for i: int in mesh.driven:
+			driven[mesh.names[i]] = shapes[i][Mesh.ARRAY_VERTEX]
+		for i: int in mesh.fixed:
+			fixed.append([mesh.fixed[i], shapes[i][Mesh.ARRAY_VERTEX]])
 	var full := {}
 	for v in places.size():
+		if search.stop:
+			return
 		var number := v
 		if room.size == Vector3.ZERO:
 			number = roundi(numbers[v].x * 256.0) + roundi(numbers[v].y * 256.0) * 256
-			if not _vertices.has(number):
+			if not wanted.has(number):
 				continue
 		else:  # one of each place is enough
 			if not room.has_point(places[v]):
@@ -357,19 +434,32 @@ func _send() -> void:
 			_show(false)
 		_again = true
 		return
-	var begin := _gpu.is_empty()
 	# While somebody drags a slider it goes by the body as it was.
-	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
-		if finest.is_valid():
-			finest.call(true)
-		_gather()
-		if finest.is_valid():
-			finest.call(false)
+	if _stale and _search == null and (not _found or Time.get_ticks_msec() - _changed > WAIT):
+		_search = _collect()
+		if not at_once:
+			_search.task = WorkerThreadPool.add_task(_sift.bind(_search), false, "AaaClothMotion")
+	var begin := false
+	if _search != null and (_search.task == -1 or WorkerThreadPool.is_task_completed(_search.task)):
+		if _search.task == -1:
+			_sift(_search)
+		else:
+			WorkerThreadPool.wait_for_task_completion(_search.task)
+		_take(_search)
+		_search = null
 		if _points == 0:
 			_show(false)
 			return
+		if not _found and not at_once:
+			_grown = 0.0
+		_found = true
 		_again = true
 		begin = true
+	if not _found:  # it goes with the body alone until then
+		_delta = 0.0
+		return
+	_grown = minf(_grown + _delta / GROWS, 1.0)
+	share *= smoothstep(0.0, 1.0, _grown)
 	var origin := skeleton.global_position
 	var now: Array[Transform3D] = []
 	for bone in _bones:

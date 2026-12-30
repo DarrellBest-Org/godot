@@ -4,9 +4,9 @@
 // already behind the haze in front of them) and how much sky shows through. The dome is an octahedral map of the
 // upper half of the world, centred on the eye; a frame draws a few tiles, so the cost is spread out.
 
-// air.glslinc 24f96049c831
+// air.glslinc aba7892d0c89
 #include "air.glslinc"
-// cloud_shape.glslinc 580b5127d62f
+// cloud_shape.glslinc 0c02e7752726
 #include "cloud_shape.glslinc"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -79,9 +79,8 @@ void rain_shafts(vec3 eye, float height, float base, vec4 sky, inout vec4 light,
 		float fallen = p.clouds.x - height_at(height, eye.y, min(t, base));
 		// Drops trail behind the cloud that lets them go.
 		vec2 place = p.cloud_shift.zw + eye.xz * t - p.cloud_shift.xy - vec2(0.45, 0.18) * fallen;
-		float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0).x;
-		float hill = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.5), 0.0).y;
-		float heavy = remap01(tower_at(gather, hill), 0.95 - 0.4 * p.mid.w, 1.2 - 0.3 * p.mid.w);
+		vec4 hills = cloud_hills(place);
+		float heavy = remap01(tower_at(hills.x, hills.y), 0.95 - 0.4 * p.mid.w, 1.2 - 0.3 * p.mid.w);
 		if (heavy > 0.0) {
 			float streak = textureLod(cloud_detail, vec3(place / 1.9, 0.3), 0.0).x;
 			float loss = 1.5 * heavy * p.mid.w * (0.1 + 2.4 * remap01(streak, 0.4, 0.8)) * smoothstep(NEAR, 4.0, t);
@@ -238,10 +237,10 @@ void main() {
 	float sheet = to_shell(height, mu, p.cirrus.x);
 	if (p.cirrus.y > 0.0 && sheet < 220.0) {
 		vec2 place = (p.cloud_shift.zw + eye.xz * sheet - p.cloud_shift.xy * 1.6) / p.cirrus.z;
-		vec4 bend = textureLod(cloud_weather, vec3(place * 0.21, 0.5), 0.0);
+		vec4 bend = textureLod(cloud_weather, vec3(place * 0.21, 0.25), 0.0);
 		vec2 along = place * vec2(0.35, 1.0) + (vec2(bend.w, bend.x) - 0.5) * 0.12;
-		float wisp = textureLod(cloud_weather, vec3(along, 0.5), 0.0).z;
-		wisp = wisp * 0.6 + 0.4 * textureLod(cloud_weather, vec3(along * vec2(2.7, 6.1) + 0.31, 0.5), 0.0).z;
+		float wisp = textureLod(cloud_weather, vec3(along, 0.25), 0.0).z;
+		wisp = wisp * 0.6 + 0.4 * textureLod(cloud_weather, vec3(along * vec2(2.7, 6.1) + 0.31, 0.25), 0.0).z;
 		float thick = pow(remap01(wisp, 0.62 - 0.35 * p.cirrus.y, 0.95), 1.6) * (0.4 + bend.x) * 1.1 * p.cirrus.y;
 		float slant = min(1.0 / max(mu, 0.08), 8.0);
 		float left = exp(-thick * slant);

@@ -41,12 +41,14 @@ var fixed_level := 0
 ## How far (pixels) the outline of a lighter version may be from that of the full one. Less keeps finer ones for longer.
 var pixels := 1.0
 ## Whether `solid_body`, `joint_limits` and the others work as well for somebody far away as nearby. Otherwise
-## `solid_body` has every other frame at the last level but one, and at the last they all rest.
+## they rest at the last level, but not `solid_body`: an arm can be 27 cm deep without it, which shows at any distance. Only
+## in an engine without `LimbCollisionSolver3D`, where it takes twenty times as long, does it rest there too, and have every
+## other frame at the level before.
 var far_helpers := false
 
 var _levels: Array[Dictionary] = []  # for each version of the skin: about (from body.json), mesh, numbers
 var _level := 1
-var _help := 1.0  # how much the modifiers do: less while they let go
+var _help := {}  # how much each of the modifiers does: less while it lets go
 var _own := {}  # how strong each of them was set to be, by others, before it let go
 var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
@@ -172,10 +174,21 @@ func _add_joints(bends: Dictionary) -> void:
 
 
 func _drive() -> void:
+	# A lighter version may be without some shapes that are small on it. What counts is what the finest one has.
+	var finest := {skin.mesh: _levels[0].mesh}
+	for slot: StringName in _worn_meshes:
+		for mesh: Mesh in _worn_meshes[slot]:
+			finest[mesh] = _worn_meshes[slot][0]
+	var shapes := {}
+	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+		var whole: Mesh = _whole.get(mesh, mesh.mesh)
+		var full := finest.get(whole, whole) as ArrayMesh
+		if full != null and not mesh.is_queued_for_deletion():
+			shapes[mesh] = range(full.get_blend_shape_count()).map(func(i: int) -> StringName: return full.get_blend_shape_name(i))
 	for driver in joints:
 		var meshes: Array[NodePath] = []
-		for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
-			if not mesh.is_queued_for_deletion() and mesh.find_blend_shape_by_name(driver.call("get_pose_blend_shape", 0)) >= 0:
+		for mesh: MeshInstance3D in shapes:
+			if driver.call("get_pose_blend_shape", 0) in shapes[mesh]:
 				meshes.append(driver.get_path_to(mesh))
 		driver.set("meshes", meshes)
 
@@ -200,6 +213,7 @@ func wear(part: String, slot := &"suit") -> bool:
 		_parts[slot] = part
 		if not meshes.is_empty():
 			_worn_meshes[slot] = meshes
+			_drive()
 		solid_body.worn = _parts.values()
 		_hide_under()
 		if info.get("sewn", {}).has(part):
@@ -321,9 +335,10 @@ func _show_all(mesh: MeshInstance3D) -> void:
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
-## worked.
-func put_on_head(folder: String) -> bool:
+## worked. `hair_density` 1 builds every hair, for close-ups (see AaaHair.density).
+func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	var new := AaaHead.new()
+	new.hair_density = hair_density
 	new.folder = folder
 	if new.mount == Transform3D.IDENTITY and not new.rebuild():
 		new.free()
@@ -379,21 +394,31 @@ func _process(delta: float) -> void:
 		var camera := get_viewport().get_camera_3d()
 		if camera != null:
 			show_level(level_at(pixels_per_metre(camera)))
-	solid_body.every = 2 if _levels.size() > 2 and _level >= _levels.size() - 1 and not far_helpers else 1
-	# What nobody can see from there is not worked out. It lets go slowly, or an arm would jump.
-	var wanted := 0.0 if _levels.size() > 1 and _level == _levels.size() and not far_helpers else 1.0
-	if _help != wanted:
-		var before := _help
-		_help = move_toward(_help, wanted, delta / FADE)
-		for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, solid_body, forearms]:
-			# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
-			if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
-				_own[helper] = helper.influence
-			helper.set("resting", _help == 0.0)
-			helper.influence = _own[helper] * (_help if _help > 0.0 else 1.0)
-			_faded[helper] = helper.influence
-		if wanted == 1.0 and _help < 0.5:
-			solid_body.settle()  # what it remembers is from before
+	var slow := not solid_body.in_engine and not far_helpers
+	solid_body.every = 2 if slow and _levels.size() > 2 and _level >= _levels.size() - 1 else 1
+	# What nobody can see from there is not worked out. An arm in a leg is seen from anywhere.
+	var last := _levels.size() > 1 and _level == _levels.size() and not far_helpers
+	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
+		_let_work(helper, not last, delta)
+	_let_work(solid_body, not last or not slow, delta)
+
+
+## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.
+func _let_work(helper: SkeletonModifier3D, works: bool, delta: float) -> void:
+	var before: float = _help.get(helper, 1.0)
+	var wanted := 1.0 if works else 0.0
+	if before == wanted:
+		return
+	var help := move_toward(before, wanted, delta / FADE)
+	_help[helper] = help
+	# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
+	if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
+		_own[helper] = helper.influence
+	helper.set("resting", help == 0.0)
+	helper.influence = _own[helper] * (help if help > 0.0 else 1.0)
+	_faded[helper] = helper.influence
+	if helper == solid_body and works and help < 0.5:
+		solid_body.settle()  # what it remembers is from before
 
 
 ## How many pixels one metre of the body has on the camera's screen, where it is nearest.

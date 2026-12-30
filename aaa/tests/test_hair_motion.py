@@ -100,9 +100,8 @@ def test_the_file_says_it_all_and_the_same_each_time(tmp_path: Path) -> None:
     assert len(data) == 16 + count * points * 16 + strands * 16
 
 
-@pytest.mark.godot
-@pytest.mark.render
-def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_path: Path) -> None:
+def _curtain(settings: Settings, tmp_path: Path) -> Platform:
+    """A project with 2000 hairs that hang from a rod, and their guides."""
     rng = np.random.default_rng(1)
     root = np.column_stack([rng.uniform(-5.0, 5.0, 2000), np.zeros(2000), rng.uniform(-0.8, 0.8, 2000)])
     points = root[:, None] + np.linspace(0.0, 1.0, 12)[None, :, None] * np.array([0.0, -25.0, 0.0])
@@ -114,6 +113,13 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     guides.make(project / "scalp.hair")
     here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
     here.import_assets()
+    return here
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_path: Path) -> None:
+    here = _curtain(settings, tmp_path)
     lines = here.build("res://addons/aaa_character/hair_motion_check.gd", ["res://scalp.hair"], rendered=True)["lines"]
     report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
     assert report["rest"] < 0.5, "hair that hangs as it was combed stays as it was combed"
@@ -127,4 +133,17 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     assert report["near"] == [True, 1.0] and report["half"][0] and 0.1 < report["half"][1] < 0.9
     assert report["shaped"] < 1.0, "a body slider moves what it lies on, also where clothes hide a part of the skin"
+    assert max(report["led"]) < 10.0, "a strand goes with the guides beside it, however many strands are built"
+    beside = report["beside"]
+    assert beside["still"] and beside["same"], "no frame waits until it is known what it lies on, and that is the same"
+    assert beside["first"] < 0.2 and beside["last"] == 1.0, "it goes over into motion bit by bit"
     assert report["far"] == [False] and report["back"] == [True] and report["gone"] == [False]
+
+
+@pytest.mark.godot
+def test_without_a_graphics_device_it_hangs_as_combed(settings: Settings, tmp_path: Path) -> None:
+    here = _curtain(settings, tmp_path)
+    lines = here.build("res://addons/aaa_character/hair_motion_check.gd", ["res://scalp.hair"])["lines"]
+    report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
+    assert report == {"device": False, "drawn": True, "guided": False}
+    assert not [line for line in lines if "ERROR" in line]

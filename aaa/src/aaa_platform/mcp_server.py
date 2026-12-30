@@ -22,7 +22,8 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import process
+from aaa_platform import physics_bench, process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
@@ -161,6 +162,14 @@ async def bake(scene: str, quality: str | None = None, texel_scale: float | None
 
 
 @server.tool()
+async def blockout_bake(scene: str, out: str | None = None, node: str = "", texel_size: float = 0.1) -> dict[str, Any]:
+    """Merges `AaaBlockout` nodes in `scene` (res:// path) into one static MeshInstance3D with ConcavePolygonShape3D
+    collision, non-overlapping lightmap UV2 (at texel_size metres) and level-metre UV1, removing the source editor
+    blockout nodes. Saves to `out` (res:// path, default overwrites `scene`)."""
+    return await _call(lambda: platform().blockout_bake(scene, out, node=node, texel_size=texel_size), _project_lock)
+
+
+@server.tool()
 async def export(
     target: str = "linux", mode: str = "release", preset: str | None = None, smoke_seconds: float | None = 3.0
 ) -> dict[str, Any]:
@@ -291,6 +300,19 @@ async def import_splats(
     0..3) from 3DGS (+Y down, +Z forward) to Godot (+Y up, -Z forward), drops splats under min_opacity, writes
     3-sigma bounds and embeds source/author/licence metadata. Default out: artifacts/splats/<name>.splat."""
     return await _call(lambda: platform().splats(ply, out, min_opacity, source, author, licence))
+
+
+@server.tool()
+async def generate_lipsync(
+    audio: str,
+    out: str | None = None,
+    text: str = "",
+    fps: int = 60,
+) -> dict[str, Any]:
+    """Analyzes a WAV file into coarticulated 12-viseme curves (.visemes.json) for AaaLipSync: acoustic formant and
+    band classification from audio alone, or English G2P + DTW forced alignment when text is given, with full
+    bilabial closure (p, b, m) and a biomechanical jaw speed limit. Default: artifacts/lipsync/<name>.visemes.json."""
+    return await _call(lambda: platform().lipsync(audio, out, text, fps))
 
 
 @server.tool()
@@ -444,6 +466,95 @@ async def measure_world_stream(
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def measure_physics_bench(
+    scenes: list[str] | None = None,
+    counts: list[int] | None = None,
+    seed: int = physics_bench.DEFAULT_SEED,
+    warmup_steps: int = physics_bench.DEFAULT_WARMUP_STEPS,
+    steps: int = physics_bench.DEFAULT_STEPS,
+    limit_ms: float = physics_bench.DEFAULT_LIMIT_MS,
+    limit_bodies: int = physics_bench.DEFAULT_LIMIT_BODIES,
+    rendered: bool = False,
+    record_fps: int | None = None,
+    keep_frames: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Benchmarks 60 Hz 3D physics (G13, addons/aaa_harness/physics_bench.gd) across falling_boxes, stacked_wall,
+    ragdolls, characters and ray_casts. Reports median/p95/max step_ms, active body counts, memory_bytes, setup
+    load_ms, engine, physics_engine, processor, thread_count, a Markdown table and limit_check against the
+    5,000-body 4 ms/step bar (reporting the truth, pass or fail). Headless unless rendered or record_fps is set;
+    record_fps captures clip.mp4 and sheet.png of the speed-colored MultiMesh debug view."""
+    return await _call(
+        lambda: platform().physics_bench(
+            scenes=scenes,
+            counts=counts,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+            out=out,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def audit_animation(
+    target: str,
+    sample_fps: float = 60.0,
+    ground_y: float = 0.0,
+    foot_sole_offset: float = 0.0,
+    plant_height_cm: float = 2.0,
+    max_slide_cm: float = 1.5,
+    max_penetration_cm: float = 0.5,
+    max_loop_pos_cm: float = 1.0,
+    max_loop_deg: float = 2.0,
+    pop_pos_cm: float = 4.0,
+    pop_deg: float = 15.0,
+    stride_velocity: list[float] | None = None,
+    foot_bones: list[str] | None = None,
+    joint_limits: dict[str, dict[str, Any]] | None = None,
+    use_default_limits: bool = True,
+    allow_root_motion_xz: bool = True,
+    plot: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Audits every Skeleton3D animation clip in a res:// scene/model or folder (addons/aaa_motion/anim_audit.gd):
+    reports planted foot slide, feet through the ground, loops that do not close, joints past limits, pops and
+    non-finite keyframes, and writes foot height/speed PNG plots. Headless."""
+    sv: tuple[float, float, float]
+    if stride_velocity is None:
+        sv = (0.0, 0.0, 0.0)
+    elif len(stride_velocity) != 3:
+        raise ToolError(json.dumps(AaaError("bad_request", "stride_velocity must be [vx, vy, vz] in m/s.").to_dict()))
+    else:
+        sv = (stride_velocity[0], stride_velocity[1], stride_velocity[2])
+    cfg = AuditConfig(
+        sample_fps=sample_fps,
+        ground_y=ground_y,
+        foot_sole_offset=foot_sole_offset,
+        plant_height_m=plant_height_cm / 100.0,
+        max_foot_slide_m=max_slide_cm / 100.0,
+        max_penetration_m=max_penetration_cm / 100.0,
+        max_loop_pos_m=max_loop_pos_cm / 100.0,
+        max_loop_rot_deg=max_loop_deg,
+        allow_root_motion_xz=allow_root_motion_xz,
+        max_pop_pos_m=pop_pos_cm / 100.0,
+        max_pop_rot_deg=pop_deg,
+        stride_velocity=sv,
+        foot_bones=tuple(foot_bones or ()),
+        joint_limits=joint_limits or {},
+        use_default_limits=use_default_limits,
+        include_traces=plot,
+    )
+    return await _call(lambda: platform().anim_audit(target, cfg, out=out, plot=plot), _project_lock)
 
 
 @server.tool()
