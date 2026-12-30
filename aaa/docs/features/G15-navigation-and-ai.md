@@ -61,3 +61,9 @@ Keep the G15 score unchanged until the cost target and integration with a charac
 Next steps, in order:
 
 1. Verify perception latency in a real scene and keep the ray budget under movement.
+
+RTX-native debug overlay (actual navigation map query): blocked, opened, reblocked. Red is unreachable, yellow is reachable; green marks the rebuilt center tile.
+
+![Initially blocked](../images/g15-nav-before.png)
+![Route opens](../images/g15-nav-open.png)
+![Route reblocked](../images/g15-nav-block.png)
