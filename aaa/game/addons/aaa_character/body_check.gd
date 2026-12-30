@@ -28,7 +28,7 @@ func _run() -> void:
 		if not FileAccess.file_exists(folder.path_join("body.json")):
 			printerr("no body in ", folder)
 			return quit(1)
-		var body := AaaBody.from(folder)
+		var body := AaaBody.from(folder, true)
 		root.add_child(body)
 		_whole = body.skin.mesh
 		_surfaces.clear()

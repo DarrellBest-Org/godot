@@ -4,11 +4,16 @@ extends SkeletonModifier3D
 ## Without it the skin wrings itself out at one of the two. The hand stays where the pose has it. For skeletons with twist
 ## bones (`LeftLowerArmTwist1` and on, as `build_body.py` makes them), before `PoseDriver3D`.
 
+## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
+var resting := false
+
 var _bones := {}  # for each side: the forearm, the hand and the twist bones
 var _of: Skeleton3D
 
 
 func _process_modification_with_delta(_delta: float) -> void:
+	if resting:
+		return
 	var rig := get_skeleton()
 	if rig == null:
 		return
