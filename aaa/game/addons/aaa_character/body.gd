@@ -4,7 +4,6 @@ extends Node3D
 
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
-const DEEP := 0.05  # metres that an animation made for somebody else leads an arm into a leg: smaller than `pixels`, nobody sees it
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
 
 var skeleton: Skeleton3D
@@ -37,9 +36,9 @@ var fixed_level := 0
 ## How far (pixels) the outline of a lighter version may be from that of the full one. Less keeps finer ones for longer.
 var pixels := 1.0
 ## Whether `solid_body`, `joint_limits` and the others work as well for somebody far away as nearby. Otherwise
-## they rest at the last level, `solid_body` only for somebody so small that an arm in a leg cannot be seen. In an engine
-## without `LimbCollisionSolver3D` it takes twenty times as long: there it rests at the last level too, and has every other
-## frame at the one before.
+## they rest at the last level, but not `solid_body`: an arm can be 27 cm deep without it, which shows at any distance. Only
+## in an engine without `LimbCollisionSolver3D`, where it takes twenty times as long, does it rest there too, and have every
+## other frame at the level before.
 var far_helpers := false
 
 var _levels: Array[Dictionary] = []  # for each version of the skin: about (from body.json), mesh, numbers
@@ -240,22 +239,19 @@ func _without_head() -> Array[PackedByteArray]:
 
 
 func _process(delta: float) -> void:
-	var size := INF
-	if _levels.size() > 1 and is_inside_tree():
-		var camera := get_viewport().get_camera_3d()
-		if camera != null:
-			size = pixels_per_metre(camera)
 	if fixed_level > 0:
 		show_level(fixed_level)
-	elif size < INF:
-		show_level(level_at(size))
+	elif _levels.size() > 1 and is_inside_tree():
+		var camera := get_viewport().get_camera_3d()
+		if camera != null:
+			show_level(level_at(pixels_per_metre(camera)))
 	var slow := not solid_body.in_engine and not far_helpers
 	solid_body.every = 2 if slow and _levels.size() > 2 and _level >= _levels.size() - 1 else 1
-	# What nobody can see from there is not worked out. An arm in a leg is seen from much farther than how a joint bends.
+	# What nobody can see from there is not worked out. An arm in a leg is seen from anywhere.
 	var last := _levels.size() > 1 and _level == _levels.size() and not far_helpers
 	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
 		_let_work(helper, not last, delta)
-	_let_work(solid_body, not last or (not slow and DEEP * size > pixels), delta)
+	_let_work(solid_body, not last or not slow, delta)
 
 
 ## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.
