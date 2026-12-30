@@ -59,3 +59,7 @@ route separately to verify camera motion and wall clearance visually.
 
 Next: capture a rendered route through narrow and open spaces, switching follow/orbit rigs and
 interleaving obstruction recovery. Verify frame-time and camera continuity alongside the visuals.
+
+### Native debug visual proof
+
+RTX PRO 6000, Forward+, 360 rendered frames: moving capsule in an actual collision corridor, follow-to-orbit switch, trauma shake. 195 frames obstructed and corrected, one maximum shape cast per frame, 20 blend frames. [Debug camera clip](../images/g30-gameplay-camera-proof.mp4) shows following, pull-in and orbit; not production art. Reproduce with `godot --path game --fixed-fps 60 --write-movie FILE.avi --script res://addons/aaa_camera/camera_visual_check.gd`.
