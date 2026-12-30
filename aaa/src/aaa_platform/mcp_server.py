@@ -376,6 +376,25 @@ async def measure_motion_blur(
 
 
 @server.tool()
+async def body_bench(
+    bodies: list[str],
+    counts: list[int] | None = None,
+    seconds: float = 4.0,
+    width: int = 1920,
+    height: int = 1080,
+    jumps: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Crowds of build_body.py people (folders) walking at 1.6 m and beyond: frame, GPU and CPU times, triangles and
+    video memory with the full body, the finest level, each its own level by size on the screen, and with the joint
+    helpers on for everybody; and the SSIM lost at each change of level. software is true when no real GPU drew it:
+    then its times mean nothing. Needs a renderer."""
+    return await _call(
+        lambda: platform().body_bench(bodies, counts, seconds, (width, height), jumps, out), _project_lock
+    )
+
+
+@server.tool()
 async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
     """POP at a mesh's automatic LOD switches: the camera dollies away from the model at the LOD threshold (pixels,
     Godot's default 1) and again with LODs off; switches are where the triangle count changes, and switch_drop is

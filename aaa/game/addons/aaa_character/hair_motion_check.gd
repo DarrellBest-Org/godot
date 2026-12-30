@@ -14,6 +14,7 @@ const SIZE := 1.1
 var _hair: AaaHair
 var _motion: AaaHairMotion
 var _stand: Node3D
+var _asked := []
 
 
 func _initialize() -> void:
@@ -47,6 +48,7 @@ func _run() -> void:
 	report.merge(first[0])
 	var second := await _swing(ball)
 	report["same"] = first[1] == second[1]
+	report["finest"] = _asked.duplicate()
 
 	_motion.wind = Vector3(5.0, 0.0, 0.0)
 	await _frames(90)
@@ -87,6 +89,8 @@ func _swing(ball: MeshInstance3D) -> Array:
 		_motion.free()
 	_motion = AaaHairMotion.new()
 	_motion.body = [ball]
+	_asked.clear()
+	_motion.finest = _asked.append
 	_hair.add_child(_motion)
 	_motion.set_process(false)
 	await _frames(30)

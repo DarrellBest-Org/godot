@@ -27,6 +27,8 @@ var net := ""
 ## What it is worn over: the skin first, and other clothes. Their hidden parts count too.
 var body: Array[MeshInstance3D] = []
 var skeleton: Skeleton3D
+## Called with true before it goes over `body`, and with false after, for meshes that are lighter from afar.
+var finest := Callable()
 ## What pushes it aside from outside, as hands do: for each the number of its bone, where it is from there, and how big.
 var balls: Array = []
 @export var active := true:
@@ -67,7 +69,7 @@ var _skins: PackedByteArray
 var _deltas: PackedByteArray
 var _samples := 0
 var _shape_names: PackedStringArray  # those that a joint moves
-var _shape_numbers := {}  # by name: which of the garment's or the skin's shapes says how much
+var _shape_numbers := {}  # by name: which of the garment's or the skin's shapes says how much, and in which mesh
 var _drawn: AaaDrawnPoses
 var _bones: Array[int] = []
 var _was: Array[Transform3D] = []
@@ -255,7 +257,7 @@ func _gather() -> void:
 		var names := _names(mesh)
 		for i in names.size():
 			if names[i] in _shape_names and not _shape_numbers.has(names[i]):
-				_shape_numbers[names[i]] = [mesh, i]
+				_shape_numbers[names[i]] = [mesh, i, mesh.mesh]
 
 
 ## Whether something else is worn just over this, or this is the inside of a hem.
@@ -358,7 +360,11 @@ func _send() -> void:
 	var begin := _gpu.is_empty()
 	# While somebody drags a slider it goes by the body as it was.
 	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
+		if finest.is_valid():
+			finest.call(true)
 		_gather()
+		if finest.is_valid():
+			finest.call(false)
 		if _points == 0:
 			_show(false)
 			return
@@ -371,7 +377,14 @@ func _send() -> void:
 	var amounts := PackedFloat32Array()
 	for named in _shape_names:
 		var from: Array = _shape_numbers[named]
-		amounts.append((from[0] as MeshInstance3D).get_blend_shape_value(from[1]) if is_instance_valid(from[0]) else 0.0)
+		if not is_instance_valid(from[0]):
+			amounts.append(0.0)
+			continue
+		var on: MeshInstance3D = from[0]
+		if on.mesh != from[2]:  # a lighter one has other numbers
+			from[1] = on.find_blend_shape_by_name(named)
+			from[2] = on.mesh
+		amounts.append(on.get_blend_shape_value(from[1]) if from[1] >= 0 else 0.0)
 	var held := PackedVector3Array()
 	for ball: Array in balls:
 		held.append(skeleton.global_transform * (_drawn.pose(ball[0]) * (ball[1] as Vector3)))

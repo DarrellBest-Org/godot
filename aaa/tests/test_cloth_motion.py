@@ -120,6 +120,8 @@ def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_p
     assert report["same"], "the same movement moves it the same way"
     assert report["wind"] > 15.0
     assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
+    assert report["narrowest_other"] == pytest.approx(report["narrowest"], abs=1.0), "a shape is known by its name"
+    assert report["finest"] == [True, False], "it goes over the finest meshes, once, and gives them back"
     assert report["ball_before"] > 5.0 and report["ball"] < 0.5, "a hand pushes the cloth out of its way"
     assert report["ball_inside"] < 1.0 and report["ball_gone"] < 2.0, "not into the body, and it comes back"
     assert report["parts"] == [2, 4, 2, 4, 1, 1, 1], "fingers belong to the arm, not to what a shirt lies on"

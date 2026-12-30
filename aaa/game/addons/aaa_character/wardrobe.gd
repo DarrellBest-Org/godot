@@ -19,6 +19,7 @@ signal taken_off(slot: StringName, part: Node3D)
 var _worn := {}  # slot -> {part, hides, undo: Array[Callable], holder}
 var _whole: Mesh
 var _trimmed: Mesh
+var _cut := {}  # skins that have been hidden in part before: {whole: {what is hidden: trimmed}}
 
 
 ## Puts a part on. What the slot held before is taken off and freed.
@@ -125,6 +126,17 @@ func worn(slot: StringName) -> Node3D:
 
 func slots() -> Array:
 	return _worn.keys()
+
+
+## Gives the body another mesh, such as a lighter one, while things are worn. [param hides] is for each slot what
+## [method wear] was given, now for the vertices of this mesh.
+func change_body(mesh: Mesh, hides: Dictionary) -> void:
+	for slot: StringName in _worn:
+		if not _worn[slot].hides.is_empty():
+			_worn[slot].hides = hides[slot]
+	_trimmed = null
+	body.mesh = mesh
+	_hide_skin()
 
 
 ## The nodes of a type in a part, itself included.
@@ -240,8 +252,19 @@ func _hide_skin() -> void:
 		all.resize(_whole.get_surface_count())
 		for surface in entry.hides.size():
 			all[surface] = _both(all[surface], entry.hides[surface])
-	_trimmed = null if all.is_empty() else trim(_whole, all)
+	_trimmed = null if all.is_empty() else _cut_out(all)
 	body.mesh = _whole if _trimmed == null else _trimmed
+
+
+## Remembered, since a body that comes and goes changes its mesh often, and hiding takes long in some engines.
+func _cut_out(hidden: Array[PackedByteArray]) -> Mesh:
+	if not _cut.has(_whole):
+		_cut[_whole] = {}
+	var known: Dictionary = _cut[_whole]
+	if not known.has(hidden):
+		known.clear()
+		known[hidden] = trim(_whole, hidden)
+	return known[hidden]
 
 
 static func _both(a: PackedByteArray, b: PackedByteArray) -> PackedByteArray:

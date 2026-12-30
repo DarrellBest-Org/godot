@@ -13,9 +13,13 @@ const TOP := 150.0  # degrees between arm and trunk at which the collarbone has 
 ## Halfway up, an arm raised to the side draws the collarbone back further than one raised to the front: half of the
 ## difference.
 @export_range(0.0, 20.0, 0.1, "degrees") var side_and_front := 7.5
+## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
+var resting := false
 
 
 func _process_modification_with_delta(_delta: float) -> void:
+	if resting:
+		return
 	var rig := get_skeleton()
 	if rig == null:
 		return

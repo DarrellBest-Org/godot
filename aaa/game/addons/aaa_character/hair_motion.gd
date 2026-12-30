@@ -22,6 +22,8 @@ var body: Array[MeshInstance3D] = []
 var skeleton: Skeleton3D
 ## The head it grows on, if it bends its neck with a body.
 var head: AaaHead
+## Called with true before it goes over `body`, and with false after, for meshes that are lighter from afar.
+var finest := Callable()
 @export var active := true:
 	set(value):
 		active = value
@@ -361,7 +363,11 @@ func _send() -> void:
 		begin = true
 	# While somebody drags a slider it goes by the skin as it was.
 	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
+		if finest.is_valid():
+			finest.call(true)
 		_gather()
+		if finest.is_valid():
+			finest.call(false)
 		_again = true
 		begin = true
 	var here := _hair.global_transform.orthonormalized()

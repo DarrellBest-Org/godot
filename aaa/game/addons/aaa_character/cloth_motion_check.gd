@@ -21,6 +21,7 @@ var _post: MeshInstance3D
 var _skirt: MeshInstance3D
 var _motion: AaaClothMotion
 var _round := 0.0
+var _asked := []
 
 
 func _initialize() -> void:
@@ -51,6 +52,7 @@ func _run() -> void:
 	report.merge(first[0])
 	var second := await _swing(args[1])
 	report["same"] = first[1] == second[1]
+	report["finest"] = _asked.duplicate()
 
 	var still := _places()
 	_motion.wind = Vector3(8.0, 0.0, 0.0)
@@ -69,6 +71,13 @@ func _run() -> void:
 	_post.set("blend_shapes/left_wide", 1.0)
 	await _frames(60)
 	report["narrowest"] = _narrowest(_places(), Vector3.ZERO) * 1000.0
+	_post.set("blend_shapes/left_wide", 0.0)
+	await _frames(240)
+	# The same with another mesh, as a lighter version is, in which that shape has another number.
+	_post.mesh = _mesh_from(about.post, ["right_none", "left_wide"])
+	_post.set("blend_shapes/left_wide", 1.0)
+	await _frames(60)
+	report["narrowest_other"] = _narrowest(_places(), Vector3.ZERO) * 1000.0
 	_post.set("blend_shapes/left_wide", 0.0)
 	await _frames(240)
 	# A ball comes to rest just off the post, where the skirt hangs, and goes away again.
@@ -141,6 +150,16 @@ func _under(about: Dictionary) -> Array:
 
 
 func _mesh(about: Dictionary, shape: String) -> MeshInstance3D:
+	var out := MeshInstance3D.new()
+	out.mesh = _mesh_from(about, [shape] if shape != "" else [])
+	out.skin = _rig.create_skin_from_rest_transforms()
+	_rig.add_child(out)
+	out.skeleton = NodePath("..")
+	return out
+
+
+## Shapes with "wide" in their name make it wider, others do nothing.
+static func _mesh_from(about: Dictionary, names: Array) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var points := _three(about.points)
@@ -159,24 +178,19 @@ func _mesh(about: Dictionary, shape: String) -> MeshInstance3D:
 	arrays[Mesh.ARRAY_WEIGHTS] = weights
 	var mesh := ArrayMesh.new()
 	var shapes: Array[Array] = []
-	if shape != "":
+	for shape: String in names:
 		mesh.add_blend_shape(shape)
 		mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
 		var wide := []
 		wide.resize(Mesh.ARRAY_MAX)
 		var moved := points.duplicate()
 		for i in moved.size():
-			moved[i] += about.wide * (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array)[i]
+			moved[i] += (about.wide if "wide" in shape else 0.0) * (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array)[i]
 		wide[Mesh.ARRAY_VERTEX] = moved
 		wide[Mesh.ARRAY_NORMAL] = arrays[Mesh.ARRAY_NORMAL]
 		shapes.append(wide)
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, shapes)
-	var out := MeshInstance3D.new()
-	out.mesh = mesh
-	out.skin = _rig.create_skin_from_rest_transforms()
-	_rig.add_child(out)
-	out.skeleton = NodePath("..")
-	return out
+	return mesh
 
 
 static func _three(numbers: Array) -> PackedVector3Array:
@@ -194,6 +208,8 @@ func _swing(net: String) -> Array:
 	_motion.net = net
 	_motion.skeleton = _rig
 	_motion.body = [_post]
+	_asked.clear()
+	_motion.finest = _asked.append
 	_skirt.add_child(_motion)
 	_motion.set_process(false)
 	await _frames(30)
