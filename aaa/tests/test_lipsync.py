@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import struct
 import time
+import zlib
 import tracemalloc
 from pathlib import Path
 
@@ -391,6 +392,28 @@ def test_python_analyzer_60s_performance_and_memory_budget(tmp_path: Path) -> No
 
 
 @pytest.mark.godot
+def _rig_mouth_landmarks(folder: Path, weights: dict[str, float]) -> tuple[np.ndarray, np.ndarray]:
+    """Resolve the packed shader rig lip landmarks before and after the reported pose."""
+    meta = json.loads((folder / "head.json").read_text(encoding="utf-8"))
+    data = (folder / "head.rig").read_bytes()
+    magic, corners, vertices, count, length = struct.unpack("<4s4I", data[:20])
+    body = zlib.decompress(data[20:])
+    assert magic == b"ARG1" and len(body) == length
+    cp = (corners + 4095) // 4096 * 4096
+    vp = (vertices + 4095) // 4096 * 4096
+    rest = np.frombuffer(body, dtype="<f4", count=vp * 4, offset=cp * 16).reshape(vp, 4)[:vertices, :3]
+    moves = np.frombuffer(body, dtype="<f2", offset=(cp + vp) * 16).reshape(count, 2, vp, 4)
+    marks = np.asarray(meta["landmarks"][48:68])
+    nearest = np.argmin(((rest[None, :, :] - marks[:, None, :]) ** 2).sum(axis=2), axis=1)
+    assert np.max(np.linalg.norm(rest[nearest] - marks, axis=1)) < 0.0001
+    before = rest[nearest].astype(np.float64)
+    after = before.copy()
+    for name, weight in weights.items():
+        if name in meta["expressions"]:
+            after += weight * moves[meta["expressions"].index(name), 0, nearest, :3].astype(np.float64)
+    return before, after
+
+
 def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp_path: Path) -> None:
     # Verify no autoload was added for lip sync (free when unused).
     proj = (settings.project / "project.godot").read_text(encoding="utf-8")
@@ -430,7 +453,19 @@ def test_godot_lipsync_runtime_drift_fallback_and_budget(settings: Settings, tmp
     oo_peak = baked["peaks"]["OO"]
     assert aa_peak.get("jawOpen", 0.0) > 0.55 and aa_peak.get("mouthSmile_L", 0.0) >= 0.6
     assert aa_peak.get("browInnerUp_L", 0.0) == pytest.approx(0.4, abs=1e-3)
-    assert pp_peak.get("mouthClose", 0.0) >= 0.95 and pp_peak.get("jawOpen", 0.0) <= 0.05
+    # Closure intent stays 1, but the packed head corrective cannot lift the lip on its own.
+    assert baked["pp_intent"] >= 0.95 and pp_peak.get("jawOpen", 0.0) <= 0.05
+    assert baked["max_unpaired_close"] <= 0.002
+    assert baked["preserved_jaw"] == pytest.approx(0.6, abs=1e-3)
+    for pose in (baked["pp_neutral"], baked["pp_over_open_jaw"]):
+        assert pose.get("jawOpen", 0.0) <= 0.05
+        assert pose.get("mouthClose", 0.0) <= pose.get("jawOpen", 0.0) + 0.002
+        before, after = _rig_mouth_landmarks(settings.project / "slices/portrait/head", pose)
+        # Inner-lip edges meet without implausible overlap; the rest scan has sub-mm mismatch.
+        for upper, lower in ((13, 19), (14, 18), (15, 17)):
+            gap = after[upper, 1] - after[lower, 1]
+            assert abs(gap) < 0.002, (gap, pose)
+        assert np.max(np.abs(after[7:11, 1] - before[7:11, 1])) < 0.002, pose
     assert oo_peak.get("mouthPucker", 0.0) > 0.50
 
     # 3. Pause & resume on AudioStreamPlayer3D (mouth holds still while paused, resumes in time),

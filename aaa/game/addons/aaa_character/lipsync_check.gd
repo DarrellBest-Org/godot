@@ -84,6 +84,8 @@ func _run() -> void:
 	var prev_jaw := 0.0
 	var max_jaw_speed := 0.0
 	var peaks := {"AA": {}, "PP": {}, "OO": {}}
+	var pp_intent := 0.0
+	var max_unpaired_close := 0.0
 	var seg_mids := _segment_midpoints(short_data["segments"])
 	for f in n_frames:
 		var t := f / fps
@@ -91,18 +93,38 @@ func _run() -> void:
 		head._process(0.0)
 		var st := _strengths(head)
 		var jaw := float(st.get("jawOpen", 0.0))
+		max_unpaired_close = maxf(max_unpaired_close, float(st.get("mouthClose", 0.0)) - jaw)
 		if f > 0:
 			max_jaw_speed = maxf(max_jaw_speed, absf(jaw - prev_jaw) * fps)
 		prev_jaw = jaw
 		for vis: String in peaks:
 			if seg_mids.has(vis) and absf(t - float(seg_mids[vis])) <= (0.6 / fps):
 				peaks[vis] = st
+				if vis == "PP":
+					pp_intent = lip.get_shape_weights()[AaaLipSync.ARKIT_SHAPES.find("mouthClose")]
+
+	# Actual shader pose on the neutral face and against an open-jaw user expression.
+	head.set_expression(&"mouthSmile_L", 0.0)
+	lip.sample_at(float(seg_mids["PP"]))
+	head._process(0.0)
+	var pp_neutral := _strengths(head)
+	head.set_expression(&"jawOpen", 0.6)
+	head._process(0.0)
+	var pp_over_open_jaw := _strengths(head)
+	var preserved_jaw := head.get_expression(&"jawOpen")
+	head.set_expression(&"jawOpen", 0.0)
+	head.set_expression(&"mouthSmile_L", 0.6)
 
 	report["baked"] = {
 		"loaded": loaded,
 		"is_fallback": lip.is_fallback(),
 		"max_jaw_speed": snappedf(max_jaw_speed, 0.001),
 		"peaks": peaks,
+		"pp_intent": pp_intent,
+		"max_unpaired_close": max_unpaired_close,
+		"pp_neutral": pp_neutral,
+		"pp_over_open_jaw": pp_over_open_jaw,
+		"preserved_jaw": preserved_jaw,
 		"user_smile_preserved": head.get_expression(&"mouthSmile_L"),
 	}
 
@@ -276,7 +298,7 @@ func _run() -> void:
 		max_clock_err_ms = maxf(max_clock_err_ms, absf(got - expected) * 1000.0)
 		if absf(got - t_pp) <= 0.012:
 			head._process(0.0)
-			late_pp = maxf(late_pp, float(_strengths(head).get("mouthClose", 0.0)))
+			late_pp = maxf(late_pp, float(drift_lip.get_shape_weights()[AaaLipSync.ARKIT_SHAPES.find("mouthClose")]))
 		if absf(got - t_aa) <= 0.012:
 			head._process(0.0)
 			late_aa = maxf(late_aa, float(_strengths(head).get("jawOpen", 0.0)))

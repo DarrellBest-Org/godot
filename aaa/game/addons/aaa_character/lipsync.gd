@@ -40,7 +40,8 @@ const ARKIT_SHAPES: PackedStringArray = [
 ## Default mapping from the 12 visemes to the 55 ARKit-named shapes. Override `viseme_map` to drive any face.
 const DEFAULT_VISEME_MAP := {
 	"sil": {},
-	"PP": {"mouthClose": 1.0, "mouthPress_L": 0.70, "mouthPress_R": 0.70, "mouthRollLower": 0.25, "mouthRollUpper": 0.20},
+	# A gentle lip press, not a tucked/rolled lip. AaaHead limits the corrective mouthClose delta to jaw travel.
+	"PP": {"mouthClose": 1.0, "mouthPress_L": 0.04, "mouthPress_R": 0.04},
 	"FF": {"jawOpen": 0.08, "mouthRollLower": 0.70, "mouthUpperUp_L": 0.35, "mouthUpperUp_R": 0.35, "mouthFunnel": 0.12},
 	"TH": {"jawOpen": 0.15, "mouthLowerDown_L": 0.20, "mouthLowerDown_R": 0.20, "mouthUpperUp_L": 0.18, "mouthUpperUp_R": 0.18, "mouthStretch_L": 0.15, "mouthStretch_R": 0.15},
 	"DD": {"jawOpen": 0.25, "mouthLowerDown_L": 0.22, "mouthLowerDown_R": 0.22, "mouthUpperUp_L": 0.20, "mouthUpperUp_R": 0.20},

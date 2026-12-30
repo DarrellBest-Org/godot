@@ -248,15 +248,22 @@ func _show() -> void:
 		if idx >= 0:
 			_ordered[idx] = _strengths[expression]
 	if _speech_active and _speech.size() == n:
-		# Bilabial closure presses the lips shut even over an open-jaw expression.
-		if _idx_mouth_close >= 0 and _idx_jaw_open >= 0:
-			var close := clampf(_speech[_idx_mouth_close], 0.0, 1.0)
-			if close > 0.0:
-				_ordered[_idx_jaw_open] *= 1.0 - close
+		# On this rig mouthClose is a corrective for jawOpen, not a standalone lip pose.
+		# A full unpaired corrective can carry the lower lip through the upper lip and nose.
+		# The speech value is closure intent: suppress a user-open jaw, blend the speech
+		# jaw as authored, then limit the corrective to the remaining actual jaw travel.
+		var close := clampf(_speech[_idx_mouth_close], 0.0, 1.0) if _idx_mouth_close >= 0 else 0.0
+		if _idx_jaw_open >= 0 and close > 0.0:
+			_ordered[_idx_jaw_open] *= 1.0 - close
 		for i in n:
+			if i == _idx_mouth_close and _idx_jaw_open >= 0:
+				continue
 			var s := _speech[i]
 			if s > 0.0:
 				_ordered[i] = clampf(_ordered[i] + s, 0.0, 1.0)
+		if _idx_mouth_close >= 0 and _idx_jaw_open >= 0 and close > 0.0:
+			var jaw := clampf(_ordered[_idx_jaw_open], 0.0, 1.0)
+			_ordered[_idx_mouth_close] = minf(clampf(_ordered[_idx_mouth_close] + close, 0.0, 1.0), jaw)
 	var look := gaze
 	if _idle != null:
 		look += _idle.drift * alive
