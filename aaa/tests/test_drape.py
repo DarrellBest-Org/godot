@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -79,3 +80,21 @@ def test_a_slider_moves_cloth_out_as_far_as_what_is_under_it() -> None:
     sew.clear(cloth, shapes, under)
     assert shapes["weight_up"][0][:, 1] == pytest.approx(0.02, abs=5e-4)
     assert (shapes["left_hip_half"][0] == 0.0).all()
+
+
+def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
+    round_, high = np.meshgrid(np.linspace(0.0, 2.0 * np.pi, 48, endpoint=False), np.linspace(0.8, 1.4, 61))
+    out = np.stack([np.sin(round_), np.zeros_like(high), np.cos(round_)], -1).reshape(-1, 3)
+    tube = 0.15 * out + np.array([0.0, 1.0, 0.0]) * high.reshape(-1, 1)
+    at = np.arange(60 * 48).reshape(60, 48)
+    beside = np.roll(at, -1, 1)
+    faces = np.concatenate(
+        [np.stack(x, -1).reshape(-1, 3) for x in ((at, beside, at + 48), (beside, beside + 48, at + 48))]
+    )
+    cloth = sew.Garment(tube, out, tube[:, :2], faces, np.arange(len(tube)), len(faces))
+    skin = SimpleNamespace(points=tube - 0.01 * out)
+    height = skin.points[:, 1]
+    hidden = sew.covered(cloth, skin, chest=1.2)  # type: ignore[arg-type]
+    assert not hidden[height < 0.8 + sew.RIDES - 0.01].any(), "a step lifts the hem"
+    assert not hidden[height > 1.4 - sew.EDGE + 0.01].any()
+    assert hidden[(height > 0.8 + sew.RIDES + 0.01) & (height < 1.4 - sew.EDGE - 0.01)].all()

@@ -144,6 +144,25 @@ def test_it_has_lighter_versions(body: Path) -> None:
     assert [level["file"] for level in levels["suit"]] == ["suit", "suit", "suit_3", "suit_4"]
 
 
+def test_nothing_solid_is_in_the_air_before_a_raised_thigh(body: Path, tools: None) -> None:
+    import build_body
+    import sew
+    from scipy.spatial import cKDTree
+
+    suit = sew.read(body, "suit")
+    joint, turn = suit.joint("LeftUpperLeg"), 100.0
+    moves = sew.mixed_shapes({name: shape[0] for name, shape in suit.shapes.items()}, turn)
+    skin = sew.leaned(suit.points + moves, sew.thighs(suit.weights, suit.names), joint, turn)
+    normals = build_body.normals(skin, suit.triangles)
+    sides = zip(joint + np.array([-0.02, -0.03, 0.0]), joint + np.array([0.12, 0.2, 0.3]), strict=True)
+    air = np.stack(np.meshgrid(*[np.arange(*side, 0.006) for side in sides]), -1).reshape(-1, 3)
+    far, near = cKDTree(skin).query(air, k=8)
+    before = ((air[:, None] - skin[near]) * normals[near]).sum(2).min(1) > 0.01
+    air = air[before & (far[:, 0] > 0.015) & (far[:, 0] < 0.045)]
+    assert len(air) > 1000
+    assert (sew.raised(suit, turn).distance(air) > 0.0).all(), "cloth would catch on it"
+
+
 def test_bones_show_through_the_skin(body: Path, tools: None) -> None:
     import anatomy
     import build_body
@@ -516,6 +535,9 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
             assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
             assert level["suit"] <= about["suit"][number]["vertices"]
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
+        *under, off = report["under"]
+        assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
+        assert off == 1.0, "and shows again without it"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4

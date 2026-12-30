@@ -46,6 +46,8 @@ var _own := {}  # how strong each of them was set to be, by others, before it le
 var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
 var _parts := {}  # what it wears of its own clothes, by slot
+var _whole := {}  # the meshes of those that are partly hidden, as they came
+var _cut := {}  # and for each of these meshes: which vertices were hidden last, and what is left of it
 var _folder := ""
 
 
@@ -116,9 +118,12 @@ static func from(folder: String, full := false) -> AaaBody:
 	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
 	out.solid_body.hands = about.get("hands", [[], []])
 	out.skeleton.add_child(out.solid_body)
-	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+	out.wardrobe.taken_off.connect(func(slot: StringName, part: Node3D) -> void:
 		if out._parts.erase(slot):
 			out._worn_meshes.erase(slot)
+			for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
+				out._show_all(mesh)
+			out._hide_under()
 			out.solid_body.worn = out._parts.values())
 	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
 	out.forearms = AaaForearms.new()
@@ -184,6 +189,7 @@ func wear(part: String, slot := &"suit") -> bool:
 		if not meshes.is_empty():
 			_worn_meshes[slot] = meshes
 		solid_body.worn = _parts.values()
+		_hide_under()
 		if info.get("sewn", {}).has(part):
 			_sewn(model, part)
 		return true
@@ -209,13 +215,44 @@ func _sewn(model: Node3D, part: String) -> void:
 
 ## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
 func covered_by(part: String) -> PackedByteArray:
+	return _picked(_levels[_level - 1].numbers, info.covered.get(part, []))
+
+
+static func _picked(numbers: PackedVector2Array, wanted: Array) -> PackedByteArray:
 	var listed := {}
-	for number: float in info.covered.get(part, []):
+	for number: float in wanted:
 		listed[int(number)] = true
 	var out := PackedByteArray()
-	for number: Vector2 in _levels[_level - 1].numbers:
+	for number in numbers:
 		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
 	return out
+
+
+## Leaves out of each of its clothes what others worn over it cover, or a shirt under a shirt shows where an arm presses
+## them together.
+func _hide_under() -> void:
+	for slot: StringName in _parts:
+		var wanted := []
+		for over: String in _parts.values():
+			wanted.append_array(info.get("covered_parts", {}).get(over, {}).get(_parts[slot], []))
+		for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			_show_all(mesh)
+			if wanted.is_empty() or mesh.mesh.get_surface_count() != 1:
+				continue
+			var numbers: Variant = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
+			if numbers != null:
+				var known: Array = _cut.get(mesh.mesh, [])
+				if known.is_empty() or known[0] != wanted:  # a level that comes and goes must not cost this each time
+					known = [wanted, AaaWardrobe.trim(mesh.mesh, [_picked(numbers, wanted)])]
+					_cut[mesh.mesh] = known
+				_whole[mesh] = mesh.mesh
+				mesh.mesh = known[1]
+
+
+func _show_all(mesh: MeshInstance3D) -> void:
+	if _whole.has(mesh):
+		mesh.mesh = _whole[mesh]
+		_whole.erase(mesh)
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
@@ -312,7 +349,9 @@ func show_level(number: int) -> void:
 		var part := wardrobe.worn(slot)
 		if part != null:
 			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
+			_whole.erase(worn)
 			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][number - 1])
+	_hide_under()
 	for driver: SkeletonModifier3D in driving:
 		driver.active = true
 
