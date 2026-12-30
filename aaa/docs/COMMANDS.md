@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa lod-gate res://PATH ... [--max-drop D] [--threshold PX]` | The LOD gate: `lod-pop` for every model under the folders or models given that is imported with automatic LODs (`meshes/generate_lods=true`), worst `worst_switch_drop` first; exit 1 when any is over `--max-drop` (G1's POP budget, 0.02) or a run failed. On an RTX 3080 about 27 s for the first model and 7 s a model after (the pool's kit and Poly Haven folders, 62 models: 7 min 20 s) |
+| `aaa body-bench BODY ... [--counts N ...] [--seconds S] [--size W H] [--no-jumps] [--out DIR]` | How many people from `build_body.py` (their folders) fit into a frame: crowds of 1, 10, 25 and 50 walk in rows from 1.6 m on, each measured four ways: the full body for everybody (Godot's own levels of detail thin its triangles out), level 1 for everybody, each its own level, and the same with the joint helpers on for all. Frame, GPU and render CPU times, `poses_ms` (a frame without drawing: poses, helpers, scripts), triangles with shadows, vertices that follow the bones, video memory. `jumps` gives the SSIM lost at each change of level, as `lod-pop` does, for the picture and for the part that the person fills. `software: true` means that no graphics card drew it and its times say nothing. Bodies outside the project need `AAA_ALLOW_PATHS`. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
@@ -104,6 +105,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `lod_gate` | service (`tests/test_lod_pop.py`, the old tyre folder and the pool gable) | CLI `aaa lod-gate` too |
+| `body_bench` | service (`tests/test_body.py`, a crowd of three) | CLI `aaa body-bench` too |
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
@@ -1641,6 +1643,25 @@ body.wear("suit")                                    # the shirt (or --suit vest
 body.put_on_head("res://people/anna/head")           # it bends with the neck by itself
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
+
+The full body stays what everything is made from and measured on. A game shows lighter versions, which `build_body.py` makes
+with it (`thinner.py`) from the same measurements:
+
+| `body.level` | Triangles of skin + plain head | Vertices | Off by at most | Shown from about, 1080 pixels high, 50 degrees |
+|---|---|---|---|---|
+| 0, `body.glb` | 73,600 + 33,700 | 56,000 | | `AaaBody.from(folder, true)` only |
+| 1, `body_1.glb` | 50,000 + 20,000 | 36,800 | 0.5 mm | close-up |
+| 2, `body_2.glb` | 25,000 + 10,000 | 18,800 | 1.5 mm | 1.8 m |
+| 3, `body_3.glb` | 11,000 + 4,500 | 8,600 | 3 mm | 3.8 m |
+| 4, `body_4.glb` | 3,500 + 1,500 | 3,000 | 8 mm | 10.5 m |
+
+A lighter version has some of the full one's points, and none is moved, so maps, bones, sliders, joint shapes, the neck's ring
+and the list of covered skin stay right. "Off" is what 99.9% of the skin stays within, in bent poses and other sizes too.
+`AaaBody` picks the level by the size on the screen, so that it is no more than `pixels` (1) off, and its suit goes with it.
+`fixed_level` keeps one. At level 3 `solid_body` works every other frame, and at level 4 the five helpers below rest;
+`far_helpers = true` keeps them all at work. The level goes by the camera of the viewport that the body is in. Real heads, hair
+and clothes sewn from patterns have no lighter versions yet. `body_levels_check.gd` compares the levels, `aaa body-bench` times
+them.
 
 Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they bend, and the shirt and shorts with them:
 `bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In

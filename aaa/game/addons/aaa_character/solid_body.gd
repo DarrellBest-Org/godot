@@ -13,6 +13,7 @@ const LEAN := 1.1  # the most (radians) that a hand turns in the wrist to lie on
 const HOME := 0.12  # seconds in which most of the way back to the animation is done
 const AHEAD := 0.08  # seconds that an arm looks ahead, and takes to give way
 const CUT := 0.3  # metres that a hand moves in one frame only when the animation jumps
+const ROOM := 0.05  # metres that a push moves an arm at most before what is near it is looked for again
 const START := 150.0  # and how fast (metres a second, every second) it speeds up only then: twice a boxer's punch
 
 ## For each bone the tube of skin around it: `low` and `high` along the bone, whether it `ends` there, and `far`, how far
@@ -28,6 +29,8 @@ var hands := [[], []]:
 	set(value):
 		hands = value
 		_of = null
+## Works out only one frame in so many, for people farther away. In between an arm is on its way to where it was pushed.
+var every := 1
 ## Which clothes the body wears of those that its tubes know, such as "suit".
 var worn: Array = []:
 	set(value):
@@ -44,9 +47,18 @@ var strengths := {}:
 		strengths = value
 		_of = null
 
+static var _made := 0
+
+var _turn := 0  # which of `every` frames this is
+var _since := 0.0  # seconds since an arm was last worked out
 var _of: Skeleton3D
 var _solids: Array[Dictionary] = []
 var _arms: Array[Dictionary] = []
+
+
+func _init() -> void:
+	_made += 1
+	_turn = _made  # so that not everybody has the same frame
 
 
 ## Forgets where the arms were, for a pose that has nothing to do with the last one.
@@ -95,7 +107,20 @@ func _find(rig: Skeleton3D) -> void:
 			bent.append(PackedFloat32Array())
 			for row: Array in knee[1]:
 				bent[-1].append_array(PackedFloat32Array(row))
+		# The farthest that the skin is at any height between two rows, all around: past that nothing need be looked up.
+		var rim := PackedFloat32Array()
+		for row in tube.far.size():
+			var widest := 0.0
+			for column in columns:
+				var more := 0.0
+				for table in bent:
+					more = maxf(more, table[row * columns + column])
+				widest = maxf(widest, far[row * columns + column] + more)
+			if row > 0:
+				rim[row - 1] = maxf(rim[row - 1], widest)
+			rim.append(widest)
 		_solids.append({
+			"rim": rim,
 			"bent": bent, "below": rig.find_bone(bone.replace("Upper", "Lower")), "angles": angles, "bend": 0.0,
 			"bone": at, "low": float(tube.low), "high": high, "ends": bool(tube.ends), "round": "Leg" in bone,
 			"far": far, "rows": tube.far.size(), "columns": columns, "most": most + (0.03 if not bent.is_empty() else 0.0),
@@ -121,9 +146,17 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	if rig != _of:
 		_find(rig)
-	_place(rig, delta)
+	_since += delta
+	if delta > 0.0:
+		_turn = (_turn + 1) % every
+	if (_turn > 0 or (every > 1 and delta == 0.0)) and _arms.all(func(arm: Dictionary) -> bool: return arm.has("now")):
+		for arm in _arms:
+			_push(rig, arm, arm.by, _turn % every)
+		return
+	_place(rig, _since)
 	for arm in _arms:
-		_clear(rig, arm, delta)
+		_clear(rig, arm, _since)
+	_since = 0.0
 
 
 func _place(rig: Skeleton3D, delta := 1.0) -> void:
@@ -160,6 +193,9 @@ func _clear(rig: Skeleton3D, arm: Dictionary, delta: float) -> void:
 		arm.from_wrist.append(rig.get_bone_global_pose(ball[0]) * (ball[1] as Vector3) - hand.origin)
 		arm.reach = maxf(arm.reach, arm.from_wrist[-1].length())
 	arm.ahead = hand.basis.y.normalized()  # to the fingertips
+	arm.wide = 0.0  # of a ball around the hand, whose middle is halfway to its fingertips
+	for k in arm.balls.size():
+		arm.wide = maxf(arm.wide, arm.from_wrist[k].distance_to(arm.ahead * arm.reach * 0.5) + arm.balls[k][2])
 	var pose: Array[Vector3] = [lower.origin, hand.origin, hand.origin + arm.ahead * arm.reach]
 	var by: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]  # how far elbow, wrist and fingertips move
 	var jumped := arm.has("pose") and _jumps(arm, pose[1], delta)
@@ -208,15 +244,31 @@ func _clear(rig: Skeleton3D, arm: Dictionary, delta: float) -> void:
 		arm.step = pose[1] - arm.pose[1] if arm.has("pose") and not jumped else Vector3.ZERO
 		arm.pose = pose
 		arm.was = upper.origin
+	arm.last = arm.get("now", by)
+	arm.now = by.duplicate()
+	_push(rig, arm, by, 0)
+
+
+## Moves elbow, wrist and fingertips by so much, or on the way there from the last time: `step` counts the frames since.
+func _push(rig: Skeleton3D, arm: Dictionary, by: Array[Vector3], step: int) -> void:
+	if every > 1 and arm.has("last"):
+		by = by.duplicate()
+		for k in 3:
+			by[k] = (arm.last[k] as Vector3).lerp(by[k], (step + 1.0) / every)
 	if by[0] == Vector3.ZERO and by[1] == Vector3.ZERO and by[2] == Vector3.ZERO:
 		return
+	var upper := rig.get_bone_global_pose(arm.bones[0])
+	var lower := rig.get_bone_global_pose(arm.bones[1])
+	var hand := rig.get_bone_global_pose(arm.bones[2])
+	var ahead := hand.basis.y.normalized()
+	var pose: Array[Vector3] = [lower.origin, hand.origin, hand.origin + ahead * arm.reach]
 	var up := rig.get_bone_global_pose(rig.get_bone_parent(arm.bones[0])).basis.get_rotation_quaternion()
 	var shoulder := upper.origin
 	var elbow := pose[0] + by[0]
 	var wrist := pose[1] + by[1]
 	var first := Quaternion((pose[0] - shoulder).normalized(), (elbow - shoulder).normalized()) * upper.basis.get_rotation_quaternion()
 	var second := Quaternion((pose[1] - pose[0]).normalized(), (wrist - elbow).normalized()) * lower.basis.get_rotation_quaternion()
-	var third := Quaternion(arm.ahead, (pose[2] + by[2] - wrist).normalized()) * hand.basis.get_rotation_quaternion()
+	var third := Quaternion(ahead, (pose[2] + by[2] - wrist).normalized()) * hand.basis.get_rotation_quaternion()
 	rig.set_bone_pose_rotation(arm.bones[0], up.inverse() * first)
 	rig.set_bone_pose_rotation(arm.bones[1], first.inverse() * second)
 	rig.set_bone_pose_rotation(arm.bones[2], second.inverse() * third)
@@ -239,17 +291,20 @@ func _solve(arm: Dictionary, pose: Array[Vector3], by: Array[Vector3]) -> void:
 	var elbow := pose[0] + by[0]
 	var wrist := pose[1] + by[1]
 	var tip := pose[2] + by[2]
-	var near: Array[Dictionary] = []
-	for solid in _solids:
-		var at: Vector3 = solid.back * wrist
-		if at.distance_to(Vector3(0.0, clampf(at.y, solid.low, solid.high), 0.0)) < solid.most + maxf(second, reach) + 0.05:
-			near.append(solid)
+	var beside: Array[Dictionary] = []  # what the forearm can touch
+	var around: Array[Dictionary] = []  # and the hand
+	var wide: float = arm.wide
 	var still := by[0] == Vector3.ZERO and by[1] == Vector3.ZERO and by[2] == Vector3.ZERO
 	for i in ROUNDS:
 		var moved := false
+		if i == 0 or not beside.is_empty() or not around.is_empty():
+			beside = _near(0.5 * (elbow + wrist), 0.5 * second + forearm[0] + gap)
+			around = _near(0.5 * (wrist + tip), wide + gap)
+		if beside.is_empty() and around.is_empty() and still:
+			break
 		for t in forearm.size():
 			var at := t / (forearm.size() - 1.0)
-			var push := _out(near, elbow.lerp(wrist, at), forearm[t] + gap)
+			var push := _out(beside, elbow.lerp(wrist, at), forearm[t] + gap)
 			if push != Vector3.ZERO:
 				moved = true
 				var share := (1.0 - at) * (1.0 - at) + at * at
@@ -258,7 +313,7 @@ func _solve(arm: Dictionary, pose: Array[Vector3], by: Array[Vector3]) -> void:
 				tip += push * at / share
 		var turn := Quaternion(ahead, (tip - wrist).normalized())
 		for k in balls.size():
-			var push := _out(near, wrist + turn * balls[k], arm.balls[k][2] + gap)
+			var push := _out(around, wrist + turn * balls[k], arm.balls[k][2] + gap)
 			if push != Vector3.ZERO:
 				moved = true
 				var at := clampf(balls[k].dot(ahead) / reach, 0.0, 1.0)
@@ -298,6 +353,17 @@ func _solve(arm: Dictionary, pose: Array[Vector3], by: Array[Vector3]) -> void:
 	by[2] = tip - pose[2]
 
 
+## The solids that a ball of this size can touch, with some room for what it is pushed in one go.
+func _near(point: Vector3, thick: float) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for solid in _solids:
+		var at: Vector3 = solid.back * point
+		var level := clampf(at.y, solid.low, solid.high)
+		if absf(at.y - level) < thick + ROOM and at.distance_to(Vector3(0.0, level, 0.0)) < solid.most + thick + ROOM:
+			out.append(solid)
+	return out
+
+
 ## The way out of the body for a ball at a point of the skeleton's space, or zero.
 func _out(solids: Array[Dictionary], point: Vector3, thick: float) -> Vector3:
 	var out := Vector3.ZERO
@@ -323,6 +389,8 @@ func _depth(solid: Dictionary, at: Vector3, thick: float) -> float:
 	if away > solid.most + thick:
 		return 0.0
 	var row: float = (level - solid.low) / (solid.high - solid.low) * (solid.rows - 1)
+	if away > solid.rim[mini(int(row), solid.rows - 2)] + thick:
+		return 0.0
 	var n: int = solid.columns
 	var column := fposmod(atan2(at.x, at.z) / TAU, 1.0) * n
 	var skin := _at(solid.far, row, column, solid.rows, n)
