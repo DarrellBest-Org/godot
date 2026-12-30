@@ -263,6 +263,60 @@ TEST_CASE("[SceneTree][LimbCollisionSolver3D] With an interval the limb still mo
 	CHECK(farthest < 0.01);
 }
 
+TEST_CASE("[SceneTree][LimbCollisionSolver3D] After a reset nothing of the last pose is left, in a skipped frame either") {
+	for (const int interval : { 1, 2, 4 }) {
+		for (int phase = 0; phase < interval; phase++) {
+			for (const double delta : { FRAME, 0.0 }) {
+				Rig rig;
+				rig.solver->set_interval(interval);
+				for (int i = 0; i < 12 + phase; i++) {
+					rig.pose(60);
+					rig.solver->solve(rig.skeleton, FRAME);
+				}
+				// From inside the trunk to a pose that touches nothing: it stays as it is, now and in the frames after.
+				rig.solver->reset();
+				for (int i = 0; i < 6; i++) {
+					rig.pose(5);
+					const Vector3 hand = rig.at(rig.hand);
+					rig.solver->solve(rig.skeleton, i == 0 ? delta : FRAME);
+					CHECK(rig.at(rig.hand).distance_to(hand) < 0.00001);
+				}
+				// And from there into the trunk: it comes out at once, and stays out.
+				rig.solver->reset();
+				for (int i = 0; i < 6; i++) {
+					rig.pose(60);
+					rig.solver->solve(rig.skeleton, i == 0 ? delta : FRAME);
+					CHECK(rig.depth() < 0.001);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("[SceneTree][LimbCollisionSolver3D] Times and settings that are not finite are refused") {
+	Rig rig;
+	const double speed = rig.solver->get_return_speed();
+	const double bend = rig.solver->get_max_end_bend();
+	rig.pose(60);
+	rig.solver->solve(rig.skeleton, FRAME);
+	const Vector3 out = rig.at(rig.hand);
+	ERR_PRINT_OFF;
+	for (const double wrong : { Math::NaN, Math::INF, -Math::INF }) {
+		rig.solver->set_return_speed(wrong);
+		rig.solver->set_max_end_bend(wrong);
+		CHECK(rig.solver->get_return_speed() == speed);
+		CHECK(rig.solver->get_max_end_bend() == bend);
+		rig.pose(60);
+		const Vector3 hand = rig.at(rig.hand);
+		rig.solver->solve(rig.skeleton, wrong);
+		CHECK(rig.at(rig.hand) == hand);
+	}
+	ERR_PRINT_ON;
+	rig.pose(60);
+	rig.solver->solve(rig.skeleton, FRAME);
+	CHECK(rig.at(rig.hand).distance_to(out) < 0.001);
+}
+
 TEST_CASE("[SceneTree][LimbCollisionSolver3D] Wrong descriptions are refused") {
 	Rig rig;
 	ERR_PRINT_OFF;

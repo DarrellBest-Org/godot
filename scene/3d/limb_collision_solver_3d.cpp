@@ -486,6 +486,7 @@ double LimbCollisionSolver3D::get_margin() const {
 }
 
 void LimbCollisionSolver3D::set_return_speed(double p_speed) {
+	ERR_FAIL_COND(!Math::is_finite(p_speed));
 	return_speed = MAX(p_speed, 0.0);
 }
 
@@ -494,6 +495,7 @@ double LimbCollisionSolver3D::get_return_speed() const {
 }
 
 void LimbCollisionSolver3D::set_max_end_bend(double p_angle) {
+	ERR_FAIL_COND(!Math::is_finite(p_angle));
 	max_end_bend = CLAMP(p_angle, 0.0, Math::PI);
 }
 
@@ -512,20 +514,14 @@ int LimbCollisionSolver3D::get_interval() const {
 
 void LimbCollisionSolver3D::solve(Skeleton3D *p_skeleton, double p_delta) {
 	ERR_FAIL_NULL(p_skeleton);
-	ERR_FAIL_COND(p_delta < 0.0);
+	ERR_FAIL_COND(!Math::is_finite(p_delta) || p_delta < 0.0);
 	if (tubes.is_empty() || limbs.is_empty() || !_are_bones_valid(p_skeleton)) {
 		return;
 	}
 	const uint64_t id = p_skeleton->get_instance_id();
 	if (skeleton_id != id) { // What it remembers is about another one.
 		skeleton_id = id;
-		for (Tube &tube : tubes) {
-			tube.placed = false;
-		}
-		for (Limb &limb : limbs) {
-			limb.has_pose = limb.has_goal = limb.has_shown = false;
-		}
-		elapsed = 0.0;
+		reset();
 	}
 
 	elapsed += p_delta;
@@ -555,9 +551,13 @@ void LimbCollisionSolver3D::solve(Skeleton3D *p_skeleton, double p_delta) {
 }
 
 void LimbCollisionSolver3D::reset() {
-	for (Limb &limb : limbs) {
-		limb.has_goal = false;
+	for (Tube &tube : tubes) {
+		tube.placed = false;
 	}
+	for (Limb &limb : limbs) {
+		limb.has_pose = limb.has_goal = limb.has_shown = false; // Without the last, the next frame is not skipped.
+	}
+	elapsed = 0.0;
 }
 
 double LimbCollisionSolver3D::get_limb_depth(Skeleton3D *p_skeleton, int p_limb) const {

@@ -101,7 +101,7 @@
 		<method name="reset">
 			<return type="void" />
 			<description>
-				Forgets where the limbs were. Call this when the pose has nothing to do with the last one. A jump of the end bone is noticed without it.
+				Forgets where the limbs were. Call this when the pose has nothing to do with the last one. The next [method solve] then starts afresh, also in a frame that [member interval] would skip. A jump of the end bone is noticed without it, but only when the limb is next solved.
 			</description>
 		</method>
 		<method name="set_tube_bend">
