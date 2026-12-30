@@ -68,7 +68,6 @@ func _crowd(pictures: String, folders: PackedStringArray, way: String, count: in
 		var now := Time.get_ticks_usec()
 		frames.append((now - last) / 1000.0)
 		last = now
-		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
 		drawing.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport) + RenderingServer.get_frame_setup_time_cpu())
 	var triangles := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 	# Without drawing: what the poses, the helpers and the rest of the scripts take.
@@ -82,6 +81,22 @@ func _crowd(pictures: String, folders: PackedStringArray, way: String, count: in
 		last = now
 	RenderingServer.render_loop_enabled = true
 	await process_frame
+	# The graphics card slows down when it waits for the scripts, and then all looks slow on it. So it is timed without the
+	# helpers: people still move, and it has the same to draw.
+	for body in _people:
+		for helper: SkeletonModifier3D in [body.joint_limits, body.pelvis, body.collarbones, body.solid_body, body.forearms]:
+			helper.active = false
+	var light := PackedFloat32Array()
+	await _walk(0.3)
+	began = Time.get_ticks_usec()
+	last = began
+	while last - began < seconds * 1e6 or light.size() < 5:
+		await process_frame
+		_step()
+		var now := Time.get_ticks_usec()
+		light.append((now - last) / 1000.0)
+		last = now
+		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
 	var levels := {}
 	var vertices := 0  # that follow the bones and shapes in each frame
 	for body in _people:
@@ -92,6 +107,7 @@ func _crowd(pictures: String, folders: PackedStringArray, way: String, count: in
 	var report := {
 		"way": way, "people": count, "frames": frames.size(), "gpu": RenderingServer.get_video_adapter_name(),
 		"frame_ms": _middle(frames), "frame_ms_p95": _middle(frames, 0.95), "gpu_ms": _middle(gpu),
+		"frame_ms_no_helpers": _middle(light),
 		"render_cpu_ms": _middle(drawing), "poses_ms": _middle(alone.slice(5)),
 		"triangles": triangles, "vertices": vertices,
 		"video_memory_mb": snappedf(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0, 0.1),

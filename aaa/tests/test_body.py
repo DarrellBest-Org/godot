@@ -530,7 +530,10 @@ def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path:
     assert set(crowds) == {"full", "finest", "levels", "levels, all helpers"}
     assert crowds["full"]["vertices"] > crowds["finest"]["vertices"] > 2 * crowds["levels"]["vertices"] > 0
     assert min(crowds["full"]["triangles"], crowds["finest"]["triangles"]) > crowds["levels"]["triangles"] > 0
-    assert all(crowd["frame_ms"] > 0 and crowd["poses_ms"] > 0 and crowd["people"] == 3 for crowd in crowds.values())
+    assert all(
+        crowd["frame_ms"] > 0 and crowd["frame_ms_no_helpers"] > 0 and crowd["gpu_ms"] > 0 and crowd["people"] == 3
+        for crowd in crowds.values()
+    )
     assert [(jump["from"], jump["to"]) for jump in report["jumps"]] == [(1, 2), (2, 3), (3, 4)]
     away = [jump["metres"] for jump in report["jumps"]]
     assert away == sorted(away)
