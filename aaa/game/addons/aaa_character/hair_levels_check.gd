@@ -6,8 +6,8 @@ extends SceneTree
 ##     godot --path game --script res://addons/aaa_character/hair_levels_check.gd -- <body folder> <groom>
 ##
 ## The groom is in metres from the bone "Head". Prints "BUILD HAIR LEVELS {json}": for each way of the camera which levels were
-## shown, how far (mm) the hair of the two ever was apart, how deep it was in the skin of each, and how many times a point lay
-## against it. In the middle of each way both are gone over again, as after a change of clothes.
+## shown, how far (mm) the hair of the two ever was apart, how deep it was in the skin of each, how many times a point lay
+## against it, and how far a bone was from where it was drawn. In the middle of each way both are gone over again, as after a change of clothes.
 
 const STEP := 1.0 / 60.0
 const FRAMES := 240
@@ -53,6 +53,9 @@ func _run() -> void:
 		motion.set_process(false)
 		_bodies.append(body)
 		_motions.append(motion)
+	# A new mesh makes the skeleton work once more, which rounds its bones otherwise, and a lock that is squeezed by an arm can
+	# then slip to its other side. What is asked here is what the levels do to the hair of one and the same movement.
+	_motions[1].set("_drawn", _motions[0].get("_drawn"))
 	var report := {}
 	for way: String in ["out", "back", "to and fro", "cuts"]:
 		report[way] = await _walk(way)
@@ -61,7 +64,7 @@ func _run() -> void:
 
 
 func _walk(way: String) -> Dictionary:
-	var out := {"levels": {}, "apart": 0.0, "deep": [0.0, 0.0], "touched": 0}
+	var out := {"levels": {}, "apart": 0.0, "deep": [0.0, 0.0], "touched": 0, "bones": 0.0}
 	for frame in FRAMES:
 		var share := frame / (FRAMES - 1.0)
 		var away: float = {
@@ -84,6 +87,7 @@ func _walk(way: String) -> Dictionary:
 				motion.set("_changed", -1000)
 		await RenderingServer.frame_post_draw
 		out.levels[_bodies[1].level] = true
+		out.bones = maxf(out.bones, _bones_off(_bodies[0], _motions[0]))  # the other one goes by the same
 		var places: Array[PackedFloat32Array] = []
 		for i in 2:
 			var found := _hair(_motions[i])
@@ -95,6 +99,22 @@ func _walk(way: String) -> Dictionary:
 			out.apart = maxf(out.apart, absf(places[0][i] - places[1][i]) * 1000.0)
 	out.levels = out.levels.keys()
 	return out
+
+
+## How far (mm) a bone that the hair goes by is from where the skin was drawn with it, after all modifiers of the skeleton.
+func _bones_off(body: AaaBody, motion: AaaHairMotion) -> float:
+	var most := 0.0
+	var skin := body.skin.skin
+	var drawn := body.skin.get_skin_reference().get_skeleton()
+	var used: Array[int] = motion.get("_bones")
+	var posed: Array[Transform3D] = motion.call("_posed")
+	for i in skin.get_bind_count():
+		var named := skin.get_bind_name(i)
+		var bone := body.skeleton.find_bone(named) if named != &"" else skin.get_bind_bone(i)
+		var at := body.skeleton.get_bone_global_rest(bone).origin
+		if bone in used:
+			most = maxf(most, (posed[used.find(bone)] * at).distance_to(body.skeleton.global_transform * RenderingServer.skeleton_bone_get_transform(drawn, i) * at) * 1000.0)
+	return most
 
 
 ## Where its guides are, how deep (mm) the free part of any is in what it lies on, and how many points lie against it.

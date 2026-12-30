@@ -50,8 +50,8 @@ var finest := Callable()
 ## Metres from the camera, with a field of view of 75 degrees, at which it stands still again: a head is then a few
 ## dozen pixels high. It goes over into that bit by bit. 0 for never.
 @export_range(0.0, 100.0, 0.5) var far := 15.0
-## Goes over the skin and clothes at once and not on another thread, about a sixth of a second in which the game stands still:
-## for films and tests, which have to be the same each time.
+## Goes over the skin and clothes at once and not on another thread, some tenths of a second in which the game stands still: for
+## films and tests, which have to be the same each time.
 @export var at_once := false
 
 var _hair: AaaHair
@@ -110,6 +110,8 @@ func _exit_tree() -> void:
 		RenderingServer.frame_pre_draw.disconnect(_send)
 	if _search != null and _search.task != -1:
 		_search.stop = true
+		while not WorkerThreadPool.is_task_completed(_search.task):
+			RenderingServer.force_sync()  # it may be waiting for a mesh, which this thread has to hand over
 		WorkerThreadPool.wait_for_task_completion(_search.task)
 	_search = null
 	_found = false
@@ -220,7 +222,7 @@ func _show(on: bool) -> void:
 		_hair.custom_aabb = AABB()
 
 
-## What is gone over on another thread, so that no frame waits for it: copies, and nothing of the scene.
+## What is gone over on another thread, so that no frame waits for it: copies, and nothing of the scene but the meshes.
 class Search:
 	var meshes: Array[Dictionary] = []
 	var near: AABB
@@ -243,7 +245,8 @@ func _gather() -> void:
 	_take(search)
 
 
-## Reads the meshes: some milliseconds.
+## What it needs of the scene. The meshes themselves are read where they are sifted: to unpack the shapes of a body takes
+## longer than all the rest.
 func _collect() -> Search:
 	_stale = false
 	var search := Search.new()
@@ -287,22 +290,12 @@ func _collect() -> Search:
 			if property.name.begins_with("blend_shapes/"):
 				names.append(property.name.trim_prefix("blend_shapes/"))
 		var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
-		var surfaces := []
-		for surface in mesh.mesh.get_surface_count():
-			var arrays := mesh.mesh.surface_get_arrays(surface)
-			if arrays[Mesh.ARRAY_NORMAL] == null:
-				continue
-			var shapes := []
-			var all_shapes := []  # slow to ask for
-			for i in mesh.get_blend_shape_count():
-				var much := mesh.get_blend_shape_value(i)
-				if much != 0.0 and not names[i].begins_with("left_") and not names[i].begins_with("right_"):
-					if all_shapes.is_empty():
-						all_shapes = mesh.mesh.surface_get_blend_shape_arrays(surface)
-					shapes.append([much, all_shapes[i][Mesh.ARRAY_VERTEX]])
-			surfaces.append([arrays, shapes])
+		var shapes := {}
+		for i in mesh.get_blend_shape_count():
+			if mesh.get_blend_shape_value(i) != 0.0 and not names[i].begins_with("left_") and not names[i].begins_with("right_"):
+				shapes[i] = mesh.get_blend_shape_value(i)
 		search.meshes.append({
-			"surfaces": surfaces, "bound": bound, "binds": binds, "rest": rest, "neck": neck, "built_at_rest": built_at_rest,
+			"mesh": mesh.mesh, "shapes": shapes, "bound": bound, "binds": binds, "rest": rest, "neck": neck, "built_at_rest": built_at_rest,
 			"own": 1.0 if head != null and head.is_ancestor_of(mesh) else 0.0,
 			"relative": source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE,
 		})
@@ -322,7 +315,7 @@ func _take(search: Search) -> void:
 	_samples = _skin.size() / SKIN_BYTES
 
 
-## The long part: a sixth of a second for a body and its clothes.
+## The long part: some tenths of a second for a body and its clothes.
 static func _sift(search: Search) -> void:
 	var cells := {}
 	var near := search.near
@@ -335,9 +328,18 @@ static func _sift(search: Search) -> void:
 		var relative: bool = mesh.relative
 		var own: float = mesh.own
 		var mine := {}
-		for surface: Array in mesh.surfaces:
-			var arrays: Array = surface[0]
-			var shapes: Array = surface[1]
+		var from: Mesh = mesh.mesh
+		for surface in from.get_surface_count():
+			if search.stop:
+				return
+			var arrays := from.surface_get_arrays(surface)
+			if arrays[Mesh.ARRAY_NORMAL] == null:
+				continue
+			var shapes := []
+			if not (mesh.shapes as Dictionary).is_empty():
+				var moved := from.surface_get_blend_shape_arrays(surface)
+				for i: int in mesh.shapes:
+					shapes.append([mesh.shapes[i], moved[i][Mesh.ARRAY_VERTEX]])
 			var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(places.size()))
@@ -463,8 +465,8 @@ func _send() -> void:
 		if not at_once:
 			_search.task = WorkerThreadPool.add_task(_sift.bind(_search), false, "AaaHairMotion")
 	var begin := false
-	if _search != null and (at_once or WorkerThreadPool.is_task_completed(_search.task)):
-		if at_once and _search.task == -1:
+	if _search != null and (_search.task == -1 or WorkerThreadPool.is_task_completed(_search.task)):
+		if _search.task == -1:
 			_sift(_search)
 		else:
 			WorkerThreadPool.wait_for_task_completion(_search.task)

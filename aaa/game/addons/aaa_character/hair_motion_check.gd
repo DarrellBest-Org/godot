@@ -43,6 +43,9 @@ func _run() -> void:
 	_hair.groom = args[0]
 	_hair.scale = Vector3.ONE * SIZE
 	_stand.add_child(_hair)
+	if RenderingServer.get_rendering_device() == null:
+		await _without_device()
+		return
 	var report := {}
 	var first := await _swing(ball)
 	report.merge(first[0])
@@ -86,6 +89,20 @@ func _run() -> void:
 	await _frames(2)
 	report["gone"] = [material.get_shader_parameter("guided")]
 	print("BUILD HAIR MOTION ", JSON.stringify(report))
+	quit(0)
+
+
+## As in the Compatibility renderer: it hangs as it was combed, whatever is asked of it.
+func _without_device() -> void:
+	_motion = AaaHairMotion.new()
+	_hair.add_child(_motion)
+	_motion.wind = Vector3(5.0, 0.0, 0.0)
+	for i in 5:
+		_motion.refresh()
+		_motion.active = i % 2 == 0
+		await process_frame
+	var guided: Variant = (_hair.material_override as ShaderMaterial).get_shader_parameter("guided")
+	print("BUILD HAIR MOTION ", JSON.stringify({"device": false, "drawn": _hair.mesh != null, "guided": guided == true}))
 	quit(0)
 
 
