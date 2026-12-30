@@ -670,9 +670,9 @@ def test_clothes_lie_the_same_on_a_body_that_changes_its_level(
     sew.make(project / "woman", "t_shirt", "t_shirt", spacing=0.02, over=["suit"])
     here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
     here.import_assets()
-    lines = here.build(
-        "res://addons/aaa_character/cloth_levels_check.gd", ["res://woman", "t_shirt"], rendered=True
-    )["lines"]
+    lines = here.build("res://addons/aaa_character/cloth_levels_check.gd", ["res://woman", "t_shirt"], rendered=True)[
+        "lines"
+    ]
     mark = "BUILD CLOTH LEVELS "
     report = json.loads(next(line[len(mark) :] for line in lines if line.startswith(mark)))
     for way, found in report.items():

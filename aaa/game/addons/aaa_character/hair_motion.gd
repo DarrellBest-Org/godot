@@ -397,13 +397,10 @@ static func _sift(search: Search) -> void:
 					continue
 				cells[cell] = [place, normal, four, own]
 	var kept := cells.keys().filter(func(cell: Vector3i) -> bool: return not _covered(cells, cell, cells[cell]))
-	var order := {}
-	for cell: Vector3i in kept:
-		order[cell] = _along(cell)
-	kept.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return order[a] < order[b])
+	var at := PackedVector3Array(kept.map(func(cell: Vector3i) -> Vector3: return cells[cell][0]))
 	var out := StreamPeerBuffer.new()
-	for cell: Vector3i in kept:
-		var one: Array = cells[cell]
+	for i in together(at):
+		var one: Array = cells[kept[i]]
 		_put4(out, one[0], one[3])
 		_put4(out, one[1], 0.0)
 		for k in 4:  # nodes come after the bones
@@ -413,12 +410,34 @@ static func _sift(search: Search) -> void:
 	search.skin = out.data_array
 
 
-## Points that lie together come together: hair_motion.glsl leaves out whole blocks of them that are far away.
-static func _along(cell: Vector3i) -> int:
-	var out := 0
-	for bit in 10:
-		for axis in 3:
-			out |= ((cell[axis] + 512) >> bit & 1) << (3 * bit + axis)
+## Puts points that lie together next to each other, `BLOCK` at a time: the shaders leave out whole blocks that are far away.
+## Halves them across their longest side until that few are left. `at` says where each is; gives their order.
+static func together(at: PackedVector3Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var parts: Array[PackedInt32Array] = [PackedInt32Array(range(at.size()))]
+	while not parts.is_empty():
+		var part: PackedInt32Array = parts.pop_back()
+		if part.size() <= BLOCK:
+			out.append_array(part)
+			continue
+		var room := AABB(at[part[0]], Vector3.ZERO)
+		for i in part:
+			room = room.expand(at[i])
+		var axis := room.get_longest_axis_index()
+		var sorted := []
+		for i in part:
+			sorted.append([at[i][axis], i])
+		sorted.sort()
+		var half := ceili(part.size() / float(2 * BLOCK)) * BLOCK  # only the last block may be smaller
+		var low := PackedInt32Array()
+		var high := PackedInt32Array()
+		for k in sorted.size():
+			if k < half:
+				low.append(sorted[k][1])
+			else:
+				high.append(sorted[k][1])
+		parts.append(high)
+		parts.append(low)
 	return out
 
 

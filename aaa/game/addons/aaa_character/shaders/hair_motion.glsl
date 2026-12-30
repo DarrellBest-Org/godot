@@ -207,21 +207,35 @@ void look(uint block, vec3 at, float when, inout uvec4 best, inout vec4 far) {
 }
 
 /** The four points of the skin that are closest to a place, `when` that much of the frame has gone by. Blocks that lie
- * further away than the fourth so far are left out. */
-uvec4 closest(vec3 at, float when) {
+ * further away than the fourth so far are left out. `last` are four that were close a moment ago, or anything: how far
+ * they are now is where it begins. */
+uvec4 closest(vec3 at, float when, uvec4 last) {
 	uvec4 best = uvec4(0u);
 	vec4 far = vec4(1e9);
 	uint count = (uint(frame.counts.z) + BLOCK - 1u) / BLOCK;
-	uint next = 0u;
-	float least = 1e9;
-	for (uint b = 0u; b < count; b++) {
-		float d = distance(at, blocks[b].xyz) - blocks[b].w;
-		if (d < least) {
-			least = d;
-			next = b;
+	uint next = count;
+	bool good = last.x != last.y && last.x != last.z && last.x != last.w && last.y != last.z && last.y != last.w && last.z != last.w;
+	float reach = 0.0;
+	for (int k = 0; k < 4 && good; k++) {
+		good = last[k] < uint(frame.counts.z);
+		if (good) {
+			vec3 to = at - mix(samples[last[k]].place_was.xyz, samples[last[k]].place.xyz, when);
+			reach = max(reach, dot(to, to));
 		}
 	}
-	look(next, at, when, best, far);
+	if (good) {
+		far = vec4(reach * 1.0001 + 1e-9);
+	} else {
+		float least = 1e9;
+		for (uint b = 0u; b < count; b++) {
+			float d = distance(at, blocks[b].xyz) + blocks[b].w;  // no point of it is further away
+			if (d < least) {
+				least = d;
+				next = b;
+			}
+		}
+		look(next, at, when, best, far);
+	}
 	for (uint b = 0u; b < count; b++) {
 		float d = max(distance(at, blocks[b].xyz) - blocks[b].w, 0.0);
 		if (b != next && d * d < far.w) {
@@ -241,7 +255,7 @@ void main() {
 	// Where it will be in the middle of the frame if it goes on as it does.
 	vec3 at = frame.gravity.w > 0.0 ? mat3(frame.hair) * combed[i].xyz : places[i].xyz - frame.moved.xyz + 0.5 * frame.moved.w * speeds[i].xyz;
 	float late = frame.gravity.w > 0.0 ? 1.0 : 0.5;
-	nearest[i] = closest(at, late);
+	nearest[i] = closest(at, late, nearest[i]);
 	vec4 sum = vec4(0.0);
 	if (frame.gravity.w == 0.0) {
 		for (int k = 0; k < 4; k++) {
@@ -298,8 +312,8 @@ void main() {
 
 #if defined(LAY) || defined(CLEAR)
 /** How far a place is off the skin, whichever points of it are the closest. */
-float off_any(vec3 at, out vec3 way, out bool of_head) {
-	uvec4 best = closest(at, 1.0);
+float off_any(vec3 at, uvec4 last, out vec3 way, out bool of_head) {
+	uvec4 best = closest(at, 1.0, last);
 	of_head = samples[best[0]].normal.w > 0.5;
 	vec3 goes;
 	return off_skin(at, best, 1.0, way, goes);
@@ -327,17 +341,17 @@ void main() {
 			vec3 way;
 			bool of_head;
 			// Past what turned it aside it goes back to where it was combed, unless that is inside a shoulder.
-			bool buried = off_any(at, way, of_head) < -GRAZE && !of_head;
+			bool buried = off_any(at, uvec4(0u), way, of_head) < -GRAZE && !of_head;
 			vec3 wanted = normalize((buried ? along : at - last) + turn(bent, along));
 			bool clear = distance(last, at - along) < 0.002;
-			clear = clear && (off_any(at, way, of_head) >= places[from + i].w - 1e-4 || of_head);
-			clear = clear && (off_any(at - 0.5 * along, way, of_head) >= 0.0 || of_head);
+			clear = clear && (off_any(at, uvec4(0u), way, of_head) >= places[from + i].w - 1e-4 || of_head);
+			clear = clear && (off_any(at - 0.5 * along, uvec4(0u), way, of_head) >= 0.0 || of_head);
 			if (clear) {
 				laid[from + i] = rest;
 				last = at;
 				continue;
 			}
-			off_any(last, way, of_head);
+			off_any(last, uvec4(0u), way, of_head);
 			vec3 aside = way - wanted * dot(way, wanted);
 			aside /= max(length(aside), 1e-6);
 			vec3 best = last + wanted * far;
@@ -345,8 +359,8 @@ void main() {
 			// The smallest turn away from the skin that gets this piece out of it.
 			for (int t = 0; t < 30 && most < 0.0; t++) {
 				vec3 to = (wanted * cos(radians(4.0 * float(t))) + aside * sin(radians(4.0 * float(t)))) * far;
-				float off = off_any(last + to, way, of_head) - places[from + i].w;
-				off = min(off, off_any(last + 0.5 * to, way, of_head) - min(places[from + i].w, places[from + i - 1].w));
+				float off = off_any(last + to, uvec4(0u), way, of_head) - places[from + i].w;
+				off = min(off, off_any(last + 0.5 * to, uvec4(0u), way, of_head) - min(places[from + i].w, places[from + i - 1].w));
 				if (off > most + 1e-5) {
 					most = off;
 					best = last + to;
@@ -512,7 +526,7 @@ void main() {
 	}
 	vec3 way;
 	bool of_head;
-	float off = off_any(places[i].xyz, way, of_head);
+	float off = off_any(places[i].xyz, nearest[i], way, of_head);
 	off -= 0.5 * room(places[i].w, distance(places[i].xyz, mat3(frame.hair) * laid[i].xyz));
 	places[i].xyz -= way * min(off, 0.0) * (1.0 - laid[i].w);
 }
