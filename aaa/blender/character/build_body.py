@@ -39,6 +39,7 @@ import person
 import person_skin
 import solids
 import tape
+import thinner
 from PIL import Image
 from scipy.optimize import least_squares
 from scipy.sparse import coo_matrix
@@ -96,6 +97,14 @@ HANGS = 65.0  # degrees that the arms hang down from the T pose when hair is lai
 ARM = ("UpperArm", "LowerArm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")
 ROUGH = 0.6
 MAP = 4096  # texels
+# Lighter versions of the body: triangles of the skin and of the plain head above it, for a close-up, the usual view of
+# a game, somebody a few metres away and somebody far away. The full one stays what they are made from.
+LEVELS = ((50000, 20000), (25000, 10000), (11000, 4500), (3500, 1500))
+SUIT_LEVELS = ((20000,), (20000,), (4500,), (1500,))
+# They are judged with these joints bent, both sides at once and each row in one go.
+BENT = (("elbow_140", "knee_140"), ("elbow_90", "knee_90"), ("arm_up", "hip_front"), ("arm_front", "hip_side"),
+        ("wrist_90", "foot_down"))  # fmt: skip
+GROWN = ("weight_up", "muscle_up")  # and with these shapes on
 
 
 @dataclass(frozen=True)
@@ -424,20 +433,27 @@ def bent_poses(rests: np.ndarray, bends: dict[str, bending.Shape]) -> dict[str, 
 
 
 def save(
-    path: Path, name: str, rests: np.ndarray, vertex: dict[str, np.ndarray], shapes: dict[str, tuple], surfaces: list
+    path: Path,
+    name: str,
+    rests: np.ndarray,
+    vertex: dict[str, np.ndarray],
+    shapes: dict[str, tuple],
+    surfaces: list,
+    whole: list | None = None,
 ) -> None:
     """``shapes``: how far each moves the vertices and turns their normals. ``surfaces``: material, colour, triangles.
     Each surface has the vertices that it uses. Their numbers are in the second UVs, in two parts from 0 to 1 that even
-    compressed ones hold: Godot puts vertices in another order when it imports a model."""
+    compressed ones hold: Godot puts vertices in another order when it imports a model. A lighter version keeps the
+    numbers of the full one, whose surfaces are ``whole``."""
     rig, file = make_human.rig(), Glb()
     order = np.argsort(-vertex["weights"], axis=1, kind="stable")[:, :4]
     weights = np.take_along_axis(vertex["weights"], order, 1)
     weights /= weights.sum(1, keepdims=True)
     order[weights == 0.0] = 0
     materials, primitives = [], []
-    for material, colour, all_triangles in surfaces:
+    for (material, colour, all_triangles), (*_, full) in zip(surfaces, whole or surfaces, strict=True):
         used, triangles = np.unique(all_triangles, return_inverse=True)
-        number = np.stack(np.divmod(np.arange(len(used)), 256)[::-1], 1) / 256.0
+        number = np.stack(np.divmod(np.searchsorted(np.unique(full), used), 256)[::-1], 1) / 256.0
         attributes = {
             "POSITION": file.add(vertex["points"][used].astype("<f4"), "VEC3", 34962, True),
             "NORMAL": file.add(vertex["normals"][used].astype("<f4"), "VEC3", 34962),
@@ -482,6 +498,75 @@ def save(
                     "weights": [0.0] * len(shapes)}],
         "skins": [{"joints": list(range(len(rig.names))), "inverseBindMatrices": binds, "skeleton": 0}],
     })  # fmt: skip
+
+
+def _count(triangles: np.ndarray, part: np.ndarray) -> int:
+    """The vertices of all surfaces: where two meet, each has its own."""
+    return sum(len(np.unique(triangles[part == i])) for i in np.unique(part))
+
+
+def lighter(
+    out: Path,
+    part: str,
+    rests: np.ndarray,
+    vertex: dict[str, np.ndarray],
+    shapes: dict[str, tuple],
+    surfaces: list,
+    bends: dict[str, bending.Shape],
+    wanted: tuple[tuple[int, ...], ...],
+) -> list[dict]:
+    """Writes <part>_1.glb and so on, each with at most its number of triangles in each surface, and says what they are:
+    their file, triangles, vertices and shapes, and how far they stray from the full one at rest or bent (metres). A
+    joint's shape that moves nothing by half as much is left out. Where the full one is light enough, it is used."""
+    rig, points = make_human.rig(), vertex["points"]
+
+    def posed(names: tuple[str, ...]) -> np.ndarray:
+        at = points
+        for name in (f"{side}_{name}" for name in names for side in ("left", "right")):
+            bend, moved = bends[name], shapes[name][0]
+            share = vertex["weights"][:, bending.below(rig.names, rig.parents, bend.bone)].sum(1)
+            at = bend.posed(at + moved, share, rests[rig.names.index(bend.bone)][:3, 3])
+        return at
+
+    triangles = np.concatenate([faces for *_, faces in surfaces])
+    number = np.repeat(np.arange(len(surfaces)), [len(faces) for *_, faces in surfaces])
+    used = np.unique(triangles)
+    _, first, place = np.unique(points[used].round(7), axis=0, return_index=True, return_inverse=True)
+    places = np.zeros(len(points), int)
+    places[used] = place.reshape(-1)
+    poses = [points, *map(posed, BENT), *(points + shapes[name][0] for name in GROWN)]
+    spots = np.stack([pose[used[first]] for pose in poses])
+    thin = thinner.Thinner(triangles, places, spots, vertex["normals"][used[first]], number)
+    counts, found = np.bincount(number), []
+    for level, most in enumerate(wanted, 1):
+        about = {
+            "file": part,
+            "triangles": counts.tolist(),
+            "vertices": _count(triangles, number),
+            "shapes": len(shapes),
+            "off": 0.0,
+        }
+        if (counts > most).any():
+            faces = thin.to(most)
+            welded = places[faces]
+            stray = max(float(np.percentile(thinner.off(at, welded, at), 99.9)) for at in spots)
+            left = np.unique(faces)
+            kept = {
+                name: moves
+                for name, moves in shapes.items()
+                if name not in bends or np.abs(moves[0][left]).max() > 0.5 * stray
+            }
+            lit = [(*about_, faces[thin.part == i]) for i, (*about_, _) in enumerate(surfaces)]
+            save(out / f"{part}_{level}.glb", part.capitalize(), rests, vertex, kept, lit, surfaces)
+            about = {
+                "file": f"{part}_{level}",
+                "triangles": np.bincount(thin.part).tolist(),
+                "vertices": _count(faces, thin.part),
+                "shapes": len(kept),
+                "off": round(stray, 5),
+            }
+        found.append(about)
+    return found
 
 
 def paint(
@@ -631,7 +716,9 @@ def build(
     Image.fromarray(forms).save(out / "body_normal.png")
     save_skin(out, at, painted, who)
     tone = tuple(np.exp(person_skin.tone(np.array([who.melanin])))[0].round(4).tolist())
-    save(out / "body.glb", "Body", rests, vertex, moves, [("skin", tone, below), ("skin_head", tone, above)])
+    surfaces = [("skin", tone, below), ("skin_head", tone, above)]
+    save(out / "body.glb", "Body", rests, vertex, moves, surfaces)
+    levels = {"body": lighter(out, "body", rests, vertex, moves, surfaces, bends, LEVELS)}
 
     worn, covered = suit(
         maker,
@@ -645,6 +732,7 @@ def build(
         kind,
     )
     save(out / "suit.glb", "Suit", rests, *worn)
+    levels["suit"] = lighter(out, "suit", rests, *worn, worn_bends, SUIT_LEVELS)
     hidden = np.flatnonzero(covered(vertex["points"][np.unique(below)]))
 
     skin_points = np.unique(maker.fine_triangles)
@@ -718,6 +806,7 @@ def build(
             for side in ("Left", "Right")
         ],
         "covered": {"suit": hidden.tolist()},
+        "levels": levels,
         "tone": list(tone),
         "roughness": ROUGH,
         "source": f"MakeHuman, CC0: {make_human.SOURCE}",

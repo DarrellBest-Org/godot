@@ -12,9 +12,13 @@ extends SkeletonModifier3D
 @export_range(0.0, 0.5, 0.01) var share := 0.18
 ## The most that it rolls (degrees).
 @export_range(0.0, 45.0, 0.1, "degrees") var most := 25.0
+## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
+var resting := false
 
 
 func _process_modification_with_delta(_delta: float) -> void:
+	if resting:
+		return
 	var rig := get_skeleton()
 	if rig == null:
 		return

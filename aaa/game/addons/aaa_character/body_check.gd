@@ -28,7 +28,7 @@ func _run() -> void:
 		if not FileAccess.file_exists(folder.path_join("body.json")):
 			printerr("no body in ", folder)
 			return quit(1)
-		var body := AaaBody.from(folder)
+		var body := AaaBody.from(folder, true)
 		root.add_child(body)
 		_whole = body.skin.mesh
 		_surfaces.clear()
@@ -55,6 +55,7 @@ func _run() -> void:
 		for view: String in VIEWS:
 			await _shoot(body, arguments[0].path_join("%s_%s.png" % [name, view]), view)
 		await _close(body, arguments[0].path_join(name), "rest")
+		RenderingServer.render_loop_enabled = false  # measuring needs no picture
 		report.joints = await _joints(body)
 		report.collarbones = await _collarbones(body)
 		report.pelvis = await _pelvis(body)
@@ -67,6 +68,7 @@ func _run() -> void:
 		report.cut = await _cut(body)
 		report.apart = _apart(body)
 		report.level = _spread(body.skeleton)
+		RenderingServer.render_loop_enabled = true
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
 		_bend(body.skeleton)
 		await _shoot(body, arguments[0].path_join("%s_bent.png" % name), "turned")
@@ -110,7 +112,6 @@ func _joints(body: AaaBody) -> Dictionary:
 	driven.append_array(AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"))
 	var out := {"drivers": body.joints.size(), "meshes": driven.size(), "poses": 0, "least": 1.0, "left": 0.0}
 	var shapes := []
-	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
 	body.collarbones.active = false  # it turns the arms in the shoulders
 	body.solid_body.active = false
 	body.pelvis.active = false
@@ -131,7 +132,6 @@ func _joints(body: AaaBody) -> Dictionary:
 	for mesh in driven:
 		for shape: String in shapes:
 			out.left = maxf(out.left, mesh.get_blend_shape_value(mesh.find_blend_shape_by_name(shape)))
-	RenderingServer.render_loop_enabled = true
 	body.collarbones.active = true
 	body.solid_body.active = true
 	body.pelvis.active = true
@@ -331,7 +331,6 @@ func _led(body: AaaBody) -> Dictionary:
 	var usual := body.solid_body.quickest
 	var mode := rig.modifier_callback_mode_process
 	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
-	RenderingServer.render_loop_enabled = false  # nothing here needs a picture
 	body.collarbones.active = false
 	for way: String in ["with", "without"]:
 		body.solid_body.settle()
@@ -355,7 +354,6 @@ func _led(body: AaaBody) -> Dictionary:
 			most = maxf(most, (seen.at[i] - 2.0 * seen.at[i - 1] + seen.at[i - 2]).length() * 60.0)
 		out[way] = [snappedf(seen.deep, 0.0001), snappedf(most, 0.001)]
 		rig.reset_bone_poses()
-	RenderingServer.render_loop_enabled = true
 	rig.modifier_callback_mode_process = mode
 	body.solid_body.quickest = usual
 	body.solid_body.settle()
