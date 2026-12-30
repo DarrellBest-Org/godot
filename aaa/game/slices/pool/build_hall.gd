@@ -25,6 +25,10 @@ const NORTH := 180.0
 const EAST := 90.0
 const WEST := -90.0
 
+## The changing cubicles' two doors that stand open: hinge (x, z), yaw. Their kit piece has bodies for the walls only.
+const OPEN_DOORS := [[Vector2(-5.52, -4.99), -58.0], [Vector2(-6.42, -4.99), -21.0]]
+const DOOR_SIZE := Vector3(0.83, 1.9, 0.06)
+
 ## Pieces that take the light bake. Everything else is lit by the bake's probes: small or thin parts would spend
 ## lightmap texels without showing it.
 const BAKED: PackedStringArray = ["window", "clerestory", "blind", "doorway", "gable", "gallery", "vault"]
@@ -147,6 +151,19 @@ func _build_fittings() -> void:
 		var tilt: Vector2 = entry[3] if entry.size() > 3 else Vector2.ZERO
 		var piece := _place(fittings, entry[0], entry[1], entry[2])
 		piece.rotation_degrees += Vector3(tilt.x, 0, tilt.y)
+	for i in OPEN_DOORS.size():
+		var hinge: Vector2 = OPEN_DOORS[i][0]
+		var shape := CollisionShape3D.new()
+		shape.name = "Shape"
+		shape.shape = BoxShape3D.new()
+		(shape.shape as BoxShape3D).size = DOOR_SIZE
+		shape.position = Vector3(DOOR_SIZE.x / 2.0, DOOR_SIZE.y / 2.0, 0.0)
+		var body := StaticBody3D.new()
+		body.name = "OpenDoor%d" % (i + 1)
+		body.position = Vector3(hinge.x, 0.0, hinge.y)
+		body.rotation_degrees.y = OPEN_DOORS[i][1]
+		_add(fittings, body)
+		_add(body, shape)
 
 
 func _build_scans() -> void:

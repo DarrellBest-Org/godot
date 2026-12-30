@@ -1,8 +1,8 @@
 # G14 Destruction
 
-**Rating: 26 / 100.** Goal: 100. Breaking things.
+**Rating: 32 / 100.** Goal: 100. Breaking things.
 
-**Rating basis:** Step 2 of the destruction add-on (`aaa_destruction`): broken faces are rough concrete in the rubble kit's own material, the break throws dust and crumbs, and pieces settle onto a heap at the wall's foot. An untouched wall holds no pieces; the first hit cuts it on worker threads and 40 pieces appear about 80 ms later. Not timed on a real GPU, not networked, and only boxes and convex solids break.
+**Rating basis:** Step 3 (2026-12-23): a support graph. Pieces cut off from the ground fall, overloaded ones crack loose, and `AaaStructure` drops the walls and slabs above. Re-solving after a hit takes 0.14 ms (median) for 200 pieces and 1.4 ms for 5,000. Step 2 of the destruction add-on (`aaa_destruction`): broken faces are rough concrete in the rubble kit's own material, the break throws dust and crumbs, and pieces settle onto a heap at the wall's foot. An untouched wall holds no pieces; the first hit cuts it on worker threads and 40 pieces appear about 80 ms later. Not timed on a real GPU, not networked, and only boxes and convex solids break.
 
 ## What 100 looks like
 
@@ -34,7 +34,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** None.
 - **Ours:** `AaaVoronoiFracture` (deterministic, closed pieces, rough cut faces that still fit their neighbours) and `AaaFractureBody` (break at a point, held pieces, dust, foot rubble, settling, caps on loose and settled pieces, expiry, `prewarm()`).
-- **Gap to 100:** Real walls with openings, plaster, brick and steel inside, a support graph so undercut parts fall, networking, light and navigation updates, sound, frame time on the reference GPU.
+- **Gap to 100:** Real walls with openings, plaster, brick and steel inside, turning moments in the support graph, networking, light and navigation updates, sound, frame time on the reference GPU.
 
 ## How it gets built
 
@@ -44,5 +44,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Rough, displaced broken faces and small crumbs, so breaks look like concrete up close
-2. A support graph: pieces cut off from the ground fall
-3. Frame time with 200 pieces on the RTX 3080 (acceptance line 1)
+2. Frame time with 200 pieces on the RTX 3080 (acceptance line 1)

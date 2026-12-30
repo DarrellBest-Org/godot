@@ -8,6 +8,13 @@ float remap01(float v, float a, float b) {
 	return clamp((v - a) / (b - a), 0.0, 1.0);
 }
 
+// Clouds, their shadows and the rain below them must follow the same hills as fair weather breaks.
+vec4 cloud_hills(vec2 place) {
+	float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.25), 0.0).x;
+	vec4 hills = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.75), 0.0);
+	return vec4(gather, mix(hills.x, hills.y, p.shadow.w), hills.zw);
+}
+
 // Where a storm's towers stand, 0 to 1: `gather` and `hill` are the weather map's.
 float tower_at(float gather, float hill) {
 	return remap01(gather * 0.6 + hill * 0.4, 0.3, 0.72);
@@ -26,15 +33,19 @@ float cloud_at(vec2 ground, float height, bool fine) {
 		return 0.0;
 	}
 	vec2 place = ground - p.cloud_shift.xy;
-	float gather = textureLod(cloud_weather, vec3(place / p.cloud_look.x, 0.5), 0.0).x;
-	float hill = textureLod(cloud_weather, vec3(place / (p.cloud_look.y * 8.0), 0.5), 0.0).y;
+	vec4 hills = cloud_hills(place);
+	float gather = hills.x;
+	float hill = hills.y;
+	float fair = p.shadow.w;
+	float little = fair * hills.z;
 	// A cloud stands where its hill rises above the cut; wide ones grow tall, narrow ones stay low.
 	float lift = hill - 1.0 + p.clouds.z * 1.3 + (gather - 0.5) * 0.5 * (1.0 - p.clouds.z);
 	if (lift <= 0.0) {
 		return 0.0;
 	}
 	float tall = sqrt(min(lift * 3.0, 1.0));
-	cloud_top = mix(0.75, tall, p.cirrus.w);
+	// A cloud only a third as wide as its neighbour cannot rise just as far above their shared base.
+	cloud_top = mix(0.75, tall, p.cirrus.w) * (1.0 - little * (0.78 - 0.30 * hills.w));
 	// A storm's towers fill the layer; the ragged cloud between them is low, thin and stands a little higher.
 	float tower = tower_at(gather, hill);
 	cloud_top *= mix(1.0, 0.3 + 0.7 * tower * tower, p.mid.z);
@@ -50,13 +61,18 @@ float cloud_at(vec2 ground, float height, bool fine) {
 	// A closed deck has thick, dark parts and thin, bright ones.
 	float heavy = mix(1.0, 0.25 + 1.5 * remap01(gather * 0.55 + hill * 0.45, 0.25, 0.75), pow(p.clouds.z, 6.0));
 	heavy = mix(heavy, 0.9 + 0.2 * tower, p.mid.z);
-	// Inside a dome on a flat base, pushed in and out by billows. The push is worth more on a small dome, so
+	// Inside a dome on a broad base, pushed in and out by billows. The push is worth more on a small dome, so
 	// what is too small to be a cloud is gone.
 	vec3 at = vec3(place.x, height * 1.1, place.y) / p.cloud_look.y;
 	vec4 noise = textureLod(cloud_noise, at, 0.0);
 	float billow = noise.x * 0.85 + noise.y * 0.15;
 	float body = 1.0 - rise * rise - (0.74 - billow) * 2.2 / (0.35 + tall) - 0.12 / tall;
-	float base = remap01(rise - p.mid.z * (0.85 - billow) * 0.35, 0.0, 0.1);
+	// Wisps condense a little higher in the gaps. Share this shape with the coarse march and shadow map.
+	float bottom = fair * max(0.035 * (1.0 - gather) + 0.24 * (0.90 - billow) + 0.10 * (0.85 - noise.y)
+			+ 0.09 * (1.0 - tall), 0.0);
+	float base = remap01(rise - bottom - p.mid.z * (0.85 - billow) * 0.35, 0.0, 0.1 + 0.12 * fair);
+	// The thin air at the foot and on the flanks of a small cumulus only scatters a little light.
+	heavy *= mix(1.0, smoothstep(0.0, 0.36, tall) * (0.5 + 0.5 * tall), fair);
 	if (body <= 0.0 || !fine) {
 		return remap01(body, 0.0, 0.9) * base * heavy;
 	}
@@ -74,8 +90,8 @@ float cloud_at(vec2 ground, float height, bool fine) {
 // cloudlets together where they are too small to draw.
 float mid_cloud(vec2 ground, float blur) {
 	vec2 place = ground - p.cloud_shift.xy;
-	vec4 wide = textureLod(cloud_weather, vec3(place / 83.0 + 0.23, 0.5), 0.0);
-	vec4 near = textureLod(cloud_weather, vec3(place.yx / 31.0 + 0.61, 0.5), 0.0);
+	vec4 wide = textureLod(cloud_weather, vec3(place / 83.0 + 0.23, 0.25), 0.0);
+	vec4 near = textureLod(cloud_weather, vec3(place.yx / 31.0 + 0.61, 0.25), 0.0);
 	float lift = (wide.x * 0.8 + near.z * 0.7 + (near.x - 0.5) * 0.5 - 1.25 + p.mid.y) * 3.6;
 	if (lift < -1.3) {
 		return 0.0;

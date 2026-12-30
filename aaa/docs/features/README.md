@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Rated 2026-12-21, re-scored after the merges: **81 features, overall 39 of 100** (rendering and lighting 36, post 42, geometry 39, tools 41).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -67,7 +67,7 @@ The first catalog had 52 features at 40. 29 features were added at the 2026 bar,
 | Machine | Role | Status |
 |---|---|---|
 | NVIDIA RTX 3080 (walkingcorpses' Windows 11 PC) | The measured reference today | Pool numbers in PRs 7, 10, 16, 17, 25 |
-| Thor (owner's Linux dev machine) | Main reference | No run yet; record its GPU model here at the first perf run |
+| Thor (owner's Linux dev machine) | Main reference | NVIDIA RTX PRO 6000 Blackwell Workstation Edition, native Vulkan Forward+; feature-specific verified checks in the specs (not a complete reference-hardware suite) |
 | Steam Deck | Minimum spec (CONA aims for Steam Deck Verified) | Never run |
 
 ML features need newer cards than our RTX 3080. DLSS 5 needs an RTX 50 Series GPU and was announced for fall 2026. FSR ML paths need a Radeon RX 9000. Neural texture compression runs on tensor cores. None is in our
@@ -113,31 +113,31 @@ is part of the first feature that needs it.
 | LEAK | Light leak in stops across a wall marker | `aaa seams` with `aaa reference` (to build) |
 | LUFS | Integrated loudness of a captured mix | `aaa loudness` |
 | LAT | Click-to-photon latency | PresentMon in `--perf` (to build) |
-| NET | Bandwidth per client | net harness (to build) |
+| NET | Bandwidth per client | `aaa_net` payload report / ENet LAN harness; total wire measurement outstanding |
 | COUNT | A named count from a route, log or report | stated in the line |
 
 ## Index
 
-### Rendering and lighting (average 36)
+### Rendering and lighting (average 37)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | R1 | [Core renderer](R1-core-renderer.md) | 60 | Engine C++ on `aaa/4.7` |
 | R2 | [Baked global illumination](R2-baked-global-illumination.md) | 66 | Both |
 | R3 | [Dynamic global illumination](R3-dynamic-global-illumination.md) | 39 | Engine C++ on `aaa/4.7` |
-| R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 44 | Engine C++ for runtime relight; placement tooling as an add-on |
+| R4 | [Probe GI volumes](R4-probe-gi-volumes.md) | 46 | Engine C++ for runtime relight; placement tooling as an add-on |
 | R5 | [Shadows](R5-shadows.md) | 56 | Engine C++ |
 | R6 | [Reflections](R6-reflections.md) | 56 | Engine C++ (oblique near plane, RT); probe tooling as an add-on |
 | R7 | [Hardware ray tracing](R7-hardware-ray-tracing.md) | 34 | Engine C++ |
 | R8 | [Volumetric fog and light shafts](R8-volumetric-fog-and-light-shafts.md) | 58 | Engine C++ for froxel changes; add-on for the screen-space path |
-| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 60 | Add-on (sky shader and compute) first |
+| R9 | [Sky, atmosphere and clouds](R9-sky-atmosphere-and-clouds.md) | 62 | Add-on (sky shader and compute) first |
 | R10 | [Materials and shaders](R10-materials-and-shaders.md) | 60 | Add-on first; engine C++ only for new shading models |
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](R13-water.md) | 24 | Add-on |
 | R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
-| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 40 | Add-on |
-| R16 | [Many lights](R16-many-lights.md) (new) | 25 | Engine C++ |
+| R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
+| R16 | [Many lights](R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
 | R18 | [Weather and wet surfaces](R18-weather-and-wet-surfaces.md) (new) | 36 | Add-on |
 | R19 | [Real-time path tracing](R19-real-time-path-tracing.md) (new) | 0 | Engine C++ |
@@ -155,7 +155,7 @@ is part of the first feature that needs it.
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](P5-depth-of-field.md) | 62 | Add-on first |
+| P5 | [Depth of field](P5-depth-of-field.md) | 65 | Add-on first |
 | P6 | [Motion blur](P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](P8-hdr-display-output.md) | 30 | Add-on |
@@ -165,11 +165,11 @@ is part of the first feature that needs it.
 | P12 | [Variable rate shading](P12-variable-rate-shading.md) (new) | 8 | Engine C++ |
 | P13 | [Input latency](P13-input-latency.md) (new) | 10 | GDExtension and engine hooks |
 
-### Geometry, worlds, content and gameplay systems (average 39)
+### Geometry, worlds, content and gameplay systems (average 43)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 53 | Add-on and import settings |
+| G1 | [Mesh LOD and visibility ranges](G1-mesh-lod-and-visibility-ranges.md) | 57 | Add-on and import settings |
 | G2 | [Impostors and far detail](G2-impostors-and-far-detail.md) | 53 | Add-on |
 | G3 | [Virtual geometry](G3-virtual-geometry.md) | 63 | Engine C++; the largest engine job on the list |
 | G4 | [Occlusion culling](G4-occlusion-culling.md) | 40 | Engine C++ |
@@ -178,46 +178,50 @@ is part of the first feature that needs it.
 | G7 | [Procedural assets (Blender kits)](G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
 | G8 | [Rubble and debris](G8-rubble-and-debris.md) | 74 | Add-on |
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 59 | Add-on |
-| G10 | [Animation](G10-animation.md) | 40 | GDExtension (C++) for motion matching; add-on for tests |
+| G10 | [Animation](G10-animation.md) | 54 | Engine C++ for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
 | G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 10 | Engine C++ or GDExtension |
-| G13 | [Physics](G13-physics.md) | 55 | Add-on |
-| G14 | [Destruction](G14-destruction.md) | 26 | Add-on first, engine if needed |
-| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 35 | Add-on |
+| G13 | [Physics](G13-physics.md) | 65 | Add-on |
+| G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
+| G15 | [Navigation and AI](G15-navigation-and-ai.md) | 49 | Add-on |
 | G16 | [VFX](G16-vfx.md) | 40 | Add-on |
-| G17 | [Audio](G17-audio.md) | 46 | Add-on; Steam Audio GDExtension |
-| G18 | [Cinematics](G18-cinematics.md) | 30 | Add-on |
-| G19 | [Networking](G19-networking.md) | 25 | Add-on |
+| G17 | [Audio](G17-audio.md) | 52 | Add-on; Steam Audio GDExtension |
+| G18 | [Cinematics](G18-cinematics.md) | 59 | Add-on |
+| G19 | [Networking](G19-networking.md) | 45 | Add-on |
 | G20 | [Crowds and mass entities](G20-crowds-and-mass-entities.md) (new) | 15 | Add-on |
-| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 40 | Add-on |
-| G22 | [Localization and accessibility](G22-localization-and-accessibility.md) (new) | 45 | Add-on |
-| G23 | [UI framework](G23-ui-framework.md) (new) | 55 | Add-on |
-| G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 45 | GDExtension |
+| G21 | [Save and world state](G21-save-and-world-state.md) (new) | 50 | Add-on |
+| G22 | [Localization and accessibility](G22-localization-and-accessibility.md) | 51 | Add-on and tools |
+| G23 | [UI framework](G23-ui-framework.md) | 57 | Add-on and tools |
+| G24 | [Input and haptics](G24-input-and-haptics.md) (new) | 50 | Add-on and GDExtension |
 | G25 | [Facial animation and performance capture](G25-facial-animation-and-performance-capture.md) (new) | 4 | Add-on and tools |
-| G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 25 | Add-on |
+| G26 | [Procedural content generation in the engine](G26-procedural-content-generation-in-the-engine.md) (new) | 32 | Add-on |
 | G27 | [ML animation and deformers](G27-ml-animation-and-deformers.md) (new) | 0 | GDExtension |
 | G28 | [AI-driven characters](G28-ai-driven-characters.md) (new) | 0 | GDExtension |
+| G29 | [Abilities, attributes and effects](G29-abilities-and-effects.md) | 45 | Add-on |
+| G30 | [Gameplay cameras](G30-gameplay-cameras.md) (new) | 35 | Add-on |
 
-### Tools, pipeline and the agent platform (average 41)
+### Tools, pipeline and the agent platform (average 46)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
-| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 71 | Tools |
+| T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 73 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |
-| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 50 | Tools |
-| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 62 | Tools |
+| T5 | [Profiling and performance gates](T5-profiling-and-performance-gates.md) | 56 | Tools |
+| T6 | [Editor and asset validation](T6-editor-and-asset-validation.md) | 68 | Tools |
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
 | T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
-| T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 10 | Add-on |
-| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 35 | Tools |
+| T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 30 | Add-on |
+| T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |
 | T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 20 | Tools |
-| T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) (new) | 30 | Tools |
+| T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
+| T17 | [Validated data tables](T17-validated-data-tables.md) | 50 | Tools and add-on |
+| T18 | [Build patches and add-on packs](T18-build-patches-and-add-on-packs.md) | 40 | Tools and add-on |
 
 ## Sources (opened 2026-12-21)
 

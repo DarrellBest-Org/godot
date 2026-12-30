@@ -515,10 +515,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=here / "game/addons/aaa_rubble/pieces")
     parser.add_argument("--seed", type=int, default=11)
-    parser.add_argument("--pillow", type=Path, default=here / ".venv/bin/python", help="a Python with Pillow and SciPy")
+    venv = ".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python"
+    parser.add_argument("--pillow", type=Path, default=here / venv, help="a Python with Pillow and SciPy")
     parser.add_argument("--skip-textures", action="store_true", help="only rebuild the meshes")
     parser.add_argument("--only-textures", action="store_true", help="only paint the atlas, in this Python")
-    options = parser.parse_args()
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]  # after Blender's own
+    options = parser.parse_args(argv)
     options.out.mkdir(parents=True, exist_ok=True)
     if options.only_textures:
         paint_atlas(options.out, options.seed)
