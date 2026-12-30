@@ -1,8 +1,12 @@
 # G10 Animation
 
-**Rating: 40 / 100.** Goal: 100. Moving characters.
+**Rating: 54 / 100.** Goal: 100. Moving characters.
 
-**Rating basis:** Stock credit: AnimationTree, blend spaces and a full IK set. No motion matching, no physics layering. CONA's use is game code.
+**Rating basis:** Stock credit: AnimationTree, blend spaces and a full IK set. Step 1 (2026-12-23): motion matching in the engine (`MotionDatabase`, `MotionMatcher`) with path prediction, inertialization, root motion and a foot lock. Search 0.009 ms a character, 50 characters 0.65 ms a frame, planted feet slide 1.5 cm at most, path error 7.6 cm at 1 s. Flat ground only, 94 s of motion, not yet on a skinned character. No warping, physics layering, retargeting or compression.
+
+The offline clip checks in #308 add four points for detecting planted-foot slide and penetration on a skeleton.
+They also check open loops, joint limits and sudden jumps. Route measurements on uneven ground remain open.
+The runtime matching assessment above is unchanged. Hit reactions are tracked separately in #310.
 
 ## What 100 looks like
 
@@ -34,20 +38,27 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Evidence that proves it
 
 - Locomotion video
-- Foot-slide report
+- Foot-slide report from synthetic clips. The [clean walk](../images/foot_00_walk_clean.png) passes and the
+  [2 cm slide](../images/foot_01_walk_slide_2cm.png) fails the 1.5 cm clip limit. This is stricter than the route target.
+- Run `pytest -q -s tests/test_anim_audit.py`. On 2026-12-29, Godot 4.7.2 on an i9-14900K under WSL2 checked
+  a 10 s walk sampled at 60 Hz in 12.2 ms for 15 bones and 48.7 ms for 65 bones. These are the fastest warm
+  measurements. The desktop target is 2 s. The CI ceiling of 4 s allows for slower hosts.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** AnimationTree, blend spaces, IK solvers (FABRIK, CCD, Jacobian), spring bones.
-- **Ours:** Nothing in the fork.
-- **Gap to 100:** Motion matching, inertialization, physics layering, tests.
+- **Ours:** `MotionDatabase` and `MotionMatcher` on `aaa/4.7`, measured by `tests/test_motion_matching.py`.
+
+  ![A figure walking, turning, stopping and running by motion matching](../images/motion-matching.jpg)
+- **Gap to 100:** Foot placement on slopes and stairs, warping, physics layering, retargeting, compression, route penetration checks and more recorded motion.
 
 ## How it gets built
 
-- **Engine or add-on:** GDExtension (C++) for motion matching; add-on for tests.
+- **Engine or add-on:** Engine C++ for motion matching; add-on for tests.
 - **Depends on:** [G27](G27-ml-animation-and-deformers.md)
 
 Next steps, in order:
 
-1. Foot-slide test
-2. Motion matching GDExtension
+1. Motion matching on a skinned character, with curved walks and mirrored clips
+2. Foot placement on slopes and stairs
+3. Stride and orientation warping
