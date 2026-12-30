@@ -22,7 +22,8 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import process
+from aaa_platform import physics_bench, process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
@@ -140,10 +141,32 @@ async def scene_edit(
 
 
 @server.tool()
+async def scene_diff(a: str, b: str) -> dict[str, Any]:
+    """Human-readable semantic diff of two Godot text scenes (.tscn), without launching Godot. Ignores reordered or
+    renumbered ExtResource/SubResource IDs, load_steps and regenerated node unique_ids."""
+    return await _call(lambda: platform().scene_diff(a, b))
+
+
+@server.tool()
+async def scene_merge(base: str, ours: str, theirs: str, out: str | None = None) -> dict[str, Any]:
+    """Three-way semantic merge of Godot text scenes (.tscn) without launching Godot. Edits to different nodes or
+    properties merge cleanly into a valid scene; edits to the same property return named conflicts."""
+    return await _call(lambda: platform().scene_merge(base, ours, theirs, out=out), _project_lock if out else None)
+
+
+@server.tool()
 async def bake(scene: str, quality: str | None = None, texel_scale: float | None = None) -> dict[str, Any]:
     """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
     node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
     return await _call(lambda: platform().bake(scene, quality, texel_scale), _project_lock)
+
+
+@server.tool()
+async def blockout_bake(scene: str, out: str | None = None, node: str = "", texel_size: float = 0.1) -> dict[str, Any]:
+    """Merges `AaaBlockout` nodes in `scene` (res:// path) into one static MeshInstance3D with ConcavePolygonShape3D
+    collision, non-overlapping lightmap UV2 (at texel_size metres) and level-metre UV1, removing the source editor
+    blockout nodes. Saves to `out` (res:// path, default overwrites `scene`)."""
+    return await _call(lambda: platform().blockout_bake(scene, out, node=node, texel_size=texel_size), _project_lock)
 
 
 @server.tool()
@@ -341,7 +364,7 @@ async def import_ies(
     spot_angle: float | None = None,
     size: int = 256,
 ) -> dict[str, Any]:
-    """Imports an IESNA LM-63 Type C photometric profile (.ies) into an sRGB-encoded projector PNG for Godot's
+    """Imports an IESNA LM-63 photometric profile (Types A, B, C) (.ies) into an sRGB-encoded projector PNG for Godot's
     SpotLight3D (square perspective cone) or OmniLight3D (2:1 equirectangular panorama) and a JSON sidecar with
     peak_candela, total_lumens, beam_angle_deg, field_angle_deg and spot_angle_deg for AaaIesLight. Default path:
     artifacts/ies/<name>_<kind>.png."""
@@ -383,6 +406,14 @@ async def measure_lod_pop(model: str, threshold: float = 1.0, out: str | None = 
 
 
 @server.tool()
+async def lod_gate(paths: list[str], max_drop: float = 0.02, threshold: float = 1.0) -> dict[str, Any]:
+    """The LOD gate: measure_lod_pop for every model under paths (res:// folders or models) imported with automatic
+    LODs; ok is false when any model's worst switch_drop is over max_drop (0.02) or its run failed. Worst first.
+    Needs a renderer; about 7 s a model once warm (62 pool models: 7 min 20 s on an RTX 3080)."""
+    return await _call(lambda: platform().lod_gate(paths, max_drop, threshold), _project_lock)
+
+
+@server.tool()
 async def measure_world_stream(
     manifest: str | None = None,
     speed: float = 60.0,
@@ -416,6 +447,95 @@ async def measure_world_stream(
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def measure_physics_bench(
+    scenes: list[str] | None = None,
+    counts: list[int] | None = None,
+    seed: int = physics_bench.DEFAULT_SEED,
+    warmup_steps: int = physics_bench.DEFAULT_WARMUP_STEPS,
+    steps: int = physics_bench.DEFAULT_STEPS,
+    limit_ms: float = physics_bench.DEFAULT_LIMIT_MS,
+    limit_bodies: int = physics_bench.DEFAULT_LIMIT_BODIES,
+    rendered: bool = False,
+    record_fps: int | None = None,
+    keep_frames: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Benchmarks 60 Hz 3D physics (G13, addons/aaa_harness/physics_bench.gd) across falling_boxes, stacked_wall,
+    ragdolls, characters and ray_casts. Reports median/p95/max step_ms, active body counts, memory_bytes, setup
+    load_ms, engine, physics_engine, processor, thread_count, a Markdown table and limit_check against the
+    5,000-body 4 ms/step bar (reporting the truth, pass or fail). Headless unless rendered or record_fps is set;
+    record_fps captures clip.mp4 and sheet.png of the speed-colored MultiMesh debug view."""
+    return await _call(
+        lambda: platform().physics_bench(
+            scenes=scenes,
+            counts=counts,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+            out=out,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def audit_animation(
+    target: str,
+    sample_fps: float = 60.0,
+    ground_y: float = 0.0,
+    foot_sole_offset: float = 0.0,
+    plant_height_cm: float = 2.0,
+    max_slide_cm: float = 1.5,
+    max_penetration_cm: float = 0.5,
+    max_loop_pos_cm: float = 1.0,
+    max_loop_deg: float = 2.0,
+    pop_pos_cm: float = 4.0,
+    pop_deg: float = 15.0,
+    stride_velocity: list[float] | None = None,
+    foot_bones: list[str] | None = None,
+    joint_limits: dict[str, dict[str, Any]] | None = None,
+    use_default_limits: bool = True,
+    allow_root_motion_xz: bool = True,
+    plot: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Audits every Skeleton3D animation clip in a res:// scene/model or folder (addons/aaa_motion/anim_audit.gd):
+    reports planted foot slide, feet through the ground, loops that do not close, joints past limits, pops and
+    non-finite keyframes, and writes foot height/speed PNG plots. Headless."""
+    sv: tuple[float, float, float]
+    if stride_velocity is None:
+        sv = (0.0, 0.0, 0.0)
+    elif len(stride_velocity) != 3:
+        raise ToolError(json.dumps(AaaError("bad_request", "stride_velocity must be [vx, vy, vz] in m/s.").to_dict()))
+    else:
+        sv = (stride_velocity[0], stride_velocity[1], stride_velocity[2])
+    cfg = AuditConfig(
+        sample_fps=sample_fps,
+        ground_y=ground_y,
+        foot_sole_offset=foot_sole_offset,
+        plant_height_m=plant_height_cm / 100.0,
+        max_foot_slide_m=max_slide_cm / 100.0,
+        max_penetration_m=max_penetration_cm / 100.0,
+        max_loop_pos_m=max_loop_pos_cm / 100.0,
+        max_loop_rot_deg=max_loop_deg,
+        allow_root_motion_xz=allow_root_motion_xz,
+        max_pop_pos_m=pop_pos_cm / 100.0,
+        max_pop_rot_deg=pop_deg,
+        stride_velocity=sv,
+        foot_bones=tuple(foot_bones or ()),
+        joint_limits=joint_limits or {},
+        use_default_limits=use_default_limits,
+        include_traces=plot,
+    )
+    return await _call(lambda: platform().anim_audit(target, cfg, out=out, plot=plot), _project_lock)
 
 
 @server.tool()
@@ -519,6 +639,48 @@ async def validate_assets(folders: list[str] | None = None, max_texture: int = 4
     return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
 
 
+@server.tool()
+async def ui_audit(
+    scene: str,
+    out: str | None = None,
+    expansion: float = 0.4,
+    rendered: bool = False,
+) -> dict[str, Any]:
+    """Audits a UI scene (res:// path) for gamepad navigation and localization/accessibility faults (G22, G23):
+    walks focus with D-pad events to find unreachable controls and focus traps, checks popup close focus
+    restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text to detect
+    clipped labels, and writes ui_audit.json plus a focus_map.png proof image with faults marked. ok is false
+    when any fault is found."""
+    return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
+
+
+@server.tool()
+async def audit_assets(
+    folders: list[str] | None = None,
+    max_texture: int = 4096,
+    max_materials: int = 8,
+    max_texels_per_meter: float = 2048.0,
+    use_cache: bool = True,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Audits the project (or the given res:// folders) for wasted disk space, VRAM and frame time without
+    starting Godot (cached by mtime+size): unused assets (with computed-path matches listed separately as
+    unsure, never unused), duplicate files, textures larger than they can show, missing mipmaps or VRAM
+    compression, meshes without LODs, too many materials per model/node, and scripts with empty _process or
+    _physics_process callbacks. Each finding carries its size in bytes, savings and fix."""
+    return await _call(
+        lambda: platform().audit(
+            folders,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        ),
+        _project_lock,
+    )
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
@@ -536,12 +698,25 @@ async def playtest(
     scene: str | None = None,
     spot: str | None = None,
     record_fps: int | None = None,
+    camera_path: str | None = None,
+    camera_preroll: int | None = None,
+    camera_samples: int = 1,
+    camera_shutter: float = 180.0,
+    camera_fstop: float | None = None,
 ) -> dict[str, Any]:
     """Runs the game once with the harness: fixed-view shots, a route walked with real input (route=null
     skips it, "" walks the first), frame times, a smoke soak. scene: a res:// scene instead of the main one.
     spot: "x,y,z,yaw[,pitch]" starts the player there (the spot a bug report carries).
     record_fps (e.g. 15): records the run at that fixed rate; result.recording has clip.mp4 (with audio) and
     sheet.png, eight timed frames in one image to open with view_image. Not with headless or perf_seconds.
+    camera_path: plays that camera path or sequence of paths ("" the first) after the shots; every frame's shot,
+    pose, fov and focus are in camera_path.json,
+    and with record_fps the clip is the fly-through. camera_samples (1 to 64, with record_fps) draws that many frames
+    per clip frame and averages those inside the shutter (camera_shutter degrees) into true motion blur: slow, for final
+    footage; camera_fstop also draws each from its own point
+    on the lens (true depth of field; needs focus keys). camera_preroll (0 to 600 frames) makes it a trailer: each
+    shot's first pose is drawn that many frames before the shot starts (exposure, fog and reflections settle), and
+    the clip and sheet hold the path's own frames only.
     Returns status pass/fail, each step, the error log and the artifacts directory (shots/*.png: open them
     with view_image)."""
     return await _call(
@@ -557,6 +732,40 @@ async def playtest(
             scene=scene,
             spot=spot,
             record_fps=record_fps,
+            camera_path=camera_path,
+            camera_preroll=camera_preroll,
+            camera_samples=camera_samples,
+            camera_shutter=camera_shutter,
+            camera_fstop=camera_fstop,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def explore(
+    scene: str | None = None,
+    minutes: float = 10.0,
+    seed: int = 0,
+    cell_size: float = 1.5,
+    fall_depth: float = 6.0,
+    stop_when_explored: bool = False,
+    headless: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Runs the exploratory QA bot (addons/aaa_harness/explorer.gd) on a scene for up to `minutes` of game time
+    using real inputs, going where it has not been and reporting falls out of the world, stuck spots, floor holes
+    and errors, each with a reproducible `--spot`, plus a coverage map PNG with the faults marked."""
+    return await _call(
+        lambda: platform().explore(
+            scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            headless=headless,
+            out=out,
         ),
         _project_lock,
     )
@@ -574,8 +783,8 @@ async def baseline_check(
 ) -> dict[str, Any]:
     """Compares a finished run's shots (or, without run_id, a new shots-only run) with the approved baselines of
     its scene and profile (renderer, GPU, quality, resolution). Each view: pass, fail, review or new, judged on
-    metric (ssim, default threshold 0.97; dinov2, 0.99; flip or lpips, lower is better, threshold required). Look at
-    the side-by-sides with view_image before approving anything."""
+    metric (ssim, default threshold 0.97; dinov2, 0.99; flip, 0.05 and lpips, 0.013: lower is better). Look at the
+    side-by-sides with view_image before approving anything."""
     return await _call(
         lambda: platform().baseline_check(
             run_id, threshold=threshold, metric=metric, quality=quality, resolution=(width, height), scene=scene
@@ -595,6 +804,50 @@ async def baseline_approve(run_id: str, views: list[str] | None = None, note: st
 async def baseline_list() -> dict[str, Any]:
     """The approved baselines: scene, profile, view, the run and revision they came from, the note."""
     return await _call(lambda: platform().baseline_list())
+
+
+@server.tool()
+async def perf_gate(
+    runs: list[str] | None = None,
+    budget: str | None = None,
+    against: list[str] | None = None,
+    use_baseline: bool = True,
+    repeats: int = 7,
+    seconds: float = 10.0,
+    route: str | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+    scene: str | None = None,
+    headless: bool = False,
+) -> dict[str, Any]:
+    """Holds finished perf runs of one setup (or, without `runs`, `repeats` new ones) to the scene's budget file and
+    its approved baseline (or the runs in `against`, e.g. from before a change). status: pass, fail or cannot_tell
+    (too few or too noisy runs: never a pass). `report` is the text, one line per limit; view chart.png too. On a
+    software renderer GPU limits stay not_checked. Refuses to mix hardware, resolution, quality or engine builds."""
+    return await _call(
+        lambda: platform().perf_gate(
+            runs,
+            budget=budget,
+            against=against,
+            use_baseline=use_baseline,
+            repeats=repeats,
+            seconds=seconds,
+            route=route,
+            quality=quality,
+            resolution=(width, height),
+            scene=scene,
+            headless=headless,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def perf_approve(runs: list[str], note: str = "") -> dict[str, Any]:
+    """Makes finished perf runs (5 or more of one setup, 10 is better) the performance baseline of their scene and
+    profile. Only when their speed is accepted; say why in `note`."""
+    return await _call(lambda: platform().perf_approve(runs, note), _project_lock)
 
 
 @server.tool()

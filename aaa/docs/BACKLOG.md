@@ -1,13 +1,13 @@
 # Backlog
 
-The fork has GitHub issues disabled and this session cannot change repository settings, so the backlog lives
-here until issues are enabled (then each open line becomes an issue and this file shrinks to a pointer).
+[GitHub Issues](https://github.com/DarrellBest-Org/godot/issues) tracks all live work, claims, history and evidence.
+Use this page for technical context and ranking. Follow the [issue workflow](../../AGENTS.md#github-issues-workflow).
 
 Goal (owner, 2026-12-19): a game-agnostic Godot platform that produces truly AAA content and is driven entirely
 by agents. City of No Angels (CONA) is the first game on it; everything built here must help any later game.
 
 Goal (owner, 2026-12-21): every feature in the AAA feature catalog (`AGENTS.md`) reaches 100, the agent tooling
-included. Who holds which work is in `BOARD.md` only; the old `[claimed: ...]` markers here are retired.
+included. Record outstanding hardware checks on the relevant issue.
 
 Status: **done** (built and exercised by a test), **partial**, **open**, **blocked** (with the cause).
 Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R research.
@@ -80,6 +80,13 @@ need the owner's yes before they merge.
   made on any of them (`--metric`, #59); FLIP and LPIPS need a measured default threshold (part of T2).
 - **Scripted lightmap bake API**: `LightmapGI.bake()` is not script-bound in 4.7. We press the editor's
   button from a plugin. A tiny engine patch exposing it is a good first fork change (R, small).
+- **Many lights on a real GPU** (R16): GPU-MS of `aaa/engine/many_lights` (street, 500 lights) at 1440p on Thor or the RTX 3080
+  (goal 16.6 ms), and a look at the same pictures there. Only lavapipe so far. Also a run on a
+  driver with no ray query.
+- **Leaves that sparkle** (G9, antialiasing): trees 8 m and more behind the pool's broken panes still glitter in motion at 1080p.
+  Temporal antialiasing cut one-frame blinks there by 28% only (video of the walk, 2026-12-23). Next: fade far leaves
+  into their distance version by pixel size, not by distance alone, and measure with the tour (`walk/tour.gd`).
+- **Roof boards at grazing angles**: one row of dots is left above the pool's windows, at 0:43 of the tour.
 - **Motion blur on a real GPU** (P6): PASS-MS of `AaaMotionBlur` at 1440p on Thor or the RTX 3080 (budget 0.5 ms), and a look
   at a fast turn in play. Owed.
 - **OS-level input and controllers**: partly done 2026-12-20: `device` and `bindings` live-run requests press
@@ -125,7 +132,7 @@ Next (in order)
 2. Light quality: MEDIUM/HIGH lightmap bake with more bounces on Thor (cloud LOW only), then `aaa reference`
    on every view until no region is more than a stop off. Measured with a clay bake (LOW, llvmpipe): the game's
    interior is about 1.4 stops darker than Cycles at equal exposure, mean gap 1.1 stops. Try more bounces and
-   MEDIUM first. (see `BOARD.md`) **Done apart from window glass** (branch
+   MEDIUM first. **Done apart from window glass** (branch
    `claude/reference-clay-bake`). The gap was in the tool, twice: `aaa reference` rendered the clay variant with no
    baked light (since PR 11), and the variant's bake saw the real materials on everything inside instanced scenes
    (362 of 478 surfaces). With both fixed, every pool view at the committed MEDIUM bake, 4 bounces, RTX 3080:
@@ -149,7 +156,7 @@ Next (in order)
      The pool is rebaked (2026-12-22). Owed: new RTX 3080 baselines, Cycles numbers for every view.
    - **owed** (PR 94, Thor) Move to Git LFS: `materials/tiles/worn_{grime,look,shape}.png` (21.5 MB, 2048 px, regenerable with
      `aaa tile-wear`) and `slices/pool/pool_wear.png` (2.9 MB); the cloud cannot push LFS. Then re-measure the pool on a GPU.
-3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (see `BOARD.md`) (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
+3. Decals: posters, water stains and cracks; a decal scatter tool (graffiti is done). Partly done, needs review (branch `claude/decal-scatter`): `aaa stain`, `aaa crack`,
    `AaaDecalScatter`, 32 decals in the pool. Open: posters (need sourced art), a normal map for crack depth.
 4. Vegetation: trees outside the windows (Poly Haven island_tree is 3.7M tris: needs LODs
    or impostors first, so an impostor baker belongs to the platform).
@@ -161,18 +168,18 @@ Next (in order)
 ## Afterlight capabilities to add (from the post, not in the original handoff)
 
 1. Runtime flashlight one-bounce GI (lit patches become small lights near the beam) and a sky-only vs baked
-   A/B toggle with exposure held fixed (P1). The A/B is done 2026-12-21 (see `BOARD.md`) (branch `claude/lighting-ab`): the `lighting` op (`sky_only`/`baked`), through `aaa session` and MCP
+   A/B toggle with exposure held fixed (P1). The A/B is done 2026-12-21 (branch `claude/lighting-ab`): the `lighting` op (`sky_only`/`baked`), through `aaa session` and MCP
    `run_request`. Open: the flashlight GI; holding a scripted auto exposure (PR 17's AaaAutoExposure) during the A/B.
 2. Flat-lit albedo from image models, with gloss, grout and roughness kept in shaders (P1).
 3. Rubble generator at millions of fragments, culling hidden and tiny pieces, only large ones in shadows and
    bake: done 2026-12-20 except the bake (`addons/aaa_rubble`; LightmapGI does not bake MultiMesh, so large
-   pieces take probe light). Collision done 2026-12-21 (see `BOARD.md`) (branch
+   pieces take probe light). Collision done 2026-12-21 (branch
    `claude/rubble-collision`): the pile's surface plus a hull per loose large piece; the player now stands on the
    pool's deck heap (0.701 m, its top is 0.7) instead of sinking to the deck. Open: merged meshes for baking large pieces (P1).
-4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (see `BOARD.md`) (branch `claude/stained-glass`): `aaa glass` and
+4. One image driving stained-glass colour, the bake filter and the projected floor pattern (P2): done 2026-12-21 (branch `claude/stained-glass`): `aaa glass` and
    `AaaStainedGlass`. Real coloured light since 2026-12-22 (R5): shadowed lights carrying a photograph of the windows,
    in place of the decals, on all ten sun-side windows. Owed: its GPU cost on real hardware.
-5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (see `BOARD.md`) (branch `claude/native-4k`): a run renders and captures the
+5. HDR output on capable displays, a native-resolution setting, 4K checks (P1). 4K checks done 2026-12-21 (branch `claude/native-4k`): a run renders and captures the
    `--resolution` asked for even when the window cannot fit the screen (3840x2160 came up 3840x1421 before), and
    the pool's route at 4K is measured. Open: HDR output; a native-resolution (fullscreen at the display's size)
    setting for players (not done: testing it would make a window cover the owner's whole screen).
@@ -212,7 +219,7 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 8. **Audio**: P0 done in the cloud 2026-12-19 (`addons/aaa_audio`: footsteps from movement, box zones with room
    tone and reverb, buses, event log); owed: listening on Thor and setting levels by ear. P1 occlusion, loudness
    checks (LUFS of a captured mix; done 2026-12-20, `aaa loudness`), one-shot scatter (drips, creaks; done 2026-12-21, `one_shot_scatter.gd`). P2 acoustic simulation.
-9. **Cinematics and UI**: P1 camera paths, timelines, subtitles, themes, controller navigation, localization,
+9. **Cinematics and UI**: P1 camera paths (done 2026-12-21: `camera_path.gd`, `playtest --camera-path`; 2026-12-22: fov and focus per key, cuts between paths with `camera_sequence.gd`, shot lengths, holds and takes), timelines, subtitles, themes, controller navigation, localization,
    accessibility. P2 offline high-resolution capture.
 10. **Editor tooling**: P0 scene assembly (done: builder scripts and scene ops), asset validation (done
     2026-12-20: `aaa validate`), lighting
@@ -271,12 +278,32 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 - Compare the gather with a reference from another renderer (Cycles). The one used so far is our own path tracer.
 - The TLAS stops at 131072 instances, which the pool with plants exceeds. The rest are not traced.
 
-## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222 and 227)
+## Owed or small, from the ray traced characters, upkeep and fallback (PRs 218, 222, 227 and 251)
 
 - Owed on Thor: GPU time of the character refits, the material recaptures and the screen space gather.
-- The pool without ray tracing was rendered only by the author, at half size and without plants. Render it again independently.
-- The screen space gather can leave a thin bright edge where the floor disappears behind a large object.
-- SSAO or SSIL on top of a gather darkens corners, or counts nearby light, twice. Turn them off where it runs.
+- Without ray tracing the pool's view 5 stays 0.79 stops off a path traced reference with probes alone, against 0.35 with ray tracing
+  (view 2: 0.52 against 0.55). The cause is not known. Measured with PRs 251 and 262, plants hidden, exposure, glow and grade off.
+
+### Bounce light: next steps, ready to pick up
+
+Engine C++ and GLSL on `aaa/4.7`. The gather is `servers/rendering/renderer_rd/shaders/environment/ray_tracing_gather.glsl`, driven by
+`environment/ray_tracing_scene.cpp`; the probes are `scene/3d/probe_gi_volume.cpp`. For each: measure before and after with
+[`aaa/engine/gi_compare`](../engine/gi_compare/README.md), run the engine tests (`--headless --test`, from the engine's folder) and look at
+the pool. Pictures with ray tracing off must stay identical when only ray tracing changes, and the other way round.
+
+1. **Time everything on a real GPU.** None of the ray traced passes, the screen space gather or `rebuild_geometry()` has a GPU time. Done
+   when each pass has a time at 1440p in its feature's spec. Needs a real graphics card.
+2. **Contacts without ray tracing are too bright.** A lost screen space ray falls back to the coarse probes (`MODE_TRACE`). Try a short
+   ray in the probes' triangle BVH there instead. Done when `sun_gather` gets closer to the reference, at the worst 5% too.
+3. **Light history for moving objects.** `MODE_TEMPORAL` finds the last frame's light by position only, so moving things start over every
+   frame. Reproject them with motion vectors. Done when a moving box has no more grain than a still one and leaves no trail.
+4. **Compare normals in the light history.** `fetch_history` checks depth only, so light smears across sharp edges for a few frames.
+   Done when a moving camera leaves no smear at the table edge and a still picture is no worse.
+5. **Many lights (R16)** (`feature/project-thread-vgrkr6`). Every ray hit traces a shadow ray to
+   each light of its volume (the `light_count` loop); the aim is a fixed number of shadow rays at the same average.
+6. **Cheaper `rebuild_geometry()`.** It renders every shader material again (PR 262): about 6 ms in a small room and 2 s in the pool on
+   a software driver. Keep the colours of meshes and materials that have not changed. Done when rebuilding after moving one wall
+   renders nothing, and changing a material still shows. Extend `tests/scene/test_probe_gi_volume.cpp`.
 
 ## Owed or small, from the G5 reviews (PRs 83, 93, 115, 125, 142 and 196)
 
@@ -314,8 +341,8 @@ a mirrored camera, Z-fighting fix verified from three positions, auto exposure.
 
 - Owed on Thor: GPU cost of the sun's picture (`light_projector`, PR 127): one texture read per lit pixel and per fog cell.
 - Surfaces seen in ray traced reflections, baked light and ProbeGI get the sun without the picture, so no cloud shadows.
-- Owed on Thor: PASS-MS of `aaa_sky` at 1440p (tables, one cloud tile, haze, the sky itself) against the 1 ms target; look at it under
-  TAA and FSR2; a run on the Mobile renderer.
+- Measure the complete `aaa_sky` cost at 1440p against 1 ms on an RTX 3080, including haze and drawing the sky.
+  #358 timed the compute passes on an RTX PRO 6000 Blackwell. Check the full sky under TAA and FSR2 and on Mobile.
 - Owed: look at the clouds' shadows fading from one map to the next on the fork's engine (only stock Godot was run).
 - Cloud types: anvils on storm towers.
 - Owed on Thor: GPU cost of `AaaRain` (40,000 drops, 6,000 splashes, the roof map) and of the finer haze grid (3.75 times the cells).
