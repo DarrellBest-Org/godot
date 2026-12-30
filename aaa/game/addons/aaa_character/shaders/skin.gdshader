@@ -30,6 +30,7 @@ uniform float fold_strength : hint_range(0.0, 2.0) = 0.0;
 
 group_uniforms pores;
 uniform sampler2D pore_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+/** With a surface texture, spots without any oil (nails, plain skin at a neck) have none. */
 uniform float pore_strength : hint_range(0.0, 2.0) = 0.0;
 uniform float pore_tiling = 12.0;
 
@@ -67,7 +68,7 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.85 * smoothstep(0.3, 0.05, surface.b);
 
 	vec2 bump = (texture(normal_texture, UV).xy * 2.0 - 1.0) * normal_strength;
-	bump += (texture(pore_normal, UV * pore_tiling).xy * 2.0 - 1.0) * pore_strength;
+	bump += (texture(pore_normal, UV * pore_tiling).xy * 2.0 - 1.0) * pore_strength * (use_surface_texture ? smoothstep(0.0, 0.1, surface.g) : 1.0);
 	bump += (folds.xy * 2.0 - 1.0) * shown;
 	NORMAL_MAP = vec3(bump * 0.5 + 0.5, 1.0);
 

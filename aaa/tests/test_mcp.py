@@ -49,6 +49,7 @@ EXPECTED = {
     "measure_ghost_trail",
     "measure_motion_blur",
     "measure_impostor_swap",
+    "body_bench",
     "measure_lod_pop",
     "lod_gate",
     "measure_sky_day",

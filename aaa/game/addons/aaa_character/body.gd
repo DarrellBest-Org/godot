@@ -1,0 +1,359 @@
+class_name AaaBody
+extends Node3D
+## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
+
+const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
+const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
+const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
+
+var skeleton: Skeleton3D
+## Two surfaces: the skin up to the ring around the neck, and above it the plain head that it was made with.
+var skin: MeshInstance3D
+var wardrobe: AaaWardrobe
+var sliders: AaaBodySliders
+## Moves the shoulders along with raised arms. `active = false` turns it off.
+var collarbones: AaaCollarbones
+## Keeps wrists, elbows, knees and ankles within what people can do. `active = false` turns it off.
+var joint_limits: AaaJointLimits
+## Rolls the pelvis along with raised legs. `active = false` turns it off.
+var pelvis: AaaPelvis
+## Keeps the arms out of the body. `active = false` turns it off.
+var solid_body: AaaSolidBody
+## Shares out the turn of the hands along the forearms.
+var forearms: AaaForearms
+## A `PoseDriver3D` for each joint that keeps its shape when it bends. Empty in an engine without that class.
+var joints: Array[SkeletonModifier3D] = []
+## All that `body.json` says: what the body measures, its sliders, the ring for a head.
+var info := {}
+## One that build_head.py made for this body's neck, or null for the plain one.
+var head: AaaHead
+## Which of its versions the body shows: 1 is the finest, 0 the full one that they were made from.
+var level: int:
+	get:
+		return _level if _levels.size() > 1 or _file(0) != "body" else 0
+## 0 picks the level by how large the body is on the screen. Any other number keeps that one.
+var fixed_level := 0
+## How far (pixels) the outline of a lighter version may be from that of the full one. Less keeps finer ones for longer.
+var pixels := 1.0
+## Whether `solid_body`, `joint_limits` and the others work as well for somebody far away as nearby. Otherwise
+## `solid_body` has every other frame at the last level but one, and at the last they all rest.
+var far_helpers := false
+
+var _levels: Array[Dictionary] = []  # for each version of the skin: about (from body.json), mesh, numbers
+var _level := 1
+var _help := 1.0  # how much the modifiers do: less while they let go
+var _own := {}  # how strong each of them was set to be, by others, before it let go
+var _faded := {}  # and what this made of it last
+var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
+var _parts := {}  # what it wears of its own clothes, by slot
+var _folder := ""
+
+
+## Loads the body in a folder, or returns null. It has the lighter versions that `build_body.py` made. With [param full] it
+## has only the full one that these were made from, for a picture or to measure.
+static func from(folder: String, full := false) -> AaaBody:
+	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("body.json")))
+	var versions: Array = [{"file": "body", "off": 0.0}]
+	if about is Dictionary and not full:
+		versions = about.get("levels", {}).get("body", versions)
+	var model := _model(folder.path_join(versions[0].file + ".glb"))
+	if model == null or not about is Dictionary:
+		push_error("AaaBody: no body in %s" % folder)
+		if model != null:
+			model.free()
+		return null
+	var out := AaaBody.new()
+	out.info = about
+	out._folder = folder
+	out.add_child(model)
+	out.skin = AaaWardrobe.all_in(model, "MeshInstance3D")[0]
+	out.skeleton = AaaWardrobe.all_in(model, "Skeleton3D")[0]
+	out.wardrobe = AaaWardrobe.new()
+	out.wardrobe.skeleton = out.skeleton
+	out.wardrobe.body = out.skin
+	for version: Dictionary in versions:
+		var mesh := out.skin.mesh if out._levels.is_empty() else _mesh_of(folder.path_join(version.file + ".glb"))
+		if mesh == null:
+			push_error("AaaBody: no %s in %s" % [version.file, folder])
+			break
+		# Its vertices, numbered as build_body.py counted them on the full one.
+		out._levels.append({"about": version, "mesh": mesh, "numbers": mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]})
+	out.sliders = AaaBodySliders.new()
+	out.sliders.skeleton = out.skeleton
+	out.sliders.sliders = about.sliders
+	out.sliders.bone_moves = about.bone_moves
+	out.sliders.wardrobe = out.wardrobe
+	var maps := {
+		"albedo_texture": _map(folder.path_join("body_albedo.jpg")),
+		"normal_texture": _map(folder.path_join("body_normal.png")),
+		"surface_texture": _map(folder.path_join("body_surface.jpg")),
+		"pore_normal": _map(folder.path_join("pore_normal.png")),
+	}
+	for surface in out.skin.mesh.get_surface_count():
+		var material := ShaderMaterial.new()
+		material.shader = preload("shaders/skin.gdshader")
+		for map: String in maps:
+			material.set_shader_parameter(map, maps[map])
+		material.set_shader_parameter("use_surface_texture", true)
+		material.set_shader_parameter("pore_strength", 1.0)
+		material.set_shader_parameter("transmission", 1.2)  # as on faces
+		material.set_shader_parameter("pore_tiling", PORE_TILES)
+		out.skin.set_surface_override_material(surface, material)
+	out.add_child(out.wardrobe)
+	out.add_child(out.sliders)
+	out.joint_limits = AaaJointLimits.new()
+	out.joint_limits.name = "JointLimits"
+	out.skeleton.add_child(out.joint_limits)  # each works on what the ones before it leave, the joints last
+	out.pelvis = AaaPelvis.new()
+	out.pelvis.name = "Pelvis"
+	out.skeleton.add_child(out.pelvis)
+	out.collarbones = AaaCollarbones.new()
+	out.collarbones.name = "Collarbones"
+	out.skeleton.add_child(out.collarbones)
+	out.solid_body = AaaSolidBody.new()
+	out.solid_body.name = "SolidBody"
+	out.solid_body.tubes = about.get("tubes", {})
+	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
+	out.solid_body.hands = about.get("hands", [[], []])
+	out.skeleton.add_child(out.solid_body)
+	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+		if out._parts.erase(slot):
+			out._worn_meshes.erase(slot)
+			out.solid_body.worn = out._parts.values())
+	out.sliders.changed.connect(func() -> void: out.solid_body.strengths = out.sliders.strengths())
+	out.forearms = AaaForearms.new()
+	out.forearms.name = "Forearms"
+	out.skeleton.add_child(out.forearms)
+	out._add_joints(about.get("bends", {}))
+	return out
+
+
+## The skin and all that is worn follow the joints with the shapes that they have for it.
+func _add_joints(bends: Dictionary) -> void:
+	if not ClassDB.class_exists(&"PoseDriver3D"):
+		return
+	var axes := {}
+	for bone: String in bends:
+		var driver: SkeletonModifier3D = ClassDB.instantiate(&"PoseDriver3D")
+		driver.name = bone + "Shapes"
+		skeleton.add_child(driver)
+		driver.set("bone_name", bone)
+		driver.set("falloff", 0.5)
+		if not bends[bone].is_empty():
+			var first: Array = bends[bone][0].rotation
+			var built := skeleton.get_bone_rest(skeleton.find_bone(bone)).basis.get_rotation_quaternion()
+			var turn := (built.inverse() * Quaternion(first[0], first[1], first[2], first[3])).normalized()
+			axes[bone] = (-turn if turn.w < 0.0 else turn).get_axis()
+		for pose: Dictionary in bends[bone]:
+			var r: Array = pose.rotation
+			driver.call("add_pose", Quaternion(r[0], r[1], r[2], r[3]).normalized(), StringName(pose.shape))
+		joints.append(driver)
+	joint_limits.axes = axes
+	wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: _drive())
+	_drive()
+
+
+func _drive() -> void:
+	for driver in joints:
+		var meshes: Array[NodePath] = []
+		for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+			if not mesh.is_queued_for_deletion() and mesh.find_blend_shape_by_name(driver.call("get_pose_blend_shape", 0)) >= 0:
+				meshes.append(driver.get_path_to(mesh))
+		driver.set("meshes", meshes)
+
+
+## Puts on a part that was built with the body, such as "suit". Returns whether it worked.
+func wear(part: String, slot := &"suit") -> bool:
+	var model := _model(_folder.path_join(part + ".glb"))
+	if model == null:
+		push_error("AaaBody: no %s in %s" % [part, _folder])
+		return false
+	var meshes: Array[Mesh] = []
+	var known := {part: (AaaWardrobe.all_in(model, "MeshInstance3D")[0] as MeshInstance3D).mesh}
+	for version: Dictionary in info.get("levels", {}).get(part, []) if _file(0) != "body" else []:
+		if not known.has(version.file):
+			known[version.file] = _mesh_of(_folder.path_join(version.file + ".glb"))
+		meshes.append(known[version.file])
+	if null in meshes:
+		meshes.clear()
+	if not meshes.is_empty():
+		(AaaWardrobe.all_in(model, "MeshInstance3D")[0] as MeshInstance3D).mesh = meshes[_level - 1]
+	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
+		_parts[slot] = part
+		if not meshes.is_empty():
+			_worn_meshes[slot] = meshes
+		solid_body.worn = _parts.values()
+		return true
+	model.free()
+	return false
+
+
+## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
+func covered_by(part: String) -> PackedByteArray:
+	var listed := {}
+	for number: float in info.covered.get(part, []):
+		listed[int(number)] = true
+	var out := PackedByteArray()
+	for number: Vector2 in _levels[_level - 1].numbers:
+		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
+	return out
+
+
+## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
+## worked.
+func put_on_head(folder: String) -> bool:
+	var new := AaaHead.new()
+	new.folder = folder
+	if new.mount == Transform3D.IDENTITY and not new.rebuild():
+		new.free()
+		return false
+	new.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone("Head")) * new.mount
+	if not wardrobe.wear(&"head", new, _without_head(), &"Head"):
+		new.free()
+		return false
+	head = new
+	if not skeleton.skeleton_updated.is_connected(_bend_neck):
+		skeleton.skeleton_updated.connect(_bend_neck)
+	return true
+
+
+func _without_head() -> Array[PackedByteArray]:
+	var hidden := PackedByteArray()
+	hidden.resize((_levels[_level - 1].mesh as ArrayMesh).surface_get_array_len(1))
+	hidden.fill(1)
+	return [PackedByteArray(), hidden]
+
+
+func _process(delta: float) -> void:
+	if fixed_level > 0:
+		show_level(fixed_level)
+	elif _levels.size() > 1 and is_inside_tree():
+		var camera := get_viewport().get_camera_3d()
+		if camera != null:
+			show_level(level_at(pixels_per_metre(camera)))
+	solid_body.every = 2 if _levels.size() > 2 and _level >= _levels.size() - 1 and not far_helpers else 1
+	# What nobody can see from there is not worked out. It lets go slowly, or an arm would jump.
+	var wanted := 0.0 if _levels.size() > 1 and _level == _levels.size() and not far_helpers else 1.0
+	if _help != wanted:
+		var before := _help
+		_help = move_toward(_help, wanted, delta / FADE)
+		for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, solid_body, forearms]:
+			# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
+			if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
+				_own[helper] = helper.influence
+			helper.set("resting", _help == 0.0)
+			helper.influence = _own[helper] * (_help if _help > 0.0 else 1.0)
+			_faded[helper] = helper.influence
+		if wanted == 1.0 and _help < 0.5:
+			solid_body.settle()  # what it remembers is from before
+
+
+## How many pixels one metre of the body has on the camera's screen, where it is nearest.
+func pixels_per_metre(camera: Camera3D) -> float:
+	var tall: float = info.get("measured", {}).get("stature", 1.7)
+	var on := skeleton.global_transform
+	var size := on.basis.get_scale().y
+	var middle := on * (Vector3.UP * tall * 0.5)
+	var high := camera.get_viewport().get_visible_rect().size.y
+	if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		return size * high / camera.size
+	var reach := 0.5 * tall * size
+	var up := clampf(camera.global_position.y - middle.y, -reach, reach)
+	var away := camera.global_position.distance_to(middle + Vector3.UP * up)
+	var tilt := camera.get_camera_projection().y.y  # 1 / tan of half the angle that it sees
+	return size * high * 0.5 * tilt / maxf(away, 0.05)
+
+
+## The lightest version whose outline is no more than `pixels` off when a metre is this many pixels.
+func level_at(per_metre: float) -> int:
+	var out := 1
+	for i in range(1, _levels.size()):
+		# A little more is asked for a change than for staying.
+		var most := pixels * (STAY if i < _level else 1.0 / STAY)
+		if float(_levels[i].about.off) * per_metre > most:
+			break
+		out = i + 1
+	return out
+
+
+## Shows one of the versions now, 1 the finest.
+func show_level(number: int) -> void:
+	number = clampi(number, 1, _levels.size())
+	if number == _level:
+		return
+	_level = number
+	var driving := joints.filter(func(driver: SkeletonModifier3D) -> bool: return driver.active)
+	for driver: SkeletonModifier3D in driving:  # They must let go of the old meshes' shapes before those have other numbers.
+		driver.active = false
+	var hides := {&"head": _without_head()}
+	for slot: StringName in _parts:
+		hides[slot] = [covered_by(_parts[slot]), PackedByteArray()] as Array[PackedByteArray]
+	_keep_shapes(skin, func() -> void: wardrobe.change_body(_levels[number - 1].mesh, hides))
+	for slot: StringName in _worn_meshes:
+		var part := wardrobe.worn(slot)
+		if part != null:
+			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
+			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][number - 1])
+	for driver: SkeletonModifier3D in driving:
+		driver.active = true
+
+
+## A mesh instance knows how strong its shapes are by their numbers, which differ from mesh to mesh.
+func _keep_shapes(of: MeshInstance3D, change: Callable) -> void:
+	var before := {}
+	var finest: ArrayMesh = _levels[0].mesh  # has the shapes of all the others
+	for i in finest.get_blend_shape_count():
+		var shape := finest.get_blend_shape_name(i)
+		var at := of.find_blend_shape_by_name(shape)
+		if at >= 0:
+			before[shape] = of.get_blend_shape_value(at)
+	change.call()
+	for i in finest.get_blend_shape_count():
+		var shape := finest.get_blend_shape_name(i)
+		var at := of.find_blend_shape_by_name(shape)
+		if at >= 0:
+			of.set_blend_shape_value(at, before.get(shape, 0.0))
+
+
+func _file(index: int) -> String:
+	return _levels[index].about.file if index < _levels.size() else "body"
+
+
+func _bend_neck() -> void:
+	if not is_instance_valid(head) or wardrobe.worn(&"head") != head:
+		return
+	var neck_bone := skeleton.find_bone("Neck")
+	var head_bone := skeleton.find_bone("Head")
+	head.follow_neck(
+		skeleton.get_bone_global_pose(neck_bone), skeleton.get_bone_global_pose(head_bone),
+		skeleton.get_bone_global_rest(neck_bone), skeleton.get_bone_global_rest(head_bone)
+	)
+
+
+static func _map(path: String) -> Texture2D:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		return load(path)
+	var image := Image.load_from_file(path)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
+static func _mesh_of(path: String) -> Mesh:
+	var model := _model(path)
+	if model == null:
+		return null
+	var out: Mesh = (AaaWardrobe.all_in(model, "MeshInstance3D")[0] as MeshInstance3D).mesh
+	model.free()
+	return out
+
+
+## An imported scene in a project, or a file anywhere else.
+static func _model(path: String) -> Node3D:
+	if path.begins_with("res://") and ResourceLoader.exists(path):
+		return (load(path) as PackedScene).instantiate()
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		return null
+	return document.generate_scene(state)

@@ -7,10 +7,13 @@ extends SceneTree
 ## straight on by a perspective camera, PIXELS_PER_MM pixels to a millimetre, marked as skin the way skin.gdshader does.
 ## Its light is emission, so the edge is perfectly sharp before scattering. Frames (raw RGBA 32-bit floats, linear): "edge" (profile 0 on), "texture" (the same with a checker albedo), "hues" (a checker of two colours as bright as each other), "step" (the right half 3 cm nearer: the light
 ## must not cross the gap), "plain" (not marked as skin: the sharp edge), "far" (twice as far away through a lens twice as long).
+## Then a cone of skin with the sun behind it, 1 mm thick at the top and 6 cm at the bottom, "stray" with the sun as Godot
+## makes it and "fitted" after AaaSkinScatter.fit_lights.
 ## Prints "BUILD SKIN {json}" with the file names.
 
 const SIZE := Vector2i(384, 64)
 const PIXELS_PER_MM := 16.0
+const CONE := 256  # pixels, over the whole height of the cone
 
 const WALL := """shader_type spatial;
 render_mode sss_mode_skin, ambient_light_disabled;
@@ -103,6 +106,60 @@ func _render(out_dir: String) -> int:
 			return 1
 		writer.store_buffer(image.get_data())
 		files.append(file)
-	print("BUILD SKIN %s" % JSON.stringify({"files": files, "size": [SIZE.x, SIZE.y], "pixels_per_mm": PIXELS_PER_MM, "profile_mm": [
+	root.remove_child(viewport)
+	viewport.free()
+	var fitted := await _cone(out_dir)
+	if fitted < 0:
+		return 1
+	print("BUILD SKIN %s" % JSON.stringify({"files": files, "cone": CONE, "fitted": fitted, "size": [SIZE.x, SIZE.y], "pixels_per_mm": PIXELS_PER_MM, "profile_mm": [
 		scatter.profiles[0].r, scatter.profiles[0].g, scatter.profiles[0].b]}))
 	return 0
+
+
+## Returns how many lights were fitted, the second time included, or -1.
+func _cone(out_dir: String) -> int:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(CONE, CONE)
+	viewport.use_hdr_2d = true
+	viewport.own_world_3d = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_COLOR
+	world.environment.background_color = Color.BLACK
+	viewport.add_child(world)
+	var cone := MeshInstance3D.new()
+	var shape := CylinderMesh.new()
+	shape.top_radius = 0.0005
+	shape.bottom_radius = 0.03
+	shape.height = 0.2
+	cone.mesh = shape
+	var skin := ShaderMaterial.new()
+	skin.shader = preload("shaders/skin.gdshader")
+	cone.material_override = skin
+	viewport.add_child(cone)
+	var sun := DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 2.0
+	sun.rotation = Vector3(0.0, PI, 0.0)  # towards the camera
+	viewport.add_child(sun)
+	var camera := Camera3D.new()
+	camera.position = Vector3(0.0, 0.0, 0.6)
+	camera.fov = rad_to_deg(2.0 * atan(0.1 / camera.position.z))
+	camera.compositor = Compositor.new()
+	camera.compositor.compositor_effects = [AaaSkinScatter.new()]
+	viewport.add_child(camera)
+	root.add_child(viewport)
+	var fitted := 0
+	for frame: String in ["stray", "fitted"]:
+		if frame == "fitted":
+			fitted = AaaSkinScatter.fit_lights(viewport) + AaaSkinScatter.fit_lights(viewport)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		var image := viewport.get_texture().get_image()
+		image.convert(Image.FORMAT_RGBAF)
+		var writer := FileAccess.open(out_dir.path_join(frame + ".f32"), FileAccess.WRITE)
+		if writer == null:
+			return -1
+		writer.store_buffer(image.get_data())
+	return fitted

@@ -341,6 +341,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
 
+    people = commands.add_parser("body-bench", help="how many build_body.py people fit into a frame, by level (G11)")
+    people.add_argument("bodies", nargs="+", help="folders that build_body.py wrote")
+    people.add_argument("--counts", type=int, nargs="+", default=[1, 10, 25, 50], help="sizes of the crowds")
+    people.add_argument("--seconds", type=float, default=4.0, help="for each measurement")
+    people.add_argument("--size", type=int, nargs=2, default=[1920, 1080], metavar=("WIDTH", "HEIGHT"))
+    people.add_argument("--no-jumps", action="store_true", help="leave out the pictures at each change of level")
+    people.add_argument("--out", help="folder for its project and pictures (default: artifacts/body_bench)")
+
     lod_pop = commands.add_parser("lod-pop", help="POP at a mesh's automatic LOD switches on a dolly (G1)")
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
     lod_pop.add_argument("--threshold", type=float, default=1.0, help="LOD threshold in pixels (Godot's default 1)")
@@ -769,6 +777,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
+        "body-bench": lambda: platform.body_bench(
+            args.bodies, args.counts, args.seconds, (args.size[0], args.size[1]), not args.no_jumps, args.out
+        ),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
         "world-stream": lambda: platform.world_stream(

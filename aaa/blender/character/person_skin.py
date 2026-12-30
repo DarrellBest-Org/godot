@@ -337,6 +337,8 @@ def _spots_of_blood(p: np.ndarray, at: Places, who: Person, noise: QuickNoise) -
 def _roots(p: np.ndarray, beard: np.ndarray, who: Person) -> np.ndarray:
     """Roots of a shaven beard under the skin: a shadow, and dots where each hair comes out. ``groom.shade_scalp`` does
     one that is worn."""
+    if who.sex == "female":
+        return np.zeros(p.shape[:-1], np.float32)
     away, dice = Scatter(who.seed + 71)(p, 0.062)
     dots = np.exp(-((away / 0.013) ** 2)) * (0.4 + 0.9 * dice[..., 0])
     dark = 1.0 - smooth(0.0, 0.35, float(np.dot(who.hair_colour, LUMINANCE)))
