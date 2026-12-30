@@ -30,6 +30,7 @@ review), 2 usage error or missing tool.
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa lod-gate res://PATH ... [--max-drop D] [--threshold PX]` | The LOD gate: `lod-pop` for every model under the folders or models given that is imported with automatic LODs (`meshes/generate_lods=true`), worst `worst_switch_drop` first; exit 1 when any is over `--max-drop` (G1's POP budget, 0.02) or a run failed. On an RTX 3080 about 27 s for the first model and 7 s a model after (the pool's kit and Poly Haven folders, 62 models: 7 min 20 s) |
+| `aaa body-bench BODY ... [--counts N ...] [--seconds S] [--size W H] [--no-jumps] [--out DIR]` | How many people from `build_body.py` (their folders) fit into a frame: crowds of 1, 10, 25 and 50 walk in rows from 1.6 m on, each measured four ways: the full body for everybody (Godot's own levels of detail thin its triangles out), level 1 for everybody, each its own level, and the same with the joint helpers on for all. Frame and render CPU times, `poses_ms` (a frame without drawing: poses, helpers, scripts), `gpu_ms` and `frame_ms_no_helpers` with the joint helpers off (else the graphics card waits for the scripts, slows its clock and looks slower than it is), triangles with shadows, vertices that follow the bones, video memory. `jumps` gives the SSIM lost at each change of level, as `lod-pop` does, for the picture and for the part that the person fills. `software: true` means that no graphics card drew it and its times say nothing. Bodies outside the project need `AAA_ALLOW_PATHS`. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
@@ -104,6 +105,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `lod_gate` | service (`tests/test_lod_pop.py`, the old tyre folder and the pool gable) | CLI `aaa lod-gate` too |
+| `body_bench` | service (`tests/test_body.py`, a crowd of three) | CLI `aaa body-bench` too |
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
@@ -1694,6 +1696,26 @@ body.put_on_head("res://people/anna/head")           # it bends with the neck by
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
+The full body stays what everything is made from and measured on. A game shows lighter versions, which `build_body.py` makes
+with it (`thinner.py`) from the same measurements:
+
+| `body.level` | Triangles of skin + plain head | Vertices | Off by at most | Shown from about, 1080 pixels high, 50 degrees |
+|---|---|---|---|---|
+| 0, `body.glb` | 73,600 + 33,700 | 56,000 | | `AaaBody.from(folder, true)` only |
+| 1, `body_1.glb` | 50,000 + 20,000 | 36,800 | 0.5 mm | close-up |
+| 2, `body_2.glb` | 25,000 + 10,000 | 18,800 | 1.5 mm | 1.8 m |
+| 3, `body_3.glb` | 11,000 + 4,500 | 8,600 | 3 mm | 3.8 m |
+| 4, `body_4.glb` | 3,500 + 1,500 | 3,000 | 8 mm | 10.5 m |
+
+A lighter version has some of the full one's points, and none is moved, so maps, bones, sliders, joint shapes, the neck's ring
+and the list of covered skin stay right. "Off" is what 99.9% of the skin stays within, in bent poses and other sizes too.
+`AaaBody` picks the level by the size on the screen, so that it is no more than `pixels` (1) off, and its suit goes with it.
+`fixed_level` keeps one. At level 3 `solid_body` works every other frame, and at level 4 the five helpers below rest;
+`far_helpers = true` keeps them all at work. Resting and changes of level leave `active` and `influence` of these helpers and
+of the joints as a game set them; `influence` is less only in the quarter of a second in which a helper lets go or comes back. The level goes by the camera of the viewport that the body is in. Real heads, hair
+and clothes sewn from patterns have no lighter versions yet. `body_levels_check.gd` compares the levels, `aaa body-bench` times
+them.
+
 Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they bend, and the shirt and shorts with them:
 `bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
 an engine without that class the joints bend as before.
@@ -1705,7 +1727,7 @@ Before those, five modifiers change what an animation left undone, by what was m
 | `body.joint_limits` | `AaaJointLimits` keeps every joint within what people can do: a wrist folds to 72 degrees at most, a knee does not bend back, a fingertip does not come out at the back of the hand, a leg goes back by 36 degrees and an arm by 60. The bones of the back share one limit (85 degrees forwards, 50 turned), and so do neck and head. Walks, runs, turns and crouches recorded from people come through unchanged. The angles and where they come from are in the script |
 | `body.pelvis` | `AaaPelvis` rolls the pelvis along with a raised thigh, 18% of the way from the first degree on, and rounds the lower back, so that buttock and thigh move as one. Legs and chest keep the direction of the pose, and it only adds what an animation does not roll the pelvis by itself |
 | `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
-| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things |
+| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things. An engine with `LimbCollisionSolver3D` (`aaa/4.7`) does the work itself, about 30 times faster; `solid_body_check.gd` compares the two |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 
 `AaaFist.close(body.skeleton, "Left")` closes a hand to a fist: fingertips on the palm, the thumb across index and middle
