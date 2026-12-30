@@ -2,7 +2,7 @@
 
 **Rating: 4 / 100.** Goal: 100. Faces that speak and emote.
 
-**Rating basis:** A facial rig to drive (G11: 55 ARKit-named expressions as animatable properties) and an eye and blink model (`AaaFaceIdle`, gaze with lids). No capture, no lip sync, no retargeting, no cleanup tools.
+**Rating basis:** A facial rig to drive (G11: 55 ARKit-named expressions as animatable properties) and an eye and blink model (`AaaFaceIdle`, gaze with lids). No capture, retargeting or cleanup tools. The #303 audio-to-viseme runtime is under review; timing passed on the custom fork, but natural articulation and hand-keyed reference accuracy are not yet verified. The rating remains unchanged pending that gate.
 
 ## What 100 looks like
 
@@ -43,3 +43,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Audio-driven lip sync
+
+### Lip-sync review evidence (pending visual quality)
+
+- Custom 4.7.2 mono engine `ce658197e`, RTX PRO 6000 Blackwell, 10 targeted tests passed. For an original intelligible 5.461-second English TTS line, the CLI produced 328 samples at 60 Hz in audio-only (91 segments) and transcript-aligned (59 segments) modes. The live player test checks the computed lip clock against the same latency-adjusted engine audio clock, not actual speaker latency or human-keyed visemes. At 60/30 FPS, median disagreement was 0.012/0.017 ms, p95 0.031/0.044 ms and max 2.561/16.019 ms. With injected 400 ms stall and forward/backward seeks, first sampled clock jumps disagreed by <0.05 ms. Rendered 355 frames with actual audio on the RTX. Some bilabial close poses distort/obscure the lips; reducing press and roll weights did not remove this. Needs natural-mouth pose review and hand-keyed reference before merge.
+- Reproduce with `lipsync_live_check.gd`: provide a fixture directory with `dialogue.wav`, `aligned.json` and optionally `audio.json` produced by `aaa lipsync`, run `godot --path game --script res://addons/aaa_character/lipsync_live_check.gd -- DIR live 60 aligned` or `live 30 aligned`. For the movie use `--fixed-fps 60 --write-movie FILE.avi` with `DIR movie 60 aligned`. The script samples the in-engine clock directly; speech input is supplied by the tester, not redistributed here.
