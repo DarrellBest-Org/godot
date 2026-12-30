@@ -6,6 +6,7 @@ extends "res://addons/aaa_character/hair_levels_check.gd"
 ## Prints "BUILD CLOTH LEVELS {json}" with the same numbers for the net of the garment, and for each way of the camera also how
 ## deep (mm) a hand or forearm was in the cloth, and in the body.
 
+var _first: AaaBody
 var _in_cloth := 0.0
 var _in_body := 0.0
 
@@ -17,6 +18,9 @@ func _mark() -> String:
 func _put_on(body: AaaBody, what: String) -> Node:
 	if not body.wear(what, &"top"):
 		return null
+	_first = body if _first == null else _first
+	if body == _first:  # its joints are done when its skeleton is
+		body.skeleton.skeleton_updated.connect(_same_shapes)
 	body.skeleton.skeleton_updated.connect(func() -> void:
 		_in_body = maxf(_in_body, 1000.0 * maxf(body.solid_body.deepest(0), body.solid_body.deepest(1))))
 	return body.cloth_motion.get(&"top")
@@ -38,6 +42,8 @@ func _bone_name(number: int) -> String:
 ## The joints bend the clothes and what is under them by what the bones do, and those are rounded otherwise too. So one
 ## person's joints do it for both.
 func _same_shapes() -> void:
+	if _bodies.size() < 2:
+		return
 	for driver in _bodies[1].joints:
 		driver.active = false
 	var from := _shapes(_bodies[0])

@@ -96,7 +96,6 @@ func _walk(way: String) -> Dictionary:
 		await process_frame  # it chooses its level
 		for body in _bodies:
 			body.skeleton.advance(STEP)
-		_same_shapes()
 		for motion in _motions:
 			motion.set("_delta", STEP)
 			if frame == FRAMES / 2:
@@ -116,10 +115,6 @@ func _walk(way: String) -> Dictionary:
 			out.apart = maxf(out.apart, absf(places[0][i] - places[1][i]) * 1000.0)
 	out.levels = out.levels.keys()
 	return out
-
-
-func _same_shapes() -> void:
-	pass
 
 
 ## How far (mm) a bone that the hair goes by is from where the skin was drawn with it, after all modifiers of the skeleton.
