@@ -27,6 +27,7 @@ func _initialize() -> void:
 	var head := AaaHead.new()
 	head.name = "Head"
 	head.folder = HERE + "/head"
+	head.hair_density = 1.0  # a close-up
 	_add(root_node, head)
 
 	var environment := Environment.new()

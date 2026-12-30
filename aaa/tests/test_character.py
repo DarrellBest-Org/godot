@@ -152,9 +152,10 @@ def _hair_frames(settings: Settings, folder: Path, hair: groom.Strands, width: f
     report = json.loads(next(line for line in lines if line.startswith("BUILD HAIR "))[len("BUILD HAIR ") :])
     across, height = report["size"]
     frames = {}
-    for name in ("roots", "before", "behind"):
+    for name in ("roots", "before", "behind", "fewer"):
         frame = np.fromfile(folder / name, np.float32).reshape(height, across, 4)[..., :3]
-        frames[name] = np.stack([frame[:, at - 20 : at + 20].mean(1) for at in (across // 4, 3 * across // 4)])
+        half = across // 4 if name == "fewer" else 20  # single strands show there, so all of the patch counts
+        frames[name] = np.stack([frame[:, at - half : at + half].mean(1) for at in (across // 4, 3 * across // 4)])
     return frames
 
 
@@ -192,6 +193,14 @@ def test_hair_combed_over_the_head_is_lit_where_it_lies(settings: Settings, tmp_
     height = len(lit)
     assert lit[int(0.2 * height)] > 0.02, "far from its root it lies over skin that the lamp reaches"
     assert lit[int(0.97 * height)] < 0.1 * lit[int(0.2 * height)], "the head hides the lamp from its root"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_fewer_strands_cover_as_much(settings: Settings, tmp_path: Path) -> None:
+    every, few = _hair_frames(settings, tmp_path, _upright(1, [0.0, 1.0, 0.0]))["fewer"].sum(-1).mean(-1)
+    assert every > 0.1, "there is hair to compare"
+    assert few == pytest.approx(every, rel=0.12), "a quarter of the strands, four times as wide"
 
 
 @pytest.fixture(scope="module")
@@ -254,7 +263,8 @@ def test_beard_goes_with_the_jaw(face: tuple[Path, list[str]]) -> None:
 @pytest.mark.godot
 def test_head_is_put_together(settings: Settings, tmp_path: Path) -> None:
     good = tmp_path / "good.hair"
-    groom.write(good, _strands(40), np.zeros(40, int))
+    row = _upright(1, [0.0, 1.0, 0.0])  # 60 strands on 4 cm, one after the other in the file as grooms have them
+    groom.write(good, row, np.zeros(60, int))
     result = Platform(settings).build("res://addons/aaa_character/head_check.gd", [HEAD, str(good)])
     line = next(line for line in result["lines"] if line.startswith("BUILD HEAD "))
     report = json.loads(line[len("BUILD HEAD ") :])
@@ -267,11 +277,16 @@ def test_head_is_put_together(settings: Settings, tmp_path: Path) -> None:
     folder = settings.project / "slices" / "portrait" / "head"
     for name, triangles in report["hair"].items():
         strands, points = struct.unpack_from("<II", (folder / f"{name.lower()}.hair").read_bytes(), 4)
-        assert triangles == strands * (points - 1) * 2, name
+        built = strands if name in ("Brows", "Lashes") else int(strands / 4 + 0.5)
+        assert triangles == built * (points - 1) * 2, f"{name}: a quarter, unless a game asks for more"
+        assert report["close_up"][name] == strands * (points - 1) * 2, f"{name}: all of them close up"
     assert report["children_after_rebuild"] == report["children"] == 1, "building again replaces the head"
 
-    whole = 40 * (groom.POINTS - 1) * 2
-    assert report["grooms"] == [[whole, whole // 2]]
+    whole = 60 * (row.points.shape[1] - 1) * 2
+    assert report["grooms"] == [[whole, whole // 2, whole // 4]]
+    roots = np.array(report["roots"])
+    assert len(roots) == 15 and np.ptp(roots) > 0.034, "from all over the head, not its first quarter"
+    assert np.diff(roots).max() < 0.006, "no bare patch between them"
 
     face = report["face"]
     assert len(face["expressions"]) == 55

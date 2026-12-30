@@ -529,12 +529,21 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         for number, level in enumerate(report["levels"]):
             assert level["level"] == number + 1
             assert level["weight"] == level["suit_weight"] == pytest.approx(0.6), "it keeps its shape, and so its suit"
-            assert level["helpers"] == (number < 3), "nobody sees the joints of somebody that far away"
-            assert level["every"] == (2 if number > 1 else 1), "nor each frame of an arm on a body a little nearer"
+            assert level["joints"] == (number < 3), "nobody sees the joints of somebody that far away"
+            assert level["helpers"] == (number < 3 or report["engine"]), "but an arm in a leg"
+            assert level["every"] == (2 if number > 1 and not report["engine"] else 1)
+            if report["engine"]:
+                assert level["deep"] < 3, "millimetres that an arm is in the body, however far away"
             assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
             assert level["suit"] <= about["suit"][number]["vertices"]
+        built, now = report["left_out"]["built"], report["left_out"]["now"]
+        assert set(now) - set(built) == {"right_knee_45"}, "it was there, and only it was taken from the lightest suit"
+        assert not [shape for shape in built if "knee" in shape], "so all other shapes of the knees are compared"
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
+        for part, arms in report["walk"].items() if report["engine"] else []:
+            assert {3, 4} <= set(arms["levels"]) or part.startswith("cuts"), f"{part} has to cross the last change"
+            assert 4 in arms["levels"] and arms["deep"] < 3 and arms["pixels"] < 1, f"an arm in the body: {part} {arms}"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4

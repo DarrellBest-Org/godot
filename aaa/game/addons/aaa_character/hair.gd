@@ -15,6 +15,7 @@ extends MeshInstance3D
 const MAGIC := "AHR3"
 const OLD_MAGIC := "AHR2"  # without the light: none of it is hidden
 const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
+const USUAL := 0.25  # `density` unless a game asks for more
 
 ## The groom to draw.
 @export_file("*.hair") var groom := "":
@@ -22,8 +23,9 @@ const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
 		groom = value
 		if is_inside_tree():
 			rebuild()
-## Share of the groom's strands to build: lower it for characters that are never seen up close.
-@export_range(0.01, 1.0, 0.01) var density := 1.0:
+## Share of the groom's strands to build. Those built are drawn wider, for the ones left out too, so the hair stays as full;
+## from about 1.5 m away it looks the same. 1 is every strand, for close-ups: 160 MB a head.
+@export_range(0.01, 1.0, 0.01) var density := USUAL:
 	set(value):
 		density = value
 		if is_inside_tree():
@@ -51,7 +53,7 @@ func rebuild() -> void:
 
 
 ## The ribbon mesh of a groom file, or null (with an error) if the file is missing or not a groom.
-static func build(path: String, share: float = 1.0) -> ArrayMesh:
+static func build(path: String, share: float = USUAL) -> ArrayMesh:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		push_error("AaaHair: cannot open %s" % path)
@@ -100,21 +102,26 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 	indices.resize(count * (points - 1) * 6)
 	var random := RandomNumberGenerator.new()
 	random.seed = 1
+	# Neighbours in the file are neighbours on the head: one out of every few, or parts of it would be bare.
+	var pick := RandomNumberGenerator.new()
+	pick.seed = 2
+	var few := strands / float(count)
 	var line := PackedVector3Array()
 	line.resize(points)
 	var step := size / 65535.0
 	for s in count:
-		var head := s * 8
+		var from := s if count == strands else mini(int((s + pick.randf()) * few), strands - 1)
+		var head := from * 8
 		var colour := Color8(heads[head], heads[head + 1], heads[head + 2])
 		var normal := Vector3(heads.decode_s8(head + 4), heads.decode_s8(head + 5), heads.decode_s8(head + 6)).normalized()
 		var chance := Vector2(random.randf(), heads[head + 3] + 256 * heads[head + 7])
 		for p in points:
-			var at := (s * points + p) * 6
+			var at := (from * points + p) * 6
 			line[p] = low + step * Vector3(body.decode_u16(at), body.decode_u16(at + 2), body.decode_u16(at + 4))
 		for p in points:
 			var offset := line[p] - line[0]
 			var direction := (line[mini(p + 1, points - 1)] - line[maxi(p - 1, 0)]).normalized()
-			var lit := (s * points + p) * 4
+			var lit := (from * points + p) * 4
 			colour.a8 = light[lit]
 			for side in 2:
 				var v := (s * points + p) * 2 + side
@@ -125,7 +132,7 @@ static func build(path: String, share: float = 1.0) -> ArrayMesh:
 				tangents[v * 4 + 2] = direction.z
 				tangents[v * 4 + 3] = 1.0
 				colours[v] = colour
-				sides[v] = Vector2(side * 2.0 - 1.0, p / float(points - 1))
+				sides[v] = Vector2((side * 2.0 - 1.0) * few, p / float(points - 1))
 				randoms[v] = chance
 				ways[v * 4] = light[lit + 1]
 				ways[v * 4 + 1] = light[lit + 2]

@@ -36,7 +36,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, process
+from aaa_platform import __version__, physics_bench, process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
     DOF_CASES,
@@ -78,6 +79,10 @@ USAGE_CODES = {
     "no_perf",
     "no_budget",
     "too_few_runs",
+    "bad_key",
+    "bad_report_id",
+    "no_report",
+    "bad_symbols",
 }
 
 
@@ -155,6 +160,20 @@ def build_parser() -> argparse.ArgumentParser:
     bake.add_argument("--quality", choices=("low", "medium", "high", "ultra"))
     bake.add_argument("--texel-scale", type=float)
 
+    blk = commands.add_parser("blockout", help="editor level blockout tools").add_subparsers(
+        dest="blockout_command", required=True
+    )
+    blk_bake = blk.add_parser(
+        "bake",
+        help="merge AaaBlockout nodes in a scene into one static mesh with collision, lightmap UVs and level metres",
+    )
+    blk_bake.add_argument("scene", help="res:// scene containing AaaBlockout node(s)")
+    blk_bake.add_argument("--out", help="res:// output scene path (default: overwrite scene in place)")
+    blk_bake.add_argument("--node", default="", help="node path relative to scene root (default: merge all)")
+    blk_bake.add_argument(
+        "--texel-size", type=float, default=0.1, metavar="M", help="lightmap UV2 texel size in metres (default 0.1)"
+    )
+
     export = commands.add_parser("export", help="export a packaged build and smoke it where it can run")
     export.add_argument("target", nargs="?", default="linux", choices=("linux", "windows", "macos"))
     export.add_argument("--mode", choices=("release", "debug"), default="release")
@@ -167,6 +186,12 @@ def build_parser() -> argparse.ArgumentParser:
     loud.add_argument("--target", type=float, default=-24.0, metavar="LUFS", help="default -24 (console and PC)")
     loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
     loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
+
+    lip = commands.add_parser("lipsync", help="audio-to-viseme curves (.visemes.json) for AaaLipSync (G25)")
+    lip.add_argument("audio", help="WAV file to analyze")
+    lip.add_argument("--text", default="", help="optional English transcript for DTW forced alignment")
+    lip.add_argument("-o", "--out", help="output .visemes.json path (default: artifacts/lipsync/<name>.visemes.json)")
+    lip.add_argument("--fps", type=int, default=60, help="curve sample rate in Hz (default 60)")
 
     decal = commands.add_parser("decal", help="procedural decal textures (graffiti tags)")
     decal.add_argument("text", help="the tag, 1-12 letters or digits")
@@ -297,6 +322,14 @@ def build_parser() -> argparse.ArgumentParser:
     splat.add_argument("--author", default="", help="author credit recorded in metadata")
     splat.add_argument("--licence", default="", help="licence string (e.g. 'CC0 1.0', 'CC BY 4.0') in metadata")
 
+    data = commands.add_parser("data", help="typed game data tables: check CSV/JSON and build .aaatab binaries")
+    data_commands = data.add_subparsers(dest="data_command", required=True)
+    data_check = data_commands.add_parser("check", help="validate tables against their schema and cross-table refs")
+    data_check.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build = data_commands.add_parser("build", help="validate and compile tables into one compact .aaatab binary")
+    data_build.add_argument("manifest", help="table manifest JSON (res:// or file path)")
+    data_build.add_argument("--out", help="res:// or file path (default: artifacts/tables/<name>.aaatab)")
+
     swap = commands.add_parser("impostor-swap", help="POP at a model-to-impostor swap (camera dolly through it)")
     swap.add_argument("model", help="res:// scene of the model")
     swap.add_argument("impostor", help="res:// scene of its impostor (aaa impostor)")
@@ -347,6 +380,67 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--naive", action="store_true", help="the control: whole tiles on the main thread, no budget")
     world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
     world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
+
+    phys = commands.add_parser(
+        "physics-bench",
+        help="60 Hz 3D physics benchmark (falling_boxes, stacked_wall, ragdolls, characters, ray_casts) (G13)",
+    )
+    phys.add_argument("--scene", action="append", choices=physics_bench.SCENES, help="repeatable (default all five)")
+    phys.add_argument(
+        "--count",
+        action="append",
+        type=int,
+        help="repeatable count override per scene (e.g. --count 500 --count 2000 --count 5000)",
+    )
+    phys.add_argument("--seed", type=int, default=physics_bench.DEFAULT_SEED)
+    phys.add_argument("--steps", type=int, default=physics_bench.DEFAULT_STEPS, help="measured 60 Hz steps")
+    phys.add_argument(
+        "--warmup-steps", type=int, default=physics_bench.DEFAULT_WARMUP_STEPS, help="warmup steps before timing"
+    )
+    phys.add_argument(
+        "--limit-ms", type=float, default=physics_bench.DEFAULT_LIMIT_MS, help="pass bar in ms/step at 5,000 bodies"
+    )
+    phys.add_argument(
+        "--limit-bodies", type=int, default=physics_bench.DEFAULT_LIMIT_BODIES, help="body count for the pass bar"
+    )
+    phys.add_argument("--rendered", action="store_true", help="draw the debug view (default: headless)")
+    phys.add_argument("--record", type=int, metavar="FPS", help="record the debug view: clip.mp4 and sheet.png")
+    phys.add_argument("--keep-frames", action="store_true", help="keep Movie Maker PNG frames")
+    phys.add_argument(
+        "--out", help="folder for physics_bench.json, SUMMARY.md and clip (default: artifacts/physics_bench)"
+    )
+
+    audit = commands.add_parser(
+        "anim-audit",
+        help="audit animations in a scene or folder: foot slide, penetration, open loops, joint limits, pops (G10)",
+    )
+    audit.add_argument("target", help="res:// scene/model or folder inside the project")
+    audit.add_argument("--fps", type=float, default=60.0, help="sample rate in Hz (default 60)")
+    audit.add_argument("--ground-y", type=float, default=0.0, help="ground plane height in metres")
+    audit.add_argument("--foot-sole-offset", type=float, default=0.0, help="bone-to-sole offset in metres")
+    audit.add_argument("--plant-height-cm", type=float, default=2.0, help="plant detection clearance in cm (default 2)")
+    audit.add_argument("--max-slide-cm", type=float, default=1.5, help="max planted foot slide in cm (default 1.5)")
+    audit.add_argument(
+        "--max-penetration-cm", type=float, default=0.5, help="max ground penetration in cm (default 0.5)"
+    )
+    audit.add_argument("--max-loop-pos-cm", type=float, default=1.0, help="max loop position gap in cm (default 1)")
+    audit.add_argument("--max-loop-deg", type=float, default=2.0, help="max loop rotation gap in degrees (default 2)")
+    audit.add_argument("--pop-pos-cm", type=float, default=4.0, help="max linear pop jump in cm (default 4)")
+    audit.add_argument("--pop-deg", type=float, default=15.0, help="max rotational pop jump in degrees (default 15)")
+    audit.add_argument("--foot-bone", action="append", default=[], help="foot bone name (repeatable; auto if omitted)")
+    audit.add_argument(
+        "--stride-velocity",
+        type=float,
+        nargs=3,
+        default=(0.0, 0.0, 0.0),
+        metavar=("VX", "VY", "VZ"),
+        help="in-place clip travel velocity in m/s",
+    )
+    audit.add_argument("--limits", help="JSON file of per-bone joint limits in degrees")
+    audit.add_argument("--no-default-limits", action="store_true", help="disable default humanoid anatomical limits")
+    audit.add_argument("--no-root-motion", action="store_true", help="require root XZ to close on looping clips")
+    audit.add_argument("--no-plot", action="store_true", help="skip writing foot height/speed PNG plots")
+    audit.add_argument("--out", help="output folder for report.json and plots (default: artifacts/anim_audit/<name>)")
 
     sky_day = commands.add_parser("sky-day", help="POP of the sky over a day, sunrise to moonrise (R9)")
     sky_day.add_argument("--date", default=SKY_DAY, help="YYYY-MM-DD, in Los Angeles")
@@ -591,6 +685,55 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("--mask", help="white = compare (pixel mode)")
     diff.add_argument("--align", action="store_true", help="correct a small camera shift first (pixel mode)")
     diff.add_argument("--threshold", type=float, help="pixel: lowest passing SSIM; look: highest passing gap")
+
+    patch = commands.add_parser("patch", help="signed binary delta patches and scoped add-on content packs (T18)")
+    patch_cmds = patch.add_subparsers(dest="patch_command", required=True)
+    p_make = patch_cmds.add_parser("make", help="create a signed delta patch between two build directories")
+    p_make.add_argument("old", help="old build directory")
+    p_make.add_argument("new", help="new build directory")
+    p_make.add_argument("out", help="output .aaapatch file")
+    p_make.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_make.add_argument("--from-version", default="1.0.0", help="source build version label")
+    p_make.add_argument("--to-version", default="1.0.1", help="target build version label")
+    p_apply = patch_cmds.add_parser("apply", help="verify and atomically apply a signed patch to a build directory")
+    p_apply.add_argument("patch", help=".aaapatch file")
+    p_apply.add_argument("build", help="target build directory")
+    p_apply.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_apply.add_argument("--dry-run", action="store_true", help="verify compatibility without modifying files")
+    p_check = patch_cmds.add_parser("check", help="verify a patch's signature, checksums and optional build match")
+    p_check.add_argument("patch", help=".aaapatch file")
+    p_check.add_argument("--key", required=True, help="RSA public key PEM file")
+    p_check.add_argument("--build", help="optional build directory to check against the patch")
+    p_keygen = patch_cmds.add_parser("keygen", help="generate an RSA signing keypair (private and public PEM)")
+    p_keygen.add_argument("private_out", help="output private key PEM path")
+    p_keygen.add_argument("public_out", help="output public key PEM path")
+    p_keygen.add_argument("--bits", type=int, default=2048, help="RSA modulus size in bits (default 2048)")
+    p_pack = patch_cmds.add_parser("pack", help="build a folder-scoped .pck archive and signed .aaapack.json manifest")
+    p_pack.add_argument("source", help="directory of pack content")
+    p_pack.add_argument("out", help="output .pck path (writes .aaapack.json beside it)")
+    p_pack.add_argument("--id", required=True, dest="pack_id", help="pack identifier (ASCII letters, digits, -, _)")
+    p_pack.add_argument("--version", required=True, help="pack version string")
+    p_pack.add_argument("--key", required=True, help="RSA private key PEM file")
+    p_pack.add_argument("--game-version", default="1.0.0", help="compatible game version")
+    p_pack.add_argument("--folder", help="allowed res:// subfolder (default: packs/<id>)")
+
+    rep_cmds = commands.add_parser(
+        "reports", help="crash and error report collector (serve, list, show)"
+    ).add_subparsers(dest="reports_command", required=True)
+    rep_serve = rep_cmds.add_parser("serve", help="run the HTTP crash/error collector (stdlib only)")
+    rep_serve.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_serve.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
+    rep_serve.add_argument("--port", type=int, default=8765, help="TCP port (default 8765)")
+    rep_serve.add_argument("--max-bytes", type=int, default=262_144, help="max POST body size in bytes")
+    rep_serve.add_argument("--rate-limit", type=int, default=30, help="max reports per minute per client")
+    rep_list = rep_cmds.add_parser("list", help="list report groups by fingerprint with counts per version")
+    rep_list.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_list.add_argument("--version", help="filter to a game version")
+    rep_list.add_argument("--kind", choices=("crash", "error"), help="filter by report kind")
+    rep_show = rep_cmds.add_parser("show", help="show a report or group, optionally symbolising its backtrace")
+    rep_show.add_argument("id", help="report_id or fingerprint")
+    rep_show.add_argument("--store", help="storage directory (default: artifacts/reports_store)")
+    rep_show.add_argument("--symbols", help="binary, .debug file or directory of <build_id> symbols for addr2line")
     return parser
 
 
@@ -660,6 +803,42 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             rendered=args.rendered,
             out=args.out,
         ),
+        "physics-bench": lambda: platform.physics_bench(
+            scenes=args.scene,
+            counts=args.count,
+            seed=args.seed,
+            warmup_steps=args.warmup_steps,
+            steps=args.steps,
+            limit_ms=args.limit_ms,
+            limit_bodies=args.limit_bodies,
+            rendered=args.rendered,
+            record_fps=args.record,
+            keep_frames=args.keep_frames,
+            out=args.out,
+        ),
+        "anim-audit": lambda: platform.anim_audit(
+            args.target,
+            AuditConfig(
+                sample_fps=args.fps,
+                ground_y=args.ground_y,
+                foot_sole_offset=args.foot_sole_offset,
+                plant_height_m=args.plant_height_cm / 100.0,
+                max_foot_slide_m=args.max_slide_cm / 100.0,
+                max_penetration_m=args.max_penetration_cm / 100.0,
+                max_loop_pos_m=args.max_loop_pos_cm / 100.0,
+                max_loop_rot_deg=args.max_loop_deg,
+                allow_root_motion_xz=not args.no_root_motion,
+                max_pop_pos_m=args.pop_pos_cm / 100.0,
+                max_pop_rot_deg=args.pop_deg,
+                stride_velocity=tuple(args.stride_velocity),
+                foot_bones=tuple(args.foot_bone),
+                joint_limits=_json_file(args.limits) if args.limits else {},
+                use_default_limits=not args.no_default_limits,
+                include_traces=not args.no_plot,
+            ),
+            out=args.out,
+            plot=not args.no_plot,
+        ),
         "sky-day": lambda: platform.sky_day(
             args.date, args.day_seconds, args.frames, args.cover, args.out, tuple(args.look)
         ),
@@ -677,6 +856,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.keep_glass,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
+        "lipsync": lambda: platform.lipsync(args.audio, args.out, args.text, args.fps),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
         "audit": lambda: platform.audit(
@@ -737,6 +917,12 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
         return platform.blender_script(args.script, _rest(args.args))
+    if args.command == "data":
+        if args.data_command == "check":
+            return platform.data_check(args.manifest)
+        return platform.data_build(args.manifest, args.out)
+    if args.command == "blockout":
+        return platform.blockout_bake(args.scene, args.out, node=args.node, texel_size=args.texel_size)
     if args.command == "scene":
         if args.scene_command == "tree":
             return platform.edit_scene(args.scene, [{"op": "tree", "depth": args.depth}], save=False)
@@ -810,6 +996,39 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "seams":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.seam_test(run_id, args.seam, epsilon=args.epsilon, threshold=args.threshold)
+    if args.command == "patch":
+        if args.patch_command == "make":
+            return platform.patch_make(
+                args.old,
+                args.new,
+                args.out,
+                key_path=args.key,
+                from_version=args.from_version,
+                to_version=args.to_version,
+            )
+        if args.patch_command == "apply":
+            return platform.patch_apply(args.patch, args.build, key_path=args.key, dry_run=args.dry_run)
+        if args.patch_command == "check":
+            return platform.patch_check(args.patch, key_path=args.key, build_dir=args.build)
+        if args.patch_command == "keygen":
+            return platform.patch_keygen(args.private_out, args.public_out, bits=args.bits)
+        return platform.patch_pack(
+            args.source,
+            args.out,
+            pack_id=args.pack_id,
+            version=args.version,
+            key_path=args.key,
+            game_version=args.game_version,
+            allowed_folder=args.folder,
+        )
+    if args.command == "reports":
+        if args.reports_command == "serve":
+            return platform.reports_serve(
+                args.store, host=args.host, port=args.port, max_bytes=args.max_bytes, rate_limit=args.rate_limit
+            )
+        if args.reports_command == "list":
+            return platform.reports_list(args.store, version=args.version, kind=args.kind)
+        return platform.reports_show(args.id, store=args.store, symbols=args.symbols)
     return handlers[args.command]()
 
 
