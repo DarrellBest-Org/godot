@@ -589,6 +589,20 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
 
 
 @pytest.mark.godot
+def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(body)])["lines"]
+    found = json.loads(next(line for line in lines if line.startswith("BUILD BESIDE "))[len("BUILD BESIDE ") :])
+    print("BESIDE", found)
+    assert found["pose_deep"] > 5, "or the arms would not be in the chest to begin with"
+    assert found["deep"] < 0.4 * found["pose_deep"]
+    assert 2 < found["swing"] < found["sleeve"] < 10.4, "still an arm that hangs, a little farther out in a sleeve"
+    assert found["step"] < 1, "and it moves evenly"
+    assert found["free"] < 0.01, "arms that touch nothing are left alone"
+    assert found["off"] < 0.01, "and so are those of somebody far away"
+
+
+@pytest.mark.godot
 def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = _project(settings, tmp_path, body)
     for script in ("joint_limits_reference.gd", "joint_limits_same.gd"):
