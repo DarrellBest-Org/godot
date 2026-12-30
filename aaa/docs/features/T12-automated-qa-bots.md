@@ -1,8 +1,12 @@
 # T12 Automated QA bots (added 2026-12-21)
 
-**Rating: 35 / 100.** Goal: 100. Bots that play and find bugs.
+**Rating: 68 / 100.** Goal: 100. Bots that play and find bugs.
 
-**Rating basis:** Our routes and seeded defects (merged) find known faults; no exploration.
+**Rating basis:** Scripted routes now have an exploratory agent. In the nine-room test it found all 20
+seeded faults in 251.8 seconds of game time, replayed every report and raised no false alarms on the clean
+level. That clears the 90% target within 30 minutes. The score still leaves room for full game routes,
+interactive obstacles and reference hardware runs. See the [coverage map](../images/explorer-coverage.png)
+and the [measured results](https://github.com/DarrellBest-Org/godot/issues/380).
 
 ## What 100 looks like
 
@@ -24,13 +28,13 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 ## Evidence that proves it
 
-- Bot report
+- Run `pytest -q -s tests/test_explore.py` for the seeded report, clean run and reproduction checks.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** Routes and seeded defects (merged).
-- **Gap to 100:** Exploration.
+- **Ours:** Scripted routes and `aaa explore` with coverage maps and replay positions.
+- **Gap to 100:** More varied levels, doors, lifts and real game input.
 
 ## How it gets built
 
@@ -39,4 +43,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Exploratory agent runs
+1. Exercise levels with doors and lifts.
+2. Measure a complete game route on reference hardware.

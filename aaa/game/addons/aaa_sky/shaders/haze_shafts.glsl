@@ -3,7 +3,7 @@
 // What the clouds' shadows change in the air on the whole way to the sky, finer than the haze's grid can hold it.
 // Divided by the haze's phase, whose peak round the sun is narrower than a texel.
 
-// air.glslinc 24f96049c831
+// air.glslinc aba7892d0c89
 #include "air.glslinc"
 // air_map.glslinc d70b4d3aa913
 #include "air_map.glslinc"
