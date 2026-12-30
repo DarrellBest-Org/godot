@@ -59,3 +59,7 @@ Next steps, in order:
 
 1. Profile the 5,000-body scene on reference hardware and compare both physics backends.
 2. Measure vehicle handling and whole-frame performance in representative rendered environments, including different surfaces and braking at multiple physics rates.
+
+### Cross-rate braking and native visual proof
+
+30, 60 and 144 Hz at actual start speeds 100.25, 100.18 and 100.02 km/h: braking distances 37.64, 37.17 and 36.81 m, respectively (2.24% spread relative to 60 Hz). Stop thresholds <0.72 km/h. All positions finite. Level-plane test, not production tire/road certification. Actual RTX native 60 Hz movie: [debug vehicle braking](../images/g13-vehicle-braking-proof.mp4), labeled speed/primitive body, 37.17 m. Reproduce with `godot --headless --path game --script res://addons/aaa_vehicle/vehicle_brake_check.gd -- 30` (also 60 and 144), or capture with `--fixed-fps 60 --write-movie FILE.avi` and `-- 60 visual`.
