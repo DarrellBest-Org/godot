@@ -1837,7 +1837,7 @@ Measured on a shared 4-core 2.3 GHz Xeon, headless and without a skinned mesh:
 
 `AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
 `*.hair` grooms),
-`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density` (see `AaaHair` below). The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
@@ -1855,7 +1855,11 @@ The parts also work alone, on any mesh:
   `root_pigment` makes hair darker and redder where it has just grown (0 is one colour; heads made up from a file get 1.1,
   less with grey hair), and `root_reach` says how far from the skin that goes. `forward` sends the light that strands pass on
   the way it came (0 to all sides alike; such heads get 1): a gold edge on blond hair with a lamp behind it, deeper colour in front.
-  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  `density` is the share of the strands to build, a quarter unless a game asks for more (`AaaHair.USUAL`). They are picked evenly
+  over the head and drawn wider for those left out, so the hair stays as full: from about 1.5 m away it looks like all of it, at half a
+  metre strands and stubble are coarser. **For a close-up ask for all of it:** `body.put_on_head(folder, 1.0)`, or `hair_density = 1.0` on
+  an `AaaHead`, also later (building it takes 2 s and stops the game meanwhile, a quarter 0.5 s). That is up to 2.6 million triangles, drawn
+  again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
@@ -2090,7 +2094,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_ha
 ```gdscript
 var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
 body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
-body.put_on_head("res://people/anna/head")           # it bends with the neck by itself
+body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 

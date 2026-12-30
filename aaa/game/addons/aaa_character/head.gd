@@ -17,6 +17,7 @@ extends Node3D
 const SHADERS := "res://addons/aaa_character/shaders/%s.gdshader"
 ## Root thickness of each groom's strands, in metres; head.json's "widths" goes before it.
 const WIDTHS := {"scalp": 0.00007, "beard": 0.00009, "brows": 0.00007, "fuzz": 0.00002, "lashes": 0.00008}
+const WHOLE: Array[String] = ["brows", "lashes"]  # so few hairs that each counts
 ## Share of the light that strands pass on to each other: all of it in a thick head of hair, little in thin growth, where
 ## it is lost to the skin. head.json's "scatter" goes before it.
 const LID_SHADE := 0.88
@@ -35,8 +36,22 @@ const LOOK := 35.0
 @export var cloth_tint := Color(0.17, 0.175, 0.19)
 ## Which AaaSkinScatter profile the skin uses; -1 is the one the head came with.
 @export_range(-1, 3) var skin_profile := -1
-## Share of the strands to build, for heads that are never seen up close.
-@export_range(0.0, 1.0, 0.01) var hair_density := 1.0
+## Share of the strands to build (see AaaHair.density): 1 is all of them, for close-ups, and takes much memory and time.
+## 0 is no hair. Brows and lashes are few and always whole.
+@export_range(0.0, 1.0, 0.01) var hair_density := AaaHair.USUAL:
+	set(value):
+		var some := value > 0.0 and hair_density > 0.0
+		if value == hair_density:
+			return
+		hair_density = value
+		if not is_inside_tree():
+			return
+		if not some:
+			rebuild()
+			return
+		for hair: AaaHair in find_children("*", "AaaHair", true, false):
+			if hair.name.to_lower() not in WHOLE:
+				hair.density = value
 ## Where the eyes look, in degrees to the wearer's left and up from straight ahead.
 @export var gaze := Vector2.ZERO:
 	set(value):
@@ -217,7 +232,7 @@ func rebuild() -> bool:
 		var passed: float = scatter.get(groom, 1.0)
 		var hair := AaaHair.new()
 		hair.name = groom.capitalize()
-		hair.density = hair_density
+		hair.density = 1.0 if groom in WHOLE else hair_density
 		hair.groom = path
 		hair.material_override = _shader("hair", {
 			"width": widths[groom],

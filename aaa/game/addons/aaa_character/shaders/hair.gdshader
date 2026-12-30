@@ -60,7 +60,7 @@ varying vec3 outward;  // view space, off the head: the skin's near the root, th
 varying float led;  // 0 at the root, 1 where the strand is so far from it that the skin there says nothing of this place
 
 void vertex() {
-	// UV.x: -1 or 1, side of the ribbon. UV.y: 0 root to 1 tip. UV2.x: random per strand,
+	// UV.x: side of the ribbon, - or +, times the strands that this one was built for. UV.y: 0 root to 1 tip. UV2.x: random per strand,
 	// UV2.y: the rig triangle it stands on. NORMAL: the skin's under it. CUSTOM0: from the root here.
 	// TANGENT: the strand's direction.
 	vec3 direction = TANGENT;
@@ -77,16 +77,17 @@ void vertex() {
 	side = across > 1e-4 ? side / across : vec3(1.0, 0.0, 0.0);
 	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(-centre.z, 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float wanted = width * length(MODEL_MATRIX[0].xyz);
-	float drawn = max(wanted, metres_per_pixel * min_pixels);
-	float share = max(wanted / drawn, min_share);
-	stands_for = 1.0 / share;
+	float built_for = max(abs(UV.x), 1.0);
+	float drawn = max(wanted * built_for, metres_per_pixel * min_pixels);
+	float share = max(wanted * built_for / drawn, min(min_share * built_for, 1.0));
+	stands_for = built_for / share;
 	// Dropped strands shrink away over a band instead of vanishing at once.
 	float kept = smoothstep(0.0, 0.08, share * 1.08 - UV2.x);
 	kept *= hide_below > 0.0 ? smoothstep(hide_below, 2.0 * hide_below, wanted / metres_per_pixel) : 1.0;
 	if (IN_SHADOW_PASS) {
 		kept *= step(fract(UV2.x * 97.0), shadow_share);
 	}
-	centre += side * UV.x * 0.5 * drawn * mix(1.0, taper, UV.y * UV.y) * kept;
+	centre += side * sign(UV.x) * 0.5 * drawn * mix(1.0, taper, UV.y * UV.y) * kept;
 	VERTEX = centre;
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	skin = NORMAL;
