@@ -1,9 +1,9 @@
 # G15 Navigation and AI
 
-**Rating: 46 / 100.** Goal: 100. How characters move and decide.
+**Rating: 49 / 100.** Goal: 100. How characters move and decide.
 
 **Rating basis:** Stock credit: NavigationServer, agents and avoidance. Step 1 (2026-12-23): `aaa_ai`, state trees that many characters share, with utility choice, checks that name a bad tree's fault, and a debug label. 100 agents cost the main thread 0.12 to 0.29 ms a frame headless on two machines (limit 1). Perception adds four points for budgeted vision, hearing, memory and a deterministic example.
-No production character or visual editor has been evaluated (#370).
+Step 3 (46 to 49, 2026-12-30): #300 adds local, asynchronous navmesh rebuilds after geometry changes. The checked arena opens and closes a route after destruction and rubble, respectively, without rebuilding untouched tiles. It meets the stated tile and main-thread cost targets in this synthetic headless test. No production character or visual editor has been evaluated (#370).
 
 ## What 100 looks like
 
@@ -37,7 +37,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** NavigationServer, agents, avoidance.
 - **Ours:** `AaaStateTree` and its runner, manager and label (`addons/aaa_ai`), plus `aaa_perception`, the perception example and the smart object index.
-- **Gap to 100:** In-game perception tests, smart object performance, navmesh rebuilds, a tree editor, a real character using it.
+- **Navmesh rebuild (#300):** `AaaNavTiles` asynchronously rebuilds affected 16 m tiles when a wall breaks or rubble blocks a route; dirty boxes are merged first. On Thor's custom Godot 4.7.2 Mono build `ce658197e`, tested feature/integration revision `ee3d4cf313a26f3c78bb5006f343c6108b52b089`, `pytest -s tests/test_nav.py` passed all 3 checks. The headless arena's route was initially blocked, reachable after the wall broke, and blocked again after adding rubble. Only the center tile rebuilt each time; eight tiles were untouched. Wall break: 6.350 ms tile and 0.147 ms main-thread cost; rubble block: 6.116 ms tile and 0.157 ms main-thread cost. The cluttered-tile selected-pass metrics were 6.471 ms / 0.114 ms (best-of-three, not worst case). Targets are 50 ms per tile and 0.5 ms on the main thread.
+- **Limits of this evidence:** Synthetic arena, not rendered frame timing or production character throughput. The route/debug-view visual evidence and a measured 100-agent production pathing test remain unverified. The add-on does not generate jump or climb links automatically.
+- **Gap to 100:** In-game perception tests, smart object performance, production navmesh rebuild/pathing tests, a tree editor, a real character using it.
 
 ### Smart object evidence
 
@@ -59,3 +61,9 @@ Keep the G15 score unchanged until the cost target and integration with a charac
 Next steps, in order:
 
 1. Verify perception latency in a real scene and keep the ray budget under movement.
+
+RTX-native debug overlay (actual navigation map query): blocked, opened, reblocked. Red is unreachable, yellow is reachable; green marks the rebuilt center tile.
+
+![Initially blocked](../images/g15-nav-before.png)
+![Route opens](../images/g15-nav-open.png)
+![Route reblocked](../images/g15-nav-block.png)
