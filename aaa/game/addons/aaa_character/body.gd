@@ -52,6 +52,7 @@ var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
 var _parts := {}  # what it wears of its own clothes, by slot
 var _whole := {}  # the meshes of those that are partly hidden, as they came
+var _cut := {}  # and for each of these meshes: which vertices were hidden last, and what is left of it
 var _folder := ""
 
 
@@ -232,6 +233,7 @@ func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
 	motion.net = _folder.path_join(part + ".net")
 	motion.skeleton = skeleton
 	motion.balls = _hands()
+	motion.finest = _show_finest
 	solid_body.gap = maxf(solid_body.gap, CLOTH)
 	cloth_motion[slot] = motion
 	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
@@ -299,8 +301,12 @@ func _hide_under() -> void:
 				continue
 			var numbers: Variant = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
 			if numbers != null:
+				var known: Array = _cut.get(mesh.mesh, [])
+				if known.is_empty() or known[0] != wanted:  # a level that comes and goes must not cost this each time
+					known = [wanted, AaaWardrobe.trim(mesh.mesh, [_picked(numbers, wanted)])]
+					_cut[mesh.mesh] = known
 				_whole[mesh] = mesh.mesh
-				mesh.mesh = AaaWardrobe.trim(mesh.mesh, [_picked(numbers, wanted)])
+				mesh.mesh = known[1]
 
 
 func _show_all(mesh: MeshInstance3D) -> void:
@@ -427,7 +433,7 @@ func show_level(number: int) -> void:
 		driver.active = true
 
 
-## What goes over the body's meshes for hair to slide on needs the finest ones, from however far away it does so: up close
+## What goes over the body's meshes for hair or cloth to slide on needs the finest ones, from however far away it does so: up close
 ## it would lie on corners. For that moment only, so the joints' shapes stay as they are.
 func _show_finest(on: bool) -> void:
 	var shown := _level
@@ -451,7 +457,9 @@ func _swap_meshes() -> void:
 		var part := wardrobe.worn(slot)
 		if part != null:
 			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
+			_whole.erase(worn)
 			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][_level - 1])
+	_hide_under()
 
 
 ## A mesh instance knows how strong its shapes are by their numbers, which differ from mesh to mesh.

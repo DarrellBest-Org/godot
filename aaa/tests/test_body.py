@@ -535,6 +535,9 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
             assert level["suit"] <= about["suit"][number]["vertices"]
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
+        *under, off = report["under"]
+        assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
+        assert off == 1.0, "and shows again without it"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4

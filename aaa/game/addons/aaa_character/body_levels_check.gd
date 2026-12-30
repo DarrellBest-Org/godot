@@ -42,6 +42,7 @@ func _run() -> void:
 		report.awake = not body.solid_body.resting and body.solid_body.influence == 1.0
 		report.kept = await _kept(body)
 		report.finest = await _finest(body)
+		report.under = await _under(body)
 		body.fixed_level = 0
 		body.wardrobe.take_off(&"suit").free()
 		full.wardrobe.take_off(&"suit").free()
@@ -83,6 +84,32 @@ func _finest(body: AaaBody) -> Array[String]:
 	if _strengths(body.skin).values().max() == 0.0:
 		wrong.append("nothing was bent")
 	return wrong
+
+
+## What share of the suit's triangles is drawn at each level, there and back, when something worn over it covers its upper
+## half, and how much once that is off.
+func _under(body: AaaBody) -> Array[float]:
+	var suit: MeshInstance3D = AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D")[0]
+	var arrays := (body._worn_meshes[&"suit"][0] as Mesh).surface_get_arrays(0)
+	var high := []
+	for v in arrays[Mesh.ARRAY_VERTEX].size():
+		if arrays[Mesh.ARRAY_VERTEX][v].y > 1.0:
+			var number: Vector2 = arrays[Mesh.ARRAY_TEX_UV2][v]
+			high.append(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256)
+	body.info.covered_parts = {"over": {"suit": high}}
+	body.wardrobe.wear(&"top", Node3D.new())
+	body._parts[&"top"] = "over"
+	body.call("_hide_under")
+	var out: Array[float] = []
+	var count: int = body.info.levels.body.size()
+	for number: int in range(1, count + 1) + range(count, 0, -1) + [-1]:
+		if number < 0:
+			body.wardrobe.take_off(&"top").free()
+		else:
+			body.fixed_level = number
+		await _frames(3)
+		out.append(snappedf(_triangles(suit.mesh) / float(_triangles(body._worn_meshes[&"suit"][absi(number) - 1])), 0.001))
+	return out
 
 
 static func _strengths(mesh: MeshInstance3D) -> Dictionary:
