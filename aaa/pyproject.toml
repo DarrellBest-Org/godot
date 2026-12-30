@@ -44,6 +44,8 @@ select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# test_sky_clouds.py imports from tests.test_sky: `python -m pytest` finds it by itself, plain `pytest` needs this.
+pythonpath = ["."]
 markers = [
     "godot: needs the pinned Godot binary (headless is enough)",
     "render: needs a display or xvfb and a Vulkan driver",

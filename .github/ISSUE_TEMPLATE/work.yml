@@ -1,0 +1,35 @@
+name: Engine or platform work
+description: Record scope, acceptance criteria and coordination for a change.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues and open pull requests first. Use one issue per work item.
+        Append claims, progress, handoffs, reviews and [evidence](https://github.com/DarrellBest-Org/godot/blob/master/.github/EVIDENCE.md) as comments.
+        This tracker is public. Keep private project details, logs and links out of submissions.
+  - type: input
+    id: area
+    attributes:
+      label: Catalog ID and target branch
+      placeholder: "G18, master"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Problem and scope
+      description: Describe the current behavior, desired change and affected files or systems.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria and evidence plan
+      description: Specify how to reproduce or measure the result, including expected outcomes and artifacts.
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: Related work
+      description: List dependencies, overlapping claims, related PRs or known blockers.
