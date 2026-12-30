@@ -39,6 +39,7 @@ func _run() -> void:
 		"edits": _check_edits(),
 		"collision": await _check_collision(),
 		"slot_exhaustion": _check_slot_exhaustion(),
+		"teleport_unload": _check_teleport_unload(),
 		"post_ready_resize": _check_post_ready_resize(),
 		"drive_40ms": await _check_drive_40ms(),
 		"example_scene": await _check_example_scene(),
@@ -504,6 +505,63 @@ func _check_slot_exhaustion() -> Dictionary:
 		"under_b": under_b,
 		"loaded_b": loaded_b,
 	}
+
+
+## Compare the actual budgeted eviction membership and recycled slots against the previous full-distance scan.
+func _check_teleport_unload() -> Dictionary:
+	var t := Terrain.new()
+	t.auto_follow_camera = false
+	t.async_tile_loads = false
+	t.grid_size = Vector2i(160, 160)
+	t.tile_cells = 8
+	t.load_radius = 115.0
+	t.unload_radius = 150.0
+	t.max_gpu_slots = 255
+	t.tile_budget_per_frame = 16
+	root.add_child(t)
+	t.set_generator(func(x: float, z: float) -> float: return x * 0.001 + z * 0.002)
+	var points := [Vector3(240,20,240), Vector3(1040,20,1040), Vector3(240,20,1040), Vector3(1040,20,240)]
+	var ok := true
+	var count := 0
+	for cycle in 4:
+		var from: Vector3 = points[cycle]
+		var to: Vector3 = points[(cycle + 1) % points.size()]
+		t.flush_streaming(from, 512)
+		var before := t._loaded_tiles.keys()
+		var candidates := before.duplicate()
+		ok = before.size() == 255 and ok
+		var expected := []
+		var slots := []
+		for i in t.tile_budget_per_frame:
+			var far_i := 0
+			var far := t._tile_distance(candidates[0], to.x, to.z)
+			for k in range(1, candidates.size()):
+				var d := t._tile_distance(candidates[k], to.x, to.z)
+				if d > far:
+					far = d
+					far_i = k
+			var chosen: Vector2i = candidates[far_i]
+			ok = far > t.unload_radius and ok
+			expected.append(chosen)
+			slots.append(t._loaded_tiles[chosen].gpu_slot)
+			candidates[far_i] = candidates[-1]
+			candidates.pop_back()
+		var step := t.step(to, 1.0 / 60.0)
+		ok = step.unloads == 16 and step.loads == 16 and ok
+		var actual := []
+		for coord in before:
+			if not t._loaded_tiles.has(coord):
+				actual.append(coord)
+		ok = actual.size() == expected.size() and actual.all(func(coord): return coord in expected) and ok
+		# New tiles use the just-freed slots in reverse eviction order; this detects changes in ties as well.
+		var after := t._loaded_tiles.keys()
+		var added := after.filter(func(coord): return coord not in before)
+		slots.reverse()
+		ok = added.size() == 16 and added.map(func(coord): return t._loaded_tiles[coord].gpu_slot) == slots and ok
+		count += 1
+	root.remove_child(t)
+	t.free()
+	return {"cases": count, "exact_membership_and_slots": ok}
 
 
 func _check_post_ready_resize() -> Dictionary:

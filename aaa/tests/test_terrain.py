@@ -266,6 +266,12 @@ def test_slot_exhaustion_and_post_ready_resize(report: dict[str, Any]) -> None:
 
 
 @pytest.mark.godot
+def test_teleport_eviction_preserves_membership_and_slot_order(report: dict[str, Any]) -> None:
+    unload = report["teleport_unload"]
+    assert unload["cases"] == 4 and unload["exact_membership_and_slots"]
+
+
+@pytest.mark.godot
 def test_40ms_drive_budget_hitch_memory_and_example_scene(report: dict[str, Any]) -> None:
     d = report["drive_40ms"]
     assert d["distance_m"] > 1500.0

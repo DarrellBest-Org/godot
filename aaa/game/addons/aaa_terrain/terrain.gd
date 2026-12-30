@@ -154,6 +154,8 @@ var _collision_settled := true
 var _last_cam_xz := Vector2(NAN, NAN)
 var _stream_settled := false
 var _scratch_unload: Array[Vector2i] = []
+# Preserve the full-precision distances and swap/pop order during budgeted teleport evictions.
+var _scratch_unload_dists := PackedFloat64Array()
 # Exact per-camera farthest residency result, invalidated whenever membership changes.
 var _stream_far_valid := false
 var _stream_far_cam := Vector2.ZERO
@@ -963,6 +965,7 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 
 	# 1. Unload farthest tiles past unload_radius (up to budget).
 	_scratch_unload.clear()
+	_scratch_unload_dists.resize(0)
 	_stream_far_cam = cam_xz
 	var far_d_exact := -1.0
 	var far_coord_exact := Vector2i.ZERO
@@ -970,6 +973,7 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 		var d := _tile_distance(coord, cam_xz.x, cam_xz.y)
 		if d > eff_unload:
 			_scratch_unload.append(coord)
+			_scratch_unload_dists.append(d)
 		if d > far_d_exact:
 			far_d_exact = d
 			far_coord_exact = coord
@@ -978,15 +982,17 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 
 	while unloads < budget and not _scratch_unload.is_empty():
 		var far_i := 0
-		var far_d := _tile_distance(_scratch_unload[0], cam_xz.x, cam_xz.y)
+		var far_d := _scratch_unload_dists[0]
 		for i in range(1, _scratch_unload.size()):
-			var d := _tile_distance(_scratch_unload[i], cam_xz.x, cam_xz.y)
+			var d := _scratch_unload_dists[i]
 			if d > far_d:
 				far_d = d
 				far_i = i
 		var coord := _scratch_unload[far_i]
 		_scratch_unload[far_i] = _scratch_unload[_scratch_unload.size() - 1]
 		_scratch_unload.pop_back()
+		_scratch_unload_dists[far_i] = _scratch_unload_dists[_scratch_unload_dists.size() - 1]
+		_scratch_unload_dists.resize(_scratch_unload_dists.size() - 1)
 		_evict_loaded_tile(coord)
 		page_dirty = true
 		unloads += 1

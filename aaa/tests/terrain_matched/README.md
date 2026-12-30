@@ -54,3 +54,8 @@ Candidate-relative p95 improves 32–39%, but this does not prove native perform
 ## Hold acceptance
 
 Need matched steep/hilly terrain and material, explicit visible mesh-error budget, City collision/triangle parity, full-game driving on custom engine, paired native CPU/GPU/VRAM/hitches and a meaningful improvement without visual fidelity regression. Do not claim standalone best-of timings or one draw call prove a speedup. No score change.
+
+## Budgeted teleport unloads (CPU-only)
+The resident scan already calculates exact distance, so reuse that float64 value when selecting the farthest expired tile instead of recalculating it for each eviction. Swap/pop ordering is unchanged (including tied distances). An independent regression compares removal membership and recycled slot order against the previous distance scan across four saturated teleports.
+
+Headless custom ce658197e, synthetic 160×160 tiles of 8 cells, 255 occupied slots, budget 16, 12 teleports per run; A/B/B/A current vs candidate. Median step 3.287 / 2.492 / 2.492 / 3.351 ms (24–26% faster in this specifically high-unload case). Max 3.319 / 2.532 / 2.546 / 3.675 ms. All removals and load/unload counts matched. Raw samples in unload-benchmark.json. No claim of a full-frame, ordinary driving or GPU speedup. To reproduce, extract only aaa/game/addons/aaa_terrain from the base and candidate into separate temporary minimal Godot projects, copy unload_bench.gd as a project-root script, use renderer/rendering_method=gl_compatibility, headless editor import then headless --script res://unload_bench.gd, alternating variants. This does not use the City or native game assets.
