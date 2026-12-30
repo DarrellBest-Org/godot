@@ -31,6 +31,8 @@ def write(folder: Path) -> None:
         target = path.with_name(path.name + ".import")
         if not kind or target.exists():
             continue
+        if kind == "scene" and path.stem[-2:-1] == "_" and path.stem[-1].isdigit():  # is a level of detail itself
+            settings = settings | {"meshes/generate_lods": "false"}
         if path.stem.endswith("_normal"):
             settings = settings | {"compress/normal_map": "1"}
         lines = [f"{key}={value}" for key, value in settings.items()]

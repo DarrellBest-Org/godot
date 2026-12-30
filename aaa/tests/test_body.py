@@ -38,7 +38,7 @@ def body(tmp_path_factory: pytest.TempPathFactory) -> Path:
         )
         for name in ("woman", "again")
     ]
-    errors = [run.communicate(timeout=300)[1] for run in runs]
+    errors = [run.communicate(timeout=600)[1] for run in runs]
     if any("urllib.error" in error for error in errors):
         pytest.skip("MakeHuman's files are not here and cannot be fetched")
     assert not any(run.returncode for run in runs), errors
@@ -83,8 +83,65 @@ def test_a_built_body_measures_what_was_asked(body: Path, tools: None) -> None:
     assert info["measured"]["weight"] == pytest.approx(62.0, abs=1.0)
     for name in ("chest", "waist", "hips", "thigh", "neck", "crotch_height", "span", "hand", "foot"):
         assert info["measured"][name] == pytest.approx(usual[name], abs=0.012), name
-    for name in (*SKIN, "body.glb", "suit.glb", "body.json", "neck.json"):
+    lighter = [f"body_{i}.glb" for i in (1, 2, 3, 4)] + ["suit_3.glb", "suit_4.glb"]
+    for name in (*SKIN, "body.glb", "suit.glb", *lighter, "body.json", "neck.json"):
         assert (body / name).read_bytes() == (body.parent / "again" / name).read_bytes(), "same inputs, same files"
+
+
+def test_a_thinner_mesh_keeps_what_its_points_have(tools: None) -> None:
+    import thinner
+
+    # A strip of cloth with a seam of its map along x = 0.5, of two parts that meet at y = 0.5. It folds at x = 0.25.
+    n = 41
+    across, along = (axis.ravel() for axis in np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n)))
+    flat = np.column_stack([across, along, np.zeros(n * n)])
+    bent = flat.copy()
+    over = across < 0.25
+    bent[over, 0], bent[over, 2] = 0.25, 0.25 - across[over]
+    here = np.arange(n * n).reshape(n, n)
+    a, b, c, d = here[:-1, :-1].ravel(), here[:-1, 1:].ravel(), here[1:, 1:].ravel(), here[1:, :-1].ravel()
+    faces = np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])])
+    middle = flat[faces].mean(1)
+    twin = np.full(n * n, -1)
+    on_seam = np.flatnonzero(across == 0.5)
+    twin[on_seam] = n * n + np.arange(len(on_seam))
+    triangles = np.where((middle[:, 0] > 0.5)[:, None] & (twin[faces] >= 0), twin[faces], faces)
+    place = np.concatenate([np.arange(n * n), on_seam])
+    part = (middle[:, 1] > 0.5).astype(int)
+    facing = np.tile([0.0, 0.0, 1.0], (n * n, 1))
+
+    def run(poses: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        thin = thinner.Thinner(triangles, place, np.stack(poses), facing, part)
+        return thin.to([200, 100]), thin.part
+
+    less, parts = run([flat, bent])
+    assert np.array_equal(less, run([flat, bent])[0]), "same input, same result"
+    assert (parts == 0).sum() <= 200 and (parts == 1).sum() <= 100 and len(less) > 200
+    corners = flat[place[less]]
+    area = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 2] / 2
+    assert (area > 0).all() and area.sum() == pytest.approx(1.0), "no gap, no fold, and the outline stays"
+    left = less[corners.mean(1)[:, 0] < 0.5]
+    assert not np.isin(left, np.arange(n * n, len(place))).any(), "each side of the seam keeps its own vertices"
+    ring = np.flatnonzero(along == 0.5)
+    assert np.isin(ring, place[less]).all(), "where two parts meet, all points stay"
+    spots = bent[(across < 0.5) & (along < 0.5)]
+    folded = thinner.off(spots, place[less], bent).max()
+    assert folded < 0.005, "it still folds where it folds"
+    unaware = run([flat])[0]
+    assert thinner.off(spots, place[unaware], bent).max() > 3 * folded, "which it would not know from one pose"
+
+
+def test_it_has_lighter_versions(body: Path) -> None:
+    levels = json.loads((body / "body.json").read_text())["levels"]
+    for level, (skin, head) in zip(
+        levels["body"], ((50000, 20000), (25000, 10000), (11000, 4500), (3500, 1500)), strict=True
+    ):
+        assert skin - 20 < level["triangles"][0] <= skin and head - 20 < level["triangles"][1] <= head
+    for level, most in zip(levels["body"], (0.0008, 0.002, 0.004, 0.011), strict=True):
+        assert 0.0 < level["off"] < most, "metres from the full one, bent joints and other sizes included"
+    counts = [level["vertices"] for level in levels["body"]]
+    assert counts == sorted(counts, reverse=True) and counts[0] < 40000
+    assert [level["file"] for level in levels["suit"]] == ["suit", "suit", "suit_3", "suit_4"]
 
 
 def test_bones_show_through_the_skin(body: Path, tools: None) -> None:
@@ -417,6 +474,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     for name in ("belly", "heavy belly", "thigh"):
         assert pushed[name][0] > 0.04 and pushed[name][1] < 0.005, f"{name}: the arm comes out"
     assert pushed["heavy belly"][0] > pushed["belly"][0] + 0.01, "the outline grows with the body"
+    assert report["cut"] < 0.02, "arms do not swing out when an animation starts"
     led = report["led"]  # a thigh rises through a hand
     assert led["with"][0] < 0.003, "the hand slides over the leg"
     assert led["with"][1] < 0.1 and led["with"][1] < 0.6 * led["without"][1], "and nothing throws it"
@@ -427,3 +485,88 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         if not name.startswith(("height", "legs")):
             assert height == pytest.approx(1.70, abs=0.02), name
     assert report["sizes"]["height +1"][0] > 1.72 and report["sizes"]["height -1"][0] < 1.54
+
+
+def _project(settings: Settings, tmp_path: Path, body: Path) -> Platform:
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="bodies"\n')
+    shutil.copytree(body, project / "people" / "built")
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    return here
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    script = "res://addons/aaa_character/body_levels_check.gd"
+    lines = here.build(script, ["-", str(body), "res://people/built"], rendered=True)["lines"]
+    reports = [json.loads(line[len("BUILD LEVELS ") :]) for line in lines if line.startswith("BUILD LEVELS ")]
+    about = json.loads((body / "body.json").read_text())["levels"]
+    assert len(reports) == 2
+    for report in reports:  # from its folder, and imported
+        assert report["full"] == 0
+        for number, level in enumerate(report["levels"]):
+            assert level["level"] == number + 1
+            assert level["weight"] == level["suit_weight"] == pytest.approx(0.6), "it keeps its shape, and so its suit"
+            assert level["helpers"] == (number < 3), "nobody sees the joints of somebody that far away"
+            assert level["every"] == (2 if number > 1 else 1), "nor each frame of an arm on a body a little nearer"
+            assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
+            assert level["suit"] <= about["suit"][number]["vertices"]
+        assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
+        assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
+        out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
+        assert out == sorted(out) and out[0] == 1 and out[-1] == 4
+        assert report["at"]["back 1.0"] == out[1] and report["steady"] and report["awake"]
+
+
+@pytest.mark.godot
+def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD SOLID "))[len("BUILD SOLID ") :])
+    if not report["engine"]:
+        pytest.skip("this engine has no LimbCollisionSolver3D, so the script does the work")
+    for every in ("every_1", "every_2"):  # millimetres
+        assert report[every]["pose_deep"] > 50, "or the arms would not touch anything"
+        assert report[every]["asked"] < 0.1, "both tell how deep the pose of now is, not that of the last frame"
+        assert report[every]["after_settle"] < 0.01, "a pose that has nothing to do with the last one is left alone"
+        assert report[every]["most"] < 0.5 and report[every]["mean"] < 0.01
+        assert report[every]["engine_deep"] == pytest.approx(report[every]["script_deep"], abs=0.1)
+    assert report["every_1"]["engine_deep"] < 3
+
+
+@pytest.mark.godot
+def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    for script in ("joint_limits_reference.gd", "joint_limits_same.gd"):
+        shutil.copy2(Path(__file__).parent / "gdscripts" / script, tmp_path / "project" / script)
+    lines = here.build("res://joint_limits_same.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD LIMITS "))[len("BUILD LIMITS ") :])
+    assert sum(found["poses"] for kind, found in report.items() if kind.startswith("random")) == 1600
+    for kind, found in report.items():
+        # Degrees. Nearly all agree within 0.0002, but Godot's rotation from one direction to another is none at all
+        # below 0.041, and an arm just past its limit falls on either side of that by rounding.
+        assert found["off"] < 0.05, (kind, found)
+        assert found["held"] > 100 or kind == "random_10", f"{kind}: hardly any joint reached a limit"
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = Platform(dataclasses.replace(settings, artifacts=tmp_path, read_paths=(*settings.read_paths, body)))
+    report = here.body_bench([str(body)], [3], 0.1, (640, 360))
+    crowds = {crowd["way"]: crowd for crowd in report["crowds"]}
+    assert set(crowds) == {"full", "finest", "levels", "levels, all helpers"}
+    assert crowds["full"]["vertices"] > crowds["finest"]["vertices"] > 2 * crowds["levels"]["vertices"] > 0
+    assert min(crowds["full"]["triangles"], crowds["finest"]["triangles"]) > crowds["levels"]["triangles"] > 0
+    assert all(
+        crowd["frame_ms"] > 0 and crowd["frame_ms_no_helpers"] > 0 and crowd["gpu_ms"] > 0 and crowd["people"] == 3
+        for crowd in crowds.values()
+    )
+    assert [(jump["from"], jump["to"]) for jump in report["jumps"]] == [(1, 2), (2, 3), (3, 4)]
+    away = [jump["metres"] for jump in report["jumps"]]
+    assert away == sorted(away)
+    assert report["worst_switch_drop"] < 0.02, "G1's budget for POP, over the part of the picture that a person fills"
