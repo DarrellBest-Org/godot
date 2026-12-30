@@ -640,6 +640,42 @@ off in yaw, 5 in pitch and 8 in field of view it found the view within 0.5 degre
 (0.9 m away, 2 degrees and 7 degrees of fov off): position is not reliable from one photo at short range, so
 fit the view only when the spot's position is trusted. The photo should have the render's aspect ratio.
 
+## Gameplay cameras (`addons/aaa_camera`)
+
+Priority-driven gameplay camera stack (no autoload, zero per-frame work when idle or disabled, multiple independent
+instances supported):
+
+- `camera_brain.gd` (`AaaCameraBrain`, extends `Node3D`): selects the highest-priority available rig (`AaaFollowRig`,
+  `AaaOrbitRig`, or any custom `Node3D` implementing `is_rig_available`, `step_rig`, `get_camera_transform` and
+  `get_pivot_position`; missing `priority` defaults to `0`) and drives a `Camera3D`. Defaults to `UpdateMode.PHYSICS`
+  (safe under single- and multi-threaded 3D physics; `UpdateMode.IDLE` with `wall_avoid_enabled = true` requires
+  single-threaded physics). Blends with quintic smootherstep (`C1`/`C2` endpoints) and inertial coasting on mid-blend
+  interruptions or freed targets/rigs, so transitions have no jump in position or speed. Signals (`active_rig_changed`,
+  `blend_started`, `blend_finished`) fire only after state updates finish, so listeners may safely register or
+  unregister rigs during callbacks. Set `debug_draw = true` to draw pivot, desired boom, resolved boom and probe sphere
+  wireframe via `ImmediateMesh` (zero nodes and zero work when false).
+- `follow_rig.gd` (`AaaFollowRig`, extends `Node3D`): third-person follow rig with shoulder offset, horizontal
+  look-ahead and an exact piecewise-linear critically damped spring so 30 fps and 144 fps track the same trajectory
+  within millimetres. Rigs never run `_process`; only the brain steps active/blending rigs.
+- `orbit_rig.gd` (`AaaOrbitRig`, extends `Node3D`): player-controlled orbit rig (`add_look_input`, `set_angles`,
+  `add_zoom`) with pitch/distance clamping and exact critically damped pivot, angle and zoom tracking.
+- `wall_avoid.gd` (`AaaCameraWallAvoid`, extends `RefCounted`): sweeps one reusable `SphereShape3D` per frame via
+  non-allocating `PhysicsDirectSpaceState3D.cast_motion_into` (falling back to `cast_motion` on Godot 4.7), paired
+  with a reusable zero-radius ray guard (`intersect_ray_into` / `intersect_ray`) so bodies overlapping the probe
+  sphere at `pivot` still block the camera. Pull-in is immediate (`skin_width` clearance); exponential recovery
+  applies only while recovering from an obstruction, so unobstructed cuts, blends and zoom-outs track `desired_pos`
+  directly.
+- `shake.gd` (`AaaCameraShake`, extends `RefCounted`): deterministic seeded trauma-based procedural shake with
+  continuous time-indexed noise and quadratic distance falloff (`add_trauma_at_distance`). Setting
+  `intensity_scale = 0.0` (or `brain.set_shake_intensity_scale(0.0)`) mutes shake to exact zero output with zero
+  noise evaluation.
+- Budget: 0.05 ms/frame CPU, 1 shape cast/frame, zero per-frame GDScript allocations. Headless check:
+  `godot --headless --path game --script res://addons/aaa_camera/camera_check.gd` (`tests/test_gameplay_camera.py`).
+  Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code `b55ea37cc332`):
+  8 tests passed, median/p95 0.009/0.014 ms across 2,000 frames, one shape cast per frame and
+  zero steady memory growth. Across 1,000 synthetic corridors / 18,000 steps, no wall incursions
+  or near clips. These timings do not establish rendered whole-frame performance.
+
 ## Loudness
 
 `aaa loudness` (MCP `measure_loudness`) measures a mix with ITU-R BS.1770 (pyloudnorm): integrated LUFS, the
@@ -984,6 +1020,36 @@ outside), `height_at_global(position)` in the world. They work before the node i
 (triangles, covered_m2, highest, clods, chips, fingerprint, seconds). `drift_check.gd` measures a bank headless:
 `godot --headless --path game --script res://addons/aaa_drift/drift_check.gd -- 7`.
 
+## Splines (`addons/aaa_spline`)
+
+Procedural meshes, repeated props and ground-following curves along `Curve3D` paths (G26, G6), with zero per-frame work
+when idle (`_process` is enabled only while a `WorkerThreadPool` build is in flight).
+
+- `AaaSplineMesh` (`spline_mesh.gd`, `@tool`, `Node3D`): bends `source_mesh` along `curve` (or parent `Path3D.curve` when
+  null) with optional `start_cap_mesh`, `end_cap_mesh`, `join_mesh`, parabolic cable `sag_height` / `sag_span_length`,
+  and per-span `ConcavePolygonShape3D` collision (`generate_collision`). Uses double-reflection Rotation Minimizing Frames
+  (Wang et al., 2008) with closed-loop twist distribution (`FrameMode.RMF`) so vertical and 3D loops never flip and close
+  within 1 mm, plus `FrameMode.WORLD_UP` for level roads and kerbs on hills. Splits geometry into stable ~100 m spans
+  (`span_length`) with one `MeshInstance3D` per span and one `ArrayMesh` surface per unique material (one draw call per
+  material and 100 m span); editing one control point hashes each span's frames and rebuilds only the changed span(s).
+  `rebuild_async()` runs all curve evaluation, frame transport, vertex bending and collision extraction off the main thread
+  in a self-contained `RefCounted` job with generation checks and clean cancellation on `_exit_tree` / `PREDELETE`.
+  `debug_view = true` draws a static line overlay (centerline and RMF right/up ticks) rebuilt only on demand.
+- `AaaSplineScatter` (`spline_scatter.gd`, `@tool`, `Node3D`): scatters `meshes` (posts, lamps, bollards) along a `Curve3D`
+  in the same 100 m spans, producing at most one `MultiMeshInstance3D` draw call per mesh and span. Supports lateral/vertical
+  offsets, `both_sides`, `face_inward`, `align_to_slope`, weighted mesh picks and SplitMix64 seeded yaw/scale/offset jitter,
+  with off-thread evaluation and partial-span rebuilds.
+- `AaaGroundFollow` (`ground_follow.gd`, `@tool`, `Node3D`): projects a `Curve3D` (and optionally its Bézier handles onto
+  the ground tangent plane) via `snap_to_physics`, `snap_to_callable`, `conform_to_physics` or `conform_to_callable`,
+  automatically excluding collision bodies owned by sibling/child `AaaSplineMesh` nodes.
+- Editor plugin (`plugin.cfg`, `plugin.gd`): watches selected `Path3D` curves via `Curve3D.changed` (coalesced per frame,
+  no polling) and rebuilds dependent `AaaSplineMesh` and `AaaSplineScatter` spans as points move; adds "Rebuild Spline" and
+  "Snap to Ground" buttons to the 3D viewport toolbar.
+- Budget and headless check: target 1 km of fence in 50 ms off the main thread (one 2020 desktop core), one draw call per
+  material and 100 m span, < 1 mm join gap, < 1 cm collision error. Run headless:
+  `godot --headless --path game --script res://addons/aaa_spline/spline_check.gd` (`tests/test_spline.py`), or pass
+  `-- --render <out.png>` under a renderer to capture the road, kerb, fence and sagging cable proof view over a hill.
+
 ## Procedural placement (`addons/aaa_pcg`)
 
 `AaaPcgGraph` (`addons/aaa_pcg/pcg_graph.gd`) is a Resource holding typed `AaaPcgNode` Resources wired by `node_name`,
@@ -1125,6 +1191,33 @@ physics after it is not. For co-op, the server must own the pieces, or they are 
 Check headless and rendered (`tests/test_fracture.py`):
 `godot --headless --path game --script res://addons/aaa_destruction/fracture_check.gd` and
 `godot --path game --script res://addons/aaa_destruction/fracture_render_check.gd -- <out dir>`.
+
+## Vehicles (`addons/aaa_vehicle`)
+
+Raycast 4-wheel vehicles on Jolt Physics, with zero per-frame cost when unused or asleep (no autoload, no `_physics_process`).
+
+- `AaaVehicleSetup` (`vehicle_setup.gd`, `Resource`): shared read-only vehicle specification (mass, wheelbase, track width,
+  centre-of-mass height, suspension frequency and damping ratio, per-axle anti-roll stiffness, Pacejka longitudinal and
+  lateral tyre parameters, engine torque curve, gear ratios, final drive, drive bias, ABS/brake force, aero drag, rolling
+  resistance, hill-hold, and sleep thresholds). Analytical helpers (`predicted_zero_to_100_s`,
+  `predicted_braking_distance_m`, `predicted_turning_circle_m`, `performance_figures`) compute independent performance
+  targets directly from the physical parameters.
+- `AaaVehicle` (`vehicle.gd`, `RigidBody3D`): runs inside `_integrate_forces`, which Jolt skips completely once the body
+  sleeps (0 ms/step asleep). Uses 4 disabled child `RayCast3D` nodes (`force_raycast_update()`, stack `RayResult`, zero
+  `Dictionary` allocations) and fixed 4-wheel buffers (no per-step heap allocations while driving). Uses critically
+  damped contact-patch stick anchors for hill-hold/parking (zero creep on a 10-degree slope even while awake), Ackermann
+  steering, Kamm's-circle combined slip, timestep-clamped spring/damper stability across 30–144 Hz, and optional lazy
+  `debug_draw` (suspension struts, contact patches, normal/longitudinal/lateral force vectors, velocity; disabled
+  automatically while asleep). Signals: `gear_changed(gear)`, `sleep_changed(asleep)`. Call
+  `set_controls(throttle, brake, steer, handbrake, reverse)` and read `get_telemetry()` for speed, slip, and suspension
+  plots.
+- Headless check: `godot --headless --path game --script res://addons/aaa_vehicle/vehicle_check.gd` (`tests/test_vehicle.py`,
+  prints `BUILD VEHICLE {json}`). Budgets: 0.05 ms/step driving, 0 ms asleep, 40 driving in 2.0 ms (tests allow 2x for
+  slower CI cores). Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code
+  `28d7c1475862`): 8 tests passed; single median/p95 0.030/0.056 ms and 40-vehicle median/p95
+  0.534/0.895 ms, no asleep integration, 0–100 km/h in 5.32 s and approximately 37.17 m to stop
+  from 100.18 km/h. The nominal 0.05 ms single-car median target passed; p95 was slightly above it.
+  These timings are integration CPU time, not whole-frame GPU results.
 
 ## Wear volumes
 
@@ -2609,6 +2702,32 @@ no timed/repeating effect, cooldown or active timed ability is running).
 - Headless checks: `godot --headless --path game --script res://addons/aaa_save/save_check.gd -- <work_dir> <main|fuzz>`
   (`tests/test_save.py`) and `godot --headless --path game --script res://addons/aaa_save/save_async_check.gd -- <work_dir> main`
   (`tests/test_save_async.py`).
+
+## Tiled dynamic navigation (`addons/aaa_nav`)
+
+Rebuilds only the navmesh tiles touched by destruction or landed debris, off the main thread (G15).
+
+- `AaaNavTiles` (`nav_tiles.gd`, a `Node3D`): add under the world root, call `setup_grid(world_bounds)` to create a square
+  grid of `NavigationRegion3D` tiles (`tile_size = 16.0` m by default, voxel-aligned Recast `border_size` and
+  `filter_baking_aabb` so adjacent tile seams meet without gaps), then `bake_all(false)` for initial setup or
+  `bake_all(true)` to bake asynchronously across frames.
+- Automatically connects to `AaaFractureBody.broken` under the source root (`auto_watch_fractures = true`, plus
+  `watch_fracture_body` / `watch_subtree`). Any node can mark a changed volume with `mark_dirty(world_aabb)`.
+- Dirty boxes from the same frame are merged via fixed-point AABB union (`merge_dirty_boxes`), mapped to touched tiles
+  (including the Recast agent-radius erosion margin), and deduplicated into a queue. For each dirty tile, source colliders
+  (`StaticBody3D` and optional frozen `RigidBody3D` fracture chunks) are queried spatially via
+  `PhysicsDirectSpaceState3D.intersect_shape` over only that tile's expanded baking AABB (O(colliders in tile), independent
+  of total world size) and baked into a fresh staging `NavigationMesh` via
+  `NavigationServer3D.bake_from_source_geometry_data_async`, swapping atomically on completion while untouched tiles keep
+  their existing `NavigationMesh`.
+- Zero cost when unused or idle: no autoload, `set_process(false)` whenever idle or waiting for worker slots, cached
+  physics query objects (no per-frame allocation), and no debug nodes allocated until `debug_enabled = true`. With
+  `debug_enabled = true`, draws the tile grid, per-tile navmesh polygons (rebuilt tiles highlighted), and the active path
+  ribbon (`set_debug_path`); `make_top_view_camera()` builds an orthographic top-down camera framing the grid for
+  before/after captures.
+- Budgets: 16 m tile ready within 50 ms, main thread 0.5 ms or less in any frame (test allows 2x headroom).
+- Headless check: `godot --headless --path game --script res://addons/aaa_nav/nav_check.gd` (`tests/test_nav.py`, emits
+  `BUILD NAV {json}`).
 
 ## World streaming (`addons/aaa_world`)
 
