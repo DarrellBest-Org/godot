@@ -1,0 +1,7 @@
+{
+  "about": "Short hair brushed up and back from the forehead, without a parting.", "top": 4.8, "strands": 147, "width": 0.000098, "points": 8,
+  "areas": [
+    {"where": "top", "length": {"top": 4.4, "sides": 3.4, "front": 5.0}, "blend": 4, "comb": {"back": 1, "up": 0.45}, "lift": 0.66, "volume": 2.5, "stiff": 0.5, "texture": {"like": "choppy", "lock": 0.8, "pull": 0.65, "fray": 0.2}},
+    {"length": 1.8, "comb": {"back": 0.8, "down": 0.9}, "lift": 0.35, "volume": 0.6, "texture": {"like": "soft", "lock": 0.6, "fray": 0.1}}
+  ]
+}

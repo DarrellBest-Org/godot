@@ -17,6 +17,8 @@ JSON file, in metres and in any axes (the head bone's, for a head that hangs fro
                the other body is often drawn by another shader
     detail     optional, 0 to 1: how much of its own detail (pores, spots, oil) the body's skin has. The neck keeps
                its own the nearer to the ring for it
+    shoulders  optional, what long hair falls on: "points" on the skin and clothes below the ring, a few a square
+               centimetre, and the "normals" there
     colours    linear albedo of the body's skin, one for each point or a single one
 
 The neck above the ring is bent onto it within a few centimetres and goes on for a little below it, inside the body.
@@ -116,6 +118,12 @@ class Neck:
             out, along = self._directions(angle)
             parts = (facing * out).sum(1), (facing * along).sum(1), facing @ self.up
             self._facing = [_Outline(_around(angle, part)) for part in parts]
+        self.shoulders = None
+        if "shoulders" in values:
+            on, off = (np.array(values["shoulders"][name], float) for name in ("points", "normals"))
+            if on.ndim != 2 or on.shape != off.shape or on.shape[1] != 3 or len(on) < 8:
+                raise ValueError(f"{file}: shoulders need as many normals as points, 8 or more")
+            self.shoulders = to_kit(on), off @ axes.T
         slope = np.clip((self._ring.radius - _around(low_angle, low)) / drop, -0.8, 0.8)
         self._slope = _Outline(ndimage.gaussian_filter1d(slope, TURNS / 40.0, mode="wrap"))
         colours = np.broadcast_to(np.maximum(np.array(values["colours"], float).reshape(-1, 3), 0.002), (len(ring), 3))

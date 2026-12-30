@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
@@ -371,6 +372,23 @@ def test_its_neck_ends_where_a_head_begins(body: Path) -> None:
     length = np.linalg.norm(np.roll(ring, -1, 0) - ring, axis=1).sum()
     assert 0.28 < length < 0.40, "as long as a neck is round"
     assert (((ring - ring.mean(0)) * facing).sum(1) > 0.0).all(), "facing outwards"
+
+
+def test_it_tells_a_head_where_its_shoulders_are(body: Path) -> None:
+    neck = json.loads((body / "neck.json").read_text())
+    ring = np.array(neck["ring"]).mean(0)
+    axes = np.array([neck["head"][name] for name in ("right", "up", "front")])
+    points = (np.array(neck["shoulders"]["points"]) - ring) @ axes.T
+    normals = np.array(neck["shoulders"]["normals"]) @ axes.T
+    assert np.linalg.norm(normals, axis=1) == pytest.approx(np.ones(len(normals)), abs=0.01)
+    assert points[:, 1].min() < -0.35 and points[:, 1].max() < 0.05, "from the neck to the chest"
+    gaps = cKDTree(points).query(points, k=2)[0][:, 1]
+    assert gaps.max() < 0.02, "no holes: over 2 cm a shoulder curves by a millimetre"
+    top = np.abs(points[:, 0]) < 0.12
+    top &= points[:, 1] > -0.09
+    assert (normals[top, 1] > 0.0).mean() > 0.8, "facing up, for hair to lie on"
+    outer = np.abs(points[:, 0]) > 0.21
+    assert points[outer, 1].max() < -0.05, "the arms hang"
 
 
 @pytest.mark.godot

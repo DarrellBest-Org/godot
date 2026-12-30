@@ -1,0 +1,6 @@
+{
+  "about": "One short length all over, from the clippers.", "top": 0.6, "strands": 156, "points": 4, "width": 0.000082,
+  "areas": [
+    {"length": {"top": 0.6, "sides": 0.45, "nape": 0.2}, "lift": 0.55, "volume": 0.3, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}}
+  ]
+}

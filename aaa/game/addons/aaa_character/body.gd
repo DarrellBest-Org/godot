@@ -214,9 +214,10 @@ func covered_by(part: String) -> PackedByteArray:
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
-## worked.
-func put_on_head(folder: String) -> bool:
+## worked. `hair_density` 1 builds every hair, for close-ups (see AaaHair.density).
+func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	var new := AaaHead.new()
+	new.hair_density = hair_density
 	new.folder = folder
 	if new.mount == Transform3D.IDENTITY and not new.rebuild():
 		new.free()

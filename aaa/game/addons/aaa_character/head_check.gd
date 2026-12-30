@@ -4,7 +4,7 @@ extends SceneTree
 ##     godot --headless --path game --script res://addons/aaa_character/head_check.gd -- <head folder> [groom or rig ...]
 ##
 ## Prints "BUILD HEAD {json}": the materials' shaders per mesh, triangles per groom, for each extra groom its triangles at
-## full and half density (-1 where AaaHair refused the file), for each extra rig its number of expressions (-1 likewise),
+## full, half and usual density (-1 where AaaHair refused the file), for each extra rig its number of expressions (-1 likewise),
 ## and what the face did when told to: see _face.
 
 
@@ -31,6 +31,12 @@ func _run() -> void:
 			var material := mesh.get_surface_override_material(surface)
 			shaders.append(material.shader.resource_path.get_file() if material is ShaderMaterial else "standard")
 		report["meshes"][str(mesh.name)] = shaders
+	# A close-up asks for every strand, and gives them back.
+	head.hair_density = 1.0
+	report["close_up"] = {}
+	for hair: AaaHair in head.find_children("*", "AaaHair", true, false):
+		report["close_up"][str(hair.name)] = _triangles(hair.mesh)
+	head.hair_density = AaaHair.USUAL
 	head.rebuild()
 	report["children_after_rebuild"] = head.get_child_count(true)
 	report["face"] = _face(head)
@@ -39,7 +45,8 @@ func _run() -> void:
 			var rig := AaaFaceRig.load_file(path)
 			report["rigs"].append(-1 if rig == null else rig.expressions)
 			continue
-		report["grooms"].append([_triangles(AaaHair.build(path)), _triangles(AaaHair.build(path, 0.5))])
+		report["grooms"].append([_triangles(AaaHair.build(path, 1.0)), _triangles(AaaHair.build(path, 0.5)), _triangles(AaaHair.build(path))])
+		report["roots"] = _roots(AaaHair.build(path))
 	print("BUILD HEAD %s" % JSON.stringify(report))
 	quit()
 
@@ -98,6 +105,19 @@ func _strengths(head: AaaHead) -> Dictionary:
 	for i: int in skin.get_shader_parameter("rig_used"):
 		out[head.expressions()[int(packed[i].x)]] = packed[i].y
 	return out
+
+
+## Where the strands of a groom stand, from left to right.
+func _roots(mesh: ArrayMesh) -> Array:
+	var out := {}
+	if mesh != null:
+		var arrays := mesh.surface_get_arrays(0)
+		for v: int in arrays[Mesh.ARRAY_VERTEX].size():
+			if arrays[Mesh.ARRAY_TEX_UV][v].y == 0.0:
+				out[arrays[Mesh.ARRAY_VERTEX][v].x] = true
+	var at := out.keys()
+	at.sort()
+	return at
 
 
 func _triangles(mesh: Mesh) -> int:

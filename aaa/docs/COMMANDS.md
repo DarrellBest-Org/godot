@@ -1837,7 +1837,7 @@ Measured on a shared 4-core 2.3 GHz Xeon, headless and without a skinned mesh:
 
 `AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
 `*.hair` grooms),
-`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density` (see `AaaHair` below). The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
@@ -1849,7 +1849,17 @@ The parts also work alone, on any mesh:
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.
 - `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
-  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  The file says for every point of a strand how much light reaches it through the hair about it and from which side, so hair
+  is dark inside and lit where the light comes from; `depth_shade` sets how much, `pass_through` how much goes on from strand
+  to strand and takes their colour. Files from before this (`AHR2`) still load, evenly lit.
+  `root_pigment` makes hair darker and redder where it has just grown (0 is one colour; heads made up from a file get 1.1,
+  less with grey hair), and `root_reach` says how far from the skin that goes. `forward` sends the light that strands pass on
+  the way it came (0 to all sides alike; such heads get 1): a gold edge on blond hair with a lamp behind it, deeper colour in front.
+  `density` is the share of the strands to build, a quarter unless a game asks for more (`AaaHair.USUAL`). They are picked evenly
+  over the head and drawn wider for those left out, so the hair stays as full: from about 1.5 m away it looks like all of it, at half a
+  metre strands and stubble are coarser. **For a close-up ask for all of it:** `body.put_on_head(folder, 1.0)`, or `hair_density = 1.0` on
+  an `AaaHead`, also later (building it takes 2 s and stops the game meanwhile, a quarter 0.5 s). That is up to 2.6 million triangles, drawn
+  again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
@@ -1983,8 +1993,8 @@ eyes and chin), and what the seed drew towards the other sex is mostly taken out
 and `brows`, and women get no beard shadow. Without it the face lies between the two, as before. It moves the face of a seed, so
 draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
-`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
-is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` names
+a haircut, see below. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
 and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
@@ -1993,6 +2003,50 @@ instead of 141,000, hair not counted, for people a few metres away. To look at h
 godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
     /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
+
+#### Haircuts
+
+`hair_style` is a file in `blender/character/cuts/`, or the name of a JSON file of your own next to the person's (ending
+in `.json`). A new cut needs no code. There are:
+
+| | |
+|---|---|
+| Short | `bald`, `buzz`, `crop`, `fringe_crop`, `high_and_tight`, `pixie`, `pompadour`, `short`, `skin_fade`, `spiky`, `swept`, `undercut`, `mohawk` |
+| Long | `bob`, `half_shaved`, `long`, `long_fringe`, `mullet` |
+| Tied | `bun`, `high_tail`, `tied`, `top_knot` |
+| Curls and coils | `afro`, `coily`, `curly`, `ringlets` |
+| Plaited | `box_braids`, `cornrows`, `locs`, `twists` |
+
+```json
+{
+  "about": "Textured crop on top; the sides fade from bare skin over the ear.", "strands": 104, "points": 7,
+  "areas": [
+    {"where": "top", "blend": 1.5, "length": {"top": 3.8, "front": 3.2, "sides": 2.6},
+     "comb": {"crown": 0.8, "forward": 1}, "lift": 0.55, "volume": 1.3, "texture": {"like": "choppy", "lock": 0.9}},
+    {"length": {"up": [[-22, 0.05], [-6, 0.15], [10, 0.5], [24, 1.6]]}, "taper": false, "comb": {"down": 1}}
+  ]
+}
+```
+
+The first area that holds a place on the scalp decides what grows there; the last one has no `where` and takes what is left.
+Lengths are in centimetres. A setting that does not exist stops the build and is named.
+
+| In an area | |
+|---|---|
+| `where` | `all`, `fringe`, `top`, `crown`, `sides`, `back`, `nape`, or limits that all have to hold: `round` [from, to] degrees from the nose (0) to the nape (180), `up` [from, to] degrees over the brows, `over` or `under` a line of [round, up] points, `across` [from, to] centimetres to the wearer's left of the middle, `side` "left" or "right", `edge` [from, to] centimetres inside the hairline. `{"area": "top", "round": [0, 90]}` narrows a named one; a list means any of them. The ear is at 92 to 108 round, -17 to -40 up |
+| `blend` | centimetres over which it mixes with the next areas; 0.3 is a clipped edge |
+| `length` | a number; `top`, `front`, `sides`, `nape` for those places; a table of [place, length] by `up`, `round` or `edge` (a fade); or `to` a landmark (`brow`, `eye`, `nose`, `mouth`, `chin`, `neck`, `shoulder`, `chest`) `plus` some centimetres |
+| `comb`, `then` | ways and how strongly each counts: `crown` (round the whorl), `parting`, `down`, `up`, `forward`, `back`, `left`, `right`, `middle` (to the middle line), `out` (off the head), `tie`. `then` is the way the tips go |
+| `lift`, `stand`, `volume` | how upright it leaves the skin; how far it keeps its way clear of the head (1 for a mohawk); how far off the skin the outer hair lies |
+| `stiff`, `weight`, `taper` | keeps its direction; hangs; `false` leaves out the clipping towards ears and nape |
+| `texture` | `sleek`, `soft`, `choppy`, `wavy`, `curly`, `coily`, or `{"like": one of them, ...}` with `lock` (size), `pull`, `fray`, `ends` (0 blunt), `curl` [radius, pitch] `whole` (curls run through whole locks), `ribbon` (0.6 winds each lock into a hollow ringlet that covers 0.6 of every turn) and `start` (centimetres from the root to the first turn). Ringlets need about seven `points` a turn |
+| `plait` | `kind` "plait", "twist" or "loc", `across` (the patch each takes), `thick`, `turn`; `rows` true for plaits along the scalp |
+| `bare` | `true`: nothing grows |
+
+For the whole cut: `strands` a square centimetre, `points` a strand, `width` in metres, `top` (what a person's
+`hair_length` replaces; without it the cut has one length), `parted`, `over_edge` (long enough to hide its own hairline),
+`kink` (how curled a beard grows with it) and `tie` (`round`, `up`, and the length of the `tail` or the radius of a `bun`).
+Curls need five points a turn. A cut is held to 100,000 strands and 13 MB; hair never hangs before the eyes.
 
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
@@ -2009,7 +2063,9 @@ head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four strippe
 
 `follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
 changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
-the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the file `shoulders` too (`build_body.py` does):
+long hair then lies on them and on the clothes instead of going through. It lies as for a head held straight over hanging
+arms; it does not move when the pose does. Give the skin of both parts `skin.gdshader` and the same
 profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
 The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
@@ -2038,7 +2094,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_ha
 ```gdscript
 var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
 body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
-body.put_on_head("res://people/anna/head")           # it bends with the neck by itself
+body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
