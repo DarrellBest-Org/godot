@@ -5,7 +5,10 @@ extends SceneTree
 
 const POSES := {"rest": {}, "bent": {"LeftUpperLeg": [Vector3.RIGHT, -80.0], "LeftLowerLeg": [Vector3.RIGHT, 100.0], "RightLowerArm": [Vector3.UP, 100.0], "RightUpperArm": [Vector3.FORWARD, 60.0]}}
 
+const Arms := preload("res://addons/aaa_character/solid_body_check.gd")
+
 var _camera := Camera3D.new()
+var _deep := 0.0
 
 
 func _initialize() -> void:
@@ -20,7 +23,7 @@ func _run() -> void:
 	for folder in out.slice(1):
 		var full := AaaBody.from(folder, true)
 		var body := AaaBody.from(folder)
-		var report := {"name": folder.get_file(), "full": full.level, "levels": [], "at": {}}
+		var report := {"name": folder.get_file(), "engine": ClassDB.class_exists("LimbCollisionSolver3D"), "full": full.level, "levels": [], "at": {}}
 		for one: AaaBody in [full, body]:
 			root.add_child(one)
 			one.wear("suit")
@@ -31,6 +34,11 @@ func _run() -> void:
 			report.levels.append(_told(body))
 			report.levels[-1].helpers = not body.solid_body.resting
 			report.levels[-1].every = body.solid_body.every
+			report.levels[-1].joints = not body.joint_limits.resting
+			report.levels[-1].deep = await _arms(body)
+		_camera.position = Vector3(0.0, 0.9, 100.0)
+		await create_timer(2.0 * AaaBody.FADE).timeout
+		report.tiny = not body.solid_body.resting
 		body.fixed_level = 0
 		for size: float in [0.4, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 16.0, 8.0, 4.0, 2.0, 1.0]:  # metres, away and back
 			_camera.position = Vector3(0.0, 0.9, size)
@@ -85,6 +93,25 @@ func _under(body: AaaBody) -> Array[float]:
 	return out
 
 
+## How deep (mm) an animation that leads the arms through the legs and the trunk gets them there.
+func _arms(body: AaaBody) -> float:
+	_deep = 0.0
+	var rig := body.skeleton
+	var see := func() -> void: _deep = maxf(_deep, maxf(body.solid_body.deepest(0), body.solid_body.deepest(1)))
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	for frame in 300:
+		Arms.pose(rig, frame / 30.0)
+		if frame == 3:
+			rig.skeleton_updated.connect(see)
+		rig.advance(1.0 / 30.0)
+		await process_frame
+	rig.skeleton_updated.disconnect(see)
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_IDLE
+	rig.reset_bone_poses()
+	body.solid_body.settle()
+	return _deep * 1000.0
+
+
 ## Walks through all levels and back with sliders, bent joints and a change of clothes at once, after a game has turned some
 ## modifiers off and others down. Returns what did not stay as the game or the pose had it.
 func _kept(body: AaaBody) -> Array[String]:
@@ -122,6 +149,7 @@ func _kept(body: AaaBody) -> Array[String]:
 		if numbers[i] == last - 1:  # new clothes on the way out and on the way back
 			body.wardrobe.take_off(&"suit").free()
 			body.wear("suit")
+			_without_a_knee(body)
 		await create_timer(wait).timeout
 		var where := "level %d, step %d: " % [numbers[i], i]
 		for j in helpers.size():
@@ -132,6 +160,8 @@ func _kept(body: AaaBody) -> Array[String]:
 				wrong.append("%s%s has %s, not %s" % [where, body.joints[j].name, [body.joints[j].active, body.joints[j].influence], joints[j]])
 		var now := _bent(body)
 		for shape: String in bent:
+			if not now.has(shape) and numbers[i] == last and shape.begins_with("suit "):
+				continue  # too small to have been kept
 			if absf(now.get(shape, -1.0) - bent[shape]) > 0.001:
 				wrong.append("%s%s shows %.3f, not %.3f" % [where, shape, now.get(shape, -1.0), bent[shape]])
 		var told := _told(body)
@@ -158,6 +188,32 @@ func _kept(body: AaaBody) -> Array[String]:
 		one.influence = 1.0
 	body.skeleton.reset_bone_poses()
 	return wrong
+
+
+## The lightest suit without the first shape of the right knee, as `build_body.py` leaves out what moves too little on it.
+func _without_a_knee(body: AaaBody) -> void:
+	var meshes: Array = body._worn_meshes.get(&"suit", [])
+	if meshes.is_empty() or meshes[-1].get_blend_shape_name(0) == &"":
+		return
+	var full: ArrayMesh = meshes[-1]
+	var fewer := ArrayMesh.new()
+	fewer.blend_shape_mode = full.blend_shape_mode
+	var kept := []
+	for i in full.get_blend_shape_count():
+		if full.get_blend_shape_name(i) != &"right_knee_45":
+			kept.append(i)
+			fewer.add_blend_shape(full.get_blend_shape_name(i))
+	for i in full.get_surface_count():
+		var all := full.surface_get_blend_shape_arrays(i)
+		var some: Array[Array] = []
+		for at: int in kept:
+			some.append(all[at])
+		fewer.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, full.surface_get_arrays(i), some)
+	for mesh: MeshInstance3D in AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"):
+		if mesh.mesh == full:
+			mesh.mesh = fewer
+	meshes[-1] = fewer
+	body.wardrobe.put_on.emit(&"suit", body.wardrobe.worn(&"suit"))  # as if it came like that
 
 
 ## How strong the shapes of the knees are, on the skin and on the suit.

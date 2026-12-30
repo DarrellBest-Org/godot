@@ -530,14 +530,18 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         for number, level in enumerate(report["levels"]):
             assert level["level"] == number + 1
             assert level["weight"] == level["suit_weight"] == pytest.approx(0.6), "it keeps its shape, and so its suit"
-            assert level["helpers"] == (number < 3), "nobody sees the joints of somebody that far away"
-            assert level["every"] == (2 if number > 1 else 1), "nor each frame of an arm on a body a little nearer"
+            assert level["joints"] == (number < 3), "nobody sees the joints of somebody that far away"
+            assert level["helpers"] == (number < 3 or report["engine"]), "but an arm in a leg"
+            assert level["every"] == (2 if number > 1 and not report["engine"] else 1)
+            if report["engine"]:
+                assert level["deep"] < 3, "millimetres that an arm is in the body, however far away"
             assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
             assert level["suit"] <= about["suit"][number]["vertices"]
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         *under, off = report["under"]
         assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
         assert off == 1.0, "and shows again without it"
+        assert not report["tiny"], "a body of a few pixels does without"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4
