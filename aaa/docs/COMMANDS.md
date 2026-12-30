@@ -273,6 +273,7 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
 - `voice_timeline.gd` (`AaaVoiceTimeline`): idle-free debug overlay and headless `render_image()` renderer for
   per-voice physical/virtual/intro/outro lanes, voice counts against the limit line, and ducking curves. Check:
   `godot --headless --path game --script res://addons/aaa_audio/sound_events_check.gd -- <work_dir>` (`tests/test_sound_events.py`).
+  Real mixer playback check: `godot --headless --max-fps 120 --path game --script res://addons/aaa_audio/sound_events_live_check.gd -- OUTPUT_DIR` (existing absolute directory). Uses the project's CC0 ambience/footsteps/drips/creaks, recording the Master effect chain before its fader. Allows the mixer to drain before shutdown; emits WAV, timeline and runtime event summary.
 - Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
   `audio/CREDITS.md` (all CC0, from the owner's packs).
 
