@@ -538,6 +538,9 @@ func _posed() -> Array[Transform3D]:
 	for i in _bones.size():
 		out.append(skeleton.global_transform * skeleton.get_bone_global_pose(_bones[i]) * _unposed[i])
 	for i in _rigid.size():
+		if not is_instance_valid(_rigid[i]) or not _rigid[i].is_inside_tree():  # taken off, and not gone over again yet
+			out.append(_was[out.size()] if _was.size() > out.size() else Transform3D.IDENTITY)
+			continue
 		var bent := head.neck_movement if _rigid[i] == head else Transform3D.IDENTITY
 		out.append(_rigid[i].global_transform * bent * _rigid_rest[i])
 	if out.is_empty():
