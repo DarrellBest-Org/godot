@@ -126,7 +126,7 @@ def test_the_rendered_sky_and_sun_match_the_spectral_model(settings: Settings, t
 @pytest.mark.render
 def test_cloud_cover_hides_that_share_of_the_sky_and_shades_the_sun(settings: Settings, tmp_path: Path) -> None:
     small = {"cirrus": 0.0, "cloud_resolution": 1024, "cloud_steps": 32, "shadow_side_km": 50.0, "sun_elevation": 89.0}
-    covers = (0.2, 0.5, 0.8, 1.0)
+    covers = (0.15, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0, 0.0)
     report = _shots(settings, tmp_path, [
         {"name": f"cover{cover}", "size": [32, 32], "fov": 60, "look": [40, 20], "set": {**small, "cloud_cover": cover}}
         for cover in covers
