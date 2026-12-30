@@ -121,6 +121,9 @@ def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_p
     assert report["touched"] > 10 and report["inside"] < 1.0, "it lies against the post, not in it"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["same"], "the same movement moves it the same way"
+    beside = report["beside"]
+    assert beside["still"] and beside["same"], "no frame waits until it is known what it lies on, and that is the same"
+    assert beside["first"] < 0.2 and beside["last"] == 1.0, "it goes over into motion bit by bit"
     assert report["wind"] > 15.0
     assert report["narrowest"] > 1000.0 * (ROUND + 0.035) - 1.0, "a joint's shape pushes it out, under clothes too"
     assert report["narrowest_other"] == pytest.approx(report["narrowest"], abs=1.0), "a shape is known by its name"

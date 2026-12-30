@@ -2196,7 +2196,8 @@ In the game it swings, blows and slides over the body: `AaaBody.wear` puts an `A
 (`body.cloth_motion[&"top"]`), which moves the net of about a thousand points in `t_shirt.net` on the graphics card
 (`cloth_motion.glsl`). Cloth that hangs still is as it was sewn. `wind` in metres a second and `gusts`; `stiffness`, `bend`,
 `damping`, `friction`, `gap`. `settle()` after a cut in a film, `refresh()` after a change of the body or of what is under it
-(`AaaBody` calls it). Beyond `far` metres it goes with the body alone and costs nothing. Forward+ and Mobile. The same
+(`AaaBody` calls it). Beyond `far` metres it goes with the body alone and costs nothing. Forward+ and Mobile. The
+body is gone over on another thread, during which it goes with the body alone; with `at_once` the frame waits, and the same
 frames give the same motion. Hands and forearms push it towards the body: `balls` lists what does, for each the number of a
 bone, where from there, and how big. Check: `tests/test_cloth_motion.py`.
 
