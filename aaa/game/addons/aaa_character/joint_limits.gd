@@ -64,9 +64,13 @@ const ROWS := {
 
 ## The axes on this body, by the bones' names.
 var axes := {}
+## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
+var resting := false
 
 
 func _process_modification_with_delta(_delta: float) -> void:
+	if resting:
+		return
 	var rig := get_skeleton()
 	if rig == null:
 		return

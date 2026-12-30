@@ -42,7 +42,8 @@ var far_helpers := false
 var _levels: Array[Dictionary] = []  # for each version of the skin: about (from body.json), mesh, numbers
 var _level := 1
 var _help := 1.0  # how much the modifiers do: less while they let go
-var _resting: Array[SkeletonModifier3D] = []  # those that were turned off for it
+var _own := {}  # how strong each of them was set to be, by others, before it let go
+var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
 var _parts := {}  # what it wears of its own clothes, by slot
 var _folder := ""
@@ -233,16 +234,16 @@ func _process(delta: float) -> void:
 	# What nobody can see from there is not worked out. It lets go slowly, or an arm would jump.
 	var wanted := 0.0 if _levels.size() > 1 and _level == _levels.size() and not far_helpers else 1.0
 	if _help != wanted:
+		var before := _help
 		_help = move_toward(_help, wanted, delta / FADE)
 		for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, solid_body, forearms]:
-			if helper.active and _help == 0.0:
-				_resting.append(helper)
-				helper.active = false
-			elif helper in _resting and _help > 0.0:
-				_resting.erase(helper)
-				helper.active = true
-			helper.influence = _help
-		if _help > 0.0 and wanted == 1.0 and solid_body.influence < 0.5:
+			# `active` and `influence` belong to whoever set them. Only on the way is `influence` less than that.
+			if before == 0.0 or before == 1.0 or helper.influence != _faded[helper]:
+				_own[helper] = helper.influence
+			helper.set("resting", _help == 0.0)
+			helper.influence = _own[helper] * (_help if _help > 0.0 else 1.0)
+			_faded[helper] = helper.influence
+		if wanted == 1.0 and _help < 0.5:
 			solid_body.settle()  # what it remembers is from before
 
 
@@ -280,7 +281,8 @@ func show_level(number: int) -> void:
 	if number == _level:
 		return
 	_level = number
-	for driver in joints:  # They must let go of the old meshes' shapes before those have other numbers.
+	var driving := joints.filter(func(driver: SkeletonModifier3D) -> bool: return driver.active)
+	for driver: SkeletonModifier3D in driving:  # They must let go of the old meshes' shapes before those have other numbers.
 		driver.active = false
 	var hides := {&"head": _without_head()}
 	for slot: StringName in _parts:
@@ -291,7 +293,7 @@ func show_level(number: int) -> void:
 		if part != null:
 			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
 			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][number - 1])
-	for driver in joints:
+	for driver: SkeletonModifier3D in driving:
 		driver.active = true
 
 

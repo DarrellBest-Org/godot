@@ -59,6 +59,8 @@ var in_engine := ClassDB.class_exists("LimbCollisionSolver3D"):
 		in_engine = value and ClassDB.class_exists("LimbCollisionSolver3D")
 		_of = null
 		_limbs_of = null
+## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
+var resting := false
 
 static var _made := 0
 
@@ -184,6 +186,8 @@ func _tell(rig: Skeleton3D) -> void:
 
 
 func _process_modification_with_delta(delta: float) -> void:
+	if resting:
+		return
 	var rig := get_skeleton()
 	if rig == null or tubes.is_empty():
 		return
@@ -214,10 +218,15 @@ func _place(rig: Skeleton3D, delta := 1.0) -> void:
 		if delta > 0.0 or not solid.has("pose"):
 			solid.was = solid.get("pose", pose)
 		solid.pose = pose
-		if not solid.bent.is_empty():
-			var angle := rig.get_bone_pose_rotation(solid.below).angle_to(rig.get_bone_rest(solid.below).basis.get_rotation_quaternion())
-			solid.bend = smoothstep(0.0, solid.angles[0], angle)
-			solid.closed = clampf(inverse_lerp(solid.angles[0], solid.angles[-1], angle), 0.0, 1.0) if solid.bent.size() > 1 else 0.0
+		_bend(rig, solid)
+
+
+## How much of what a bent knee adds to the thigh is there in the pose of now.
+func _bend(rig: Skeleton3D, solid: Dictionary) -> void:
+	if not solid.bent.is_empty():
+		var angle := rig.get_bone_pose_rotation(solid.below).angle_to(rig.get_bone_rest(solid.below).basis.get_rotation_quaternion())
+		solid.bend = smoothstep(0.0, solid.angles[0], angle)
+		solid.closed = clampf(inverse_lerp(solid.angles[0], solid.angles[-1], angle), 0.0, 1.0) if solid.bent.size() > 1 else 0.0
 
 
 ## Where the body is, `later` frames from now if it goes on as it does.
@@ -471,6 +480,7 @@ func deepest(which: int) -> float:
 		return _solver.get_limb_depth(rig, which)
 	for solid in _solids:
 		solid.back = rig.get_bone_global_pose(solid.bone).affine_inverse()
+		_bend(rig, solid)
 	var arm := _arms[which]
 	var points := []
 	var elbow := rig.get_bone_global_pose(arm.bones[1]).origin

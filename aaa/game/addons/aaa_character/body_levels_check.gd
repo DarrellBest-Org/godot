@@ -29,7 +29,7 @@ func _run() -> void:
 			body.fixed_level = i + 1
 			await create_timer(2.0 * AaaBody.FADE).timeout
 			report.levels.append(_told(body))
-			report.levels[-1].helpers = body.solid_body.active
+			report.levels[-1].helpers = not body.solid_body.resting
 			report.levels[-1].every = body.solid_body.every
 		body.fixed_level = 0
 		for size: float in [0.4, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 16.0, 8.0, 4.0, 2.0, 1.0]:  # metres, away and back
@@ -39,7 +39,9 @@ func _run() -> void:
 		report.steady = _steady(body)
 		_camera.position = Vector3(0.0, 0.9, 1.0)
 		await create_timer(2.0 * AaaBody.FADE).timeout
-		report.awake = body.solid_body.active and body.solid_body.influence == 1.0
+		report.awake = not body.solid_body.resting and body.solid_body.influence == 1.0
+		report.kept = await _kept(body)
+		body.fixed_level = 0
 		body.wardrobe.take_off(&"suit").free()
 		full.wardrobe.take_off(&"suit").free()
 		await _frames(2)
@@ -54,6 +56,96 @@ func _run() -> void:
 		full.free()
 		body.free()
 	quit()
+
+
+## Walks through all levels and back with sliders, bent joints and a change of clothes at once, after a game has turned some
+## modifiers off and others down. Returns what did not stay as the game or the pose had it.
+func _kept(body: AaaBody) -> Array[String]:
+	var wrong: Array[String] = []
+	var helpers: Array[SkeletonModifier3D] = [body.joint_limits, body.pelvis, body.collarbones, body.solid_body, body.forearms]
+	var last: int = body._levels.size()
+	var wait := 2.0 * AaaBody.FADE
+	body.sliders.set_sliders({"weight": 0.6, "height": -0.4})
+	for turn: Array in [["LeftLowerLeg", 60.0], ["RightLowerLeg", 60.0]]:
+		var at := body.skeleton.find_bone(turn[0])
+		body.skeleton.set_bone_pose_rotation(at, body.skeleton.get_bone_rest(at).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, deg_to_rad(turn[1])))
+	body.fixed_level = 1
+	await create_timer(wait).timeout
+	# What the game wants: some off, some at a part of their strength.
+	helpers[0].influence = 0.4
+	helpers[1].active = false
+	helpers[1].influence = 0.7
+	helpers[3].influence = 0.25
+	var off: SkeletonModifier3D = null
+	for driver in body.joints:
+		if driver.name == "LeftLowerLegShapes":
+			off = driver
+			driver.active = false
+		elif driver.name == "RightLowerLegShapes":
+			driver.influence = 0.5
+	var wanted := helpers.map(func(one: SkeletonModifier3D) -> Array: return [one.active, one.influence])
+	var joints := body.joints.map(func(one: SkeletonModifier3D) -> Array: return [one.active, one.influence])
+	await _frames(3)
+	var bent := _bent(body)
+	if off != null and (bent.is_empty() or bent.values().max() <= 0.1):
+		wrong.append("no joint shows a shape, so this tells nothing")
+	var numbers := range(2, last + 1) + range(last - 1, 0, -1)
+	for i in numbers.size():
+		body.fixed_level = numbers[i]
+		if numbers[i] == last - 1:  # new clothes on the way out and on the way back
+			body.wardrobe.take_off(&"suit").free()
+			body.wear("suit")
+		await create_timer(wait).timeout
+		var where := "level %d, step %d: " % [numbers[i], i]
+		for j in helpers.size():
+			if [helpers[j].active, helpers[j].influence] != wanted[j]:
+				wrong.append("%s%s has %s, not %s" % [where, helpers[j].name, [helpers[j].active, helpers[j].influence], wanted[j]])
+		for j in body.joints.size():
+			if [body.joints[j].active, body.joints[j].influence] != joints[j]:
+				wrong.append("%s%s has %s, not %s" % [where, body.joints[j].name, [body.joints[j].active, body.joints[j].influence], joints[j]])
+		var now := _bent(body)
+		for shape: String in bent:
+			if absf(now.get(shape, -1.0) - bent[shape]) > 0.001:
+				wrong.append("%s%s shows %.3f, not %.3f" % [where, shape, now.get(shape, -1.0), bent[shape]])
+		var told := _told(body)
+		if absf(told.weight - 0.6) > 0.001 or absf(told.get("suit_weight", 0.0) - 0.6) > 0.001:
+			wrong.append(where + "the weight is lost")
+	# A game that changes its mind while they let go, while they rest, and while they come back.
+	body.fixed_level = last
+	await _frames(2)
+	helpers[2].influence = 0.6
+	helpers[4].active = false
+	await create_timer(wait).timeout
+	helpers[0].influence = 0.9
+	helpers[3].active = false
+	body.fixed_level = 1
+	await _frames(2)
+	helpers[1].influence = 0.3
+	await create_timer(wait).timeout
+	var after: Array[Array] = [[true, 0.9], [false, 0.3], [true, 0.6], [false, 0.25], [false, 1.0]]
+	for j in helpers.size():
+		if helpers[j].active != after[j][0] or absf(helpers[j].influence - after[j][1]) > 0.001:
+			wrong.append("changed on the way: %s has %s, not %s" % [helpers[j].name, [helpers[j].active, helpers[j].influence], after[j]])
+	for one: SkeletonModifier3D in helpers + body.joints:
+		one.active = true
+		one.influence = 1.0
+	body.skeleton.reset_bone_poses()
+	return wrong
+
+
+## How strong the shapes of the knees are, on the skin and on the suit.
+func _bent(body: AaaBody) -> Dictionary:
+	var out := {}
+	var meshes := {"skin": body.skin, "suit": AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D")[0]}
+	for driver in body.joints:
+		if driver.name in [&"LeftLowerLegShapes", &"RightLowerLegShapes"]:
+			for i: int in driver.call("get_pose_count"):
+				var shape: StringName = driver.call("get_pose_blend_shape", i)
+				for of: String in meshes:
+					var at: int = meshes[of].find_blend_shape_by_name(shape)
+					if at >= 0:
+						out["%s %s" % [of, shape]] = meshes[of].get_blend_shape_value(at)
+	return out
 
 
 ## What the skin and the suit are at this moment.

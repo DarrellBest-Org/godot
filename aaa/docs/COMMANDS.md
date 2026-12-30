@@ -1659,7 +1659,8 @@ A lighter version has some of the full one's points, and none is moved, so maps,
 and the list of covered skin stay right. "Off" is what 99.9% of the skin stays within, in bent poses and other sizes too.
 `AaaBody` picks the level by the size on the screen, so that it is no more than `pixels` (1) off, and its suit goes with it.
 `fixed_level` keeps one. At level 3 `solid_body` works every other frame, and at level 4 the five helpers below rest;
-`far_helpers = true` keeps them all at work. The level goes by the camera of the viewport that the body is in. Real heads, hair
+`far_helpers = true` keeps them all at work. Resting and changes of level leave `active` and `influence` of these helpers and
+of the joints as a game set them; `influence` is less only in the quarter of a second in which a helper lets go or comes back. The level goes by the camera of the viewport that the body is in. Real heads, hair
 and clothes sewn from patterns have no lighter versions yet. `body_levels_check.gd` compares the levels, `aaa body-bench` times
 them.
 

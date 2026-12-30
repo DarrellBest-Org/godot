@@ -515,6 +515,7 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
             assert level["every"] == (2 if number > 1 else 1), "nor each frame of an arm on a body a little nearer"
             assert level["vertices"] <= about["body"][number]["vertices"], "what the suit covers is left out"
             assert level["suit"] <= about["suit"][number]["vertices"]
+        assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["bare"]["triangles"] == sum(about["body"][report["bare"]["level"] - 1]["triangles"])
         out = [report["at"][key] for key in ("0.4", "1.0", "2.0", "4.0", "8.0", "16.0", "32.0")]
         assert out == sorted(out) and out[0] == 1 and out[-1] == 4
@@ -530,6 +531,7 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
         pytest.skip("this engine has no LimbCollisionSolver3D, so the script does the work")
     for every in ("every_1", "every_2"):  # millimetres
         assert report[every]["pose_deep"] > 50, "or the arms would not touch anything"
+        assert report[every]["asked"] < 0.1, "both tell how deep the pose of now is, not that of the last frame"
         assert report[every]["most"] < 0.5 and report[every]["mean"] < 0.01
         assert report[every]["engine_deep"] == pytest.approx(report[every]["script_deep"], abs=0.1)
     assert report["every_1"]["engine_deep"] < 3

@@ -1,7 +1,8 @@
 extends SceneTree
 ## Moves the arms of two equal bodies in and out of them, one with `AaaSolidBody`'s script and one with the engine's
 ## `LimbCollisionSolver3D`: godot --headless --path . -s res://addons/aaa_character/solid_body_check.gd -- <body folder>
-## Prints "BUILD SOLID <json>": how far apart (mm) their hands and elbows ever are, how deep each got, and how deep the pose is.
+## Prints "BUILD SOLID <json>": how far apart (mm) their hands and elbows ever are, how deep each got, how deep the pose is,
+## and how far apart what they say of that pose ever is before they work on it.
 
 const Crowd := preload("res://addons/aaa_character/body_crowd.gd")
 const SEEN: Array[String] = ["LeftLowerArm", "RightLowerArm", "LeftHand", "RightHand", "LeftIndexDistal", "RightIndexDistal"]
@@ -40,9 +41,11 @@ func _compare(folder: String, every: int) -> Dictionary:
 	var most := 0.0
 	var sum := 0.0
 	var pose := 0.0
+	var asked := _asked(bodies)
 	for frame in FRAMES:
 		for body in bodies:
 			_pose(body.skeleton, frame / 60.0)
+		for body in bodies:
 			pose = maxf(pose, maxf(body.solid_body.deepest(0), body.solid_body.deepest(1)))
 			body.skeleton.advance(1.0 / 60.0)
 		await process_frame
@@ -56,7 +59,30 @@ func _compare(folder: String, every: int) -> Dictionary:
 			sum += off
 	for body in bodies:
 		body.free()
-	return {"most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": _deep[0] * 1000.0, "engine_deep": _deep[1] * 1000.0, "pose_deep": pose * 1000.0}
+	return {"most": most, "mean": sum / ((FRAMES - REST) * SEEN.size()), "script_deep": _deep[0] * 1000.0, "engine_deep": _deep[1] * 1000.0, "pose_deep": pose * 1000.0, "asked": asked * 1000.0}
+
+
+## The wrists all around the lower half of the thighs while the knees bend, which makes the thighs thicker there: nothing is
+## solved between two poses.
+func _asked(bodies: Array[AaaBody]) -> float:
+	var out := 0.0
+	for knee: float in [0.0, 60.0, 130.0, 30.0]:
+		for along: float in [0.2, 0.28, 0.36, 0.42]:  # metres from the hip
+			for around in 12:
+				for body in bodies:
+					var rig := body.skeleton
+					for side: String in ["Left", "Right"]:
+						Crowd.turn(rig, side + "LowerLeg", Vector3.RIGHT, knee)
+						var thigh := rig.get_bone_global_pose(rig.find_bone(side + "UpperLeg"))
+						var away := Vector3.BACK.rotated(Vector3.UP, TAU * around / 12.0)
+						for bone: Array in [["LowerArm", 0.4], ["Hand", 0.08]]:
+							var turned := Basis(Quaternion(Vector3.UP, -away))
+							rig.set_bone_global_pose(rig.find_bone(side + bone[0]), thigh * Transform3D(turned, Vector3.UP * along + away * bone[1]))
+				for arm in 2:
+					out = maxf(out, absf(bodies[0].solid_body.deepest(arm) - bodies[1].solid_body.deepest(arm)))
+	for body in bodies:
+		body.skeleton.reset_bone_poses()
+	return out
 
 
 func _see(which: int, body: AaaBody) -> void:
