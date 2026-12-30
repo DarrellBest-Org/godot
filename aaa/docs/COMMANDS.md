@@ -669,6 +669,10 @@ instances supported):
   noise evaluation.
 - Budget: 0.05 ms/frame CPU, 1 shape cast/frame, zero per-frame GDScript allocations. Headless check:
   `godot --headless --path game --script res://addons/aaa_camera/camera_check.gd` (`tests/test_gameplay_camera.py`).
+  Thor headless verification (2026-12-30, custom Godot `ce658197e`, integrated code `b55ea37cc332`):
+  8 tests passed, median/p95 0.009/0.014 ms across 2,000 frames, one shape cast per frame and
+  zero steady memory growth. Across 1,000 synthetic corridors / 18,000 steps, no wall incursions
+  or near clips. These timings do not establish rendered whole-frame performance.
 
 ## Loudness
 
