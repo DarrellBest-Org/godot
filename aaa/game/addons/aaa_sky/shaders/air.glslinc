@@ -23,7 +23,7 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 cloud_shift; // how far the wind has carried the clouds (x, z) and the eye's place in the world (x, z)
 	vec4 cloud_look; // weather size, shape size, detail size, how deep detail cuts
 	vec4 cirrus; // height, amount, streak size, cumulus height variation
-	vec4 shadow; // centre x, z and side of the shadow map, unused
+	vec4 shadow; // centre x, z and side of the shadow map, fair-weather blend
 	vec4 city; // light the ground sends up by itself (street lamps), in the units of `solar`
 	vec4 mid; // altocumulus height and amount, how stormy the low clouds are, rain under them
 	vec4 city_side; // toward a city on one side (x, z), as long as that city's share of `city`; unused

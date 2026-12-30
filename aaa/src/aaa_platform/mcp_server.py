@@ -22,7 +22,8 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import process
+from aaa_platform import physics_bench, process
+from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
@@ -158,6 +159,14 @@ async def bake(scene: str, quality: str | None = None, texel_scale: float | None
     """Bakes a scene's LightmapGI in the editor. quality low|medium|high|ultra and texel_scale override the
     node for this bake only. Slow without a GPU (use low and texel_scale 0.25 for a preview)."""
     return await _call(lambda: platform().bake(scene, quality, texel_scale), _project_lock)
+
+
+@server.tool()
+async def blockout_bake(scene: str, out: str | None = None, node: str = "", texel_size: float = 0.1) -> dict[str, Any]:
+    """Merges `AaaBlockout` nodes in `scene` (res:// path) into one static MeshInstance3D with ConcavePolygonShape3D
+    collision, non-overlapping lightmap UV2 (at texel_size metres) and level-metre UV1, removing the source editor
+    blockout nodes. Saves to `out` (res:// path, default overwrites `scene`)."""
+    return await _call(lambda: platform().blockout_bake(scene, out, node=node, texel_size=texel_size), _project_lock)
 
 
 @server.tool()
@@ -428,6 +437,95 @@ async def measure_world_stream(
 
 
 @server.tool()
+async def measure_physics_bench(
+    scenes: list[str] | None = None,
+    counts: list[int] | None = None,
+    seed: int = physics_bench.DEFAULT_SEED,
+    warmup_steps: int = physics_bench.DEFAULT_WARMUP_STEPS,
+    steps: int = physics_bench.DEFAULT_STEPS,
+    limit_ms: float = physics_bench.DEFAULT_LIMIT_MS,
+    limit_bodies: int = physics_bench.DEFAULT_LIMIT_BODIES,
+    rendered: bool = False,
+    record_fps: int | None = None,
+    keep_frames: bool = False,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Benchmarks 60 Hz 3D physics (G13, addons/aaa_harness/physics_bench.gd) across falling_boxes, stacked_wall,
+    ragdolls, characters and ray_casts. Reports median/p95/max step_ms, active body counts, memory_bytes, setup
+    load_ms, engine, physics_engine, processor, thread_count, a Markdown table and limit_check against the
+    5,000-body 4 ms/step bar (reporting the truth, pass or fail). Headless unless rendered or record_fps is set;
+    record_fps captures clip.mp4 and sheet.png of the speed-colored MultiMesh debug view."""
+    return await _call(
+        lambda: platform().physics_bench(
+            scenes=scenes,
+            counts=counts,
+            seed=seed,
+            warmup_steps=warmup_steps,
+            steps=steps,
+            limit_ms=limit_ms,
+            limit_bodies=limit_bodies,
+            rendered=rendered,
+            record_fps=record_fps,
+            keep_frames=keep_frames,
+            out=out,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def audit_animation(
+    target: str,
+    sample_fps: float = 60.0,
+    ground_y: float = 0.0,
+    foot_sole_offset: float = 0.0,
+    plant_height_cm: float = 2.0,
+    max_slide_cm: float = 1.5,
+    max_penetration_cm: float = 0.5,
+    max_loop_pos_cm: float = 1.0,
+    max_loop_deg: float = 2.0,
+    pop_pos_cm: float = 4.0,
+    pop_deg: float = 15.0,
+    stride_velocity: list[float] | None = None,
+    foot_bones: list[str] | None = None,
+    joint_limits: dict[str, dict[str, Any]] | None = None,
+    use_default_limits: bool = True,
+    allow_root_motion_xz: bool = True,
+    plot: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Audits every Skeleton3D animation clip in a res:// scene/model or folder (addons/aaa_motion/anim_audit.gd):
+    reports planted foot slide, feet through the ground, loops that do not close, joints past limits, pops and
+    non-finite keyframes, and writes foot height/speed PNG plots. Headless."""
+    sv: tuple[float, float, float]
+    if stride_velocity is None:
+        sv = (0.0, 0.0, 0.0)
+    elif len(stride_velocity) != 3:
+        raise ToolError(json.dumps(AaaError("bad_request", "stride_velocity must be [vx, vy, vz] in m/s.").to_dict()))
+    else:
+        sv = (stride_velocity[0], stride_velocity[1], stride_velocity[2])
+    cfg = AuditConfig(
+        sample_fps=sample_fps,
+        ground_y=ground_y,
+        foot_sole_offset=foot_sole_offset,
+        plant_height_m=plant_height_cm / 100.0,
+        max_foot_slide_m=max_slide_cm / 100.0,
+        max_penetration_m=max_penetration_cm / 100.0,
+        max_loop_pos_m=max_loop_pos_cm / 100.0,
+        max_loop_rot_deg=max_loop_deg,
+        allow_root_motion_xz=allow_root_motion_xz,
+        max_pop_pos_m=pop_pos_cm / 100.0,
+        max_pop_rot_deg=pop_deg,
+        stride_velocity=sv,
+        foot_bones=tuple(foot_bones or ()),
+        joint_limits=joint_limits or {},
+        use_default_limits=use_default_limits,
+        include_traces=plot,
+    )
+    return await _call(lambda: platform().anim_audit(target, cfg, out=out, plot=plot), _project_lock)
+
+
+@server.tool()
 async def measure_sky_day(
     date: str = SKY_DAY, day_seconds: float = 3600.0, frames: int = 160, cover: float = 0.35, out: str | None = None
 ) -> dict[str, Any]:
@@ -543,6 +641,33 @@ async def ui_audit(
     return await _call(lambda: platform().ui_audit(scene, out, expansion, rendered), _project_lock)
 
 
+@server.tool()
+async def audit_assets(
+    folders: list[str] | None = None,
+    max_texture: int = 4096,
+    max_materials: int = 8,
+    max_texels_per_meter: float = 2048.0,
+    use_cache: bool = True,
+    strict: bool = False,
+) -> dict[str, Any]:
+    """Audits the project (or the given res:// folders) for wasted disk space, VRAM and frame time without
+    starting Godot (cached by mtime+size): unused assets (with computed-path matches listed separately as
+    unsure, never unused), duplicate files, textures larger than they can show, missing mipmaps or VRAM
+    compression, meshes without LODs, too many materials per model/node, and scripts with empty _process or
+    _physics_process callbacks. Each finding carries its size in bytes, savings and fix."""
+    return await _call(
+        lambda: platform().audit(
+            folders,
+            max_texture=max_texture,
+            max_materials=max_materials,
+            max_texels_per_meter=max_texels_per_meter,
+            use_cache=use_cache,
+            strict=strict,
+        ),
+        _project_lock,
+    )
+
+
 # --- scripted runs ---------------------------------------------------------------------------------------------
 
 
@@ -599,6 +724,35 @@ async def playtest(
             camera_samples=camera_samples,
             camera_shutter=camera_shutter,
             camera_fstop=camera_fstop,
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
+async def explore(
+    scene: str | None = None,
+    minutes: float = 10.0,
+    seed: int = 0,
+    cell_size: float = 1.5,
+    fall_depth: float = 6.0,
+    stop_when_explored: bool = False,
+    headless: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Runs the exploratory QA bot (addons/aaa_harness/explorer.gd) on a scene for up to `minutes` of game time
+    using real inputs, going where it has not been and reporting falls out of the world, stuck spots, floor holes
+    and errors, each with a reproducible `--spot`, plus a coverage map PNG with the faults marked."""
+    return await _call(
+        lambda: platform().explore(
+            scene,
+            minutes=minutes,
+            seed=seed,
+            cell_size=cell_size,
+            fall_depth=fall_depth,
+            stop_when_explored=stop_when_explored,
+            headless=headless,
+            out=out,
         ),
         _project_lock,
     )

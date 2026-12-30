@@ -67,7 +67,7 @@ LENS_POINTS_MIN = 8  # fewer points on the lens are lopsided: 4 lie a quarter of
 WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
-HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "PERF", "SMOKE", "BAKE", "BUILD")
+HARNESS_LINES = ("HARNESS", "SHOTS", "ROUTE", "EXPLORE", "PERF", "SMOKE", "BAKE", "BUILD")
 SCRIPT_ERROR = re.compile(r"^(SCRIPT ERROR|ERROR|Parse Error):", re.MULTILINE)
 # Errors the 4.7.2 importer prints now and then from its own worker threads, about no file of the project: one
 # fresh-clone import in about ten on 2026-12-20 ("/root: The caller thread can't call the function
@@ -384,7 +384,13 @@ class Godot:
         return True
 
     def run_script(
-        self, script: str, args: list[str] | None = None, timeout: float = 300, *, rendered: bool = False
+        self,
+        script: str,
+        args: list[str] | None = None,
+        timeout: float = 300,
+        *,
+        rendered: bool = False,
+        godot_args: list[str] | None = None,
     ) -> dict[str, Any]:
         """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
         (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw."""
@@ -397,6 +403,7 @@ class Godot:
             *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
             str(self.settings.require_project()),
+            *(godot_args or []),
             "--script",
             script,
         ]
@@ -791,6 +798,57 @@ class Godot:
             report["recording"] = finished
         return report
 
+    def explore(
+        self,
+        *,
+        scene: str | None = None,
+        minutes: float = 10.0,
+        seed: int = 0,
+        cell_size: float = 1.5,
+        fall_depth: float = 6.0,
+        stop_when_explored: bool = False,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+        headless: bool = False,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Runs the exploratory QA bot (`addons/aaa_harness/explorer.gd`) on a scene for up to `minutes` of game time.
+        In headless mode passes `--fixed-fps 60` so game time advances as fast as the CPU can step physics."""
+        imported = self.ensure_imported()
+        kind = ReadyClock.key(self.settings.project, scene, quality, headless)
+        ready_timeout = self.ready_clock.timeout(kind, imported)
+        run_id = new_run_id("explore")
+        artifacts = self.settings.artifacts / "runs" / run_id
+        artifacts.mkdir(parents=True, exist_ok=True)
+        args = [
+            f"--aaa-artifacts={artifacts}",
+            f"--aaa-run-id={run_id}",
+            f"--aaa-revision={git_revision(self.settings.project)}",
+            f"--aaa-quality={quality}",
+            *([] if headless else [f"--aaa-resolution={resolution[0]}x{resolution[1]}"]),
+            f"--aaa-explore={minutes}",
+            f"--aaa-explore-seed={seed}",
+            f"--aaa-explore-cell={cell_size}",
+            f"--aaa-explore-fall-depth={fall_depth}",
+            *(["--aaa-explore-stop-covered"] if stop_when_explored else []),
+        ]
+        fixed = ["--fixed-fps", "60"] if headless else []
+        command = [*self._game_command(resolution, headless, scene), *fixed, "--", *args]
+        steps_limit = RUN_SECONDS + minutes * 60.0 * (1.5 if headless else 3.0)
+        result = process.run(
+            command,
+            timeout=steps_limit if timeout is None else timeout,
+            log=artifacts / "godot.log",
+            ready_marker="HARNESS READY",
+            ready_timeout=ready_timeout,
+            frame_timeout=ReadyClock.frame_timeout(ready_timeout),
+            start_limit=START_SECONDS if timeout is None else None,
+            offscreen=self.settings.offscreen and not headless,
+        )
+        if result.ready_seconds is not None:
+            self.ready_clock.record(kind, result.ready_seconds)
+        return self._result(artifacts, result)
+
     def _game_command(self, resolution: tuple[int, int], headless: bool, scene: str | None = None) -> list[str]:
         godot = str(self.settings.require_godot())
         project = str(self.settings.require_project())
@@ -850,6 +908,11 @@ def request_timeout(payload: dict[str, Any]) -> float:
     duration = float(seconds) if isinstance(seconds, int | float) else 0.0
     if op == "route":
         return 1800.0  # the runner gives each checkpoint up to 25 s of game time; slow machines run slower
+    if op == "explore":
+        minutes = payload.get("minutes", 1.0)
+        mins = float(minutes) if isinstance(minutes, int | float) and math.isfinite(minutes) else 1.0
+        mins = max(0.01, min(mins, 240.0))
+        return max(300.0, mins * 180.0 + 180.0)
     if op in ("perf", "input", "device"):
         return duration + 120.0
     if op in ("reset", "capture", "capture_at", "report"):
