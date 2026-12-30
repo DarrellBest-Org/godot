@@ -181,8 +181,18 @@ func is_skin(mesh: MeshInstance3D) -> bool:
 
 ## How much a vertex of one of its meshes, given the arrays of that mesh, goes with `neck_movement`.
 func neck_share(arrays: Array, vertex: int) -> float:
+	return share_of_neck(_rig, arrays, vertex)
+
+
+## The same without the head, for another thread, with what `neck_rig` gives.
+static func share_of_neck(rig: AaaFaceRig, arrays: Array, vertex: int) -> float:
 	var rides: Variant = arrays[Mesh.ARRAY_TEX_UV2]
-	return _rig.neck_share(roundi(rides[vertex].x)) if rides != null else 0.0
+	return rig.neck_share(roundi(rides[vertex].x)) if rides != null else 0.0
+
+
+func neck_rig() -> AaaFaceRig:
+	_rig.neck_share(0)  # it reads its table the first time
+	return _rig
 
 
 func _get_property_list() -> Array[Dictionary]:

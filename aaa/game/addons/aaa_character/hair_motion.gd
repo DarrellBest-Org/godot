@@ -5,7 +5,7 @@ extends Node
 ##
 ## About two hundred guides are moved on the graphics card (hair_motion.glsl) and every strand goes with the three it lies
 ## closest to. They are in a file beside the groom, `scalp.guides`, that guides.py writes. Hair that hangs as it was
-## combed stays exactly as it was combed. The same frames give the same motion.
+## combed stays exactly as it was combed. The same frames give the same motion, with `at_once`.
 
 const SHADER := "res://addons/aaa_character/shaders/hair_motion.glsl"
 const MAGIC := "AHG1"
@@ -14,8 +14,10 @@ const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that skin and clothes have to stay as they are before they are gone over again
 const SETTLES := 12  # tenths of a second that it hangs before it is first seen
 const FROM_COMBED := 128 + 16 + 12  # where in the frame's bytes it says to begin from the combed shape
+const GROWS := 0.3  # seconds in which it begins to move, once it knows what it lies on
 const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the hair goes along
 const SKIN_BYTES := 64
+const WIDE := 2048  # strands in a row of the map of their guides, as in hair.gdshader
 
 ## What it slides over. Meshes with a skin go with `skeleton`, others with the node they are on.
 var body: Array[MeshInstance3D] = []
@@ -48,12 +50,16 @@ var finest := Callable()
 ## Metres from the camera, with a field of view of 75 degrees, at which it stands still again: a head is then a few
 ## dozen pixels high. It goes over into that bit by bit. 0 for never.
 @export_range(0.0, 100.0, 0.5) var far := 15.0
+## Goes over the skin and clothes at once and not on another thread, about a sixth of a second in which the game stands still:
+## for films and tests, which have to be the same each time.
+@export var at_once := false
 
 var _hair: AaaHair
 var _guides := 0
 var _points := 0
 var _combed: PackedByteArray
-var _shares: ImageTexture
+var _all_shares: PackedByteArray  # of every strand in the file, 16 bytes each
+var _shares: ImageTexture  # of those that are built
 var _turns := Texture2DRD.new()
 var _shifts := Texture2DRD.new()
 var _reach: AABB
@@ -71,6 +77,10 @@ var _time := 0.0
 var _delta := 0.0
 var _again := true
 var _stale := true
+var _shown := false
+var _search: Search  # going on
+var _found := false
+var _grown := 1.0  # it goes over from its combed shape into motion
 var _changed := 0
 var _gravity := Vector3.DOWN * 9.81
 # On the render thread
@@ -95,6 +105,12 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(_send):
 		RenderingServer.frame_pre_draw.disconnect(_send)
+	if _search != null and _search.task != -1:
+		_search.stop = true
+		WorkerThreadPool.wait_for_task_completion(_search.task)
+	_search = null
+	_found = false
+	_stale = true
 	_show(false)
 	_turns.texture_rd_rid = RID()
 	_shifts.texture_rd_rid = RID()
@@ -154,13 +170,31 @@ func _read(path: String) -> bool:
 	_reach = AABB(Vector3(numbers[0], numbers[1], numbers[2]), Vector3.ZERO)
 	for i in guides * _points:
 		_reach = _reach.expand(Vector3(numbers[i * 4], numbers[i * 4 + 1], numbers[i * 4 + 2]))
-	var wide := 2048
-	var rows := ceili(strands / float(wide))
-	var shares := file.get_buffer(strands * 16)
-	shares.resize(wide * rows * 16)
-	_shares = ImageTexture.create_from_image(Image.create_from_data(wide, rows, false, Image.FORMAT_RGBAF, shares))
+	_all_shares = file.get_buffer(strands * 16)
 	_guides = guides
+	_deal()
+	_hair.rebuilt.connect(_dealt_again)
 	return true
+
+
+## Tells each strand that is built its guides: the shader knows a strand by its number in the mesh.
+func _deal() -> void:
+	var some := AaaHair.picked(_all_shares.size() / 16, _hair.density)
+	var from := _all_shares.to_int32_array()
+	var shares := PackedInt32Array()
+	shares.resize(WIDE * ceili(some.size() / float(WIDE)) * 4)
+	for i in some.size():
+		for k in 4:
+			shares[i * 4 + k] = from[some[i] * 4 + k]
+	_shares = ImageTexture.create_from_image(Image.create_from_data(WIDE, shares.size() / (WIDE * 4), false, Image.FORMAT_RGBAF, shares.to_byte_array()))
+
+
+func _dealt_again() -> void:
+	if _hair.mesh == null:
+		return
+	_deal()
+	if _shown:
+		_show(true)
 
 
 func _show(on: bool) -> void:
@@ -168,6 +202,7 @@ func _show(on: bool) -> void:
 		return
 	var material := _hair.material_override as ShaderMaterial
 	material.set_shader_parameter("guided", on)
+	_shown = on
 	if on:
 		material.set_shader_parameter("guide_shares", _shares)
 		material.set_shader_parameter("guide_turns", _turns)
@@ -182,18 +217,39 @@ func _show(on: bool) -> void:
 		_hair.custom_aabb = AABB()
 
 
+## What is gone over on another thread, so that no frame waits for it: copies, and nothing of the scene.
+class Search:
+	var meshes: Array[Dictionary] = []
+	var near: AABB
+	var rig: AaaFaceRig  # says how far a vertex of the head goes with the neck
+	var combed_at: Transform3D
+	var size := 1.0
+	var bones: Array[int] = []
+	var unposed: Array[Transform3D] = []
+	var rigid: Array[Node3D] = []
+	var rigid_rest: Array[Transform3D] = []
+	var skin: PackedByteArray  # what it found
+	var stop := false
+	var task := -1
+
+
 ## Goes over the skin and clothes near the hair for the points that stand for them, in the space of the skeleton at rest.
 func _gather() -> void:
+	var search := _collect()
+	_sift(search)
+	_take(search)
+
+
+## Reads the meshes: some milliseconds.
+func _collect() -> Search:
 	_stale = false
-	_bones.clear()
-	_unposed.clear()
-	_rigid.clear()
-	_rigid_rest.clear()
+	var search := Search.new()
+	search.size = _size
+	search.combed_at = _rest_of(_hair).orthonormalized()
+	search.near = (search.combed_at * AABB(_reach.position * _size, _reach.size * _size)).grow(0.12)
 	var slots := {}
-	var cells := {}
-	var out := StreamPeerBuffer.new()
-	_combed_at = _rest_of(_hair).orthonormalized()
-	var near := (_combed_at * AABB(_reach.position * _size, _reach.size * _size)).grow(0.12)
+	if finest.is_valid():
+		finest.call(true)
 	for mesh in body:
 		if not is_instance_valid(mesh) or mesh.mesh == null or not mesh.is_visible_in_tree():
 			continue
@@ -202,39 +258,37 @@ func _gather() -> void:
 		var rest := Transform3D.IDENTITY
 		var neck := -1
 		var built_at_rest := true
-		var mine := {}
 		if mesh.skin != null and skeleton != null:
 			for i in mesh.skin.get_bind_count():
 				var named := mesh.skin.get_bind_name(i)
 				var bone := skeleton.find_bone(named) if named != &"" else mesh.skin.get_bind_bone(i)
 				if not slots.has(bone):
-					slots[bone] = _bones.size()
-					_bones.append(bone)
-					_unposed.append(skeleton.get_bone_global_rest(bone).affine_inverse())
+					slots[bone] = search.bones.size()
+					search.bones.append(bone)
+					search.unposed.append(skeleton.get_bone_global_rest(bone).affine_inverse())
 				bound.append(slots[bone])
 				binds.append(skeleton.get_bone_global_rest(bone) * mesh.skin.get_bind_pose(i))
 				built_at_rest = built_at_rest and binds[-1].is_equal_approx(Transform3D.IDENTITY)
 		else:
 			rest = _rest_of(mesh)
-			bound = [-1 - _rigid.size()]
-			_rigid.append(mesh)
-			_rigid_rest.append(rest.affine_inverse())
+			bound = [-1 - search.rigid.size()]
+			search.rigid.append(mesh)
+			search.rigid_rest.append(rest.affine_inverse())
 			if head != null and head.is_ancestor_of(mesh) and head.has_neck():
-				neck = -1 - _rigid.size()
-				_rigid.append(head)
-				_rigid_rest.append(_rest_of(head).affine_inverse())
-		var own := 1.0 if head != null and head.is_ancestor_of(mesh) else 0.0
+				neck = -1 - search.rigid.size()
+				search.rigid.append(head)
+				search.rigid_rest.append(_rest_of(head).affine_inverse())
+				search.rig = head.neck_rig()
 		var names := PackedStringArray()  # a TrimmedMesh does not say them itself
 		for property in mesh.get_property_list():
 			if property.name.begins_with("blend_shapes/"):
 				names.append(property.name.trim_prefix("blend_shapes/"))
+		var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
+		var surfaces := []
 		for surface in mesh.mesh.get_surface_count():
 			var arrays := mesh.mesh.surface_get_arrays(surface)
-			var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			if arrays[Mesh.ARRAY_NORMAL] == null:
 				continue
-			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(places.size()))
 			var shapes := []
 			var all_shapes := []  # slow to ask for
 			for i in mesh.get_blend_shape_count():
@@ -243,14 +297,55 @@ func _gather() -> void:
 					if all_shapes.is_empty():
 						all_shapes = mesh.mesh.surface_get_blend_shape_arrays(surface)
 					shapes.append([much, all_shapes[i][Mesh.ARRAY_VERTEX]])
-			var source: Variant = mesh.mesh if mesh.mesh is ArrayMesh else mesh.mesh.get(&"source")  # a TrimmedMesh has one
-			var relative: bool = source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE
+			surfaces.append([arrays, shapes])
+		search.meshes.append({
+			"surfaces": surfaces, "bound": bound, "binds": binds, "rest": rest, "neck": neck, "built_at_rest": built_at_rest,
+			"own": 1.0 if head != null and head.is_ancestor_of(mesh) else 0.0,
+			"relative": source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE,
+		})
+	if finest.is_valid():
+		finest.call(false)
+	return search
+
+
+## Goes by what was found from now on.
+func _take(search: Search) -> void:
+	_combed_at = search.combed_at
+	_bones = search.bones
+	_unposed = search.unposed
+	_rigid = search.rigid
+	_rigid_rest = search.rigid_rest
+	_skin = search.skin
+	_samples = _skin.size() / SKIN_BYTES
+
+
+## The long part: a sixth of a second for a body and its clothes.
+static func _sift(search: Search) -> void:
+	var cells := {}
+	var near := search.near
+	for mesh in search.meshes:
+		var bound: Array[int] = mesh.bound
+		var binds: Array[Transform3D] = mesh.binds
+		var rest: Transform3D = mesh.rest
+		var neck: int = mesh.neck
+		var built_at_rest: bool = mesh.built_at_rest
+		var relative: bool = mesh.relative
+		var own: float = mesh.own
+		var mine := {}
+		for surface: Array in mesh.surfaces:
+			var arrays: Array = surface[0]
+			var shapes: Array = surface[1]
+			var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(places.size()))
 			var held: Variant = arrays[Mesh.ARRAY_BONES]
 			var weights: Variant = arrays[Mesh.ARRAY_WEIGHTS]
 			var per := 0 if held == null else int(held.size() / places.size())
 			var done := PackedByteArray()
 			done.resize(places.size())
 			for v in index:
+				if search.stop:
+					return
 				if done[v] == 1:
 					continue
 				done[v] = 1
@@ -282,7 +377,7 @@ func _gather() -> void:
 					place = to * place
 					normal = (to.basis * normal).normalized()
 				else:
-					var goes: float = head.neck_share(arrays, v) if neck != -1 else 0.0
+					var goes: float = AaaHead.share_of_neck(search.rig, arrays, v) if neck != -1 else 0.0
 					four[0] = [1.0 - goes, bound[0]]
 					four[1] = [goes, neck if neck != -1 else bound[0]]
 					place = rest * place
@@ -295,6 +390,7 @@ func _gather() -> void:
 				if cells.has(cell) and cells[cell][0].dot(cells[cell][1]) >= place.dot(cells[cell][1]) - 0.002:
 					continue
 				cells[cell] = [place, normal, four, own]
+	var out := StreamPeerBuffer.new()
 	for cell: Vector3i in cells:
 		var one: Array = cells[cell]
 		if _covered(cells, cell, one):
@@ -302,15 +398,14 @@ func _gather() -> void:
 		_put4(out, one[0], one[3])
 		_put4(out, one[1], 0.0)
 		for k in 4:  # nodes come after the bones
-			out.put_u32(one[2][k][1] if one[2][k][1] >= 0 else _bones.size() - 1 - one[2][k][1])
+			out.put_u32(one[2][k][1] if one[2][k][1] >= 0 else search.bones.size() - 1 - one[2][k][1])
 		for k in 4:
 			out.put_float(one[2][k][0])
-	_skin = out.data_array
-	_samples = _skin.size() / SKIN_BYTES
+	search.skin = out.data_array
 
 
 ## Whether something else is worn just over this, or this is the inside of a hem or a collar.
-func _covered(cells: Dictionary, cell: Vector3i, one: Array) -> bool:
+static func _covered(cells: Dictionary, cell: Vector3i, one: Array) -> bool:
 	var with := 0
 	for x in range(-1, 2):
 		for y in range(-1, 2):
@@ -352,23 +447,39 @@ func _send() -> void:
 			_show(false)
 		_again = true
 		return
-	var begin := _gpu.is_empty()
 	var size := _hair.global_basis.get_scale().x
 	if not is_equal_approx(size, _size):
 		_size = size
 		_stale = true
-		begin = true
-	# While somebody drags a slider it goes by the skin as it was.
-	if _stale and (begin or Time.get_ticks_msec() - _changed > WAIT):
-		if finest.is_valid():
-			finest.call(true)
-		_gather()
-		if finest.is_valid():
-			finest.call(false)
+		_found = false
 		_again = true
-		begin = true
+		_show(false)
+	# While somebody drags a slider it goes by the skin as it was.
+	if _stale and _search == null and (not _found or Time.get_ticks_msec() - _changed > WAIT):
+		_search = _collect()
+		if not at_once:
+			_search.task = WorkerThreadPool.add_task(_sift.bind(_search), false, "AaaHairMotion")
+	var begin := false
+	if _search != null and (at_once or WorkerThreadPool.is_task_completed(_search.task)):
+		if at_once and _search.task == -1:
+			_sift(_search)
+		else:
+			WorkerThreadPool.wait_for_task_completion(_search.task)
+		if _search.size == _size:
+			_take(_search)
+			if not _found and not at_once:
+				_grown = 0.0
+			_found = true
+			_again = true
+			begin = true
+		_search = null
+	if not _found:  # it hangs as it was combed until then
+		_delta = 0.0
+		return
 	var here := _hair.global_transform.orthonormalized()
 	var now := _posed()
+	_grown = minf(_grown + _delta / GROWS, 1.0)
+	share *= smoothstep(0.0, 1.0, _grown)
 	var delta := minf(_delta, LONGEST)
 	_delta = 0.0
 	if not _again and here.origin.distance_to(_hair_was.origin) > JUMP:

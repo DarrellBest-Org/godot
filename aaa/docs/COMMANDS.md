@@ -1868,7 +1868,9 @@ The parts also work alone, on any mesh:
   `body` lists the meshes it slides over. `wind` in metres a second and `gusts`; `stiffness`, `cling` (locks that stay
   together), `damping`, `friction`. `settle()` after a cut in a film, `refresh()` after a change of clothes (`AaaBody`
   calls it). Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
-  stays as it was combed. The same frames give the same motion. Check: `tests/test_hair_motion.py`.
+  stays as it was combed. What it lies on is worked out on another thread, some tenths of a second in which the hair hangs as
+  combed; then it goes over into motion. For films and tests set `at_once`: the frame waits, and the same frames give the same
+  motion. Check: `tests/test_hair_motion.py`.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
 
 `AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:

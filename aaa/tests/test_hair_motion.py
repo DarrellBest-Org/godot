@@ -127,4 +127,8 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     assert report["near"] == [True, 1.0] and report["half"][0] and 0.1 < report["half"][1] < 0.9
     assert report["shaped"] < 1.0, "a body slider moves what it lies on, also where clothes hide a part of the skin"
+    assert max(report["led"]) < 10.0, "a strand goes with the guides beside it, however many strands are built"
+    beside = report["beside"]
+    assert beside["still"] and beside["same"], "no frame waits until it is known what it lies on, and that is the same"
+    assert beside["first"] < 0.2 and beside["last"] == 1.0, "it goes over into motion bit by bit"
     assert report["far"] == [False] and report["back"] == [True] and report["gone"] == [False]

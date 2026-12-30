@@ -12,6 +12,9 @@ extends MeshInstance3D
 ## the high byte, then points as uint16 x 3 in the bounds, then per point the light that reaches it through the
 ## hair about it: its share from all round (a byte) and the way it comes from (3 int8, see groom.openness).
 
+## It has a new mesh: another groom, or another share of its strands.
+signal rebuilt
+
 const MAGIC := "AHR3"
 const OLD_MAGIC := "AHR2"  # without the light: none of it is hidden
 const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
@@ -50,6 +53,24 @@ func rebuild() -> void:
 		var material := ShaderMaterial.new()
 		material.shader = load(SHADER)
 		material_override = material
+	rebuilt.emit()
+
+
+## Which of a groom's strands are built if a share of them is, by their numbers in the file.
+static func picked(strands: int, share: float) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(clampi(roundi(strands * share), 1, strands))
+	if out.size() == strands:
+		for i in strands:
+			out[i] = i
+		return out
+	# Neighbours in the file are neighbours on the head: one out of every few, or parts of it would be bare.
+	var random := RandomNumberGenerator.new()
+	random.seed = 2
+	var few := strands / float(out.size())
+	for i in out.size():
+		out[i] = mini(int((i + random.randf()) * few), strands - 1)
+	return out
 
 
 ## The ribbon mesh of a groom file, or null (with an error) if the file is missing or not a groom.
@@ -80,7 +101,9 @@ static func build(path: String, share: float = USUAL) -> ArrayMesh:
 		for i in strands * points:
 			light[i * 4] = 255
 
-	var count := clampi(roundi(strands * share), 1, strands)
+	var some := picked(strands, share)
+	var count := some.size()
+	var few := strands / float(count)
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
@@ -102,15 +125,11 @@ static func build(path: String, share: float = USUAL) -> ArrayMesh:
 	indices.resize(count * (points - 1) * 6)
 	var random := RandomNumberGenerator.new()
 	random.seed = 1
-	# Neighbours in the file are neighbours on the head: one out of every few, or parts of it would be bare.
-	var pick := RandomNumberGenerator.new()
-	pick.seed = 2
-	var few := strands / float(count)
 	var line := PackedVector3Array()
 	line.resize(points)
 	var step := size / 65535.0
 	for s in count:
-		var from := s if count == strands else mini(int((s + pick.randf()) * few), strands - 1)
+		var from := some[s]
 		var head := from * 8
 		var colour := Color8(heads[head], heads[head + 1], heads[head + 2])
 		var normal := Vector3(heads.decode_s8(head + 4), heads.decode_s8(head + 5), heads.decode_s8(head + 6)).normalized()

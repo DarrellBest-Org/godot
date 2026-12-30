@@ -75,6 +75,12 @@ func _run() -> void:
 	camera.position.z = 1.0
 	await _frames(2)
 	report["back"] = [material.get_shader_parameter("guided")]
+	report["led"] = [_led()]
+	for share: float in [1.0, 0.1]:  # a game goes close up, and away again
+		_hair.density = share
+		await _frames(1)
+		report["led"].append(_led())
+	report["beside"] = await _beside()
 	report["shaped"] = _shaped(ball)
 	_motion.queue_free()
 	await _frames(2)
@@ -91,6 +97,7 @@ func _swing(ball: MeshInstance3D) -> Array:
 	_motion.body = [ball]
 	_asked.clear()
 	_motion.finest = _asked.append
+	_motion.at_once = true
 	_hair.add_child(_motion)
 	_motion.set_process(false)
 	await _frames(30)
@@ -118,6 +125,47 @@ func _swing(ball: MeshInstance3D) -> Array:
 	await _frames(240)
 	out["stops"] = _furthest(_places(), rest)
 	return [out, all]
+
+
+## How far the strands that are built are rooted from the guide that they mostly go with: 19 of 20 are nearer.
+func _led() -> float:
+	var shares: Image = (_hair.material_override.get_shader_parameter("guide_shares") as ImageTexture).get_image()
+	var places: PackedVector3Array = _hair.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var numbers: PackedFloat32Array = _motion.get("_combed").to_float32_array()
+	var per: int = 4 * int(_motion.get("_points"))
+	var out := []
+	for strand in places.size() / (2 * _hair.points):
+		var guide := int(shares.get_pixel(strand % shares.get_width(), strand / shares.get_width()).r) * per
+		out.append(places[strand * 2 * _hair.points].distance_to(Vector3(numbers[guide], numbers[guide + 1], numbers[guide + 2])) * 1000.0)
+	out.sort()
+	return out[int(0.95 * out.size())]
+
+
+## What it lies on, found on another thread: whether that is the same, whether the hair hung still and then moved, how much of
+## the motion was seen in its first frame, and whether one that goes in the middle of it does no harm.
+func _beside() -> Dictionary:
+	var wanted: PackedByteArray = _motion.get("_skin")
+	var ball: Array[MeshInstance3D] = _motion.body
+	var material := _hair.material_override as ShaderMaterial
+	_motion.free()
+	for again in 2:
+		_motion = AaaHairMotion.new()
+		_motion.body = ball
+		_hair.add_child(_motion)
+		_motion.set_process(false)
+		await _frames(1)
+		if again == 0:
+			_motion.free()
+	var out := {"still": not material.get_shader_parameter("guided")}
+	var tries := 0
+	while not material.get_shader_parameter("guided") and tries < 600:
+		await _frames(1)
+		tries += 1
+	out.first = material.get_shader_parameter("guide_share")
+	out.same = _motion.get("_skin") == wanted
+	await _frames(30)
+	out.last = material.get_shader_parameter("guide_share")
+	return out
 
 
 ## How far the points that stand for a body are off it, when a slider has moved it and clothes hide a part of it.
