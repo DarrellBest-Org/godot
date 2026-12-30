@@ -158,10 +158,20 @@ func _add_joints(bends: Dictionary) -> void:
 
 
 func _drive() -> void:
+	# A lighter version may be without some shapes that are small on it. What counts is what the finest one has.
+	var finest := {skin.mesh: _levels[0].mesh}
+	for slot: StringName in _worn_meshes:
+		for mesh: Mesh in _worn_meshes[slot]:
+			finest[mesh] = _worn_meshes[slot][0]
+	var shapes := {}
+	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
+		var full := finest.get(mesh.mesh, mesh.mesh) as ArrayMesh
+		if full != null and not mesh.is_queued_for_deletion():
+			shapes[mesh] = range(full.get_blend_shape_count()).map(func(i: int) -> StringName: return full.get_blend_shape_name(i))
 	for driver in joints:
 		var meshes: Array[NodePath] = []
-		for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
-			if not mesh.is_queued_for_deletion() and mesh.find_blend_shape_by_name(driver.call("get_pose_blend_shape", 0)) >= 0:
+		for mesh: MeshInstance3D in shapes:
+			if driver.call("get_pose_blend_shape", 0) in shapes[mesh]:
 				meshes.append(driver.get_path_to(mesh))
 		driver.set("meshes", meshes)
 
@@ -186,6 +196,7 @@ func wear(part: String, slot := &"suit") -> bool:
 		_parts[slot] = part
 		if not meshes.is_empty():
 			_worn_meshes[slot] = meshes
+			_drive()
 		solid_body.worn = _parts.values()
 		return true
 	model.free()

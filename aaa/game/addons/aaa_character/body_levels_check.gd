@@ -122,6 +122,7 @@ func _kept(body: AaaBody) -> Array[String]:
 		if numbers[i] == last - 1:  # new clothes on the way out and on the way back
 			body.wardrobe.take_off(&"suit").free()
 			body.wear("suit")
+			_without_a_knee(body)
 		await create_timer(wait).timeout
 		var where := "level %d, step %d: " % [numbers[i], i]
 		for j in helpers.size():
@@ -132,6 +133,8 @@ func _kept(body: AaaBody) -> Array[String]:
 				wrong.append("%s%s has %s, not %s" % [where, body.joints[j].name, [body.joints[j].active, body.joints[j].influence], joints[j]])
 		var now := _bent(body)
 		for shape: String in bent:
+			if not now.has(shape) and numbers[i] == last and shape.begins_with("suit "):
+				continue  # too small to have been kept
 			if absf(now.get(shape, -1.0) - bent[shape]) > 0.001:
 				wrong.append("%s%s shows %.3f, not %.3f" % [where, shape, now.get(shape, -1.0), bent[shape]])
 		var told := _told(body)
@@ -158,6 +161,32 @@ func _kept(body: AaaBody) -> Array[String]:
 		one.influence = 1.0
 	body.skeleton.reset_bone_poses()
 	return wrong
+
+
+## The lightest suit without the first shape of the right knee, as `build_body.py` leaves out what moves too little on it.
+func _without_a_knee(body: AaaBody) -> void:
+	var meshes: Array = body._worn_meshes.get(&"suit", [])
+	if meshes.is_empty() or meshes[-1].get_blend_shape_name(0) == &"":
+		return
+	var full: ArrayMesh = meshes[-1]
+	var fewer := ArrayMesh.new()
+	fewer.blend_shape_mode = full.blend_shape_mode
+	var kept := []
+	for i in full.get_blend_shape_count():
+		if full.get_blend_shape_name(i) != &"right_knee_45":
+			kept.append(i)
+			fewer.add_blend_shape(full.get_blend_shape_name(i))
+	for i in full.get_surface_count():
+		var all := full.surface_get_blend_shape_arrays(i)
+		var some: Array[Array] = []
+		for at: int in kept:
+			some.append(all[at])
+		fewer.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, full.surface_get_arrays(i), some)
+	for mesh: MeshInstance3D in AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D"):
+		if mesh.mesh == full:
+			mesh.mesh = fewer
+	meshes[-1] = fewer
+	body.wardrobe.put_on.emit(&"suit", body.wardrobe.worn(&"suit"))  # as if it came like that
 
 
 ## How strong the shapes of the knees are, on the skin and on the suit.
