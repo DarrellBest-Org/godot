@@ -539,6 +539,21 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
 
 
 @pytest.mark.godot
+def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    for script in ("joint_limits_reference.gd", "joint_limits_same.gd"):
+        shutil.copy2(Path(__file__).parent / "gdscripts" / script, tmp_path / "project" / script)
+    lines = here.build("res://joint_limits_same.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD LIMITS "))[len("BUILD LIMITS ") :])
+    assert sum(found["poses"] for kind, found in report.items() if kind.startswith("random")) == 1600
+    for kind, found in report.items():
+        # Degrees. Nearly all agree within 0.0002, but Godot's rotation from one direction to another is none at all
+        # below 0.041, and an arm just past its limit falls on either side of that by rounding.
+        assert found["off"] < 0.05, (kind, found)
+        assert found["held"] > 100 or kind == "random_10", f"{kind}: hardly any joint reached a limit"
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = Platform(dataclasses.replace(settings, artifacts=tmp_path, read_paths=(*settings.read_paths, body)))
