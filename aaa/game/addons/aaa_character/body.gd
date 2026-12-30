@@ -234,6 +234,7 @@ func _move_hair() -> void:
 		hair_motion.name = "Motion"
 		hair_motion.skeleton = skeleton
 		hair_motion.head = head
+		hair_motion.finest = _show_finest
 		_lay_hair_on()
 		hair.add_child(hair_motion)
 
@@ -318,17 +319,36 @@ func show_level(number: int) -> void:
 	var driving := joints.filter(func(driver: SkeletonModifier3D) -> bool: return driver.active)
 	for driver: SkeletonModifier3D in driving:  # They must let go of the old meshes' shapes before those have other numbers.
 		driver.active = false
+	_swap_meshes()
+	for driver: SkeletonModifier3D in driving:
+		driver.active = true
+
+
+## What goes over the body's meshes for hair to slide on needs the finest ones, from however far away it does so: up close
+## it would lie on corners. For that moment only, so the joints' shapes stay as they are.
+func _show_finest(on: bool) -> void:
+	var shown := _level
+	if shown == 1 or _levels.size() < 2:
+		return
+	if on:
+		_level = 1
+		_swap_meshes()
+		_level = shown
+	else:
+		_swap_meshes()
+
+
+## Gives the skin and the clothes the meshes of the level.
+func _swap_meshes() -> void:
 	var hides := {&"head": _without_head()}
 	for slot: StringName in _parts:
 		hides[slot] = [covered_by(_parts[slot]), PackedByteArray()] as Array[PackedByteArray]
-	_keep_shapes(skin, func() -> void: wardrobe.change_body(_levels[number - 1].mesh, hides))
+	_keep_shapes(skin, func() -> void: wardrobe.change_body(_levels[_level - 1].mesh, hides))
 	for slot: StringName in _worn_meshes:
 		var part := wardrobe.worn(slot)
 		if part != null:
 			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
-			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][number - 1])
-	for driver: SkeletonModifier3D in driving:
-		driver.active = true
+			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][_level - 1])
 
 
 ## A mesh instance knows how strong its shapes are by their numbers, which differ from mesh to mesh.

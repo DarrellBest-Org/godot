@@ -41,6 +41,7 @@ func _run() -> void:
 		await create_timer(2.0 * AaaBody.FADE).timeout
 		report.awake = not body.solid_body.resting and body.solid_body.influence == 1.0
 		report.kept = await _kept(body)
+		report.finest = await _finest(body)
 		body.fixed_level = 0
 		body.wardrobe.take_off(&"suit").free()
 		full.wardrobe.take_off(&"suit").free()
@@ -56,6 +57,40 @@ func _run() -> void:
 		full.free()
 		body.free()
 	quit()
+
+
+## What hair is laid on at each level, and what of the body that changed for good. A lighter body is no use for it, and
+## nobody may see that there was another for a moment.
+func _finest(body: AaaBody) -> Array[String]:
+	var wrong: Array[String] = []
+	var worn: MeshInstance3D = AaaWardrobe.all_in(body.wardrobe.worn(&"suit"), "MeshInstance3D")[0]
+	body.fixed_level = 1
+	await _frames(3)
+	var wanted := [_vertices(body.skin.mesh), _vertices(worn.mesh)]
+	for number in range(1, body.info.levels.body.size() + 1):
+		body.fixed_level = number
+		await _frames(3)
+		var before := [_vertices(body.skin.mesh), _vertices(worn.mesh), _strengths(body.skin), _strengths(worn)]
+		body._show_finest(true)
+		if [_vertices(body.skin.mesh), _vertices(worn.mesh)] != wanted:
+			wrong.append("not the finest at level %d" % number)
+		for shape: String in before[2]:
+			if _strengths(body.skin)[shape] != before[2][shape]:
+				wrong.append("%s at level %d" % [shape, number])
+		body._show_finest(false)
+		if [_vertices(body.skin.mesh), _vertices(worn.mesh), _strengths(body.skin), _strengths(worn)] != before or body.level != number:
+			wrong.append("not back at level %d" % number)
+	if _strengths(body.skin).values().max() == 0.0:
+		wrong.append("nothing was bent")
+	return wrong
+
+
+static func _strengths(mesh: MeshInstance3D) -> Dictionary:
+	var out := {}
+	for property in mesh.get_property_list():
+		if property.name.begins_with("blend_shapes/"):
+			out[property.name] = mesh.get(property.name)
+	return out
 
 
 ## Walks through all levels and back with sliders, bent joints and a change of clothes at once, after a game has turned some
