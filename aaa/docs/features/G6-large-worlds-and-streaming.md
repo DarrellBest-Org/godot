@@ -2,7 +2,7 @@
 
 **Rating: 40 / 100.** Goal: 100. Worlds bigger than memory, loaded as you move.
 
-**Rating basis:** Stock double-precision builds and threaded loading. Built `aaa_world`: a grid streamer (threaded load, instantiation in a per-frame budget, hysteresis, priority by travel, unload) and a floating origin, measured by `aaa world-stream` on a synthetic 1,600-tile city: instantiation p99 1.9 ms under a 2 ms budget (naive 4.1), 0 thrash with hysteresis (79 without), object count back within 0.2% after unloading, float32 error at 40 km 0.02 mm with the origin vs 11.7 mm without. Limits: a frame with an origin shift takes 8 to 11 ms (22 to 32 before far tiles were left for later), tiles at 300 m/s outrun a 2 ms budget, concurrent threaded scene loads corrupt RIDs on the headless renderer (limited to one load at a time), no real tiles or GPU numbers.
+**Rating basis:** Stock double-precision builds and threaded loading. Built `aaa_world`: a grid streamer (threaded load, instantiation in a per-frame budget, hysteresis, priority by travel, unload) and a floating origin, measured by `aaa world-stream` on a synthetic 1,600-tile city: instantiation p99 1.9 ms under a 2 ms budget (naive 4.1), 0 thrash with hysteresis (79 without), object count back within 0.2% after unloading, float32 error at 40 km 0.02 mm with the origin vs 11.7 mm without. Limits: a frame with an origin shift takes 8 to 11 ms (22 to 32 before far tiles were left for later), tiles at 300 m/s outrun a 2 ms budget, concurrent threaded scene loads corrupt RIDs on the headless renderer (limited to one load at a time), no real tiles or GPU numbers. #302's partial-span spline rebuilds can support streamed content, but do not establish G6's drive-hitch or cell-load criteria; the rating stays 40.
 
 ## What 100 looks like
 
@@ -39,6 +39,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   `AaaFloatingOrigin` keeps coordinates near zero (0.02 mm error at 40 km against 11.7 mm). `aaa world-stream` measures
   hitches, pop-in, thrash and memory on a synthetic 5 km city, and `tests/test_world_streaming.py` gates them. Numbers
   and limits: [COMMANDS.md](../COMMANDS.md#world-streaming-addonsaaa_world).
+- **Related spline support (#302):** Off-thread geometry for 100 m spans, with local edits rebuilding only changed spans. See the synthetic worker timings and seam/partial-edit checks under [G26](G26-procedural-content-generation-in-the-engine.md). No load or streaming-throughput claim is made for G6.
 - **Not measured:** a real GPU, a 10 km drive, cell load time (LOAD), a real game's tiles.
 - **Origin shifts** (2026-12-22): only the tiles in view or near move in the shift's frame, the others within the budget in
   the frames after, never in sight. With 120 tiles loaded that frame takes 8 ms (median; worst 11.0) at 60 m/s against
