@@ -141,6 +141,9 @@ var _stat_pkt_hdr_bits := 0
 var _stat_entry_hdr_bits := 0
 var _stat_pad_bits := 0
 var _stat_client_bits: Dictionary = {}  # peer_id -> total bits
+var _stat_client_peak_kbps: Dictionary = {}  # peer_id -> highest tick-normalized payload rate
+var _stat_peak_client_kbps := 0.0
+var _stat_peak_mean_tick_kbps := 0.0
 var _stat_type_bits := PackedInt64Array()
 var _stat_type_entries := PackedInt64Array()
 var _stat_field_bits: Array[PackedInt64Array] = []
@@ -334,6 +337,7 @@ func add_client(peer_id: int, view_pos: Vector3 = Vector3.ZERO) -> void:
 	var c := _ClientState.new(peer_id, view_pos, _slot_cap, _stride, _max_fields)
 	_clients[peer_id] = c
 	_stat_client_bits[peer_id] = 0
+	_stat_client_peak_kbps[peer_id] = 0.0
 	_rebuild_client_id_list()
 
 
@@ -739,6 +743,11 @@ func _build_and_send_client_packet(c: _ClientState) -> void:
 	_stat_total_bits += wire_bits
 	_stat_tick_bits += wire_bits
 	_stat_client_bits[peer_id] = int(_stat_client_bits.get(peer_id, 0)) + wire_bits
+	# Exactly one snapshot max per peer per replication tick. Keep true per-peer
+	# peaks across the full measurement, independently of the graph ring.
+	var rate_kbps := float(wire_bits) * tick_rate_hz / 1000.0
+	_stat_client_peak_kbps[peer_id] = maxf(float(_stat_client_peak_kbps.get(peer_id, 0.0)), rate_kbps)
+	_stat_peak_client_kbps = maxf(_stat_peak_client_kbps, rate_kbps)
 	_send_packet(peer_id, _wstream.to_bytes())
 
 
@@ -1340,8 +1349,11 @@ func reset_bandwidth_stats() -> void:
 	_stat_pad_bits = 0
 	_stat_series_head = 0
 	_stat_series_count = 0
+	_stat_peak_client_kbps = 0.0
+	_stat_peak_mean_tick_kbps = 0.0
 	for pid: int in _stat_client_bits:
 		_stat_client_bits[pid] = 0
+		_stat_client_peak_kbps[pid] = 0.0
 	for t in range(_schemas.size()):
 		_stat_type_bits[t] = 0
 		_stat_type_entries[t] = 0
@@ -1357,12 +1369,14 @@ func get_bandwidth_report() -> Dictionary:
 	var n_clients := maxi(1, _client_ids.size())
 	var kbps_div := maxf(dur * 1000.0, 1e-9)
 	var per_client_kbps := {}
-	var peak_client_kbps := 0.0
+	var per_client_peak_kbps := {}
+	var peak_client_mean_kbps := 0.0
 	for i in range(_client_ids.size()):
 		var pid := _client_ids[i]
 		var kbps := float(_stat_client_bits.get(pid, 0)) / kbps_div
 		per_client_kbps[str(pid)] = kbps
-		peak_client_kbps = maxf(peak_client_kbps, kbps)
+		peak_client_mean_kbps = maxf(peak_client_mean_kbps, kbps)
+		per_client_peak_kbps[str(pid)] = float(_stat_client_peak_kbps.get(pid, 0.0))
 	var by_type := {}
 	var by_field := {}
 	var total_f := maxf(float(_stat_total_bits), 1.0)
@@ -1391,13 +1405,11 @@ func get_bandwidth_report() -> Dictionary:
 	var ticks_out: Array[int] = []
 	var total_kbps_out: Array[float] = []
 	var start := (_stat_series_head - _stat_series_count + cap) % cap
-	var peak_tick_kbps := 0.0
 	for i in range(_stat_series_count):
 		var idx := (start + i) % cap
 		ticks_out.append(_stat_series_tick[idx])
 		var tk := _stat_series_total_kbps[idx]
 		total_kbps_out.append(tk)
-		peak_tick_kbps = maxf(peak_tick_kbps, tk)
 	var type_series := {}
 	for t in range(_schemas.size()):
 		var t_arr: Array[float] = []
@@ -1411,8 +1423,10 @@ func get_bandwidth_report() -> Dictionary:
 		"client_count": _client_ids.size(),
 		"total_bits": _stat_total_bits,
 		"mean_kbps_per_client": float(_stat_total_bits) / (kbps_div * float(n_clients)),
-		"peak_client_kbps": peak_client_kbps,
-		"peak_tick_kbps_per_client": peak_tick_kbps,
+		"peak_client_kbps": _stat_peak_client_kbps,
+		"peak_client_mean_kbps": peak_client_mean_kbps,
+		"per_client_peak_kbps": per_client_peak_kbps,
+		"peak_tick_kbps_per_client": _stat_peak_mean_tick_kbps,
 		"per_client_kbps": per_client_kbps,
 		"by_type": by_type,
 		"by_field": by_field,
@@ -1574,6 +1588,7 @@ func _record_tick_series() -> void:
 	var idx := _stat_series_head
 	_stat_series_tick[idx] = _server_tick
 	_stat_series_total_kbps[idx] = float(_stat_tick_bits) * scale
+	_stat_peak_mean_tick_kbps = maxf(_stat_peak_mean_tick_kbps, _stat_series_total_kbps[idx])
 	for t in range(_schemas.size()):
 		_stat_series_type_kbps[t][idx] = float(_stat_tick_type_bits[t]) * scale
 	_stat_series_head = (idx + 1) % cap

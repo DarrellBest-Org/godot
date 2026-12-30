@@ -134,6 +134,20 @@ def net_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 
 
 @pytest.mark.godot
+def test_peak_is_worst_client_tick_not_average_or_history_window(net_report: dict[str, Any]) -> None:
+    case = net_report["bandwidth_peak"]
+    peak = case["expected_peak"]
+    report = case["report"]
+    assert peak > 0
+    assert report["peak_client_kbps"] == pytest.approx(peak)
+    assert report["per_client_peak_kbps"] == pytest.approx({"2": peak, "3": 0.0})
+    assert report["peak_client_kbps"] > report["mean_kbps_per_client"]
+    assert report["peak_client_kbps"] > report["peak_client_mean_kbps"]
+    assert case["reset"]["peak_client_kbps"] == 0.0
+    assert case["reset"]["per_client_peak_kbps"] == {"2": 0.0, "3": 0.0}
+
+
+@pytest.mark.godot
 def test_quantisation_bit_packing_and_priority_order(net_report: dict[str, Any]) -> None:
     q = net_report["quantisation"]
     assert q["bit_pack_ok"] is True and q["overflow_caught"] is True
@@ -224,7 +238,9 @@ def test_scale_8_clients_1000_objects_bandwidth_convergence_and_cost(net_report:
 
     bw = sc["bandwidth"]
     assert bw["mean_kbps_per_client"] < 64.0, bw["mean_kbps_per_client"]
-    assert bw["peak_client_kbps"] < 64.0, bw["peak_client_kbps"]
+    assert bw["peak_client_kbps"] <= 51.2 + 1e-6, bw["peak_client_kbps"]
+    assert bw["peak_client_kbps"] == pytest.approx(max(bw["per_client_peak_kbps"].values()))
+    assert bw["peak_client_mean_kbps"] == pytest.approx(max(bw["per_client_kbps"].values()))
     assert bw["mean_kbps_per_client"] > 20.0, "must actually be replicating active movers"
 
     # Exact bit-level bandwidth report accounting: every single wire bit accounted for.
@@ -244,7 +260,7 @@ def test_scale_8_clients_1000_objects_bandwidth_convergence_and_cost(net_report:
     assert cpu["mean"] < 15.0 and cpu["p95"] < 25.0, cpu
     assert mem["footprint"] < 16.0 and abs(mem["steady_delta"]) < 1.0, mem
     print(
-        f"aaa_net 8c x 1000obj (200 moving, 10% loss, 100+/-25ms): "
+        f"aaa_net 8c x 1000obj (200 moving, 10% loss, 100+/-35ms): "
         f"bw mean={bw['mean_kbps_per_client']:.2f} peak={bw['peak_client_kbps']:.2f} kbit/s/client | "
         f"live_err near={am['near_mean_err_m']:.3f}m far={am['far_mean_err_m']:.3f}m | "
         f"cpu mean={cpu['mean']:.2f} p95={cpu['p95']:.2f} max={cpu['max']:.2f} ms/tick | "

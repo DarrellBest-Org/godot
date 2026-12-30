@@ -30,6 +30,7 @@ func _run() -> void:
 	var report := {
 		"quantisation": _check_quantisation(),
 		"priority": _check_priority_order(),
+		"bandwidth_peak": _check_bandwidth_peak(),
 		"jitter_interp": _check_jitter_and_interpolation(),
 		"lifecycle": _check_lifecycle(),
 		"leave_reenter_ack": _check_leave_reenter_delayed_ack(),
@@ -76,6 +77,31 @@ func _std_fields() -> Array[Dictionary]:
 		BitStream.field_int(&"health", 0, 100),
 		BitStream.field_bool(&"active"),
 	]
+
+
+func _check_bandwidth_peak() -> Dictionary:
+	var sim := NetSim.new(812)
+	var srv := Replicator.new(true)
+	srv.history_ticks = 1
+	srv.relevance_radius_m = 10.0
+	var tid := srv.register_type(&"body", _std_fields())
+	srv.bind_sim(sim, 1)
+	sim.add_peer(2)
+	sim.add_peer(3)
+	srv.add_client(2, Vector3.ZERO)
+	srv.add_client(3, Vector3(100.0, 0.0, 0.0))
+	srv.spawn_object(tid, Vector3.ZERO)
+	srv.tick_server_once()
+	sim.step(0.05)
+	var sent_bits := sim.pop_packet(2).size() * 8
+	# Remove all traffic afterwards, including from the history ring.
+	srv.tick_server_once()
+	sim.step(0.05)
+	var peak := float(sent_bits) * srv.tick_rate_hz / 1000.0
+	var before := srv.get_bandwidth_report()
+	srv.reset_bandwidth_stats()
+	var after := srv.get_bandwidth_report()
+	return {"expected_peak": peak, "report": before, "reset": after}
 
 
 func _check_quantisation() -> Dictionary:
