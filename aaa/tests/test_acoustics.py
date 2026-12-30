@@ -248,6 +248,17 @@ def test_acoustics_reverb_propagation_smoothing_and_budget(tmp_path: Path, monke
     assert ext["perp_walls"] == 1 and ext["obliq_walls"] == 1
     assert ext["obliq_loss_db"] == pytest.approx(ext["perp_loss_db"], abs=0.1)
     assert ext["ext_debug_surfaces"] == 0
+    # 11. Real pooled 3D playback shares the scene with acoustic propagation.
+    ownership = report["pool_ownership"]
+    for key in (
+        "discovery_ok", "registration_ok", "initial_voice_unchanged",
+        "stolen_to_virtual", "new_voice_unchanged", "virtual_rejoined_unchanged",
+        "filter_unchanged", "teardown_ok",
+    ):
+        assert ownership[key] is True, ownership
+    assert ownership["ordinary_updates"] == 1
+    assert ownership["ordinary_loss_db"] >= 6.0
+    assert ownership["bus_delta"] == 1  # ordinary source only, not pooled endpoint
     assert report["bus_count_delta"] == 0
 
 

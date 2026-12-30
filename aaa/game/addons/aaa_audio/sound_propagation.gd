@@ -31,6 +31,7 @@ const LPF_BYPASS_HZ := 19500.0
 ## Maximum dedicated low-pass buses created on AudioServer for distance-independent close-range muffling (0 = off).
 @export_range(0, 64) var max_filter_buses := 8
 ## Auto-register parent (if AudioStreamPlayer3D) or scene AudioStreamPlayer3D nodes on first step.
+## Reusable physical players owned by AaaVoicePool are never registered.
 @export var auto_discover := true
 ## Draws live propagation paths and portal rectangles using one world-space ImmediateMesh.
 @export var debug_draw := false
@@ -234,9 +235,11 @@ func rebuild_graph() -> void:
 	_lbl_state.resize(lc)
 
 
-## Registers an existing AudioStreamPlayer3D to be driven by this component.
+## Registers an existing, independently owned AudioStreamPlayer3D to be driven by this component.
+## AaaVoicePool physical endpoints are excluded even on explicit registration: their base bus, gain
+## and position belong to the current logical voice, not to the physical node.
 func register_player(player: AudioStreamPlayer3D, anchor: Node3D = null) -> void:
-	if not is_instance_valid(player):
+	if not is_instance_valid(player) or player.is_in_group(&"aaa_voice_pool_endpoint"):
 		return
 	var pid := player.get_instance_id()
 	if _by_id.has(pid):

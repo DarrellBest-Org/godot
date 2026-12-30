@@ -14,6 +14,8 @@ const AudioZone := preload("res://addons/aaa_audio/audio_zone.gd")
 const AudioDirector := preload("res://addons/aaa_audio/audio_director.gd")
 const AudioPortal := preload("res://addons/aaa_audio/audio_portal.gd")
 const SoundPropagation := preload("res://addons/aaa_audio/sound_propagation.gd")
+const VoicePool := preload("res://addons/aaa_audio/voice_pool.gd")
+const SoundEvent := preload("res://addons/aaa_audio/sound_event.gd")
 
 
 func _initialize() -> void:
@@ -36,6 +38,7 @@ func _main() -> void:
 		"budget_alloc_debug": _check_budget_alloc_debug(),
 		"order_move_lifecycle": _check_order_move_lifecycle(),
 		"outdoors_pareto_oblique_lpf": _check_outdoors_pareto_oblique_lpf(),
+		"pool_ownership": _check_pool_ownership(),
 		"bus_count_delta": AudioServer.bus_count - buses_before,
 	}
 	print("BUILD ACOUSTICS " + JSON.stringify(report))
@@ -565,4 +568,88 @@ func _check_outdoors_pareto_oblique_lpf() -> Dictionary:
 		"perp_loss_db": perp_info["loss_db"],
 		"obliq_loss_db": obliq_info["loss_db"],
 		"ext_debug_surfaces": dbg7_surfaces,
+	}
+
+# A real one-slot pool reuses the same internal player after a priority steal,
+# while the virtual low-priority event advances. Propagation must never claim
+# that reusable endpoint; it must continue driving ordinary scene players.
+func _check_pool_ownership() -> Dictionary:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	_room(stage, "A", Vector3(-4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	_room(stage, "B", Vector3(4.0, 1.5, 0.0), Vector3(8.0, 3.0, 10.0), "concrete")
+	var listener_pos := Vector3(4.0, 1.5, 0.0)
+	var ordinary := _player(stage, Vector3(-4.0, 1.5, 0.0), -2.0)
+	var pool := VoicePool.new()
+	pool.max_voices = 1
+	pool.auto_process = false
+	stage.add_child(pool)
+	pool.set_listener_position(listener_pos)
+	var player := pool.get_node("Voice3D_0") as AudioStreamPlayer3D
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = 8000
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = 8000
+	var pcm := PackedByteArray()
+	pcm.resize(16000)
+	for i in 32:
+		pcm.encode_s16(i * 2, int(8000.0 * (1.0 - float(i) / 32.0)))
+	wav.data = pcm
+	for info in [[&"low", 10, &"Ambience", -17.0], [&"high", 200, &"SFX", -4.0]]:
+		var ev := SoundEvent.new()
+		ev.event_name = info[0]
+		ev.priority = info[1]
+		ev.bus = info[2]
+		ev.volume_db = info[3]
+		ev.is_3d = true
+		ev.looping = true
+		ev.virtualize = true
+		ev.takes.append(wav)
+		pool.register_event(ev)
+	var low_pos := Vector3(-3.0, 1.5, 1.0)
+	var high_pos := Vector3(3.0, 1.5, -1.0)
+	var low := pool.play_at(&"low", low_pos)
+	var pr := _prop(stage, 0.0, 8, true)
+	var initial_bus := player.bus
+	var initial_cut := player.attenuation_filter_cutoff_hz
+	var initial_filter := player.attenuation_filter_db
+	var count_before := AudioServer.bus_count
+	var updates: int = pr.call(&"step", 0.016, listener_pos)
+	var ordinary_info: Dictionary = pr.call(&"inspect", ordinary)
+	var discovery_ok: bool = pr.call(&"inspect", player).is_empty()
+	# Public registration (including parent-player discovery) must respect ownership
+	# even when callers obtain internal children by name.
+	pr.call(&"register_player", player)
+	pr.call(&"step", 0.016, listener_pos)
+	var registration_ok: bool = pr.call(&"inspect", player).is_empty()
+	var low_ok := player.bus == initial_bus and is_equal_approx(player.volume_db, -17.0) \
+		and player.global_position.is_equal_approx(low_pos)
+	var high := pool.play_at(&"high", high_pos)
+	var stolen := pool.is_virtual(low) and pool.is_physical(high)
+	pool.step(0.25)
+	pr.call(&"step", 0.016, listener_pos)
+	var high_ok := player.bus == &"SFX" and is_equal_approx(player.volume_db, -4.0) \
+		and player.global_position.is_equal_approx(high_pos) and player.playing
+	pool.stop(high, false)
+	pr.call(&"step", 0.016, listener_pos)
+	var rejoin := pool.get_voice_info(low)
+	var rejoin_ok := pool.is_physical(low) and absf(float(rejoin["last_seek"]) - 0.25) < 0.001 \
+		and player.bus == &"Ambience" and is_equal_approx(player.volume_db, -17.0) \
+		and player.global_position.is_equal_approx(low_pos) and player.playing
+	var filter_ok := is_equal_approx(player.attenuation_filter_cutoff_hz, initial_cut) \
+		and is_equal_approx(player.attenuation_filter_db, initial_filter)
+	# Removing propagation must not restore properties cached from a previous voice.
+	var bus_delta := AudioServer.bus_count - count_before
+	pr.free()
+	var teardown_ok := player.bus == &"Ambience" and is_equal_approx(player.volume_db, -17.0) \
+		and player.global_position.is_equal_approx(low_pos) and AudioServer.bus_count == count_before
+	pool.stop_all(false)
+	stage.free()
+	return {
+		"discovery_ok": discovery_ok, "registration_ok": registration_ok,
+		"ordinary_updates": updates, "ordinary_loss_db": ordinary_info.get("loss_db", 0.0),
+		"initial_voice_unchanged": low_ok, "stolen_to_virtual": stolen,
+		"new_voice_unchanged": high_ok, "virtual_rejoined_unchanged": rejoin_ok,
+		"filter_unchanged": filter_ok, "bus_delta": bus_delta, "teardown_ok": teardown_ok,
 	}

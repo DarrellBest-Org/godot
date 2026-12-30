@@ -845,6 +845,8 @@ func _ensure_players(during_play: bool = false) -> void:
 			_players_created_during_play += 1
 		if preallocate_3d:
 			var p3d := AudioStreamPlayer3D.new()
+			# A physical endpoint is reused by multiple logical voices. Only this pool may drive it.
+			p3d.add_to_group(&"aaa_voice_pool_endpoint")
 			p3d.name = "Voice3D_%d" % i
 			add_child(p3d, false, Node.INTERNAL_MODE_BACK)
 			_players_3d.append(p3d)
