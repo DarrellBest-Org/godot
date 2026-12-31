@@ -35,6 +35,9 @@ func _run() -> void:
 	var report := {
 		"bilinear": _check_bilinear(),
 		"clipmap": _check_clipmap(),
+		"patches": _check_patches(),
+		"neighbours": _check_neighbours(),
+		"while_running": await _check_import_while_running(),
 		"import": _check_import(tmp_dir),
 		"edits": _check_edits(),
 		"collision": await _check_collision(),
@@ -159,6 +162,145 @@ func _check_clipmap() -> Dictionary:
 		"min_outer_alpha": min_outer_alpha,
 		"max_inner_alpha": max_inner_alpha,
 	}
+
+
+## Rough ground with a needle between two overview samples, a cliff and a pit.
+static func _rough(x: float, z: float) -> float:
+	var h := 40.0 * sin(x * 0.013) * cos(z * 0.017) + 6.0 * sin(x * 0.21 + z * 0.13)
+	if x > 700.0:
+		h += 55.0
+	if Vector2(x, z).distance_to(Vector2(300.0, 500.0)) < 30.0:
+		h -= 25.0
+	return h
+
+
+## Every patch's bounds hold the ground under it (or the engine would leave out what is in sight), the patches cover the terrain
+## once, and frames between two snaps move none.
+func _check_patches() -> Dictionary:
+	var t := Terrain.new()
+	t.auto_follow_camera = false
+	t.async_tile_loads = false
+	t.grid_size = Vector2i(16, 16)
+	t.tile_cells = 64
+	t.patch_cells = 16
+	t.overview_cells = 256
+	t.reach = 2048.0   # one camera stands outside
+	root.add_child(t)
+	t.set_generator(_rough)
+	var outside := 0
+	var looked := 0
+	var covered_wrong := 0
+	for cam: Vector3 in [Vector3(512.0, 60.0, 512.0), Vector3(3.0, 60.0, 1020.0), Vector3(-900.0, 60.0, 300.0)]:
+		t.step(cam)
+		var clip: Clipmap = t._clipmap
+		var area := 0.0
+		var step_m := 1.0
+		for l in clip._levels:
+			var pw := step_m * 16.0
+			var ox := clip._last_origins[l * 2]
+			var oz := clip._last_origins[l * 2 + 1]
+			for j in range(-4, 6):
+				for i in range(-4, 6):
+					if l > 0:
+						var dx := roundi((clip._last_origins[l * 2 - 2] - ox) / pw)
+						var dz := roundi((clip._last_origins[l * 2 - 1] - oz) / pw)
+						if absi(i - dx) <= 2 and absi(j - dz) <= 2:
+							continue
+					var r := Rect2(ox + i * pw, oz + j * pw, pw, pw).intersection(Rect2(0.0, 0.0, 1024.0, 1024.0))
+					if not r.has_area():
+						continue
+					area += r.get_area()
+					var y := clip.height_bounds(ox + i * pw, oz + j * pw, pw)
+					for k in 25:
+						var h := _rough(r.position.x + r.size.x * float(k % 5) / 4.0, r.position.y + r.size.y * float(k / 5) / 4.0)
+						looked += 1
+						if h < y.x or h > y.y:
+							outside += 1
+			step_m *= 2.0
+		if absf(area - 1024.0 * 1024.0) > 0.5:
+			covered_wrong += 1
+	t.step(Vector3(512.0, 60.0, 512.0))
+	var moved := 0
+	for i in 20:
+		if bool(t.step(Vector3(512.0 + float(i) * 0.6, 60.0, 512.0), 1.0 / 60.0).get("clipmap_updated", false)):
+			moved += 1
+	root.remove_child(t)
+	t.free()
+	return {"looked": looked, "outside": outside, "covered_wrong": covered_wrong, "moved_within_a_snap": moved}
+
+
+## Two terrains side by side that snap to one point have the same vertices along the edge they share, on every level whose spacing
+## divides their size.
+func _check_neighbours() -> Dictionary:
+	var worst := 0.0
+	var seen := 0
+	for cam: Vector2 in [Vector2(990.0, 400.0), Vector2(1204.0, 37.0), Vector2(400.0, 900.0)]:
+		var step_m := 1.0
+		for l in 4:
+			var pw := step_m * 16.0
+			var edge: Array[PackedFloat64Array] = [PackedFloat64Array(), PackedFloat64Array()]
+			for side in 2:
+				# The west terrain's corner at 0, the east one's at 1000: both name the world's zero.
+				var lattice := Vector2(-1000.0 * side, 0.0)
+				var local := cam + lattice
+				var oz := Clipmap.snapped_origin(local.y - lattice.y, pw)
+				for k in range(-4 * 16, 6 * 16 + 1):
+					var z := oz + float(k) * step_m
+					if z >= 0.0 and z <= 1000.0:
+						var at := Clipmap.morph_vertex(
+							1000.0 * (1 - side), z, Vector2.ZERO, Vector2(1000.0, 1000.0), local, step_m, 16, true, lattice,
+						)
+						edge[side].append(at.y)
+			seen += edge[0].size()
+			for k in edge[0].size():
+				worst = maxf(worst, absf(edge[0][k] - edge[1][k]) if edge[1].size() == edge[0].size() else INF)
+			step_m *= 2.0
+	return {"seen": seen, "worst_m": worst}
+
+
+## Heights taken in without waiting: no frame waits for them, and the ground then stands as it would have. A game's own material keeps no
+## layer weights, and tiles take memory only once the camera is near.
+func _check_import_while_running() -> Dictionary:
+	var n := 1001
+	var heights := PackedFloat32Array()
+	heights.resize(n * n)
+	for z in n:
+		for x in n:
+			heights[z * n + x] = _rough(float(x), float(z))
+	var own := ShaderMaterial.new()
+	own.shader = load("res://addons/aaa_terrain/shaders/terrain.gdshader")
+	var t := Terrain.new()
+	t.auto_follow_camera = false
+	t.tile_cells = 100
+	t.grid_size = Vector2i(10, 10)
+	t.overview_cells = 250
+	t.load_radius = 150.0
+	t.unload_radius = 200.0
+	t.ground_material = own
+	root.add_child(t)
+	t.import_heights(heights, n, n, 1.0, false)
+	var ready_at_once := t.is_ready()
+	var frames := 0
+	while not t.is_ready() and frames < 2000:
+		t.step(Vector3(5000.0, 80.0, 5000.0), 0.016)
+		frames += 1
+		await process_frame
+	var far_mb := float(t.stats()["gpu_pool_mb"])
+	t.flush_streaming(Vector3(500.0, 80.0, 500.0))
+	var near_mb := float(t.stats()["gpu_pool_mb"])
+	var worst := 0.0
+	for k in 200:
+		var x := fposmod(float(k) * 37.7, 1000.0)
+		var z := fposmod(float(k) * 91.3, 1000.0)
+		worst = maxf(worst, absf(t.height_at(floorf(x), floorf(z)) - _rough(floorf(x), floorf(z))))
+	var overview := t._overview_height_img.get_pixel(125, 50).r
+	var out := {
+		"ready_at_once": ready_at_once, "ready": t.is_ready(), "far_mb": far_mb, "near_mb": near_mb, "worst_m": worst,
+		"overview_error_m": absf(overview - _rough(500.0, 200.0)), "own_material": t._material == own, "weights_kept": t._weight_a_array != null,
+	}
+	root.remove_child(t)
+	t.free()
+	return out
 
 
 func _check_import(tmp_dir: String) -> Dictionary:

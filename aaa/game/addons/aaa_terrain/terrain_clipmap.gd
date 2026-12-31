@@ -69,8 +69,8 @@ static func snapped_origin(cam_rel: float, patch_world: float) -> float:
 
 
 ## Builds the single shared `patch_cells x patch_cells` grid mesh with vertices at integer `(u, 0, v)` and
-## clockwise `+Y` triangles split along the `(0, 0) -> (1, 1)` diagonal (invariant under XZ morphing).
-static func build_patch_mesh(patch_cells: int = 8) -> ArrayMesh:
+## clockwise `+Y` triangles split along the `(0, 0) -> (1, 1)` diagonal (invariant under XZ morphing), or along the other one.
+static func build_patch_mesh(patch_cells: int = 8, other_diagonal: bool = false) -> ArrayMesh:
 	var verts_side := patch_cells + 1
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -93,8 +93,8 @@ static func build_patch_mesh(patch_cells: int = 8) -> ArrayMesh:
 			var v11 := v01 + 1
 			indices[at] = v00
 			indices[at + 1] = v10
-			indices[at + 2] = v11
-			indices[at + 3] = v00
+			indices[at + 2] = v01 if other_diagonal else v11
+			indices[at + 3] = v10 if other_diagonal else v00
 			indices[at + 4] = v11
 			indices[at + 5] = v01
 			at += 6
@@ -109,7 +109,7 @@ static func build_patch_mesh(patch_cells: int = 8) -> ArrayMesh:
 	return mesh
 
 
-## Exact CPU mirror of `terrain.gdshader`'s vertex morph: maps an unmorphed level vertex `(wx, wz)` (metres) to its
+## Exact CPU mirror of `terrain_ground.gdshaderinc`'s vertex morph: maps an unmorphed level vertex `(wx, wz)` (metres) to its
 ## morphed and terrain-clamped XZ position (metres). Used by crack verification tests.
 static func morph_vertex(
 	wx: float,
@@ -120,9 +120,10 @@ static func morph_vertex(
 	step_m: float,
 	patch_cells: int,
 	morph_enabled: bool,
+	lattice: Vector2 = Vector2.ZERO,
 ) -> Vector2:
-	var gx := roundf((wx - terrain_origin.x) / step_m)
-	var gz := roundf((wz - terrain_origin.y) / step_m)
+	var gx := roundf((wx - terrain_origin.x - lattice.x) / step_m)
+	var gz := roundf((wz - terrain_origin.y - lattice.y) / step_m)
 	var fx := gx - 2.0 * floorf(gx * 0.5)
 	var fz := gz - 2.0 * floorf(gz * 0.5)
 	var patch_world := step_m * float(patch_cells)

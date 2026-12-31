@@ -1,5 +1,5 @@
 // The ground of `AaaTerrain`: its height maps, and where a clipmap vertex stands. For `terrain.gdshader`, and for a game's own ground
-// shader (`AaaTerrain.ground_shader`): give it `render_mode world_vertex_coords`, include this, and in `vertex()` call
+// shader (`AaaTerrain.ground_material`): give it `render_mode world_vertex_coords`, include this, and in `vertex()` call
 //
 //     vec2 local_xz;
 //     VERTEX = terrain_vertex(VERTEX, MODEL_MATRIX, local_xz);

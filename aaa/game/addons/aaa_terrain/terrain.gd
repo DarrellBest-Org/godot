@@ -65,12 +65,19 @@ const _IDLE_RESULT := {"idle": true, "loads": 0, "unloads": 0, "clipmap_updated"
 		if v != overview_cells:
 			overview_cells = v
 			_invalidate_config()
-## A game's own ground shader in place of `terrain.gdshader`; it includes `terrain_ground.gdshaderinc`, which says how. The
-## material layers' weights are then not kept, which halves the terrain's memory. Its own parameters go on `ground_material()`.
-@export var ground_shader: Shader:
+## A game's own ground in place of `terrain.gdshader`: its shader includes `terrain_ground.gdshaderinc`, which says how. The
+## material layers' weights are then not kept, which halves the terrain's memory.
+@export var ground_material: ShaderMaterial:
 	set(value):
-		if value != ground_shader:
-			ground_shader = value
+		if value != ground_material:
+			ground_material = value
+			_invalidate_config()
+## Which way each square cell is cut into two triangles: from its north-west to its south-east corner, or (true) the other way. On
+## steep ground the two lie decimetres apart, so choose what the game's own height query or collision does.
+@export var other_diagonal := false:
+	set(value):
+		if value != other_diagonal:
+			other_diagonal = value
 			_invalidate_config()
 ## For terrains side by side: the point the clipmap's rings snap to, from this terrain's west-north corner. Terrains that name the
 ## same world point have the same vertices along the edge they share.
@@ -84,6 +91,12 @@ const _IDLE_RESULT := {"idle": true, "loads": 0, "unloads": 0, "clipmap_updated"
 	set(value):
 		if value != skirt_depth:
 			skirt_depth = value
+			_invalidate_config()
+## How far from the camera the rings must reach, for a camera that also stands outside the terrain. 0: the terrain's own size.
+@export_range(0.0, 65536.0, 16.0, "suffix:m") var reach := 0.0:
+	set(value):
+		if value != reach:
+			reach = value
 			_invalidate_config()
 @export var cast_shadow := true:
 	set(value):
@@ -339,7 +352,7 @@ func _set_up(wait: bool) -> void:
 		return
 	patch_cells = maxi(2, (patch_cells / 2) * 2)
 	var size_m := terrain_size_m()
-	var extent := maxf(size_m.x, size_m.y)
+	var extent := maxf(maxf(size_m.x, size_m.y), reach)
 	_levels = Clipmap.required_levels(extent, cell_size, patch_cells)
 	_clipmap.configure(_levels, patch_cells, cell_size)
 
@@ -350,7 +363,7 @@ func _set_up(wait: bool) -> void:
 
 	_allocate_gpu_pool()
 	_setup_material()
-	_patch_mesh = Clipmap.build_patch_mesh(patch_cells)
+	_patch_mesh = Clipmap.build_patch_mesh(patch_cells, other_diagonal)
 	_clipmap.create_instances(
 		_patch_mesh.get_rid(), _material.get_rid(), get_world_3d().scenario if is_inside_tree() else RID(), render_layers, cast_shadow,
 	)
@@ -890,7 +903,7 @@ func _overview_job() -> Dictionary:
 	return {
 		"n": n, "strips": strips, "ratio": Vector2(grid_size * tile_cells) / float(overview_cells), "max": grid_size * tile_cells,
 		"cell": cell_size, "origin": terrain_origin, "height_fn": _height_fn, "layer_fn": _layer_fn, "imported": _imported_heights,
-		"imported_w": _imported_w, "imported_h": _imported_h, "weights": ground_shader == null, "parts": parts, "maps": maps,
+		"imported_w": _imported_w, "imported_h": _imported_h, "weights": ground_material == null, "parts": parts, "maps": maps,
 		"heights": PackedFloat32Array(),
 	}
 
@@ -1019,7 +1032,7 @@ func _wait_overview() -> void:
 func _upload_overview() -> void:
 	_overview_height_tex.update(_overview_height_img)
 	_overview_normal_tex.update(_overview_normal_img)
-	if ground_shader == null:
+	if ground_material == null:
 		_overview_wa_tex.update(_overview_wa_img)
 		_overview_wb_tex.update(_overview_wb_img)
 
@@ -1035,13 +1048,13 @@ static func _default_weights(h: float, ny: float) -> PackedFloat32Array:
 ## Current draw-call, geometry, streaming, collision, and memory statistics.
 func stats() -> Dictionary:
 	var s := tile_cells + 1
-	var bytes_per_tile := s * s * (8 if ground_shader != null else 16)  # 4 B height + 4 B normal/hole + 8 B weights
+	var bytes_per_tile := s * s * (8 if ground_material != null else 16)  # 4 B height + 4 B normal/hole + 8 B weights
 	var cpu_tiles := _loaded_tiles.size() + _tile_pool.size() + _pending_tasks.size()
 	for coord: Vector2i in _edited_tiles:
 		if not _loaded_tiles.has(coord):
 			cpu_tiles += 1
 	var gpu_pool_bytes := _pool_layers * bytes_per_tile
-	var overview_bytes := (overview_cells + 1) * (overview_cells + 1) * (8 if ground_shader != null else 16)
+	var overview_bytes := (overview_cells + 1) * (overview_cells + 1) * (8 if ground_material != null else 16)
 	var col_bytes := _collision_nodes.size() * s * s * 4
 	return {
 		"draw_calls": 1 if _initialized else 0,
@@ -1145,12 +1158,6 @@ func _stream_due(cam_xz: Vector2) -> bool:
 	return true
 
 
-## The material the ground is drawn with, for a `ground_shader`'s own parameters.
-func ground_material() -> ShaderMaterial:
-	ensure_initialized()
-	return _material
-
-
 func _allocate_gpu_pool() -> void:
 	var s := tile_cells + 1
 	_free_slots.resize(max_gpu_slots)
@@ -1172,7 +1179,7 @@ func _allocate_gpu_pool() -> void:
 	var ov_s := overview_cells + 1
 	_overview_height_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RF)
 	_overview_normal_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RGBA8)
-	var ov_w := ov_s if ground_shader == null else 1
+	var ov_w := ov_s if ground_material == null else 1
 	_overview_wa_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
 	_overview_wb_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
 	_overview_height_tex = ImageTexture.create_from_image(_overview_height_img)
@@ -1190,7 +1197,7 @@ func _make_pool(layers: int) -> void:
 	_normal_hole_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.5, 0.5, 0.0, 0.0))
 	_weight_a_array = null
 	_weight_b_array = null
-	if ground_shader == null:
+	if ground_material == null:
 		_weight_a_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(1.0, 0.0, 0.0, 0.0))
 		_weight_b_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.0, 0.0, 0.0, 0.0))
 	if _material != null:
@@ -1218,11 +1225,11 @@ static func _make_empty_array(size: int, layers: int, format: Image.Format, fill
 
 
 func _setup_material() -> void:
-	var own := ground_shader != null
-	# A game's shader keeps its material, and what was set on it, when the terrain is set up again.
-	if _material == null or _material.shader != (ground_shader if own else SHADER):
+	if ground_material != null:
+		_material = ground_material
+	else:
 		_material = ShaderMaterial.new()
-		_material.shader = ground_shader if own else SHADER
+		_material.shader = SHADER
 	_placed_at = Vector3(NAN, NAN, NAN)
 	_material.set_shader_parameter(&"lattice_offset", lattice_offset)
 	_material.set_shader_parameter(&"skirt_depth", skirt_depth)
@@ -1237,7 +1244,7 @@ func _setup_material() -> void:
 	_bind_pool()
 	_material.set_shader_parameter(&"overview_height", _overview_height_tex)
 	_material.set_shader_parameter(&"overview_normal_hole", _overview_normal_tex)
-	if own:
+	if ground_material != null:
 		return
 	_ensure_default_layer_textures()
 	_material.set_shader_parameter(&"overview_weight_a", _overview_wa_tex)
@@ -2048,7 +2055,7 @@ func _update_overview_rect(bounds: Rect2i) -> void:
 			var n := Vector3(-dx, 1.0, -dz).normalized()
 			var hole_a := 1.0 if is_hole(wx, wz) else 0.0
 			_overview_normal_img.set_pixel(x, z, Color(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, 0.0, hole_a))
-			if ground_shader == null:
+			if ground_material == null:
 				var w := weights_at(wx, wz)
 				_overview_wa_img.set_pixel(x, z, Color(w[0], w[1], w[2], w[3]))
 				_overview_wb_img.set_pixel(x, z, Color(w[4], w[5], w[6], w[7]))
