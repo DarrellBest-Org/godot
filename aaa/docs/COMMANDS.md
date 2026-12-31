@@ -479,6 +479,22 @@ Close other games and run no other GPU measurement meanwhile.
 - **Budget.** `ram_mb`, `video_memory_mb` and `texture_memory_mb` of a scene budget (see "Performance gate"), with its
   platforms. One soak is enough here: its peak is that of an hour, not of a ten-second run.
 
+Two full soaks on a 4-core cloud machine without a GPU, 2026-12-31 (start to end; neither can pass). The real-GPU run is owed:
+
+| | headless | llvmpipe, 320x180 |
+|---|---|---|
+| Measured after the warm-up | 60.3 min, 88 checkpoints | 60.1 min, 86 checkpoints |
+| Godot's own allocations | 65.1 to 65.2 MB, +0.20 % | 90.5 to 90.6 MB, +0.08 % |
+| Whole process | 121.1 to 121.0 MB, -0.08 % | 484.3 to 531.4 MB, **+9.71 %** |
+| Video / texture memory | none | 19.2 / 10.0 MB, level |
+| Tiles, objects, nodes, resources, orphans | level | level |
+| Verdict | cannot tell | fail |
+
+What grows on llvmpipe is outside Godot's count, most likely heap fragmentation: over 8 minutes glibc's memory in use stayed
+at 447 to 482 MB while its freed but kept memory rose from 7 to about 65 MB. That was not followed for the whole hour.
+
+![The llvmpipe soak: change at the checkpoints, RAM, video memory and resident counts](images/memory-soak.png)
+
 ## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
 
 60 Hz 3D physics benchmark for G13 (`aaa physics-bench`, MCP `measure_physics_bench`). Not an autoload: it runs only

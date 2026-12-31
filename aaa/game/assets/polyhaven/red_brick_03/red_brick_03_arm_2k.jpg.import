@@ -3,16 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b8mdrb5k2am0"
-path.s3tc="res://.godot/imported/red_brick_03_arm_2k.jpg-62c62004d8715ca6d5df903deb602f4f.s3tc.ctex"
+path="res://.godot/imported/red_brick_03_arm_2k.jpg-62c62004d8715ca6d5df903deb602f4f.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/red_brick_03/red_brick_03_arm_2k.jpg"
-dest_files=["res://.godot/imported/red_brick_03_arm_2k.jpg-62c62004d8715ca6d5df903deb602f4f.s3tc.ctex"]
+dest_files=["res://.godot/imported/red_brick_03_arm_2k.jpg-62c62004d8715ca6d5df903deb602f4f.ctex"]
 
 [params]
 
