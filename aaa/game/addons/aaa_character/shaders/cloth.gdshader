@@ -21,6 +21,12 @@ uniform float fuzz_roughness : hint_range(0.1, 1.0) = 0.45;
 /** Faded patches, as cotton gets from washing. */
 uniform float wear : hint_range(0.0, 1.0) = 0.1;
 
+/** What sewing left on it, from sew.py: hems, stitches, seams and ribs. Its UVs are metres (use_uv). */
+uniform sampler2D stitches : hint_default_transparent, filter_linear_mipmap_anisotropic, repeat_disable;
+/** How many metres wide that map is; 0 for a cloth without one. */
+uniform float stitches_size = 0.0;
+uniform float stitches_strength : hint_range(0.0, 2.0) = 1.0;
+
 varying vec3 rest;
 varying vec3 rest_normal;
 
@@ -48,9 +54,12 @@ void fragment() {
 	float height;
 	if (use_uv) {
 		vec2 at = UV / weave_size;
-		vec2 slope = (texture(weave_normal, at).xy * 2.0 - 1.0) * weave_strength;
+		// Threads about as small as a pixel would beat against the pixels and draw wavy stripes.
+		vec2 step = max(abs(dFdx(at)), abs(dFdy(at)));
+		float seen = 1.0 - smoothstep(0.015, 0.05, max(step.x, step.y));
+		vec2 slope = (texture(weave_normal, at).xy * 2.0 - 1.0) * weave_strength * seen;
 		bump = normalize(TANGENT * slope.x + BINORMAL * slope.y + NORMAL);
-		height = texture(weave_height, at).r;
+		height = mix(textureLod(weave_height, at, 20.0).r, texture(weave_height, at).r, seen);
 	} else {
 		vec3 n = normalize(rest_normal);
 		vec3 share = pow(abs(n), vec3(6.0));
@@ -63,15 +72,23 @@ void fragment() {
 		bump = normalize(NORMAL + (VIEW_MATRIX * MODEL_MATRIX * vec4(tilt, 0.0)).xyz);
 		height = texture(weave_height, p.zy).r * share.x + texture(weave_height, p.xz).r * share.y + texture(weave_height, p.xy).r * share.z;
 	}
+	float deep = 0.0;
+	if (stitches_size > 0.0) {
+		vec3 sewn = texture(stitches, UV / stitches_size).rgb;
+		vec2 slope = (sewn.xy * 2.0 - 1.0) * 0.6 * stitches_strength;
+		bump = normalize(bump + TANGENT * slope.x + BINORMAL * slope.y);
+		deep = (1.0 - sewn.b) * stitches_strength;
+	}
 	float patches = blotch(rest * 38.0) * 0.6 + blotch(rest * 210.0) * 0.4;
 	NORMAL = bump;
 	ALBEDO = albedo_tint.rgb * mix(0.9, 1.25, height) * (1.0 + wear * (patches * 2.0 - 1.0));
 	// Fuzz catches the sky too: a share of the ambient light at grazing angles.
 	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	ALBEDO = mix(ALBEDO, fuzz_tint.rgb, fuzz * (0.1 + 0.35 * edge));
+	ALBEDO *= 1.0 - 0.55 * deep;
 	ROUGHNESS = roughness;
 	SPECULAR = 0.25;
-	AO = mix(0.85, 1.0, height);
+	AO = mix(0.85, 1.0, height) * (1.0 - 0.5 * deep);
 }
 
 void light() {
