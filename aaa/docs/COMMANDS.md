@@ -1872,7 +1872,8 @@ The parts also work alone, on any mesh:
   combed; then it goes over into motion. For films and tests set `at_once`: the frame waits, and the same frames give the same
   motion. Check: `tests/test_hair_motion.py`.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles. With `use_uv` and `stitches` it draws the
-  hems, seams and ribs that `sew.py` puts in a map.
+  hems, seams and ribs that `sew.py` puts in a map. `twill` is wool with diagonal ribs, `lining` what is seen from inside, and
+  where the alpha of that map is 0 it is a button.
 
 `AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:
 
@@ -1996,6 +1997,8 @@ nobody's likeness and needs no credit. The `seed` decides the bones of the face.
 python candidates.py <ICT-FaceKit>/FaceXModel people/short_beard_38.json faces.jpg --first 1000
 ```
 
+`--seeds 60,85,61` draws only those.
+
 Seven examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
 `sex` makes a face a woman's or a man's ("female" or "male"): the kit's average is moved until women and men differ in eleven
@@ -2004,6 +2007,11 @@ eyes and chin), and what the seed drew towards the other sex is mostly taken out
 and `brows`, and women get no beard shadow. Without it the face lies between the two, as before. It moves the face of a seed, so
 draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
+`makeup` (0 to 1: 0.4 for the day, 0.8 for a camera) evens out the skin, shades the lids, lines the lashes, fills the brows
+and paints the lips in the colour of `lipstick`; the lashes get longer, fuller and black.
+`measures` gives a face particular sizes, `{"width of the jaw": 103, "length of the eye": 30, "opening of the eye": 0.7}`: millimetres
+for the names in `MEASURES` and `MORE` of `sexes.py`, standard deviations from the average for those in `LOOKS`; the rest changes as little as
+it can. `symmetry` (0 to 1) makes the two halves more alike than most people's.
 `lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` names
 a haircut, see below. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
 and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
@@ -2104,7 +2112,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_ha
 
 ```gdscript
 var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
-body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
+body.wear("suit")                                    # the shirt (or --suit vest, or --suit long for legs to the ankle) and shorts built with it
 body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
@@ -2188,6 +2196,20 @@ measurements, so one file fits everybody:
 | `finish` | for each edge a `hem` (how wide it is folded over) or rows of `stitch` (metres from the edge) |
 | `rib`, `thick`, `stiff` | for a collar: the edge that its ribs start at, how far it stands out, how many times as stiffly it folds |
 | `fabric` | `weight` (kg a square metre), `stretch`, `bend` |
+| `laid` | a piece that is not draped but laid on the others once they hang, with a thickness of its own: `on` a piece, or folded over `along` a row of edges, as a turned collar with its lapels is (`laid.py`). Past its edge it can lean on the other half of a pair (`leans`), as a front does that is buttoned over the other one |
+| `buttons` | which piece they are `on`, `at` which point, how `wide`, and the `count` and `step` of a row |
+| `hangs` | how much what is below the hips hangs from them (1), pushed by the legs, instead of going with them (0) as trousers do. It needs `AaaClothMotion`: without it, or beyond its `far`, legs come through |
+| `pads` | how thick the shoulders are padded (metres) |
+| `moves` | settings of its `AaaClothMotion` from the start, as `bend` and `stiffness`: thick wool keeps its shape better than a T-shirt |
+| `look` | settings of `cloth.gdshader` that it has from the start: `twill` for wool, `lining`, `button_tint`, `albedo_tint` |
+
+A seam can be sewn `across` from the left piece of a pair to the right one. `tacked` does that only until the garment hangs,
+and opens it again: slits that are tacked shut fall straight, as at a tailor's.
+
+`coat` is a single-breasted wool coat to the knee: notched lapels, a collar that stands and falls, one front over the other
+with three buttons, padded shoulders, a shaped waist, flap pockets, a vent and a lining. Its skirt `hangs`
+from the hips: a leg that steps forward pushes it, and the fronts slide over each other. The two sides of a slit know which of
+them lies over the other, so they do not go through each other.
 
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`).

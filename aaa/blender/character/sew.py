@@ -17,14 +17,16 @@ import body_maps
 import build_body
 import drape
 import godot_import
+import laid
 import net
 import numpy as np
 import patterns
 import stitches
 from PIL import Image
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, csr_matrix, vstack
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 from scipy.spatial.transform import Rotation
 
 KINDS = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
@@ -39,6 +41,8 @@ CRUMPLE = 0.012  # metres: narrower folds in the lap are evened out
 ROOM = 0.008  # metres: cloth that lies this near what is under it keeps its distance when a slider is moved
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
+SKIRT = 0.09  # metres over which cloth well below the hips mixes the movement of both legs
+LAID_HEM = 0.004  # metres that the edge of a small piece is turned in: further, and it shows through where that bends
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
 COLOUR = (0.32, 0.36, 0.42)
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -110,16 +114,50 @@ def read(folder: Path, part: str = "body") -> Body:
     )
 
 
+def _of_arm(bone: str) -> bool:
+    """Fingers are named after themselves, not after the hand."""
+    return any(part in bone for part in ("Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"))
+
+
 def measured(body: Body) -> dict[str, float]:
     """The body's measurements, and from its skeleton the width of its shoulders (over the bones' ends)."""
     apart = body.joint("LeftUpperArm")[0] - body.joint("RightUpperArm")[0]
     return body.info["measured"] | {"shoulders": float(apart)}
 
 
+def _bent(
+    first: np.ndarray, corner: np.ndarray, last: np.ndarray, down: np.ndarray, soft: float = 0.08
+) -> tuple[np.ndarray, np.ndarray]:
+    """Points ``down`` metres along an arm, and the way on from there. The corner is rounded over ``soft`` metres to
+    each side of it, so that a sleeve does not start with a kink."""
+    bend = np.linalg.norm(corner - first)
+    ways = [(corner - first) / bend, (last - corner) / np.linalg.norm(last - corner)]
+    share = np.clip((down - bend) / (2.0 * soft) + 0.5, 0.0, 1.0)[:, None]
+    way = (1.0 - share) * ways[0] + share * ways[1]
+    past = np.maximum(down - bend - soft, 0.0)[:, None]
+    before = np.minimum(down, bend - soft)[:, None]
+    turned = 2.0 * soft * ((share - 0.5 * share**2) * ways[0] + 0.5 * share**2 * ways[1])
+    return first + before * ways[0] + turned + past * ways[1], way / np.linalg.norm(way, axis=1, keepdims=True)
+
+
+def _wrapped(at: np.ndarray, deep: float) -> tuple[np.ndarray, np.ndarray]:
+    """Half a ring, ``deep`` from front to middle, whose quarters are a little over 1 long: how far across and how far
+    out it is ``at`` -1 to 1 along it."""
+    turn = np.linspace(0.0, 0.5 * np.pi, 400)
+    low, high = 0.0, 2.0
+    for _ in range(40):
+        wide = 0.5 * (low + high)
+        long = patterns.length(np.stack([wide * np.sin(turn), deep * np.cos(turn)], 1))
+        low, high = (wide, high) if long < 1.03 else (low, wide)
+    line = patterns.evenly(np.stack([wide * np.sin(turn), deep * np.cos(turn)], 1), 400)
+    steps = np.linspace(0.0, 1.0, 401)
+    return np.sign(at) * np.interp(np.abs(at), steps, line[:, 0]), np.interp(np.abs(at), steps, line[:, 1])
+
+
 def around(pattern: patterns.Pattern, cloth: patterns.Cloth, body: Body) -> np.ndarray:
     """Where the pieces hang before they are sewn: around the part of the body that they are for, touching nothing."""
     out, sizes = np.zeros((len(cloth.points), 3)), pattern.sizes
-    neck, arms = body.joint("Neck"), body.weights[:, [("Arm" in n or "Hand" in n) for n in body.names]].sum(1)
+    neck, arms = body.joint("Neck"), body.weights[:, [_of_arm(n) for n in body.names]].sum(1)
     trunk = body.points[(arms < 0.1) & (body.points[:, 1] > neck[1] - 0.6) & (body.points[:, 1] < neck[1] - 0.05)]
     top = neck[1] + 0.02
     for number, name in enumerate(cloth.names):
@@ -127,44 +165,73 @@ def around(pattern: patterns.Pattern, cloth: patterns.Cloth, body: Body) -> np.n
         x, y = cloth.points[here].T
         match pattern.about[name]["on"]:
             case "chest" | "back" as side:
-                z = trunk[:, 2].max() + 0.03 if side == "chest" else trunk[:, 2].min() - 0.03
-                out[here] = np.stack([x, y - sizes["long"] + top, np.full(len(x), z)], 1)
+                ends = trunk[:, 2].max() + 0.03, trunk[:, 2].min() - 0.03
+                edge = np.concatenate([cloth.edges[key] for key in cloth.edges if key[0] == name and "side" in key[1]])
+                edge = cloth.points[edge]
+                edge = np.abs(edge[np.argsort(edge[:, 1])])
+                wide = np.interp(y, edge[:, 1], edge[:, 0])
+                deep = 0.5 * (ends[0] - ends[1])
+                across, along = _wrapped(x / wide, deep / edge[:, 0].min())
+                # Round all the way up, so that nothing is stretched at the start: what is throws the cloth about.
+                z = (1.0 if side == "chest" else -1.0) * wide * along + 0.5 * (ends[0] + ends[1])
+                out[here] = np.stack([wide * across, y - sizes["long"] + top, z], 1)
             case "arm":
                 left = name.endswith("+")
                 side = "Left" if left else "Right"
                 shoulder, elbow = body.joint(side + "UpperArm"), body.joint(side + "LowerArm")
-                along = (elbow - shoulder) / np.linalg.norm(elbow - shoulder)
-                up = np.array([0.0, 1.0, 0.0]) - along * along[1]
-                up /= np.linalg.norm(up)
-                front = np.array([0.0, 0.0, 1.0]) - along * along[2]
-                front /= np.linalg.norm(front)
-                wide = np.abs(x).max()
-                turn, far = np.pi * x / wide * (1.0 if left else -1.0), 1.04 * wide / np.pi
-                out[here] = (
-                    shoulder
-                    + np.outer(-y + 0.01, along)
-                    + far * (np.outer(np.cos(turn), up) + np.outer(np.sin(turn), front))
-                )
+                # Below the cap it narrows towards the cuff, and is closed all the way down.
+                widest = int(np.abs(x).argmax())
+                cuff = np.abs(x[y < y.min() + 1e-6]).max()
+                part = np.clip((y[widest] - y) / (y[widest] - y.min()), 0.0, 1.0)
+                wide = np.abs(x[widest]) * (1.0 - part) + cuff * part
+                turn, far = np.pi * x / wide * (1.0 if left else -1.0), (1.04 * wide / np.pi)[:, None]
+                middle, along = _bent(shoulder, elbow, body.joint(side + "Hand"), 0.01 - y)
+                up = np.array([0.0, 1.0, 0.0]) - along * along[:, 1:2]
+                up /= np.linalg.norm(up, axis=1, keepdims=True)
+                front = np.array([0.0, 0.0, 1.0]) - along * along[:, 2:]
+                front /= np.linalg.norm(front, axis=1, keepdims=True)
+                out[here] = middle + far * (np.cos(turn)[:, None] * up + np.sin(turn)[:, None] * front)
             case "neck_front" | "neck_back" as side:
                 turn, way = np.arcsin(x / np.abs(x).max()), 1.0 if side == "neck_front" else -1.0
                 far = sizes["neck"] / (2.0 * np.pi) + 0.035
                 ring = np.stack([far * np.sin(turn), y - sizes["long"], way * far * np.cos(turn)], 1)
                 out[here] = ring + np.array([0.0, top + 0.01, neck[2] + 0.01])
+            case "neck":  # all around, from the middle of the back to both sides of the front
+                far = sizes["neck"] / (2.0 * np.pi) + 0.04
+                turn = x / max(np.abs(x).max() / (0.97 * np.pi), far)
+                ring = np.stack([far * np.sin(turn), y + top + 0.01, neck[2] + 0.01 - far * np.cos(turn)], 1)
+                out[here] = ring
     return out
 
 
-def solid(body: Body, under: list[Body]) -> drape.Solid:
+def padded(body: Body, points: np.ndarray, thick: float) -> np.ndarray:
+    """Points of a body with pads on its shoulders: fullest over the end of the shoulder, nothing by the neck."""
+    out = points.copy()
+    neck = body.joint("Neck")
+    for side in ("Left", "Right"):
+        end = body.joint(side + "UpperArm")
+        along = (points[:, 0] - neck[0]) / (end[0] - neck[0])
+        over = _ease((along - 0.35) / 0.5) * _ease((1.35 - along) / 0.25)
+        over *= _ease((points[:, 1] - end[1] + 0.02) / 0.05) * _ease((0.11 - np.abs(points[:, 2] - end[2])) / 0.08)
+        out[:, 1] += thick * over
+    return out
+
+
+def solid(body: Body, under: list[Body], pads: float = 0.0) -> drape.Solid:
     """The body from the knees up and what it wears already, as something that cloth cannot enter."""
 
-    def skin(of: Body) -> tuple[np.ndarray, np.ndarray]:
+    def skin(of: Body) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         spots, weld = np.unique(of.points.round(6), axis=0, return_inverse=True)
         normals = build_body.normals(spots, weld.reshape(-1)[of.triangles])
         above = spots[:, 1] > body.joint("LeftLowerLeg")[1]
-        return spots[above], normals[above]
+        spots = padded(body, spots, pads) if pads else spots
+        ends = -from_edge(spots, normals, rim(weld.reshape(-1)[of.triangles]))
+        return spots[above], normals[above], ends[above]
 
-    out = drape.Solid(*skin(body))
+    out = drape.Solid(*skin(body)[:2])
     for part in under:
-        out = out.over(*skin(part))
+        points, normals, ends = skin(part)
+        out = out.over(points, normals, ends=ends)
     return out
 
 
@@ -176,18 +243,18 @@ def stiffness(pattern: patterns.Pattern, cloth: patterns.Cloth) -> np.ndarray:
 def sew(pattern: patterns.Pattern, body: Body, under: list[Body], spacing: float) -> tuple[patterns.Cloth, np.ndarray]:
     """The garment's cloth and where it hangs. It is sewn from wide triangles, which find their place quickly; the fine
     ones start from there and only have their small folds left to find."""
-    shape, fabric = solid(body, under), drape.Fabric(**pattern.fabric)
+    shape, fabric = solid(body, under, pattern.pads), drape.Fabric(**pattern.fabric)
     wide = patterns.cut(pattern, max(spacing, COARSE))
 
     first = around(pattern, wide, body)
     hung = drape.hang(
-        wide.points, wide.triangles, wide.sewn, closed(wide), first, shape, fabric, stiff=stiffness(pattern, wide)
+        wide.points, wide.triangles, wide.sewn, closed(wide, True), first, shape, fabric, stiff=stiffness(pattern, wide)
     )
     if spacing >= COARSE:
         return wide, hung
     cloth = patterns.cut(pattern, spacing)
     start = drape.carry(wide.points, wide.triangles, wide.piece, hung, cloth.points, cloth.piece)
-    sheet = cloth.points, cloth.triangles, cloth.sewn, closed(cloth)
+    sheet = cloth.points, cloth.triangles, cloth.sewn, closed(cloth, True)
     return cloth, drape.hang(*sheet, start, shape, fabric, closing=0.0, resting=0.5, stiff=stiffness(pattern, cloth))
 
 
@@ -204,9 +271,10 @@ def outwards(cloth: patterns.Cloth, hung: np.ndarray, body: Body) -> np.ndarray:
     return out
 
 
-def closed(cloth: patterns.Cloth) -> np.ndarray:
-    """For every point the number of its place, which it shares with those that are sewn to it."""
-    links = coo_matrix((np.ones(len(cloth.sewn)), tuple(cloth.sewn.T)), [len(cloth.points)] * 2)
+def closed(cloth: patterns.Cloth, tacked: bool = False) -> np.ndarray:
+    """For every point the number of its place, which it shares with those that are sewn (or also ``tacked``) to it."""
+    pairs = cloth.sewn if tacked else cloth.sewn[~cloth.tacked]
+    links = coo_matrix((np.ones(len(pairs)), tuple(pairs.T)), [len(cloth.points)] * 2)
     return connected_components(links, directed=False)[1]
 
 
@@ -277,11 +345,21 @@ def hem_row(
 ) -> tuple[np.ndarray, np.ndarray]:
     far, under, facing = row
     turned = facing * normal - (1.0 - abs(facing)) * inwards
+    long = np.linalg.norm(turned, axis=1, keepdims=True)
+    turned = np.where(long > 1e-6, turned, normal)  # in a corner no way may lead inwards
     return spots + far * inwards - under * normal, turned / np.linalg.norm(turned, axis=1, keepdims=True)
 
 
-def finish(pattern: patterns.Pattern, cloth: patterns.Cloth, hung: np.ndarray, body: Body, flat: np.ndarray) -> Garment:
-    """Closes the seams for good and turns the hems in, so that an edge has the thickness of cloth."""
+def finish(
+    pattern: patterns.Pattern,
+    cloth: patterns.Cloth,
+    hung: np.ndarray,
+    body: Body,
+    flat: np.ndarray,
+    raw: Sequence[str] = (),
+) -> Garment:
+    """Closes the seams for good and turns the hems in, so that an edge has the thickness of cloth. ``raw`` edges stay
+    as they were cut: something is folded over them."""
     place = closed(cloth)
     count = np.bincount(place)
     spots = np.stack([np.bincount(place, hung[:, i]) for i in range(3)], 1) / count[:, None]
@@ -294,7 +372,25 @@ def finish(pattern: patterns.Pattern, cloth: patterns.Cloth, hung: np.ndarray, b
     least = np.full(len(spots), np.inf)
     np.minimum.at(least, place, thick)
     spots = spots + least[:, None] * normal
+    bare = np.zeros(len(spots), bool)
+    for (piece, edge), row in cloth.edges.items():
+        bare[place[row]] |= f"{piece.rstrip('+-')}.{edge.rstrip('+-')}" in raw
+    return hemmed(spots, normal, place, triangles, flat, bare, LAID_HEM if pattern.hangs else HEM[1])
+
+
+def hemmed(
+    spots: np.ndarray,
+    normal: np.ndarray,
+    place: np.ndarray,
+    triangles: np.ndarray,
+    flat: np.ndarray,
+    raw: np.ndarray | None = None,
+    turned: float = HEM[1],
+) -> Garment:
+    """A sheet of cloth with its open edges turned in by ``turned``, but for edges between places that are ``raw``."""
     edges = rim(place[triangles])
+    if raw is not None:
+        edges = edges[~raw[edges].all(1)]
     inwards = from_edge(spots, normal, edges)
     open_ = np.unique(edges)
     number = np.full(len(spots), -1)
@@ -305,6 +401,7 @@ def finish(pattern: patterns.Pattern, cloth: patterns.Cloth, hung: np.ndarray, b
     first[place[::-1]] = np.arange(len(place))[::-1]
     a, b = number[edges].T
     for step, row in enumerate(ROWS):
+        row = (min(row[0], turned), *row[1:])
         at, faces_to = hem_row(spots[open_], normal[open_], inwards[open_], row)
         points.append(at)
         normals.append(faces_to)
@@ -314,6 +411,54 @@ def finish(pattern: patterns.Pattern, cloth: patterns.Cloth, hung: np.ndarray, b
             above, below = start + (step - 1) * len(open_), start + step * len(open_)
             faces += [np.stack([b + above, a + above, a + below], 1), np.stack([b + above, a + below, b + below], 1)]
     return Garment(*(np.concatenate(x) for x in (points, normals, uvs, faces, places)), len(triangles))
+
+
+def dress(
+    whole: patterns.Pattern, cloth: patterns.Cloth, garment: Garment, sheet: stitches.Sheet, spacing: float
+) -> tuple[Garment, csr_matrix, np.ndarray]:
+    """The garment with everything that is laid on it. For each vertex that this adds, the shares of the garment's own
+    that it goes with; and where on the map of the stitches the edges of what was laid on throw their shade."""
+    count, total = len(cloth.points), len(garment.points)
+    spots, normal = np.zeros((2, garment.place.max() + 1, 3))
+    spots[garment.place], normal[garment.place] = garment.points, garment.normals
+    faces = garment.triangles[: garment.sheet]
+    inwards = from_edge(spots, normal, rim(garment.place[faces]))[garment.place[:count]]
+    host = laid.Host(garment.points[:count], garment.normals[:count], cloth.points, faces, cloth.piece, cloth.names)
+    on, own = whole.part(True), sheet.uvs(cloth)
+    added: list[Garment] = []
+    goes, shade = [], []
+    cut, pieces = laid.lay(on, host, cloth, inwards, spacing) if on.outlines else (cloth, {})
+    uvs = sheet.uvs(cut)
+    for name, one in pieces.items():
+        own_uvs, down = uvs[cut.piece == cut.names.index(name)], one.sewn_down
+        sheets = hemmed(one.points, one.normals, np.arange(len(one.points)), one.triangles, own_uvs, down, LAID_HEM)
+        edges = rim(one.triangles)
+        edges = edges[~down[edges].all(1)]
+        edge = np.unique(edges)
+        of = np.concatenate([np.arange(len(one.points)), np.tile(edge, len(ROWS))])
+        added.append(sheets)
+        goes.append(one.goes[of])
+        ends = np.stack([one.over[edges[:, 0]] @ own, one.over[edges[:, 1]] @ own], 1)
+        shade.append(ends[np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1) < 3.0 * spacing])  # not from piece to piece
+    for one in laid.buttons(whole, host):
+        same = np.tile([stitches.HARD, sheet.size - stitches.HARD], (len(one.points), 1))
+        added.append(Garment(one.points, one.normals, same, one.triangles, np.arange(len(one.points)), 0))
+        goes.append(one.goes)
+    if not added:
+        return garment, csr_matrix((0, total)), np.empty((0, 2, 2))
+    starts = total + np.cumsum([0, *(len(part.points) for part in added)])
+    places = garment.place.max() + 1 + np.cumsum([0, *(part.place.max() + 1 for part in added)])
+    joined = Garment(
+        np.concatenate([garment.points, *(part.points for part in added)]),
+        np.concatenate([garment.normals, *(part.normals for part in added)]),
+        np.concatenate([garment.uvs, *(part.uvs for part in added)]),
+        np.concatenate([garment.triangles, *(p.triangles + s for p, s in zip(added, starts, strict=False))]),
+        np.concatenate([garment.place, *(p.place + s for p, s in zip(added, places, strict=False))]),
+        garment.sheet,
+    )
+    shares = vstack(goes).tocsr()
+    shares.resize((shares.shape[0], total))
+    return joined, shares, np.concatenate([np.empty((0, 2, 2)), *shade])
 
 
 def follow(garment: Garment, body: Body) -> tuple[np.ndarray, dict[str, tuple[np.ndarray, np.ndarray]]]:
@@ -335,7 +480,7 @@ def follow(garment: Garment, body: Body) -> tuple[np.ndarray, dict[str, tuple[np
         moved = LOOSE * weights[:, body.names.index(name)]
         weights[:, body.names.index(name)] -= moved
         weights[:, chest] += moved
-    weights = bending.saved(weights)
+    weights = bending.saved(between_legs(weights, spots, body))
     faces = garment.place[garment.triangles]
     plain, shapes = build_body.normals(spots, faces), {}
     for name, (moves, _) in body.shapes.items():
@@ -346,6 +491,38 @@ def follow(garment: Garment, body: Body) -> tuple[np.ndarray, dict[str, tuple[np
         turned[np.abs(turned).max(1) < 1e-2] = 0.0
         shapes[name] = moved[garment.place], turned[garment.place]
     return weights[garment.place], shapes
+
+
+def between_legs(weights: np.ndarray, spots: np.ndarray, body: Body) -> np.ndarray:
+    """What hangs below the hips goes with both legs, the more so the nearer it is to the middle: if each half went with
+    its own leg, a step would tear a skirt or a slit apart."""
+    down = _ease((body.joint("LeftUpperLeg")[1] - 0.04 - spots[:, 1]) / 0.25)
+    low = np.flatnonzero(down > 0.0)
+    if not len(low):
+        return weights
+    some = low[np.random.default_rng(1).permutation(len(low))[:3000]]
+    apart = cdist(spots[low] / [1.0, 0.4, 1.0], spots[some] / [1.0, 0.4, 1.0], "sqeuclidean")
+    near = np.exp(-apart / (2.0 * np.maximum(SKIRT * down[low], 0.004)[:, None] ** 2)) + 1e-30
+    mixed = near @ weights[some] / near.sum(1, keepdims=True)
+    share = np.minimum(1.0, 4.0 * down[low])[:, None]
+    out = weights.copy()
+    out[low] = (1.0 - share) * weights[low] + share * mixed
+    return out
+
+
+def hang(
+    weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], names: list[str], much: float
+) -> np.ndarray:
+    """Hands ``much`` of what legs hold of a garment over to the hips, with the shapes of its joints. Returns for each
+    point how much that was."""
+    legs = [i for i, name in enumerate(names) if any(part in name for part in ("Leg", "Foot", "Toe"))]
+    was = much * weights[:, legs].sum(1)
+    weights[:, names.index("Hips")] += was
+    weights[:, legs] *= 1.0 - much
+    for name, both in shapes.items():
+        if name.startswith(("left_", "right_")):
+            shapes[name] = tuple((1.0 - was)[:, None] * x for x in both)
+    return was
 
 
 def clear(garment: Garment, shapes: dict[str, tuple[np.ndarray, np.ndarray]], outer: Body) -> None:
@@ -390,7 +567,7 @@ def raised(part: Body, turn: float) -> drape.Solid:
     """The trunk and thighs of a body, or of what is worn on it, with both legs raised by ``turn`` degrees."""
     joint = part.joint("LeftUpperLeg")
     share = thighs(part.weights, part.names)
-    arms = sum(part.weights[:, i] for i, name in enumerate(part.names) if "Arm" in name or "Hand" in name)
+    arms = sum(part.weights[:, i] for i, name in enumerate(part.names) if _of_arm(name))
     moves = mixed_shapes({name: shape[0] for name, shape in part.shapes.items()}, turn)
     points = leaned(part.points + moves, share, joint, turn)
     spots, weld = np.unique(part.points.round(6), axis=0, return_inverse=True)
@@ -488,7 +665,7 @@ def lap(
     share[garment.place] = thighs(weights, outer.names)
     faces = garment.place[garment.triangles][: garment.sheet]
     sheets = place.max() + 1
-    rim_ = garment.place[count : count + (total - sheets) // 2]  # the open edges, whose hems go along
+    rim_ = hung_edge(garment)  # they go along
     ease = _ease((joint[1] + HOLD - rests[:, 1]) / 0.06) * (1.0 - _ease((joint[2] + 0.02 - rests[:, 2]) / 0.05))
     ease = ease[:, None]
     left = _ease(0.5 + rests[:, 0] * np.sign(joint[0]) / 0.1)[:, None]
@@ -558,13 +735,42 @@ def faced(part: Body) -> tuple[np.ndarray, np.ndarray]:
     return spots, build_body.normals(spots, weld.reshape(-1)[part.triangles])
 
 
-def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Body]) -> net.Net:
-    """The net that moves the garment in the game."""
+def hung_edge(garment: Garment) -> np.ndarray:
+    """The places on the edge of the sheet that its hems hang from: not all open edges have one."""
+    faces = garment.triangles[: garment.sheet]
+    count, sheets = faces.max() + 1, garment.place[faces].max() + 1
+    return garment.place[count : count + (garment.place.max() + 1 - sheets) // (len(ROWS) - 1)]
+
+
+def slits(cloth: patterns.Cloth, garment: Garment) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The places on both sides of every seam that was only tacked, the left side first: in a pattern that lies over."""
+    out = []
+    for seam in np.unique(cloth.seam[cloth.tacked]):
+        pairs = cloth.sewn[cloth.seam == seam]
+        if cloth.names[cloth.piece[pairs[0, 0]]].endswith("-"):
+            pairs = pairs[:, ::-1]
+        one, other = garment.place[pairs].T
+        out.append((one[one != other], other[one != other]))
+    return out
+
+
+def woven(
+    garment: Garment,
+    weights: np.ndarray,
+    body: Body,
+    under: Sequence[Body],
+    open_: Sequence[tuple[np.ndarray, np.ndarray]] = (),
+    hangs: np.ndarray | None = None,
+) -> net.Net:
+    """The net that moves the garment in the game. ``open_`` as from ``slits``, ``hangs`` as from ``hang``."""
+    free = np.zeros(garment.place.max() + 1)
+    if hangs is not None:
+        free[garment.place] = hangs
     spots, normals = np.zeros((2, garment.place.max() + 1, 3))
     spots[garment.place], normals[garment.place] = garment.points, garment.normals
     arms = np.zeros((len(spots), 2))
     for side, begins in enumerate(("Left", "Right")):
-        some = [i for i, bone in enumerate(body.names) if bone.startswith(begins) and ("Arm" in bone or "Hand" in bone)]
+        some = [i for i, bone in enumerate(body.names) if bone.startswith(begins) and _of_arm(bone)]
         arms[garment.place, side] = weights[:, some].sum(1)
     faces = garment.place[garment.triangles][: garment.sheet]
     lies_on = [np.concatenate(x) for x in zip(*(faced(part) for part in under), strict=True)]
@@ -577,6 +783,9 @@ def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Bod
         (lies_on[0], lies_on[1]),
         garment.place,
         body.joint("LeftUpperArm")[1] - 0.03,
+        hung_edge(garment),
+        open_,
+        free,
     )
 
 
@@ -584,27 +793,38 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     """Writes <part>.glb into the body's folder and what it covers, of the skin and of the parts
     worn under it, into body.json, for ``AaaBody.wear``."""
     body = read(folder)
-    pattern = patterns.load(name, measured(body))
+    whole = patterns.load(name, measured(body))
+    pattern = whole.part(False)
     cloth, hung = sew(pattern, body, [read(folder, worn) for worn in over], spacing)
-    sheet = stitches.lay(pattern)
-    garment = finish(pattern, cloth, hung, body, sheet.uvs(cloth))
-    Image.fromarray(stitches.draw(pattern, sheet)).save(folder / f"{part}_stitches.png")
+    sheet = stitches.lay(whole)
+    folded = [edge for about in whole.about.values() for edge in about.get("laid", {}).get("along", [])]
+    garment = finish(pattern, cloth, hung, body, sheet.uvs(cloth), folded)
     body.info.setdefault("sewn", {})[part] = round(sheet.size, 6)  # metres that the map of its stitches is wide
+    body.info.setdefault("looks", {})[part] = whole.look
+    body.info.setdefault("moves", {})[part] = whole.moves
     weights, shapes = follow(garment, body)
     outer = read(folder, over[-1]) if over else body
     clear(garment, shapes, outer)
-    lap(pattern, cloth, garment, weights, shapes, outer)
-    vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
-    vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
-    build_body.save(folder / f"{part}.glb", part, body.rests, vertex, shapes, [("cloth", COLOUR, garment.triangles)])
-    moves = woven(garment, weights, body, [body, *(read(folder, worn) for worn in over)])
-    net.write(folder / f"{part}.net", moves)
+    free = hang(weights, shapes, body.names, whole.hangs) if whole.hangs else None
+    if free is None:
+        lap(pattern, cloth, garment, weights, shapes, outer)
+    under = [body, *(read(folder, worn) for worn in over)]
+    moves = woven(garment, weights, body, under, slits(cloth, garment), free)
     chest = float(body.joint("Chest")[1])
     hidden = np.flatnonzero(covered(garment, body, moves, chest)[: body.first])
     body.info["covered"][part] = hidden.tolist()
     body.info.setdefault("covered_parts", {})[part] = {
         worn: np.flatnonzero(covered(garment, read(folder, worn), moves, chest)).tolist() for worn in over
     }
+    garment, goes, shade = dress(whole, cloth, garment, sheet, spacing)
+    weights = np.concatenate([weights, goes @ weights])
+    shapes = {name: tuple(np.concatenate([x, goes @ x]) for x in both) for name, both in shapes.items()}
+    moves.shares = np.concatenate([moves.shares, net.shared(goes, moves)])
+    Image.fromarray(stitches.draw(whole, sheet, shade=shade)).save(folder / f"{part}_stitches.png")
+    vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
+    vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
+    build_body.save(folder / f"{part}.glb", part, body.rests, vertex, shapes, [("cloth", COLOUR, garment.triangles)])
+    net.write(folder / f"{part}.net", moves)
     (folder / "body.json").write_text(json.dumps(body.info) + "\n", encoding="utf-8")
     godot_import.write(folder)
     a, b, c = cloth.points[cloth.triangles].transpose(1, 0, 2)

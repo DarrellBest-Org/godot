@@ -1,7 +1,8 @@
 """What sewing leaves on cloth: folded hems, rows of stitches, seams and ribbing, as a map over a garment's flat pieces.
 
 The pieces lie beside each other in the map, at true size: texture coordinates are metres, with v counted from the top.
-Red and green hold the slope of the relief (as in a normal map), blue how deep a place lies: 255 is on top.
+Red and green hold the slope of the relief (as in a normal map), blue how deep a place lies: 255 is on top. Alpha is 0
+where it is not cloth but a button.
 """
 
 from __future__ import annotations
@@ -11,10 +12,12 @@ from dataclasses import dataclass
 
 import numpy as np
 import patterns
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 from scipy.spatial import cKDTree
 
 MARGIN = 0.012  # metres between two pieces
+HARD = 0.003  # metres from the map's lower left corner, in both directions: all of a button is this one place
+SHADE = 0.007  # metres that the shade of an edge that lies on the cloth reaches
 STITCH = 0.0032  # metres from one stitch to the next
 RIB = 0.0030  # metres from one rib to the next
 STEEP = 0.6  # the slope that red and green reach at 0 and 255
@@ -100,10 +103,12 @@ def _row(away: np.ndarray, along: np.ndarray, at: float) -> np.ndarray:
     return 0.00055 * thread - 0.00055 * np.exp(-((across / 2.2) ** 2))
 
 
-def draw(pattern: patterns.Pattern, sheet: Sheet, pixels: int = 4096) -> np.ndarray:
+def draw(pattern: patterns.Pattern, sheet: Sheet, pixels: int = 4096, shade: np.ndarray | None = None) -> np.ndarray:
+    """``shade``: lines in the map (both ends, metres, as texture coordinates) under the edges of what lies on it."""
     height = np.zeros((pixels, pixels))
     pixel = sheet.size / pixels
-    sewn = {(piece, edge.rstrip("+-")) for one, other, _ in pattern.seams for piece, edge in (one, other)}
+    held = [seam[:2] for i, seam in enumerate(pattern.seams) if i not in pattern.tacked]
+    sewn = {(piece, edge.rstrip("+-")) for pair in held for piece, edge in pair}
     for name, outline in pattern.outlines.items():
         border = np.concatenate([line[:-1] for _, line in outline]) + sheet.at[name]
         low, high = border.min(0) - 0.45 * MARGIN, border.max(0) + 0.45 * MARGIN
@@ -128,11 +133,24 @@ def draw(pattern: patterns.Pattern, sheet: Sheet, pixels: int = 4096) -> np.ndar
                 relief[here] += _row(d, s, hem - 0.0015) + _row(d, s + 0.5 * STITCH, hem - 0.0065)
             for at in how.get("stitch", []):
                 relief[here] += _row(d, s, at)
-            if (name, edge) in sewn:
+            if (name, edge) in sewn and not how.get("plain"):
                 relief[here] -= 0.0007 * np.exp(-((d / 0.0011) ** 2))
+        for line in pattern.about[name].get("lines", []):
+            ends = np.array([[patterns.value(v, pattern.sizes) for v in point] for point in line])
+            for way in (1.0, -1.0) if pattern.about[name].get("mirror") or name.endswith("-") else (1.0,):
+                row = patterns.evenly(ends * [way, 1.0] + sheet.at[name], max(1, round(patterns.length(ends) / 0.0004)))
+                relief -= 0.0009 * np.exp(-((cKDTree(row).query(spots, distance_upper_bound=0.01)[0] / 0.0011) ** 2))
         height[np.ix_(y, x)] = relief.reshape(len(y), len(x))
     height = gaussian_filter(height, 0.6)
     rise, run = np.gradient(height, pixel)
     slope = np.stack([-run, rise], -1) / STEEP * 0.5 + 0.5  # v goes down in the map, and up in the engine
     deep = 1.0 - (gaussian_filter(height, 0.0012 / pixel) - height).clip(0.0) / DEEP
-    return np.round(np.clip(np.dstack([slope, deep]), 0.0, 1.0) * 255.0).astype(np.uint8)
+    if shade is not None and len(shade):
+        free = np.ones((pixels, pixels), bool)
+        share = np.linspace(0.0, 1.0, 40)[:, None, None]
+        spots = ((1.0 - share) * shade[:, 0] + share * shade[:, 1]).reshape(-1, 2)
+        free[tuple(np.clip((spots / pixel).astype(int), 0, pixels - 1).T[::-1])] = False
+        deep = deep * (1.0 - 0.6 * np.exp(-((distance_transform_edt(free) * pixel / SHADE) ** 2)))
+    cloth = np.ones((pixels, pixels))
+    cloth[pixels - int(2.0 * HARD / pixel) :, : int(2.0 * HARD / pixel)] = 0.0
+    return np.round(np.clip(np.dstack([slope, deep, cloth]), 0.0, 1.0) * 255.0).astype(np.uint8)

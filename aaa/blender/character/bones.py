@@ -20,7 +20,7 @@ def shape(head: ict_face.Head, who: Person) -> None:
     p = p + fold_lids(p, marks)
     clear = _clear_of_lids(p, marks)
     # Eyes and teeth are not moved, so the skin next to them is not either.
-    move = (lean(p, marks, who.lean) + uneven(p, marks, who.seed)) * clear
+    move = (lean(p, marks, who.lean) + (1.0 - who.symmetry) * uneven(p, marks, who.seed)) * clear
     p = p + move + lips(p, marks, who.lips)
     if who.sex:
         p = p + by_sex(p, marks, who.sex) * clear

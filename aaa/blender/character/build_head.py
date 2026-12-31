@@ -38,6 +38,7 @@ import godot_import
 import groom
 import guides
 import ict_face
+import makeup
 import neck
 import openness
 import person
@@ -441,7 +442,7 @@ def main(argv: list[str]) -> None:
         garment = scan_maps.garment(scan, source, fit, COLLAR)
         tuck(head, garment[0])
     else:
-        head = ict_face.load(options.kit, who.seed, who.spread, who.sex)
+        head = ict_face.load(options.kit, who.seed, who.spread, who.sex, who.measures)
         bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
@@ -500,6 +501,7 @@ def main(argv: list[str]) -> None:
             maps = skin_maps.paint(atlas, regions, who, photo=photo)
         else:
             maps = person_skin.paint(atlas, regions, who)
+            makeup.put_on(maps, atlas, regions, who)
             open_ = openness.shade(atlas, bare, seen, facing)
             sky = openness.sky(atlas, bare, wide, facing)
             # Lamps and the sun do not know of it, so a little of the shade goes into the colour as well.

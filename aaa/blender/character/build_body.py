@@ -87,7 +87,7 @@ KEEP = 0.12  # pull towards the plain body: of two that measure the same, the le
 RING = 0.35  # where between the neck's joint and the head's the head is put on
 STILL = 0.035  # metres around the ring over which it stops changing shape, so that any head goes on any body
 # How far down the arm the sleeve goes (0 shoulder, 1 elbow), and how wide the collar is (metres).
-SUITS = {"shirt": (0.45, 0.095), "vest": (0.02, 0.125)}
+SUITS = {"shirt": (0.45, 0.095, 0.8), "vest": (0.02, 0.125, 0.8), "long": (0.02, 0.125, 0.13)}
 CLOTH = 0.003  # metres that the suit stands off the skin
 APART = 0.001  # metres that the cloth of each leg stays away from the middle
 ARM = ("Shoulder", "Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")  # in the names of its bones
@@ -894,7 +894,7 @@ def suit(
 
     triangles = tights.triangles
     for line in (
-        lambda points, held, smooth: 0.8 * crotch - points[:, 1],
+        lambda points, held, smooth: SUITS[kind][2] * crotch - points[:, 1],
         lambda _, held, smooth: SUITS[kind][1] - np.linalg.norm(smooth - joint["Neck"] - [0.0, 0.0, 0.03], axis=1),
         lambda points, held, smooth: sleeve(points, held, "Left"),
         lambda points, held, smooth: sleeve(points, held, "Right"),

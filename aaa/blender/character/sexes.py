@@ -34,6 +34,8 @@ LOOKS = {
     "opening of the eye": ((1537, 3751), (1511, 3725), 1, -0.5),
     "lower lip to chin": ((5841,), (966,), 1, 0.7),
 }
+# What else a person's ``measures`` can name.
+MORE = {"length of the eye": (1507, 1528, "d")}
 MIDDLE = 0.35  # how far the kit's average is a man's already: its cheekbones, nose and skull are as wide as men's
 NOISE = 0.3  # mm squared: how closely the means are met
 KEPT = 0.35  # share of a random face's own way towards one sex that is left once it has a sex
@@ -51,6 +53,37 @@ def _looks(vertices: np.ndarray) -> np.ndarray:
     return np.array(
         [10.0 * (vertices[list(a), k].mean() - vertices[list(b), k].mean()) for a, b, k, _ in LOOKS.values()]
     )
+
+
+def aim(average: np.ndarray, shapes: np.ndarray, weights: np.ndarray, wanted: dict[str, float]) -> np.ndarray:
+    """A face's ``weights``, changed as little as gives it these measures: millimetres for those of ``MEASURES`` and
+    ``MORE``, standard deviations of the kit from its average for ``LOOKS``."""
+    straight = {**{name: value[:3] for name, value in MEASURES.items()}, **MORE}
+
+    def read(vertices: np.ndarray) -> np.ndarray:
+        out, looks = [], dict(zip(LOOKS, _looks(vertices), strict=True))
+        for name in wanted:
+            if name in LOOKS:
+                out.append(looks[name])
+                continue
+            a, b, kind = straight[name]
+            off = vertices[a] - vertices[b]
+            out.append(10.0 * (abs(off[0]) if kind == "x" else np.linalg.norm(off)))
+        return np.array(out)
+
+    slopes = np.array([read(average + 0.5 * move) - read(average - 0.5 * move) for move in shapes]).T
+    scale = np.array([np.linalg.norm(row) if name in LOOKS else 1.0 for name, row in zip(wanted, slopes, strict=True)])
+    middle = np.array(
+        [average_ if name in LOOKS else 0.0 for name, average_ in zip(wanted, read(average), strict=True)]
+    )
+    rows, goal = slopes / scale[:, None], np.array(list(wanted.values()), float)
+    noise = np.diag([0.02 if name in LOOKS else NOISE for name in wanted])
+    held = weights
+    for _ in range(3):  # distances bend a little
+        now = (read(average + np.tensordot(weights, shapes, 1)) - middle) / scale
+        left = goal - now + rows @ (weights - held)
+        weights = held + rows.T @ np.linalg.solve(rows @ rows.T + noise, left)
+    return weights
 
 
 def ways(average: np.ndarray, shapes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
