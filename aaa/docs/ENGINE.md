@@ -11,6 +11,19 @@ The fork's master is upstream's 4.9-dev. CONA ships on 4.7.2 .NET, so the editor
 `4.7.2-stable` tag until a move is tested on CONA. Engine patches (milestone 5) will go on a branch cut from
 that tag; the workflow takes any ref.
 
+## Current build status (2026-12-31)
+
+Local engine builds from the custom `aaa/4.7` branch have been exercised, including the custom
+4.7.2 .NET build `ce658197e` used in feature-specific native verification and the merged native
+limb-solver engine revision [`03575a443e`](https://github.com/DarrellBest-Org/godot/commit/03575a443e9c41b554e6afd7532c32e5eb23e8f4).
+That is not evidence of a reproducible published multi-platform editor and matching export-template release.
+For in-project acceptance use the pinned custom build, not an unmodified upstream tag or stock editor.
+[#442](https://github.com/DarrellBest-Org/godot/issues/442) tracks verified source/binary/template provenance,
+local build matrix, test installation and export/launch smoke. Use authorized existing local builds;
+paid hosted CI, release publication and active installation changes are not part of the current
+verification task. The upstream-ref workflow and local-build instructions below describe available
+mechanics, not an instruction to publish or deploy.
+
 ## In GitHub Actions
 
 Needs Actions enabled on the fork (Settings, Actions, General). Then either:
