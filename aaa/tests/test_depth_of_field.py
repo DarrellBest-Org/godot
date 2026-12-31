@@ -87,6 +87,8 @@ def test_depth_of_field_is_a_lens(settings: Settings, tmp_path: Path) -> None:
         assert abs(truth["diameter"] - truth["formula"]) <= 1.0, truth
         # The lamp's light is all there, spread over the disc (without MSAA it is drawn 11 % too big).
         assert 0.9 <= ours["light"] / truth["light"] <= 1.15, (ours, truth)
+        if ours["distance"] < 2.0:  # a lamp far smaller than its blur: no bright core where the lamp itself was drawn
+            assert ours["unevenness"] <= 0.18, ours
     # Under MSAA the lamp's rim is mixed with the wall behind it.
     for ours in cases["lamps"]["modes"]["msaa"]["ours"]["discs"]:
         assert abs(ours["diameter"] - ours["formula"]) <= 2.1, ours
@@ -101,7 +103,7 @@ def test_depth_of_field_is_a_lens(settings: Settings, tmp_path: Path) -> None:
         assert ours["focus_sharpness"] >= 0.97, (mode, ours)
 
     # Closer to the truth than no blur, by far, and than Godot's own in every case.
-    for case, limit in {"ramp": 0.13, "bar": 0.08, "near": 0.2, "ground": 0.16}.items():
+    for case, limit in {"ramp": 0.13, "bar": 0.08, "near": 0.12, "ground": 0.16}.items():
         for mode, numbers in cases[case]["modes"].items():
             error = {kind: numbers[kind]["error"] for kind in depth_of_field.KINDS}
             assert error["ours"]["linear"] < error["stock"]["linear"], (case, mode, error)

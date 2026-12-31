@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 43, geometry 43, tools 46).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -147,7 +147,7 @@ is part of the first feature that needs it.
 | R23 | [GPU work graphs](R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
-### Post, camera and image quality (average 42)
+### Post, camera and image quality (average 43)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -155,7 +155,7 @@ is part of the first feature that needs it.
 | P2 | [Upscaling and frame generation](P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
 | P3 | [Tonemapping and grading](P3-tonemapping-and-grading.md) | 66 | Add-on |
 | P4 | [Auto exposure](P4-auto-exposure.md) | 61 | Add-on |
-| P5 | [Depth of field](P5-depth-of-field.md) | 65 | Add-on first |
+| P5 | [Depth of field](P5-depth-of-field.md) | 67 | Add-on first |
 | P6 | [Motion blur](P6-motion-blur.md) | 62 | Add-on |
 | P7 | [Lens effects](P7-lens-effects.md) | 43 | Add-on |
 | P8 | [HDR display output](P8-hdr-display-output.md) | 30 | Add-on |

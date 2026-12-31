@@ -15,7 +15,8 @@ extends AaaComputeEffect
 ## no depth, so they blur as what is behind them does. An orthographic camera has no lens: it is left alone.
 ##
 ## Passes: focus (the lens, one pixel) -> setup (half-resolution layers: behind, in front, in focus) -> shrink ->
-## near tiles, spread across then down -> gather -> composite at full resolution.
+## near tiles, spread across then down -> gather -> flood (the nearest visible cell to each
+## one a near object hides) -> fill -> composite at full resolution.
 
 enum DebugView {
 	OFF,
@@ -112,6 +113,8 @@ func _shaders() -> Dictionary[StringName, Array]:
 		&"shrink": ["res://addons/aaa_render/shaders/dof_shrink.glsl", &""],
 		&"tiles": ["res://addons/aaa_render/shaders/dof_tiles.glsl", &""],
 		&"gather": ["res://addons/aaa_render/shaders/dof_gather.glsl", &""],
+		&"flood": ["res://addons/aaa_render/shaders/dof_flood.glsl", &""],
+		&"fill": ["res://addons/aaa_render/shaders/dof_fill.glsl", &""],
 		&"composite": ["res://addons/aaa_render/shaders/dof_composite.glsl", &"single"],
 		&"composite_msaa": ["res://addons/aaa_render/shaders/dof_composite.glsl", &"msaa"],
 	}
@@ -187,14 +190,31 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		var far_blur := buffers.get_texture_slice(CONTEXT, &"far_blur", view, 0, 1, 1)
 		var near_blur := buffers.get_texture_slice(CONTEXT, &"near_blur", view, 0, 1, 1)
 		var near_fill := buffers.get_texture_slice(CONTEXT, &"near_fill", view, 0, 1, 1)
+		var flood := buffers.get_texture_slice(CONTEXT, &"flood", view, 0, 1, 1)
+		var spare_flood := buffers.get_texture_slice(CONTEXT, &"flood_spare", view, 0, 1, 1)
 		var gather := PackedFloat32Array([half.x, half.y]).to_byte_array()
 		gather.append_array(PackedInt32Array([TILE, ring_count]).to_byte_array())
 		gather.append_array(PackedFloat32Array([cat_eye, levels - 1, 0.0, 0.0]).to_byte_array())
 		_dispatch(&"gather", [
 			_sampled(0, _trilinear, whole[0]), _sampled(1, _trilinear, whole[1]), _sampled(2, _trilinear, whole[2]),
 			_sampled(3, _trilinear, whole[3]), _sampled(4, _nearest, near_tiles), _buffer(5, _kernel),
-			_image(6, far_blur), _image(7, near_blur), _image(8, near_fill),
+			_image(6, far_blur), _image(7, near_blur), _image(8, flood),
 		], gather, half)
+
+		# A lens sees past a near object's rim by its blur radius at most, so the first jump need not reach farther.
+		var jump := nearest_po2(ceili(max_radius * 0.5 * farthest_corner + 1.0)) / 2
+		while jump >= 1:
+			_dispatch(&"flood", [_sampled(0, _nearest, flood), _image(1, spare_flood)],
+				PackedInt32Array([half.x, half.y, jump, 0]).to_byte_array(), half)
+			var written := spare_flood
+			spare_flood = flood
+			flood = written
+			jump /= 2
+		_dispatch(&"fill", [
+			_sampled(0, _nearest, flood), _sampled(1, _nearest, layers[2]), _sampled(2, _nearest, layers[0]),
+			_sampled(3, _nearest, far_blur), _sampled(4, _nearest, near_blur), _sampled(5, _nearest, layers[1]),
+			_sampled(6, _nearest, layers[3]), _image(7, near_fill),
+		], PackedInt32Array([half.x, half.y, 0, 0]).to_byte_array(), half)
 
 		var finish := unproject.duplicate()
 		finish.append_array([size.x, size.y, half.x, half.y, max_radius])
@@ -281,7 +301,7 @@ func _ensure_layers(buffers: RenderSceneBuffersRD, half: Vector2i, levels: int, 
 	for name in LAYERS:
 		buffers.create_texture(CONTEXT, name, format, usage, RenderingDevice.TEXTURE_SAMPLES_1, half, views, levels, true,
 			false)
-	for name: StringName in [&"far_blur", &"near_blur", &"near_fill"]:
+	for name: StringName in [&"far_blur", &"near_blur", &"near_fill", &"flood", &"flood_spare"]:
 		buffers.create_texture(CONTEXT, name, format, usage, RenderingDevice.TEXTURE_SAMPLES_1, half, views, 1, true, false)
 	for name: StringName in [&"tiles", &"tiles_spare"]:
 		buffers.create_texture(CONTEXT, name, format, usage, RenderingDevice.TEXTURE_SAMPLES_1, tiles, views, 1, true, false)
