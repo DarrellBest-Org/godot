@@ -1861,7 +1861,8 @@ The parts also work alone, on any mesh:
   an `AaaHead`, also later (building it takes 2 s and stops the game meanwhile, a quarter 0.5 s). That is up to 2.6 million triangles, drawn
   again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
-- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles. With `use_uv` and `stitches` it draws the
+  hems, seams and ribs that `sew.py` puts in a map.
 
 `AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:
 
@@ -2144,6 +2145,41 @@ Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations ma
 `feet`) keep the neck's ring as it is, so any head goes on staying put. `height` and `weight` go from the 5th to the 95th
 percentile. The survey is of soldiers: few of them are very heavy, and none is a child or old. `body_check.gd` measures and
 draws bodies.
+
+### Clothes from flat patterns (`sew.py`)
+
+`sew.py` cuts a garment for a body that `build_body.py` made, sews it on that body in a cloth simulation and lets it hang:
+
+```bash
+cd aaa/blender/character
+python sew.py <body dir> t_shirt --over suit     # over the shorts and shirt that were built with the body
+```
+
+```gdscript
+body.wear("suit")
+body.wear("t_shirt", &"top")
+```
+
+It writes `t_shirt.glb` and `t_shirt_stitches.png` into the body's folder, and in `body.json` which skin the garment hides.
+It takes about two minutes, needs no Blender, and the same inputs give the same files. `--spacing` is the width of the
+cloth's triangles (0.01 m, about 18,000 to 20,000 triangles for a T-shirt), `--part` another name for the files. The colour is
+`albedo_tint` of the material on the garment's mesh.
+
+A garment is a JSON file: one of `garments/`, or a path to your own. Its lengths are worked out from the wearer's
+measurements, so one file fits everybody:
+
+| | |
+|---|---|
+| `sizes` | lengths in metres, from `chest`, `hips`, `neck`, `shoulders`, `stature` and each other: `"half": "chest / 4 + 0.025"` |
+| `pieces` | outlines of straight edges and curves. `mirror` draws half a piece, `pair` cuts one for each side, `on` says where it starts on the body |
+| `seams` | which edges are sewn together |
+| `fits` | a size that is changed until two rows of edges are as long as each other, as a sleeve and its armhole |
+| `finish` | for each edge a `hem` (how wide it is folded over) or rows of `stitch` (metres from the edge) |
+| `rib`, `thick`, `stiff` | for a collar: the edge that its ribs start at, how far it stands out, how many times as stiffly it folds |
+| `fabric` | `weight` (kg a square metre), `stretch`, `bend` |
+
+The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
+the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

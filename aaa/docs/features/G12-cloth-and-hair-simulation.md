@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look only.
-- **In review (not merged):** Static pattern sewing [#435](https://github.com/DarrellBest-Org/godot/pull/435) held on wardrobe cache retention ([#434](https://github.com/DarrellBest-Org/godot/issues/434)); [#436](https://github.com/DarrellBest-Org/godot/pull/436) guide-hair and [#437](https://github.com/DarrellBest-Org/godot/pull/437) cloth-motion drafts remain stacked.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look only. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), not in the game; it merged with [#435](https://github.com/DarrellBest-Org/godot/pull/435).
+- **In review (not merged):** [#436](https://github.com/DarrellBest-Org/godot/pull/436) guide-hair motion, and the stacked draft [#437](https://github.com/DarrellBest-Org/godot/pull/437) for cloth motion.
 - **Gap to 100:** Runtime strand and cloth simulation, collision, wind and actual distance LOD/crowd cost ([#432](https://github.com/DarrellBest-Org/godot/issues/432), [#433](https://github.com/DarrellBest-Org/godot/issues/433)).
 
 ## How it gets built
@@ -42,6 +42,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Resolve existing static garment and hair runtime budget gates; then verify drafted strand motion on the GPU (guide hairs, wind, head movement).
+1. Resolve the remaining hair runtime budget gates; then verify drafted strand motion on the GPU (guide hairs, wind, head movement).
 2. Hair shape beside Cycles: SSIM is 0.64 on the scalp
 3. Cloth, after G13

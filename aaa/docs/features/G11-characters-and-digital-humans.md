@@ -45,8 +45,10 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   compare all strands with the quarter-density default: about 160 to 40 MB per head, 1.8–2.0 to 0.4–0.5 s synchronous build,
   2.4–2.6M to 0.6–0.7M mesh triangles. Full-density hair is opt-in for close-ups. These are single-head results;
   dynamic hair LOD and actual crowd budget remain in [#433](https://github.com/DarrellBest-Org/godot/issues/433).
-  [#435](https://github.com/DarrellBest-Org/godot/pull/435) static sewing remains held on reproduced runtime cache retention
-  ([#434](https://github.com/DarrellBest-Org/godot/issues/434)); moving cloth/hair is not merged.
+  Static sewing [#435](https://github.com/DarrellBest-Org/godot/pull/435) merged at
+  [`e4525aa6`](https://github.com/DarrellBest-Org/godot/commit/e4525aa6ea6069632367be0b776e7baa9c0551b9) after the garment mesh
+  retention found in review was fixed and [independently retested](https://github.com/DarrellBest-Org/godot/pull/435#issuecomment-8245148858).
+  Remaining fit faults stay in [#434](https://github.com/DarrellBest-Org/godot/issues/434); moving cloth/hair is not merged.
 - **Gap to 100:** Bent fingers and spine measured (looked at only, no fault seen), arms that avoid each other and other people, cloth that swings, a tongue that moves, motion vectors for the moving face, hair that moves, lighter versions of real heads, hair and sewn clothes (bodies have four: 70,000, 35,000, 15,500 and 5,000 triangles with their plain head, by size on the screen), 50 people nearby with hair and sewn clothes within a frame of 16.7 ms (in the plain suit they take 12.5 ms on an RTX 3090 and an i9-9900K, nearly all of it on the processor; `aaa body-bench` measures it).
 
 ## How it gets built
