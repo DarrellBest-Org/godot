@@ -354,6 +354,8 @@ class Record:
 
 MAX_RECEIPT_BYTES = 16 * MB
 MAX_RECEIPT_PASSES = 8192
+# RenderingDevice backends that can supply the harness's captured GPU timestamps.
+_NATIVE_RENDERING_DRIVERS = frozenset({"vulkan", "d3d12", "metal"})
 _VIEWPORT = r"viewport [0-9]+"
 _SCOPED_PASS = re.compile(rf"(frame|{_VIEWPORT})/(\S(?:.*\S)?)")
 _SOFTWARE_GPU = re.compile(r"llvmpipe|lavapipe|softpipe|swiftshader|software|basic render driver|\bwarp\b", re.I)
@@ -373,7 +375,7 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
         return value
 
     def text(value: Any) -> bool:
-        return isinstance(value, str) and value.strip().lower() not in {"", "unknown", "none", "n/a"}
+        return isinstance(value, str) and value.strip().casefold() not in {"", "unknown", "none", "n/a"}
 
     def count(value: Any, minimum: int = 1) -> bool:
         return type(value) is int and value >= minimum
@@ -398,9 +400,16 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
     settings = object_field(perf, "conditions")
     require(perf.get("ok") is True, "The receipt must describe a successful perf step.")
     require(text(run.get("display_server")), "Missing or invalid run.display_server provenance.")
-    require(run["display_server"].lower() != "headless", "Native GPU timings are unavailable in a headless run.")
+    require(
+        run["display_server"].strip().casefold() != "headless",
+        "Native GPU timings are unavailable in a headless run.",
+    )
     for key in ("run_id", "engine", "scene", "quality", "rendering_driver", "renderer"):
         require(text(run.get(key)), f"Missing or invalid run.{key} provenance.")
+    require(
+        run["rendering_driver"].strip().casefold() in _NATIVE_RENDERING_DRIVERS,
+        "run.rendering_driver must be a native timestamp backend: Vulkan, D3D12 or Metal.",
+    )
     for key, pattern in (
         ("engine_hash", r"[0-9a-f]{7,40}"),
         ("engine_sha256", r"[0-9a-f]{64}"),
@@ -431,7 +440,12 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
     require(not _SOFTWARE_GPU.search(driver[0]), "Native GPU timings are unavailable on a software driver.")
 
     during = settings.get("during")
-    require(during in ("route", "idle"), "conditions.during must be route or idle.")
+    require(
+        during in ("route", "idle") and perf.get("during") == during,
+        "perf.during and conditions.during must agree on route or idle.",
+    )
+    requested_route = settings.get("route")
+    require(isinstance(requested_route, str), "Missing or invalid conditions.route.")
     require(isinstance(settings.get("spot"), str), "Missing conditions.spot.")
     overrides = settings.get("overrides")
     require(
@@ -445,9 +459,18 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
     seconds: Any = settings.get("seconds")
     require(timing(seconds) and seconds > 0, "conditions.seconds must be positive and finite.")
     if during == "route":
+        actual_route = settings.get("route_actual")
         require(
-            settings.get("route_ok") is True and text(settings.get("route_actual")),
-            "A route receipt needs a successful, named route.",
+            settings.get("route_ok") is True and text(actual_route), "A route receipt needs a successful, named route."
+        )
+        require(
+            requested_route == "" or requested_route == actual_route,
+            "conditions.route must match the actual route when a route is explicitly requested.",
+        )
+    else:
+        require(
+            requested_route == "" and "route_ok" not in settings and "route_actual" not in settings,
+            "An idle receipt cannot carry a route request or result.",
         )
 
     frames: Any = perf.get("frames")
@@ -456,6 +479,21 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
         count(frames) and count(gpu_frames) and gpu_frames <= frames,
         "perf.frames and perf.gpu_frames must give positive and consistent sample counts.",
     )
+    if "samples" in perf:
+        raw = object_field(perf, "samples")
+        # The recorder samples render CPU/GPU once per frame and physics on its own count.
+        counts = {"frame_ms": frames, "gpu_total_ms": gpu_frames}
+        counts.update({key: frames for key in ("render_cpu_ms", "render_gpu_ms") if key in raw})
+        if "physics_ms" in raw:
+            physics_frames = perf.get("physics_frames")
+            require(count(physics_frames, minimum=0), "Missing or invalid perf.physics_frames for samples.physics_ms.")
+            counts["physics_ms"] = physics_frames
+        for key, expected in counts.items():
+            values = raw.get(key)
+            if not isinstance(values, list) or len(values) != expected or not all(timing(value) for value in values):
+                raise AaaError("bad_perf_receipt", f"samples.{key} must contain {expected} finite nonnegative timings.")
+            if key in ("frame_ms", "gpu_total_ms"):
+                require(any(value > 0 for value in values), f"samples.{key} must contain positive measured time.")
     main = perf.get("main_viewport")
     require(
         isinstance(main, str) and re.fullmatch(_VIEWPORT, main) is not None, "Missing or invalid perf.main_viewport."
@@ -479,6 +517,7 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
         require(timing(median), f"{label}.median must be finite nonnegative GPU milliseconds.")
         require(timing(p95) and p95 >= median, f"{label}.p95 must be finite and at least the median.")
         require(count(samples) and samples <= gpu_frames, f"{label}.frames must be between 1 and gpu_frames.")
+        require(samples != 1 or median == p95, f"{label} with one sample must have the same median and p95.")
         measured_main |= match[1] == main and p95 > 0
         passes.append({"pass": name, "median": median, "p95": p95, "frames": samples})
     require(measured_main, "perf.main_viewport must have at least one pass with positive measured GPU time.")
@@ -499,7 +538,7 @@ def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
         "display_server",
         "render_size",
     )
-    condition_keys = ("during", "route_actual", "seconds", "spot", "overrides", "vsync", "max_fps")
+    condition_keys = ("during", "route", "route_actual", "seconds", "spot", "overrides", "vsync", "max_fps")
     return {
         "ok": True,
         "status": PASS,

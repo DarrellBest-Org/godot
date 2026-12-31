@@ -226,6 +226,7 @@ def receipt() -> dict[str, Any]:
         },
         "perf": {
             "ok": True,
+            "during": "route",
             "frames": 100,
             "gpu_frames": 80,
             "main_viewport": "viewport 0",
@@ -272,12 +273,29 @@ def test_native_receipt_cli_accepts_and_preserves_named_pass_timings(
         (("perf", "passes_gpu_ms", 0, "p95"), None, "p95"),
         (("perf", "passes_gpu_ms", 0, "frames"), 0, "frames"),
         (("perf", "passes_gpu_ms", 0, "frames"), 81, "frames"),
+        (("perf", "passes_gpu_ms", 0, "frames"), 1, "one sample"),
         (("perf", "gpu_frames"), 0, "gpu_frames"),
+        (("perf", "during"), None, "during"),
+        (("perf", "conditions", "during"), "idle", "during"),
+        (("perf", "conditions", "route"), "RequiredTestRoute", "route"),
+        (("perf", "conditions", "route"), None, "route"),
+        (("perf", "samples"), {"frame_ms": [], "gpu_total_ms": []}, "samples.frame_ms"),
+        (("perf", "samples"), {"frame_ms": [10] * 100, "gpu_total_ms": []}, "samples.gpu_total_ms"),
+        (("perf", "samples"), {"frame_ms": [10] * 100, "gpu_total_ms": [5] * 79}, "samples.gpu_total_ms"),
+        (("perf", "samples"), {"frame_ms": [10] * 100, "gpu_total_ms": [0] * 80}, "samples.gpu_total_ms"),
+        (
+            ("perf", "samples"),
+            {"frame_ms": [10] * 100, "gpu_total_ms": [5] * 79 + [float("nan")]},
+            "samples.gpu_total_ms",
+        ),
         (("perf", "main_viewport"), "viewport 9", "main_viewport"),
         (("perf", "conditions", "route_ok"), False, "route"),
         (("perf", "conditions", "vsync"), None, "vsync"),
         (("run", "render_size"), [0, 1440], "render_size"),
-        (("run", "display_server"), "headless", "headless"),
+        (("run", "display_server"), "  HeAdLeSs  ", "headless"),
+        (("run", "rendering_driver"), " SwiftShader ", "rendering_driver"),
+        (("run", "rendering_driver"), "DUMMY", "rendering_driver"),
+        (("run", "rendering_driver"), "unrecognized_backend", "rendering_driver"),
         (("run", "engine_hash"), None, "engine_hash"),
         (("run", "engine_sha256"), None, "engine_sha256"),
         (("run", "renderer"), None, "renderer"),
@@ -344,6 +362,63 @@ def test_native_receipt_cli_refuses_missing_malformed_and_oversized_files(
         handle.truncate(16 * 1024 * 1024 + 1)
     assert cli.main(["perf-receipt", str(file)]) == 1
     assert "16 MiB" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("backend", "during", "requested"),
+    [("  VULKAN ", "route", ""), (" D3D12 ", "route", "PoolWalk"), ("Metal", "idle", "")],
+)
+def test_native_receipt_accepts_coherent_samples_and_backends(
+    receipt: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    backend: str,
+    during: str,
+    requested: str,
+) -> None:
+    receipt["run"]["rendering_driver"] = backend
+    perf = receipt["perf"]
+    perf["during"] = during
+    settings = perf["conditions"]
+    settings.update(during=during, route=requested)
+    if during == "idle":
+        del settings["route_actual"], settings["route_ok"]
+    perf["samples"] = {
+        "frame_ms": [10] * 100,
+        "gpu_total_ms": [5] * 80,
+        "render_gpu_ms": [5] * 100,
+        "render_cpu_ms": [1] * 100,
+        "physics_ms": [],
+    }
+    perf["physics_frames"] = 0
+    perf["passes_gpu_ms"][0].update(frames=1, p95=1.0)
+    path = tmp_path / "perf.json"
+    path.write_text(json.dumps(receipt))
+    assert cli.main(["perf-receipt", str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["conditions"]["during"] == during
+    assert result["passes_gpu_ms"][0]["frames"] == 1
+
+
+def test_native_receipt_rejects_a_nonzero_p95_from_one_zero_sample(
+    receipt: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    receipt["perf"]["passes_gpu_ms"][0].update(frames=1, median=0.0, p95=1.0)
+    path = tmp_path / "perf.json"
+    path.write_text(json.dumps(receipt))
+    assert cli.main(["perf-receipt", str(path)]) == 1
+    assert "one sample" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_native_receipt_rejects_route_metadata_on_idle(
+    receipt: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    receipt["perf"]["during"] = "idle"
+    receipt["perf"]["conditions"].update(during="idle", route_ok=False)
+    path = tmp_path / "perf.json"
+    path.write_text(json.dumps(receipt))
+    assert cli.main(["perf-receipt", str(path)]) == 1
+    assert "route" in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
 def runs(artifacts: Path, prefix: str, count: int = 5, scale: float = 1.0, **run: Any) -> list[str]:

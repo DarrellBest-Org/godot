@@ -355,9 +355,14 @@ full engine and scene source SHAs. Compare the reported settings with the intend
 The validator reads at most 16 MiB and accepts at most 8,192 pass rows. It checks the editor SHA-256 and engine
 revision, project revision, renderer and graphics backend, GPU and API version, OS-reported driver name and version,
 resolved route, preset, actual render size and other recorded settings. It preserves each pass’s sample count,
-median and p95. It rejects missing names or values, non-finite or negative timings, duplicate rows, and a main
-viewport with no positive sampled GPU time. An individual timestamp can legitimately round to zero. A short capture
-can produce percentiles with few samples, so keep the counts with the evidence.
+median and p95. Vulkan, D3D12 and Metal receipts can qualify when the GPU and driver provenance checks pass.
+The recorded mode must agree with the run conditions. A route must succeed, and an explicit route name must match
+the resolved name. An empty route request selects the default route.
+
+Receipts with raw samples must include finite frame and GPU timestamp arrays that match their recorded counts and
+contain positive measured time. Each pass must have a name, finite nonnegative timings, and the same median and p95
+if it has only one sample. The main viewport must have positive GPU time. An individual timestamp can legitimately
+round to zero. A short capture can produce percentiles with few samples, so keep the counts with the evidence.
 
 The harness queries the OS adapter driver and hashes the editor after timing finishes. Driver reporting is available
 on supported non-headless Linux/BSD and Windows configurations. On Linux/BSD it depends on the OS’s driver lookup
