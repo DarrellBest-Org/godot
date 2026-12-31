@@ -2,7 +2,7 @@
 
 **Rating: 24 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** Fabric is drawn, not moved; hair is drawn and, with [#436](https://github.com/DarrellBest-Org/godot/pull/436), moved. `AaaHair` uses a Marschner fibre model that widens and thins strands with distance. Earlier front scalp renders were within 0.1 stops of Cycles. Merged [#431](https://github.com/DarrellBest-Org/godot/pull/431) adds up to 100,000 strands, quarter-density default and opt-in full quality for close-ups. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. Its cost in crowds is unmeasured. No runtime cloth simulation is merged.
+**Rating basis:** Fabric is drawn, not moved; hair is drawn and, with [#436](https://github.com/DarrellBest-Org/godot/pull/436), moved. `AaaHair` uses a Marschner fibre model that widens and thins strands with distance. Earlier front scalp renders were within 0.1 stops of Cycles. Merged [#431](https://github.com/DarrellBest-Org/godot/pull/431) adds up to 100,000 strands, quarter-density default and opt-in full quality for close-ups. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. In a crowd it is too dear: 50 people with moving hair take 25.8 ms a frame on an RTX 3090 at 1440p, 20.3 ms without hair. No runtime cloth simulation is merged.
 
 ## What 100 looks like
 
@@ -21,7 +21,7 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- Long hair on a running, turning character: 0 guide points in the body over 60 s (`tests/test_hair_motion.py` counts them on a ball; on a body by hand so far).
+- Long hair on a running, turning character: 0 guide points in the body over 60 s (`tests/test_hair_motion.py` counts them on a ball and in a corner; on a body by hand so far: 0 in neck and trunk for nine hairstyles, a few still in the ears).
 - Coat on a running character: 0 body penetrations over 60 s (harness count, to build).
 - Cloth PASS-MS 1 ms or less for 4 characters.
 
