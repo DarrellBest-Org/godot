@@ -185,3 +185,19 @@ normal's length already says how far the normals spread, and the depth frames ar
 its shadow maps, so no new atlas data is needed and old atlases can change over without a rebake. Rejected: a baked
 sky-visibility or directional-occlusion texture (reasoned, not measured: another atlas, smooth where the shade is
 sharp, and it would darken twice under a real shadow map). A second shader, not a switch: older impostors must render bit for bit as before.
+
+## 2026-12-31: USD comes in as glTF, read by Pixar's library
+
+Godot has no USD importer, so a scene is converted to a binary glTF and imported as one. Three ways were on the table:
+
+- **Blender's importer, then its glTF exporter** (nothing new to install). Tried first on the reference scene: 3 of 17
+  meshes lost (point instances), tinted textures lose their tint, a sphere loses its material, blended opacity turns into
+  transmission, which Godot ignores, and prim paths are gone, so nothing can be counted by name.
+- **A GDExtension around OpenUSD or tinyusdz**, as the spec first said. An importer inside the editor, but a native
+  library to build and ship for each platform and Godot version, for a job done once per asset.
+- **`usd-core` in the Python tools** (chosen). Pixar's own composition, wheels for Linux, Windows and macOS, the prim path
+  kept on every node. The cost is our own reading of meshes and UsdPreviewSurface, and an optional 150 MB package.
+  It has no MaterialX file reader, so those materials are reported lost.
+
+Blender's importer keeps a job: it makes the source render the import is compared with, because it shares no code with
+ours.

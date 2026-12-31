@@ -40,6 +40,8 @@ review), 2 usage error or missing tool.
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
+| `aaa usd-import SCENE.usd res://OUT.glb [--source URL] [--author NAME] [--licence LIC]` | Brings a USD scene into the project as a `.glb` and counts in the engine that every mesh and material arrived. See "USD import" |
+| `aaa usd-compare SCENE.usd res://OUT.glb [--camera /PRIM] [--reference FILE.png] [--width N] [--threshold F] [--out DIR]` | Path-traces the USD file in Blender, draws the imported model from the same camera and light, and compares the pictures. See "USD import" |
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa data check MANIFEST.json` | Validates CSV and JSON game data tables against their schema (types, finiteness, ranges, enums, duplicate keys, cross-table `ref` links); every error names `file`, `row` and `column`; exit 1 on any error. See "Data tables" |
 | `aaa data build MANIFEST.json [--out res://FILE.aaatab]` | Validates every table in `MANIFEST.json` and compiles them atomically into one deterministic `ATAB` v1 binary pack for `AaaTable`; leaves any existing output untouched on validation errors. See "Data tables" |
@@ -126,6 +128,8 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
 | `bake_wetness` | service (`tests/test_wetness.py`: synthetic floors, then the command and the node on a tiny project) | CLI `aaa wetness`; see "Wetness maps" |
+| `import_usd` | service and CLI (`tests/test_usd.py`) | CLI `aaa usd-import`; see "USD import" |
+| `compare_usd` | service and CLI (`tests/test_usd.py`) | CLI `aaa usd-compare`; needs a renderer, and Blender unless given `reference` |
 | `import_splats` | service and CLI (`tests/test_splats.py`) | CLI `aaa splats`; see "Gaussian splats" |
 | `measure_impostor_swap` | service (`tests/test_impostors.py`, the test model, hard and crossfade) | CLI `aaa impostor-swap` too |
 | `grow_tree` | service (`tests/test_treegrow.py`, a small recipe grown and read back; the shipped recipes' skeletons) | CLI `aaa grow-tree`; see "Grown trees" |
@@ -2708,6 +2712,45 @@ IES texture owns the angular falloff), inverse-square distance attenuation (`2.0
 `light_intensity_lumens` under physical light units) on its `SpotLight3D` or `OmniLight3D`. Verified in
 `tests/test_ies.py` and `addons/aaa_render/ies_check.gd`. The render checks use Godot's default light energy; the physical units path
 (lumens = peak candela x pi for a spot, x 4 pi for an omni) has no render test yet.
+
+## USD import
+
+`aaa usd-import scene.usda res://props/scene.glb --author NAME --licence "CC0 1.0"` (MCP `import_usd`) reads `.usd`,
+`.usda`, `.usdc` and `.usdz` with Pixar's `usd-core` (`pip install 'aaa-platform[usd]'`, about 150 MB), writes a binary
+glTF, imports it, and then looks up every mesh in the imported scene by its USD prim path. `ok` is true only when each one
+is there with all its triangles, its materials and the parts of them the file asks for. The report is also written beside
+the model (`scene.usd.json`) with the source, author and licence.
+
+| Carried | How |
+|---|---|
+| Composition | sublayers, references, payloads, inherits, variants as selected in the file, native and point instances (one mesh, many nodes) |
+| Geometry | meshes with any face size, dents and holes; Cube, Sphere, Cylinder, Cone, Capsule; authored or worked-out normals; left-handed meshes; every primvar interpolation |
+| Space | any unit and up axis, taken into the points: nodes keep a scale of 1 |
+| Materials | UsdPreviewSurface: constants, textures with their channel, scale, bias, colour space and UsdTransform2d, normal maps in either convention, cut-out and blended opacity, emission, vertex colours; face subsets, inherited and preview-purpose bindings |
+| Cameras | perspective ones, as Camera3D |
+
+| Not carried | What the report says |
+|---|---|
+| MaterialX, MDL and other networks; textures Pillow cannot read (EXR), UDIM tiles | the material is `lost`, so `ok` is false; its meshes still come in |
+| A reference that does not resolve | refused (`usd_incomplete`), as part of the scene would be missing |
+| Subdivision, animation (first frame only), clearcoat, displacement, an index of refraction other than 1.5 | `warnings` |
+| Lights, skeletons, curves, volumes | counted by type in `skipped` |
+| Invisible prims, and purpose guide or proxy | listed in `excluded` |
+
+The prims keep their names and materials whatever the project does with other models: name suffixes such as `_col` and the
+kit import script are switched off for the file. Godot 4.7.2 does not show the vertex colours of a one-material glTF mesh;
+`addons/aaa_assets/usd_post_import.gd` puts that right, and in a project without the add-on the material is reported lost.
+
+`aaa usd-compare scene.usda res://props/scene.glb` (MCP `compare_usd`) renders the source with Cycles through Blender's
+own USD importer, which shares no code with this one, and the model with Godot: the file's camera, its distant lights
+brought to a common exposure, direct light only. It passes at SSIM 0.95 or more with no tile of 64 under 0.8. The second
+limit is needed: with one box missing the reference scene still scores 0.965, and with one crate the wrong colour 0.981.
+Things the two renderers draw differently lower the score of a right import too: Godot gives blended glass a solid
+shadow, and fine textures are filtered differently.
+
+The reference scene is `tests/data/usd_reference` (`author.py` writes it, `expected.json` is its inventory). To renew its
+source render after a change there: `aaa usd-compare tests/data/usd_reference/scene.usda res://scene.glb --width 960` and
+copy the `source.png` it writes.
 
 ## Gaussian splats (`addons/aaa_splats`)
 

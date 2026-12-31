@@ -287,6 +287,36 @@ async def bake_wetness(scene: str, out: str | None = None) -> dict[str, Any]:
 
 
 @server.tool()
+async def import_usd(usd: str, out: str, source: str = "", author: str = "", licence: str = "") -> dict[str, Any]:
+    """Brings a USD scene (.usd, .usda, .usdc, .usdz) into the project as a .glb at `out` (res://) and imports it:
+    references, variants, instances, face subsets and UsdPreviewSurface materials with their textures. Then counts in
+    the engine: `ok` is true only when every drawn mesh and every material arrived whole; what was lost, left out or
+    not carried is listed by prim path. The same report is written beside the model (.usd.json)."""
+    return await _call(lambda: platform().usd_import(usd, out, source, author, licence), _project_lock)
+
+
+@server.tool()
+async def compare_usd(
+    usd: str,
+    model: str,
+    camera: str | None = None,
+    reference: str | None = None,
+    width: int = 1280,
+    threshold: float = 0.95,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Checks a model import_usd made against its source: Blender path-traces the USD file, Godot draws the model, both
+    from the file's own camera under its distant lights (direct light only), and the pictures are compared (SSIM, FLIP,
+    worst tiles, heat map). Give `reference` to compare with an earlier source render without Blender."""
+    return await _call(
+        lambda: platform().usd_compare(
+            usd, model, out, camera=camera, reference=reference, width=width, threshold=threshold
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
 async def import_splats(
     ply: str,
     out: str | None = None,

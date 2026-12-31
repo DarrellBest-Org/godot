@@ -312,6 +312,24 @@ def build_parser() -> argparse.ArgumentParser:
     wetness.add_argument("scene", help="res:// scene (its AaaWetnessMap nodes give the floors and the rainfall)")
     wetness.add_argument("--out", help="res:// prefix (default: the scene's path + _wetness)")
 
+    usd_in = commands.add_parser(
+        "usd-import", help="bring a USD scene into the project as a .glb and count its meshes and materials (T10)"
+    )
+    usd_in.add_argument("usd", help=".usd, .usda, .usdc or .usdz file")
+    usd_in.add_argument("out", help="res:// path of the .glb to write; the report goes beside it (.usd.json)")
+    usd_in.add_argument("--source", default="", help="where the scene comes from (URL), for its record")
+    usd_in.add_argument("--author", default="", help="its author")
+    usd_in.add_argument("--licence", default="", help="its licence")
+    usd_view = commands.add_parser(
+        "usd-compare", help="path-trace a USD scene in Blender and compare the imported model's picture with it (T10)"
+    )
+    usd_view.add_argument("usd", help="the USD file")
+    usd_view.add_argument("model", help="res:// path of the .glb usd-import made from it")
+    usd_view.add_argument("--camera", help="prim path of the camera (default: the file's first)")
+    usd_view.add_argument("--reference", help="a picture to compare with, in place of a new Blender render")
+    usd_view.add_argument("--width", type=int, default=1280, help="picture width; the camera gives the height")
+    usd_view.add_argument("--threshold", type=float, default=0.95, help="lowest SSIM that passes")
+    usd_view.add_argument("--out", help="folder (default: artifacts/usd/<name>-<id>)")
     splat = commands.add_parser(
         "splats", help="convert a 3DGS binary PLY to a compact Godot-space .splat file for AaaSplatCloud (R24)"
     )
@@ -775,6 +793,16 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "wetness": lambda: platform.wetness(args.scene, args.out),
+        "usd-import": lambda: platform.usd_import(args.usd, args.out, args.source, args.author, args.licence),
+        "usd-compare": lambda: platform.usd_compare(
+            args.usd,
+            args.model,
+            args.out,
+            camera=args.camera,
+            reference=args.reference,
+            width=args.width,
+            threshold=args.threshold,
+        ),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
         "body-bench": lambda: platform.body_bench(

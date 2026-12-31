@@ -50,6 +50,7 @@ from aaa_platform import reference as lighting_reference
 from aaa_platform import scene_diff as scene_diff_mod
 from aaa_platform import survey as reality
 from aaa_platform import ui_audit as ui_auditor
+from aaa_platform import usd_import as usd
 from aaa_platform.audit import DEFAULT_MAX_MATERIALS, DEFAULT_MAX_TEXELS_PER_METER, AssetAuditor
 from aaa_platform.baselines import BaselineStore
 from aaa_platform.blender import Blender
@@ -491,6 +492,42 @@ class Platform:
             roughness=roughness_path,
             max_clamp=max_clamp,
             tile=tile,
+        )
+
+    def usd_import(
+        self, source: str, out: str, origin: str = "", author: str = "", licence: str = ""
+    ) -> dict[str, Any]:
+        """Turns a USD file (.usd, .usda, .usdc, .usdz) into a .glb at ``out`` (res://), imports it, and counts in the
+        engine that every mesh and material arrived (usd_import.py)."""
+        provenance = {"source": origin, "author": author, "licence": licence}
+        return usd.import_usd(self.godot, self._path(source), out, self.settings.readable, provenance=provenance)
+
+    def usd_compare(
+        self,
+        source: str,
+        model: str,
+        out: str | None = None,
+        *,
+        camera: str | None = None,
+        reference: str | None = None,
+        width: int = 1280,
+        threshold: float = usd.DEFAULT_SSIM,
+    ) -> dict[str, Any]:
+        """Holds an imported model's picture against the USD file path-traced in Blender (or a ``reference`` picture),
+        from the file's own camera under its distant lights."""
+        source_path = self._path(source)
+        default = self.settings.artifacts / "usd" / new_run_id(source_path.stem)
+        return usd.compare_usd(
+            self.godot,
+            self.blender,
+            source_path,
+            model,
+            self._path(out, write=True) if out else default,
+            self.settings.readable,
+            camera=camera,
+            reference=self._path(reference) if reference else None,
+            width=width,
+            threshold=threshold,
         )
 
     def splats(

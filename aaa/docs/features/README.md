@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 47).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -200,7 +200,7 @@ is part of the first feature that needs it.
 | G29 | [Abilities, attributes and effects](G29-abilities-and-effects.md) | 45 | Add-on |
 | G30 | [Gameplay cameras](G30-gameplay-cameras.md) (new) | 35 | Add-on |
 
-### Tools, pipeline and the agent platform (average 46)
+### Tools, pipeline and the agent platform (average 47)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -213,7 +213,7 @@ is part of the first feature that needs it.
 | T7 | [Engine builds and releases](T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](T9-platforms.md) | 55 | Tools |
-| T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
+| T10 | [Asset pipeline and interchange](T10-asset-pipeline-and-interchange.md) (new) | 68 | Tools |
 | T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 30 | Add-on |
 | T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |

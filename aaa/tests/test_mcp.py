@@ -40,6 +40,8 @@ EXPECTED = {
     "bake_wear",
     "bake_wetness",
     "import_splats",
+    "import_usd",
+    "compare_usd",
     "make_tile_wear",
     "scan_material",
     "make_stained_glass",
