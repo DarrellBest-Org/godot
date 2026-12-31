@@ -632,7 +632,7 @@ def build_parser() -> argparse.ArgumentParser:
     edges.add_argument("--rounds", type=int, default=6, help="times each side is timed, in turn")
     edges.add_argument("--seconds", type=float, default=2.0, help="recording a side in each round")
     edges.add_argument("--limit-ms", type=float, default=dof_edges.DEFAULT_LIMIT_MS)
-    edges.add_argument("--gpu", default=dof_edges.DEFAULT_GPU, help="the GPU the limit is for (part of its name)")
+    edges.add_argument("--gpu", default=dof_edges.DEFAULT_GPU, help="the GPU the limit is for (its whole name)")
     edges.add_argument("--out", help="folder for the report (default: artifacts/dof_edges)")
 
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
