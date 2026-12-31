@@ -630,6 +630,7 @@ def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settin
     late = found["late"]
     assert late["every"] == 3 and late["moved"] > 10, "or nothing would be left out"
     assert 0 < late["pixels"] < 1, "nobody sees that not every frame is worked out"
+    assert late["other"] < 0.1, "a body of another shape does not go on with the swing of the last one"
 
 
 @pytest.mark.godot

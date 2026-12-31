@@ -219,9 +219,25 @@ func _late(body: AaaBody) -> Dictionary:
 				first = maxf(first, off)
 			else:
 				late = maxf(late, off)
+	# Their body gets another shape, at any of the frames until the next time that it is worked out.
+	var other := 0.0
+	for frame in 90:
+		for solid: AaaSolidBody in [exact, body.solid_body]:
+			if frame % 10 == 9:
+				solid.strengths = {"weight_up": 1.0 if frame % 20 == 9 else 0.0}
+				solid._find(rig)  # as it does before the next pose
+		var at := []
+		for solid: AaaSolidBody in [exact, body.solid_body]:
+			Crowd.stride(rig, frame / 60.0 * 5.5)
+			solid._swing(rig)
+			at.append(hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin))
+		if frame % 10 == 9:
+			for i in 2:
+				other = maxf(other, at[0][i].distance_to(at[1][i]))
+	body.solid_body.strengths = {}
 	exact.free()
 	return {
-		"every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0, "first": first * 1000.0,
+		"other": other * 1000.0, "every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0, "first": first * 1000.0,
 		"pixels": late * body.pixels / float(body._levels[body.fixed_level - 1].about.off),
 	}
 

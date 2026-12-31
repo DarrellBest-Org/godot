@@ -115,6 +115,7 @@ func _find(rig: Skeleton3D) -> void:
 	_of = rig
 	_solids.clear()
 	_trunk.clear()
+	_swung.clear()  # those were for a body of another shape
 	var before := _arms
 	_arms = []
 	for bone: String in tubes:
