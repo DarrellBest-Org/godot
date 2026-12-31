@@ -1518,7 +1518,7 @@ is the streamer's work and is not built yet.
   shader includes, scripts; of `.import` files the settings only), and of each output. `aaa hlod-check` compares them. Not seen: what a script loads by a path made
   at run time, the `.bin` beside a `.gltf`, and another Godot build (the manifest names the one used).
 - **Where it goes.** A prefix must name files inside the project. A build replaces only what an earlier build for the same cell made: not a source,
-  not another file, not the proxy of another cell. Two cells of one name in different folders need `--out`.
+  not another file (nor its `.import`), not the proxy of another cell. It refuses before it touches anything. Two cells of one name in different folders need `--out`.
 - **Repeatable.** Same sources, settings and Godot build: same bytes.
 
 Not baked: normal maps, lightmaps, detail layers, MultiMesh instance colours, and of a ShaderMaterial all but the albedo and

@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import stat
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -58,9 +60,12 @@ CREASE = 40.0
 # The distance is measured in float32 on coordinates up to a few hundred metres.
 ROUNDING_M = 0.002
 
-# What a build writes after the prefix; the pictures get a .import file each as well.
+# What a build writes or removes after the prefix: the manifest, the outputs it lists, and each picture's import
+# settings, which Godot rewrites and the manifest therefore leaves out.
 MANIFEST = ".json"
 OUTPUTS = (".res", ".tscn", "_albedo.png", "_orm.png", "_emission.png")
+SIDECARS = tuple(ending + ".import" for ending in OUTPUTS if ending.endswith(".png"))
+TOUCHED = (MANIFEST, *OUTPUTS, *SIDECARS)
 
 # Surfaces that are simplified, unwrapped and baked together. The tag is (number, drawn from behind too).
 SOLID, SOLID_BOTH_SIDES, CUT_OUT, CUT_OUT_BOTH_SIDES = range(4)
@@ -170,7 +175,7 @@ def _target(settings: Settings, prefix: str, write: bool = True) -> Path:
     if name in ("", ".", "..") or re.search(r'["\\\x00-\x1f]', prefix):
         raise AaaError("bad_path", f"Expected a prefix for the proxy's files, such as res://hlod/cell, got {prefix!r}.")
     target = settings.inside_project(prefix)
-    for ending in (MANIFEST, *OUTPUTS):
+    for ending in TOUCHED:
         path = settings.inside_project(prefix + ending)
         if write:
             settings.writable(path)
@@ -183,30 +188,46 @@ def _refuse_sources(settings: Settings, target: Path, sources: list[str]) -> Non
     def key(path: Path) -> str:
         return str(path.resolve()).casefold()
 
-    written = {key(_beside(target, ending)) for ending in (MANIFEST, *OUTPUTS)}
+    written = {key(_beside(target, ending)) for ending in TOUCHED}
     for source in sources:
         if key(settings.inside_project(source)) in written:
             raise AaaError("bad_path", f"The proxy would overwrite {source}, which the cell is made from.")
 
 
 def _refuse_strangers(settings: Settings, target: Path, prefix: str, cell: str) -> None:
-    """Only files that an earlier build for the same cell lists in its manifest may be replaced."""
+    """Only files that an earlier build for the same cell lists in its manifest may be replaced, and the import settings
+    of its pictures. Also refuses what could not be replaced, so that a build fails before it has touched anything."""
     path = _beside(target, MANIFEST)
-    ours: set[Path] = set()
+    ours: set[str] = set()
     if path.is_file():
         try:
             manifest = _json(path)
             other = manifest["cell"]
-            ours = {settings.inside_project(entry["path"]).resolve() for entry in manifest["outputs"]}
+            listed = {settings.inside_project(entry["path"]) for entry in manifest["outputs"]}
         except (ValueError, KeyError, TypeError) as error:
             raise AaaError("bad_path", f"{prefix}{MANIFEST} is there and is no HLOD manifest: {error!r}") from None
         if other != cell:
             raise AaaError("bad_path", f"{prefix} is the proxy of {other}. Give this one another prefix (--out).")
-    for ending in OUTPUTS:
-        if _beside(target, ending).exists() and _beside(target, ending).resolve() not in ours:
-            raise AaaError(
-                "bad_path", f"{prefix}{ending} is there and no HLOD build lists it. Move it, or give another prefix."
-            )
+        ours = {MANIFEST, *(ending for ending in OUTPUTS if _beside(target, ending) in listed)}
+        ours |= {ending for ending in SIDECARS if ending.removesuffix(".import") in ours}
+    for ending in TOUCHED:
+        there = _beside(target, ending)
+        if not there.exists() and not there.is_symlink():
+            continue
+        if ending not in ours:
+            reason = "no HLOD build lists it"
+        elif there.is_symlink() or not there.is_file():
+            reason = "it is not a plain file"
+        elif not there.stat().st_mode & stat.S_IWUSR:
+            reason = "it is read-only"
+        else:
+            continue
+        raise AaaError("bad_path", f"{prefix}{ending} is there and {reason}. Move it, or give another prefix.")
+    folder = target.parent
+    while not folder.exists():
+        folder = folder.parent
+    if not folder.is_dir() or not os.access(folder, os.W_OK):
+        raise AaaError("bad_path", f"Cannot write the proxy's files into {folder}.")
 
 
 def _begin(target: Path, prefix: str, cell: str) -> None:
@@ -214,10 +235,8 @@ def _begin(target: Path, prefix: str, cell: str) -> None:
     marked unfinished stays until the end: it claims the files for the next build."""
     outputs = [{"path": prefix + ending} for ending in OUTPUTS]
     _write_json(_beside(target, MANIFEST), {"builder": BUILDER, "cell": cell, "unfinished": True, "outputs": outputs})
-    for ending in OUTPUTS:
+    for ending in (*OUTPUTS, *SIDECARS):
         _beside(target, ending).unlink(missing_ok=True)
-        if ending.endswith(".png"):
-            _beside(target, ending + ".import").unlink(missing_ok=True)
 
 
 def _write_json(path: Path, value: Any) -> None:

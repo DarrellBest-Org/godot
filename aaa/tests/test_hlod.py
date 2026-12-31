@@ -311,6 +311,8 @@ def test_a_changed_source_makes_the_proxy_stale(built: tuple[Settings, dict[str,
     Image.new("RGB", (256, 256), (30, 160, 60)).save(brick)
     stale = platform.hlod_check(PROXY)
     assert not stale["ok"] and stale["reasons"] == ["source changed: res://cell/brick.png"]
+    platform.import_assets()  # Godot fills in the .import files of the proxy's own pictures, which stay replaceable
+    assert "uid=" in (project / "hlod" / "cell_albedo.png.import").read_text(encoding="utf-8")
     rebuilt = platform.hlod(CELL, PROXY)
     assert rebuilt["built"] and platform.hlod_check(PROXY)["ok"]
     after = files(settings)
@@ -336,6 +338,52 @@ def test_a_proxy_with_a_part_missing_is_refused(built: tuple[Settings, dict[str,
         hlod._fit(soup, hlod._points(soup.position, (soup.part, 16)), soup.position[~hydrant], parts, 0.25)
     assert raised.value.code == "hlod_incomplete"
     assert [entry["part"] for entry in raised.value.details["parts"]] == ["Hydrant"]
+
+
+def snapshot(folder: Path) -> dict[str, bytes]:
+    return {str(path): path.read_bytes() for path in folder.rglob("*") if path.is_file() and ".godot" not in path.parts}
+
+
+@pytest.mark.parametrize("ending", hlod.TOUCHED)
+@pytest.mark.parametrize("kind", ["orphan", "link inside", "link outside", "dangling link", "read-only", "folder"])
+def test_a_file_that_may_not_be_replaced_stops_the_build_first(tmp_path: Path, ending: str, kind: str) -> None:
+    """Through the whole of `aaa hlod`, for every file a build writes or removes."""
+    settings = empty_project(tmp_path)
+    project = settings.project
+    (project / "a.tscn").write_text("[gd_scene format=3]\n", encoding="utf-8")
+    hlod._begin(project / "far", "res://far", "res://a.tscn")  # this cell's own, but for what is put there now
+    if kind == "orphan":
+        (project / "far.json").unlink()
+    victim, other = project / f"far{ending}", (tmp_path if kind == "link outside" else project) / "precious.json"
+    other.write_text((project / "far.json").read_text() if kind != "orphan" else "mine", encoding="utf-8")
+    if "link" in kind:
+        if kind == "dangling link":
+            other.unlink()
+        victim.unlink(missing_ok=True)
+        try:
+            victim.symlink_to(other)
+        except OSError:
+            pytest.skip("no symbolic links here")
+    elif kind == "folder":
+        victim.unlink(missing_ok=True)
+        victim.mkdir()
+    elif kind == "read-only":
+        if ending != ".json":
+            victim.write_bytes(b"ours")
+        victim.chmod(0o444)
+    else:
+        victim.write_bytes(b"mine")
+    before = snapshot(tmp_path)
+    with pytest.raises(AaaError) as raised:
+        Platform(settings).hlod("res://a.tscn", "res://far", force=True)
+    assert raised.value.code == "bad_path"
+    assert snapshot(tmp_path) == before and (victim.exists() or victim.is_symlink())
+
+
+def test_a_source_picture_keeps_its_import_settings(tmp_path: Path) -> None:
+    settings = empty_project(tmp_path)
+    with pytest.raises(AaaError):
+        hlod._refuse_sources(settings, settings.project / "far", ["res://a.tscn", "res://far_orm.png.import"])
 
 
 BOX = """[sub_resource type="BoxMesh" id="box"]
