@@ -623,6 +623,10 @@ def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settin
     assert found["step"] < 1, "and it moves evenly"
     assert found["free"] < 0.01, "arms that touch nothing are left alone"
     assert found["off"] < 0.01, "and so are those of somebody far away"
+    assert found["chain"] < 0.4 * found["chain_off"], "also after all that a body does with a pose"
+    fade = found["fade"]
+    assert fade["near"] == pytest.approx(fade["back"], abs=0.01) and fade["near"] > 2 and fade["levels"] > 1
+    assert fade["far"] < 0.01 and fade["step"] < 1, "it goes evenly as somebody walks away, and comes back"
 
 
 @pytest.mark.godot

@@ -149,8 +149,43 @@ func _beside(folder: String) -> Dictionary:
 	rig.skeleton_updated.connect(func() -> void: out.whole = _beside_deep(body))
 	rig.advance(1.0 / 60.0)
 	await process_frame
+	# The same poses through everything that a body does with a pose, as it is drawn, without and with the swing.
+	for way: String in ["chain_off", "chain"]:
+		out[way] = 0.0
+		var see := func() -> void: out[way] = maxf(out[way], _beside_deep(body))
+		rig.skeleton_updated.connect(see)
+		solid.swing = 1.0 if way == "chain" else 0.0
+		for degree in range(-60, 61):
+			_hang(rig, 8.0, degree)
+			rig.advance(1.0 / 60.0)
+			await process_frame
+		rig.skeleton_updated.disconnect(see)
+	out.fade = await _fades(body)
 	body.free()
 	return out
+
+
+## How far (degrees) the left arm is swung out frame by frame while somebody goes to the last level and comes back.
+func _fades(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var turned: Array[float] = []
+	var plain: Array[Vector3] = []
+	var see := func() -> void: turned.append(rad_to_deg(plain[-1].angle_to(_way(rig, "Left"))))
+	rig.skeleton_updated.connect(see)
+	var count: int = body.info.levels.body.size() if body.info.has("levels") else 1
+	for level: int in [1, count, 1]:
+		body.fixed_level = level
+		for frame in 60:
+			body._process(1.0 / 60.0)
+			_hang(rig, 8.0, 0.0)
+			plain.append(_way(rig, "Left"))
+			rig.advance(1.0 / 60.0)
+			await process_frame
+	rig.skeleton_updated.disconnect(see)
+	var step := 0.0
+	for i in range(10, turned.size()):
+		step = maxf(step, absf(turned[i] - turned[i - 1]))
+	return {"near": turned[59], "far": turned[119], "back": turned[179], "step": step, "levels": count}
 
 
 ## How far (degrees) the left arm swings out of the chest.
