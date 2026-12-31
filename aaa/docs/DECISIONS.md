@@ -31,6 +31,8 @@ far away.
 | renormalised, GPU | 64 | 0.976, 0.930 | 0.958, **0.886** | 0.961, 0.943 |
 | **plain, CPU (now)** | 64 | 0.974, 0.930 | 0.961, 0.920 | 0.961, 0.942 |
 
+`docs/images/normal-map-mipmaps.jpg` shows both failures beside Cycles.
+
 Price: up to 0.010 under the oblique sun for `brown_mud_dry` close by, 0.001 on average.
 
 `compress_with_gpu` is off in `project.godot`. Godot's GPU encoder is the more exact one, but it only runs where Godot draws,
