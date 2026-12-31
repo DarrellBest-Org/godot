@@ -2717,9 +2717,11 @@ IES texture owns the angular falloff), inverse-square distance attenuation (`2.0
 
 `aaa usd-import scene.usda res://props/scene.glb --author NAME --licence "CC0 1.0"` (MCP `import_usd`) reads `.usd`,
 `.usda`, `.usdc` and `.usdz` with Pixar's `usd-core` (`pip install 'aaa-platform[usd]'`, about 150 MB), writes a binary
-glTF, imports it, and then looks up every mesh in the imported scene by its USD prim path. `ok` is true only when each one
-is there with all its triangles, its materials and the parts of them the file asks for. The report is also written beside
-the model (`scene.usd.json`) with the source, author and licence.
+glTF, imports it, and then counts what the engine holds by USD prim path. `ok` is true only when every mesh is there
+exactly once, there is no mesh besides, and each has its surfaces (material and triangle count, repeats included) with the
+parts of the materials the file asks for. Otherwise the report names the `lost`, `repeated` and `unexpected` meshes, and the
+surfaces in `faults`. `ok` does not cover what the importer leaves out: read `skipped`, `excluded` and `warnings` for that.
+The report is also written beside the model (`scene.usd.json`) with the source, author and licence.
 
 | Carried | How |
 |---|---|
@@ -2734,7 +2736,7 @@ the model (`scene.usd.json`) with the source, author and licence.
 | MaterialX, MDL and other networks; textures Pillow cannot read (EXR), UDIM tiles | the material is `lost`, so `ok` is false; its meshes still come in |
 | A reference that does not resolve | refused (`usd_incomplete`), as part of the scene would be missing |
 | Subdivision, animation (first frame only), clearcoat, displacement, an index of refraction other than 1.5 | `warnings` |
-| Lights, skeletons, curves, volumes | counted by type in `skipped` |
+| Lights, skeletons, curves, volumes, meshes without a triangle | counted by type in `skipped` |
 | Invisible prims, and purpose guide or proxy | listed in `excluded` |
 
 The prims keep their names and materials whatever the project does with other models: name suffixes such as `_col` and the

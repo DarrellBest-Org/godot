@@ -1,11 +1,11 @@
 # T10 Asset pipeline and interchange (added 2026-12-21)
 
-**Rating: 68 / 100.** Goal: 100. Getting assets in from every tool.
+**Rating: 50 / 100.** Goal: 100. Getting assets in from every tool.
 
 **Rating basis:** USD scenes import with every mesh and UsdPreviewSurface material, counted in the engine, and look like
 their source (SSIM 0.986 on the reference scene, llvmpipe); stock glTF, FBX and texture formats; licences recorded for
-Poly Haven downloads and USD imports. Not yet: MaterialX, subdivision, skins and animation from USD, and compression
-checked per platform.
+Poly Haven downloads and USD imports. The rating stays at 50 until someone other than the author has run the USD import
+on a real GPU. Not yet: MaterialX, subdivision, skins and animation from USD, and compression checked per platform.
 
 ## What 100 looks like
 
@@ -24,10 +24,10 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- A reference USD scene imports with 100% of meshes and materials (pytest count). **Met:** 17 of 17 and 11 of 11,
-  `tests/test_usd.py`.
-- Import round-trip SSIM 0.95 or higher vs the source render (`aaa usd-compare`). **Met:** 0.986. The worst of 64 tiles
-  must also keep 0.8, because a whole-picture 0.95 lets one lost object through.
+- A reference USD scene imports with 100% of meshes and materials (pytest count). **Measured:** 17 of 17 and 11 of 11,
+  each once and nothing besides, `tests/test_usd.py`.
+- Import round-trip SSIM 0.95 or higher vs the source render (`aaa usd-compare`). **Measured:** 0.986, llvmpipe. The
+  worst of 64 tiles must also keep 0.8, because a whole-picture 0.95 lets one lost object through.
 
 ## Evidence that proves it
 

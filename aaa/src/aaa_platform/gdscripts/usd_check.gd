@@ -34,8 +34,11 @@ func _mesh(instance: MeshInstance3D, scene: Node) -> Dictionary:
 	var triangles := 0
 	for surface in instance.mesh.get_surface_count():
 		var arrays := instance.mesh.surface_get_arrays(surface)
-		triangles += (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
-		surfaces.append(_material(instance.mesh.surface_get_material(surface) as BaseMaterial3D))
+		var count := (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+		var used := _material(instance.mesh.surface_get_material(surface) as BaseMaterial3D)
+		used["triangles"] = count
+		triangles += count
+		surfaces.append(used)
 	return {
 		"usd_path": extras.get("usd_path", ""),
 		"triangles": triangles,
@@ -47,7 +50,7 @@ func _mesh(instance: MeshInstance3D, scene: Node) -> Dictionary:
 
 func _material(material: BaseMaterial3D) -> Dictionary:
 	if material == null:
-		return {"material": ""}
+		return {"material": "", "used": []}
 	var used: Array[String] = []
 	if material.albedo_texture != null:
 		used.append("base_image")

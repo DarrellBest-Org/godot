@@ -413,7 +413,9 @@ def test_the_engine_holds_every_mesh_and_material(tmp_path: Path) -> None:
     platform = _game(tmp_path)
     report = platform.usd_import(str(SCENE), "res://usd/scene.glb", author="us", licence="CC0 1.0")
     assert report["ok"], report["faults"]
-    assert report["meshes"] == {"expected": len(EXPECTED["meshes"]), "imported": len(EXPECTED["meshes"]), "lost": []}
+    whole = len(EXPECTED["meshes"])
+    nothing: dict[str, Any] = {"lost": [], "unexpected": [], "repeated": {}}
+    assert report["meshes"] == {"expected": whole, "imported": whole, **nothing}
     count = len(EXPECTED["materials"])
     assert report["materials"] == {"expected": count, "imported": count, "lost": []}
     record = json.loads(Path(report["report"]).read_text(encoding="utf-8"))
@@ -447,32 +449,93 @@ def test_a_part_the_engine_does_not_show_is_reported(tmp_path: Path) -> None:
     assert not report["ok"] and report["materials"]["lost"] == ["/World/Looks/VertexPaint"]
 
 
-def test_a_lost_mesh_triangle_or_material_is_not_ok(tmp_path: Path) -> None:
-    expected = usd_import.convert(SCENE, tmp_path / "s.glb", _any, {})
+def _held(expected: dict[str, Any]) -> list[dict[str, Any]]:
+    """What usd_check.gd prints when everything arrived."""
     names = {path: name for name, path in expected["material_names"].items()}
+    return [
+        {
+            "usd_path": mesh["path"],
+            "triangles": mesh["triangles"],
+            "surfaces": [
+                {
+                    "material": names.get(surface["material"], "scene_1"),
+                    "used": list(expected["material_parts"].get(names.get(surface["material"], ""), [])),
+                    "triangles": surface["triangles"],
+                }
+                for surface in mesh["surfaces"]
+            ],
+        }
+        for mesh in expected["inventory"]
+    ]
 
-    def engine() -> list[dict[str, Any]]:
-        return [
-            {
-                "usd_path": mesh["path"],
-                "triangles": mesh["triangles"],
-                "surfaces": [
-                    {"material": names[look], "used": expected["material_parts"][names[look]]}
-                    for look in mesh["materials"]
-                ],
-            }
-            for mesh in expected["inventory"]
-        ]
 
-    assert usd_import.judge(expected, engine())["ok"]
-    lost = usd_import.judge(expected, engine()[1:])
+@pytest.fixture
+def expected(tmp_path: Path) -> dict[str, Any]:
+    return usd_import.convert(SCENE, tmp_path / "s.glb", _any, {})
+
+
+def test_a_lost_mesh_triangle_or_material_is_not_ok(expected: dict[str, Any]) -> None:
+    assert usd_import.judge(expected, _held(expected))["ok"]
+    lost = usd_import.judge(expected, _held(expected)[1:])
     assert not lost["ok"] and lost["meshes"]["lost"] == ["/World/Floor"]
     assert lost["materials"]["lost"] == ["/World/Looks/Tiles"]
-    torn, bare = engine(), engine()
-    torn[4]["triangles"] -= 1
+    torn, bare = _held(expected), _held(expected)
+    torn[4]["surfaces"][0]["triangles"] -= 1
     bare[1]["surfaces"][0]["used"] = ["base_image"]
     assert not usd_import.judge(expected, torn)["ok"]
     assert usd_import.judge(expected, bare)["materials"]["lost"] == ["/World/Looks/Brick"]
+
+
+@pytest.mark.parametrize("path", ["/World/Extra", ""])
+def test_a_mesh_the_stage_does_not_have_is_not_ok(expected: dict[str, Any], path: str) -> None:
+    report = usd_import.judge(expected, [*_held(expected), {**_held(expected)[0], "usd_path": path}])
+    assert not report["ok"] and report["meshes"]["unexpected"] == [path or "(no prim path)"]
+
+
+def test_a_mesh_that_is_there_twice_is_not_ok(expected: dict[str, Any]) -> None:
+    held = _held(expected)
+    report = usd_import.judge(expected, [*held, held[0]])
+    assert not report["ok"] and report["meshes"]["repeated"] == {"/World/Floor": 2}
+    # A broken copy is not hidden by a good one, whichever comes first.
+    broken = {**held[0], "surfaces": []}
+    for found in ([broken, *held], [*held, broken]):
+        assert any("/World/Floor: 1 missing surface" in fault for fault in usd_import.judge(expected, found)["faults"])
+
+
+def test_a_surface_repeated_or_gone_is_not_ok(expected: dict[str, Any]) -> None:
+    twice, fewer, stray = _held(expected), _held(expected), _held(expected)
+    two_tone = next(index for index, mesh in enumerate(twice) if mesh["usd_path"] == "/World/TwoTone")
+    twice[two_tone]["surfaces"].append(twice[two_tone]["surfaces"][0])
+    fewer[two_tone]["surfaces"].pop()
+    stray[two_tone]["surfaces"].append({"material": "scene_9", "used": [], "triangles": 2})
+    assert "1 unexpected surface(s)" in usd_import.judge(expected, twice)["faults"][0]
+    assert "1 missing surface(s)" in usd_import.judge(expected, fewer)["faults"][0]
+    assert "with no material" in usd_import.judge(expected, stray)["faults"][0]
+
+
+def _repeats(path: Path) -> None:
+    """Two subsets with one material, an empty subset, and faces that no material claims."""
+    stage = _stage(path)
+    points = [(x, y, 0) for y in (0, 1) for x in range(5)]
+    quads = [corner for x in range(4) for corner in (x, x + 1, x + 6, x + 5)]
+    mesh = _mesh(stage, "/Strip", points, [4] * 4, quads)
+    _material(stage, "/Red")
+    _material(stage, "/Unused")
+    for name, faces, look in (("a", [0], "/Red"), ("b", [2], "/Red"), ("none", [], "/Unused")):
+        subset = UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).CreateMaterialBindSubset(name, faces)
+        material = UsdShade.Material(stage.GetPrimAtPath(look))
+        UsdShade.MaterialBindingAPI.Apply(subset.GetPrim()).Bind(material)
+    stage.Save()
+
+
+@pytest.mark.godot
+def test_the_engine_keeps_two_surfaces_of_one_material(tmp_path: Path) -> None:
+    _repeats(tmp_path / "s.usda")
+    report = _game(tmp_path).usd_import(str(tmp_path / "s.usda"), "res://s.glb")
+    assert report["ok"], report["faults"]
+    (strip,) = report["inventory"]
+    assert [surface["material"] for surface in strip["surfaces"]] == ["/Red", "/Red", None]
+    assert [surface["triangles"] for surface in strip["surfaces"]] == [2, 2, 4]
 
 
 # ---- the pictures

@@ -3,7 +3,7 @@
 Godot has no importer for USD. The file becomes a binary glTF (usd_scene.py reads it, usd_gltf.py writes it), which
 Godot imports like any other model. The report is made from the engine's side: every mesh the stage draws is looked up
 by its prim path in the imported scene, with its triangles, its materials and the parts of them that must be in use.
-``ok`` is true only when nothing is missing.
+``ok`` is true only when that is what the engine holds, each mesh and surface once, and nothing besides.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import json
 import math
 import re
 import shutil
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -152,44 +153,61 @@ def _in_engine(godot: Godot, model: str) -> list[dict[str, Any]]:
 
 
 def judge(expected: dict[str, Any], found: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compares the stage's inventory with the meshes the engine holds."""
-    in_engine = {mesh["usd_path"]: mesh for mesh in found}
+    """Compares the stage's inventory with the meshes the engine holds. Both are counted: each prim path once, no mesh
+    the stage does not have, and each mesh with the surfaces it should have, as many times as it should have them."""
     names: dict[str, str] = expected["material_names"]
-    lost_meshes, faults = [], []
+    in_engine: dict[str, list[dict[str, Any]]] = {}
+    for mesh in found:
+        in_engine.setdefault(mesh["usd_path"], []).append(mesh)
+    wanted = {mesh["path"] for mesh in expected["inventory"]}
+    lost_meshes = [path for path in wanted if path not in in_engine]
+    unexpected = [path or "(no prim path)" for path, meshes in in_engine.items() if path not in wanted for _ in meshes]
+    repeated = {path: len(meshes) for path, meshes in in_engine.items() if path in wanted and len(meshes) > 1}
+    faults: list[str] = []
     arrived: set[str] = set()
     for mesh in expected["inventory"]:
-        path, here = mesh["path"], in_engine.get(mesh["path"])
-        if here is None:
-            lost_meshes.append(path)
-            continue
-        if here["triangles"] != mesh["triangles"]:
-            faults.append(f"{path}: {here['triangles']} of {mesh['triangles']} triangles")
-        carried = {names.get(surface["material"], ""): surface for surface in here["surfaces"]}
-        for material in mesh["materials"]:
-            if material not in carried:
-                faults.append(f"{path}: without its material {material}")
-                continue
-            surface = carried[material]
-            parts = expected["material_parts"][surface["material"]]
-            missing = [part for part in parts if part not in surface["used"]]
-            if missing:
-                faults.append(f"{path}: material {material} without its {', '.join(missing)}")
-            elif material not in expected["unread_materials"]:
-                arrived.add(material)
+        for here in in_engine.get(mesh["path"], []):
+            faults += _surface_faults(mesh, here, names)
+            for surface in here["surfaces"]:
+                material = names.get(surface["material"])
+                missing = [part for part in expected["material_parts"].get(surface["material"], [])
+                           if part not in surface["used"]]  # fmt: skip
+                if missing:
+                    faults.append(f"{mesh['path']}: material {material} without its {', '.join(missing)}")
+                elif material and material in mesh["materials"] and material not in expected["unread_materials"]:
+                    arrived.add(material)
     lost_materials = [material for material in expected["materials"] if material not in arrived]
     meshes, materials = len(expected["inventory"]), len(expected["materials"])
     return {
-        "ok": not lost_meshes and not lost_materials and not faults,
-        "meshes": {"expected": meshes, "imported": meshes - len(lost_meshes), "lost": lost_meshes},
+        "ok": not (lost_meshes or unexpected or repeated or lost_materials or faults),
+        "meshes": {
+            "expected": meshes,
+            "imported": meshes - len(lost_meshes),
+            "lost": sorted(lost_meshes),
+            "unexpected": sorted(unexpected),
+            "repeated": repeated,
+        },
         "materials": {"expected": materials, "imported": materials - len(lost_materials), "lost": lost_materials},
         "faults": faults,
-        "unread_materials": expected["unread_materials"],
-        "excluded": expected["excluded"],
-        "skipped": expected["skipped"],
-        "warnings": expected["warnings"],
-        "layers": expected["layers"],
-        "inventory": expected["inventory"],
+        **{
+            key: expected[key] for key in ("unread_materials", "excluded", "skipped", "warnings", "layers", "inventory")
+        },
     }
+
+
+def _surface_faults(mesh: dict[str, Any], here: dict[str, Any], names: dict[str, str]) -> list[str]:
+    """Surfaces too few or too many, as material and triangle count. Godot names the material of a surface that has
+    none in the file, so a name that is not ours means none."""
+    wanted = Counter((surface["material"], surface["triangles"]) for surface in mesh["surfaces"])
+    present = Counter((names.get(surface["material"]), surface["triangles"]) for surface in here["surfaces"])
+
+    def told(what: str, surfaces: Counter[tuple[str | None, int]]) -> list[str]:
+        return [
+            f"{mesh['path']}: {count} {what} surface(s) of {triangles} triangles with {material or 'no material'}"
+            for (material, triangles), count in surfaces.items()
+        ]
+
+    return told("missing", wanted - present) + told("unexpected", present - wanted)
 
 
 def compare_usd(

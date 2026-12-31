@@ -65,7 +65,7 @@ class Node:
 class Scene:
     roots: list[Node]
     meshes: dict[str, list[Group]]
-    inventory: list[dict[str, Any]]  # every drawn mesh: path, triangles, materials
+    inventory: list[dict[str, Any]]  # every drawn mesh: path, triangles, materials, surfaces
     materials: list[str]
     unread_materials: dict[str, str]
     excluded: dict[str, str]  # meshes left out on purpose, and why
@@ -162,7 +162,7 @@ class _Reader:
             roots=roots,
             meshes=self.meshes,
             inventory=self.inventory,
-            materials=sorted({look.path for look in self.looks.values()} - set(_DISPLAY)),
+            materials=sorted({material for mesh in self.inventory for material in mesh["materials"]}),
             unread_materials=self.reader.unread,
             excluded=self.excluded,
             skipped=dict(self.skipped),
@@ -249,32 +249,41 @@ class _Reader:
     def _gprim(self, prim: Usd.Prim, node: Node) -> None:
         polygons = UsdGeom.Mesh(prim) if prim.IsA(UsdGeom.Mesh) else None
         shape = self._mesh_shape(polygons, node.path) if polygons else _solid(prim)
-        if shape is None:
+        if shape is None or not len(shape.triangles):
             self.skipped[str(prim.GetTypeName())] += 1
             return
         sides = bool(UsdGeom.Gprim(prim).GetDoubleSidedAttr().Get(TIME))
-        looks = self._looks(prim, shape.faces, sides)
+        looks = self._looks(prim, shape, sides)
         source = prim.GetPrimInPrototype().GetPath() if prim.IsInstanceProxy() else prim.GetPath()
         key = "|".join([str(source), *(f"{look.path}:{sides}" if look else "" for _, look in looks)])
         if key not in self.meshes:
-            self.meshes[key] = [self._group(prim, shape, faces, look, node.path) for faces, look in looks if faces.size]
+            self.meshes[key] = [self._group(prim, shape, faces, look, node.path) for faces, look in looks]
         node.mesh = key
         self.inventory.append(
             {
                 "path": node.path,
                 "triangles": len(shape.triangles),
                 "materials": [look.path for _, look in looks if look and look.path not in _DISPLAY],
+                "surfaces": [
+                    {"material": look.path if look else None, "triangles": int(np.isin(shape.face_of, faces).sum())}
+                    for faces, look in looks
+                ],
             }
         )
 
-    def _looks(self, prim: Usd.Prim, faces: int, sides: bool) -> list[tuple[Ints, Look | None]]:
-        """The faces of each material: the bound subsets, then whatever they leave to the mesh's own."""
-        left = np.ones(faces, dtype=bool)
+    def _looks(self, prim: Usd.Prim, shape: _Shape, sides: bool) -> list[tuple[Ints, Look | None]]:
+        """The faces of each material: the bound subsets, then whatever they leave to the mesh's own. Faces without a
+        triangle (holes, lines) draw nothing, so they ask for no material."""
+        faces = shape.faces
+        left = np.zeros(faces, dtype=bool)
+        left[shape.face_of] = True
         found: list[tuple[Ints, Look | None]] = []
         for subset in UsdShade.MaterialBindingAPI(prim).GetMaterialBindSubsets():
             chosen = np.array(subset.GetIndicesAttr().Get(TIME) or [], dtype=np.int64)
             chosen = chosen[(chosen >= 0) & (chosen < faces)]
-            found.append((chosen[left[chosen]], self._look(subset.GetPrim(), sides)))
+            chosen = chosen[left[chosen]]
+            if chosen.size:
+                found.append((chosen, self._look(subset.GetPrim(), sides)))
             left[chosen] = False
         if left.any():
             found.append((np.flatnonzero(left), self._look(prim, sides) or self._display(prim, sides)))
