@@ -1,0 +1,271 @@
+"""HLOD proxies (`aaa hlod`, hlod.py, hlod_bake.py): one mesh and one material that stand in for a world cell, the same
+every time, with nothing missing, and known to be stale when a source changes."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from aaa_platform import hlod, hlod_bake
+from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
+from aaa_platform.service import Platform
+
+CHECK = "res://addons/aaa_world/hlod_check.gd"
+CELL = "res://cell/cell.tscn"
+PROXY = "res://hlod/cell"
+PROJECT = """config_version=5
+
+[application]
+
+config/name="hlod test"
+config/features=PackedStringArray("4.7", "Forward Plus")
+"""
+
+
+def square(z: float = 0.0, size: float = 4.0) -> np.ndarray:
+    """Two triangles facing +Z, clockwise from the front as Godot has them."""
+    a, b, c, d = (0, 0, z), (size, 0, z), (size, size, z), (0, size, z)
+    return np.array([[a, c, b], [a, d, c]], np.float32)
+
+
+# --- the numbers, without Godot -----------------------------------------------------------------------------------
+
+
+def test_normals_point_out_of_the_front() -> None:
+    area, normal = hlod_bake.areas_and_normals(square())
+    assert area.tolist() == [8.0, 8.0]
+    assert normal.tolist() == [[0, 0, 1], [0, 0, 1]]
+
+
+def test_distances_are_to_the_surface_not_to_its_corners() -> None:
+    points = np.array([[1.3, 2.1, 0.5], [5.0, 2.0, 0.0], [2.0, 2.0, 0.0]], np.float32)
+    assert hlod_bake.Surface(square(), 1000).distances(points) == pytest.approx([0.5, 1.0, 0.0], abs=1e-5)
+
+
+def test_a_mipmap_level_is_the_average_of_what_it_covers() -> None:
+    checks = (np.indices((8, 8)).sum(axis=0) % 2).astype(np.float32)[..., None]
+    levels = hlod_bake.mipmaps(checks)
+    assert [level.shape[0] for level in levels] == [8, 4, 2, 1]
+    assert np.allclose(levels[1], 0.5)
+
+
+def bake(source: np.ndarray, material: list[int], looks: list[hlod_bake.Look], proxy: np.ndarray) -> hlod_bake.Atlas:
+    count = len(source)
+    zeros = np.zeros(count, np.int64)
+    soup = hlod_bake.Soup(
+        source, source[..., :2] / 4.0, np.ones_like(source), np.array(material, np.int64), zeros, zeros
+    )
+    return hlod_bake.bake(soup, looks, proxy, proxy[..., :2] / 4.0, np.zeros(len(proxy), np.int64), 16, 16, 0.25)
+
+
+def test_a_marking_just_above_the_road_does_not_mix_with_it() -> None:
+    road, paint = square(), square(0.01)
+    looks = [hlod_bake.Look(colour=(0.1, 0.1, 0.1)), hlod_bake.Look(colour=(0.9, 0.9, 0.9))]
+    source = np.concatenate([road, paint])
+    for proxy, expected in ((road, 0.1), (paint, 0.9)):
+        assert np.allclose(bake(source, [0, 0, 1, 1], looks, proxy).albedo, expected, atol=0.01)
+
+
+def test_a_wall_does_not_take_the_look_of_its_back() -> None:
+    front = square()
+    back = square(-0.05)[:, ::-1]
+    looks = [hlod_bake.Look(colour=(1.0, 0.0, 0.0)), hlod_bake.Look(colour=(0.0, 0.0, 1.0))]
+    atlas = bake(np.concatenate([front, back]), [0, 0, 1, 1], looks, square(-0.04))
+    assert np.allclose(atlas.albedo, (1.0, 0.0, 0.0), atol=1e-3)
+
+
+def test_a_triangle_thinner_than_a_texel_still_gets_texels() -> None:
+    sliver = np.array([[[0.5, 0.501], [0.9, 0.501], [0.9, 0.5015]]], np.float32)
+    covered, owner, weights = hlod_bake.texels(sliver, 16, 16)
+    assert len(covered) > 5 and not owner.any()
+    assert np.allclose(weights.sum(axis=1), 1.0) and (weights >= -1e-6).all()
+
+
+def test_the_cut_off_keeps_the_leaves_cover() -> None:
+    alpha = np.linspace(0.0, 0.6, 1000, dtype=np.float32)  # no texel is a whole leaf: 30 % cover in all
+    assert (alpha >= hlod_bake.keep_coverage(alpha)).mean() == pytest.approx(0.3, abs=0.01)
+    assert (alpha >= 0.5).mean() < 0.2, "a plain half would lose leaves"
+
+
+@pytest.mark.parametrize(
+    "options", [hlod.Options(max_error=0.0), hlod.Options(texel=0.0), hlod.Options(max_atlas=8192)]
+)
+def test_options_out_of_range_are_refused(options: hlod.Options) -> None:
+    with pytest.raises(AaaError):
+        options.check()
+
+
+def test_an_import_file_counts_by_its_settings_only(tmp_path: Path) -> None:
+    path = tmp_path / "a.png.import"
+    digests = []
+    for uid, mode in (("a", 0), ("b", 0), ("a", 2)):
+        path.write_text(f'[remap]\n\nuid="uid://{uid}"\n\n[params]\n\ncompress/mode={mode}\n', encoding="utf-8")
+        digests.append(hlod._digest(path))
+    assert digests[0] == digests[1] != digests[2]
+
+
+# --- a whole cell -------------------------------------------------------------------------------------------------
+
+
+def make_project(folder: Path) -> Settings:
+    """A project with the generic cell of hlod_check.gd and nothing else."""
+    base = Settings.load()
+    project = folder / "project"
+    shutil.copytree(base.project / "addons" / "aaa_world", project / "addons" / "aaa_world")
+    (project / "project.godot").write_text(PROJECT, encoding="utf-8")
+    settings = replace(base, project=project, artifacts=folder / "artifacts")
+    platform = Platform(settings)
+    platform.build(CHECK, ["textures", "res://cell"])
+    platform.build(CHECK, ["cell", "res://cell"])
+    return settings
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Settings, dict[str, Any]]]:
+    if Settings.load().godot is None:
+        pytest.skip("needs godot (see docs/SETUP.md)")
+    settings = make_project(tmp_path_factory.mktemp("hlod"))
+    yield settings, Platform(settings).hlod(CELL, PROXY)
+
+
+def files(settings: Settings) -> dict[str, bytes]:
+    folder = settings.project / "hlod"
+    return {path.name: path.read_bytes() for path in sorted(folder.iterdir()) if path.suffix != ".import"}
+
+
+@pytest.mark.godot
+def test_the_proxy_is_one_small_draw_with_nothing_missing(built: tuple[Settings, dict[str, Any]]) -> None:
+    _, report = built
+    print({key: report[key] for key in ("seconds", "source", "proxy", "fit", "atlas")})
+    assert report["built"] and report["seconds"] <= 60.0
+    assert report["proxy"]["surfaces"] == 1
+    # Measured 2026-12-31: 85,650 triangles to 2,904.
+    assert report["proxy"]["triangles"] < 0.05 * report["source"]["triangles"]
+    assert report["proxy"]["bounds"] == pytest.approx(report["source"]["bounds"], abs=0.25)
+    assert report["fit"]["cell_to_proxy_max"] <= 0.252 and report["fit"]["proxy_to_cell_max"] <= 0.25
+    assert report["fit"]["parts_checked"] == report["parts"], "each part was measured, the lone hydrant too"
+    assert report["skipped"] == [{"part": "Bird", "reason": "in the group aaa_no_hlod"}]
+    assert report["warnings"] == []
+
+
+@pytest.mark.godot
+def test_every_material_is_in_its_group_and_in_the_atlas(built: tuple[Settings, dict[str, Any]]) -> None:
+    settings, report = built
+    groups = {Path(entry["name"]).stem: entry["group"] for entry in report["materials"]}
+    assert groups == {
+        **dict.fromkeys(("asphalt", "paint", "brick", "glass", "roofing", "metal", "lamp", "red"), "solid"),
+        "cloth": "solid_double_sided",
+        "leaf": "cut_out_double_sided",
+    }
+    assert sum(entry["source_triangles"] for entry in report["materials"]) == report["source"]["triangles"]
+    assert sum(group["source_triangles"] for group in report["groups"].values()) == report["source"]["triangles"]
+    assert all(group["proxy_triangles"] > 0 for group in report["groups"].values())
+    folder = settings.project / "hlod"
+    albedo = np.asarray(Image.open(folder / "cell_albedo.png").convert("RGBA")).astype(int)
+    for name, colour in {
+        "paint": (230, 230, 219),
+        "glass": (20, 28, 36),
+        "roofing": (128, 125, 117),
+        "cloth": (26, 64, 166),
+        "red": (204, 15, 13),
+        "leaf": (77, 117, 38),
+    }.items():
+        assert (np.abs(albedo[..., :3] - colour).max(axis=2) <= 4).sum() >= 10, f"no texel shows {name}"
+    orm = np.asarray(Image.open(folder / "cell_orm.png").convert("RGB")).astype(int)
+    assert ((orm[..., 2] > 250) & (np.abs(orm[..., 1] - 102) < 4)).any(), "the lamp posts are metal"
+    glow = np.asarray(Image.open(folder / "cell_emission.png").convert("RGB"))
+    assert glow.max() == 255 and (glow.max(axis=2) > 0).mean() < 0.1, "only the lamps glow"
+    assert (albedo[..., 3] < 128).any(), "the leaves are cut out"
+
+
+@pytest.mark.godot
+def test_the_manifest_names_every_source_and_output(built: tuple[Settings, dict[str, Any]]) -> None:
+    settings, report = built
+    manifest = json.loads((settings.project / "hlod" / "cell.json").read_text(encoding="utf-8"))
+    paths = {entry["path"] for entry in manifest["sources"]}
+    # Straight from the cell, through an instanced scene, its mesh, that mesh's material and the material's texture.
+    assert {CELL, "res://cell/panel.tscn", "res://cell/panel.res", "res://cell/brick.tres"} <= paths
+    assert {"res://cell/brick.png", "res://cell/brick.png.import"} <= paths
+    for entry in [*manifest["sources"], *manifest["outputs"]]:
+        assert entry["sha256"] == hlod._digest(settings.inside_project(entry["path"]))
+    assert "seconds" not in manifest and str(settings.project) not in json.dumps(manifest)
+    assert report["source_sha256"] == manifest["source_sha256"]
+
+
+@pytest.mark.godot
+def test_the_same_cell_gives_the_same_bytes(built: tuple[Settings, dict[str, Any]], tmp_path: Path) -> None:
+    settings, _ = built
+    project = tmp_path / "project"  # its own import, and no proxy yet
+    shutil.copytree(settings.project, project, ignore=shutil.ignore_patterns(".godot", "hlod"))
+    other = replace(settings, project=project, artifacts=tmp_path / "artifacts")
+    assert Platform(other).hlod(CELL, PROXY)["built"]
+    first, second = files(settings), files(other)
+    assert list(first) == list(second) and len(first) == 6
+    assert [name for name in first if first[name] != second[name]] == []
+
+
+@pytest.mark.godot
+def test_a_changed_source_makes_the_proxy_stale(built: tuple[Settings, dict[str, Any]], tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(built[0].project, project)
+    settings = replace(built[0], project=project, artifacts=tmp_path / "artifacts")
+    platform = Platform(settings)
+    before = files(settings)
+    assert platform.hlod_check(PROXY)["ok"]
+    again = platform.hlod(CELL, PROXY)
+    assert not again["built"] and again["ok"], "nothing changed, nothing to do"
+
+    brick = project / "cell" / "brick.png"
+    Image.new("RGB", (256, 256), (30, 160, 60)).save(brick)
+    stale = platform.hlod_check(PROXY)
+    assert not stale["ok"] and stale["reasons"] == ["source changed: res://cell/brick.png"]
+    rebuilt = platform.hlod(CELL, PROXY)
+    assert rebuilt["built"] and platform.hlod_check(PROXY)["ok"]
+    after = files(settings)
+    assert after["cell_albedo.png"] != before["cell_albedo.png"] and after["cell.res"] == before["cell.res"]
+
+    (project / "hlod" / "cell_orm.png").unlink()
+    assert platform.hlod_check(PROXY)["reasons"] == ["output missing: res://hlod/cell_orm.png"]
+    (project / "cell" / "red.tres").unlink()
+    assert "source missing: res://cell/red.tres" in platform.hlod_check(PROXY)["reasons"]
+    (project / "hlod" / "cell.json").unlink()
+    assert not platform.hlod_check(PROXY)["ok"], "a build that did not finish"
+
+
+@pytest.mark.godot
+def test_a_proxy_with_a_part_missing_is_refused(built: tuple[Settings, dict[str, Any]]) -> None:
+    """The check itself: hold the cell against a proxy without its hydrant."""
+    work = Path(built[1]["work"])
+    dump = json.loads((work / "cell.json").read_text(encoding="utf-8"))
+    _, kinds = hlod._looks(work, dump)
+    soup, _, parts = hlod._soup(work, dump, kinds)
+    hydrant = soup.part == parts.index("Hydrant")
+    with pytest.raises(AaaError) as raised:
+        hlod._fit(soup, hlod._points(soup.position), soup.position[~hydrant], parts, 0.25)
+    assert raised.value.code == "hlod_incomplete"
+    assert [entry["part"] for entry in raised.value.details["parts"]] == ["Hydrant"]
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_proxy_looks_like_the_cell_from_500_metres(built: tuple[Settings, dict[str, Any]], tmp_path: Path) -> None:
+    settings, _ = built
+    platform = Platform(settings)
+    lines = platform.build(CHECK, ["compare", CELL, f"{PROXY}.tscn", str(tmp_path / "views")], rendered=True)["lines"]
+    views = json.loads(next(line for line in lines if line.startswith("BUILD HLODCHECK "))[16:])["views"]
+    assert len(views) == 5
+    for view in views:
+        print(view)
+        # Measured on llvmpipe, 2026-12-31: overlap 0.998 to 1.000, light -0.02 to +0.09 stops, 123 to 219 draws to 1.
+        assert view["iou"] >= 0.98, view
+        assert abs(view["stops"]) <= 0.25, view
+        assert view["proxy"]["visible_draws"] == 1 < 50 < view["cell"]["visible_draws"], view

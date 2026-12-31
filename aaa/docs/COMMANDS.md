@@ -43,6 +43,8 @@ review), 2 usage error or missing tool.
 | `aaa splats IN.ply [--out res://FILE.splat] [--min-opacity F] [--source URL] [--author NAME] [--licence LIC]` | Converts a standard 3DGS binary PLY (degrees 0..3) to a compact Godot-space `.splat` (`ASP1`) file for `AaaSplatCloud`, rotating positions, quaternions and spherical harmonics to Godot's axes and recording bounds and licence metadata. See "Gaussian splats" |
 | `aaa data check MANIFEST.json` | Validates CSV and JSON game data tables against their schema (types, finiteness, ranges, enums, duplicate keys, cross-table `ref` links); every error names `file`, `row` and `column`; exit 1 on any error. See "Data tables" |
 | `aaa data build MANIFEST.json [--out res://FILE.aaatab]` | Validates every table in `MANIFEST.json` and compiles them atomically into one deterministic `ATAB` v1 binary pack for `AaaTable`; leaves any existing output untouched on validation errors. See "Data tables" |
+| `aaa hlod res://CELL.tscn [--out res://PREFIX] [--max-error M] [--texel M] [--max-atlas PX] [--force]` | The far-off proxy of a world cell: its static meshes as one simplified mesh with one baked material, and a manifest with the hash of every source. Headless; does nothing when up to date. See "HLOD proxies" |
+| `aaa hlod-check res://PREFIX` | Is a proxy up to date? Compares hashes without Godot; exit 1 with the reasons if not |
 | `aaa impostor-swap res://MODEL res://IMPOSTOR [--fade off\|self\|dependencies] [--out DIR]` | POP where the model hands over to its impostor: the impostor gets a visibility range at 12 radii (10 % margin) and the model's parts become its visibility children (one swap distance, as Godot does HLOD); the camera dollies 0.8 to 1.2 times that, the bounding sphere filling the frame height at the swap. POP = worst pair SSIM drop below the median; `swap_window` = frames where Godot swaps (off: distance + margin to the node, the margin is hysteresis; the impostor shows the next frame) or fades (self, dependencies). Needs a renderer |
 | `aaa leaf [--seed N] [--out PNG] [--size PX]` | Procedural ivy leaf (RGBA) for foliage cards |
 | `aaa foliage-reduce SOURCE OUT.glb [--alpha PNG] [--only NAME] [--leaf-triangles N] [--wood-triangles N] [--seed N]` | Light game model from a heavy scanned plant: curved leaf cards that hold the crown's cover, decimated wood, origin at the trunk's foot, one UV set (the one each material reads: Godot ignores glTF's `texCoord`). Place it with `AaaTreeStand` |
@@ -119,6 +121,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `generate_lipsync` | service and CLI (`tests/test_lipsync.py`) | see "Lip sync" under People |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
+| `build_hlod`, `check_hlod` | service (`tests/test_hlod.py`, a generic 128 m cell built, compared and made stale) | CLI `aaa hlod`, `aaa hlod-check` too; see "HLOD proxies" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `lod_gate` | service (`tests/test_lod_pop.py`, the old tyre folder and the pool gable) | CLI `aaa lod-gate` too |
 | `body_bench` | service (`tests/test_body.py`, a crowd of three) | CLI `aaa body-bench` too |
@@ -1490,6 +1493,44 @@ Canopy light, measured on llvmpipe (2026-12-22, `light`, two views, stops agains
 
 Rendered scripts: `Platform.build(..., rendered=True)` and `run_tool(..., rendered=True)` run Godot with a window
 (through xvfb-run where `AAA_DISPLAY=xvfb`, hidden with `AAA_OFFSCREEN=1`).
+
+## HLOD proxies
+
+`aaa hlod res://world/cell_3_4.tscn` (MCP `build_hlod`) makes one mesh with one material that stands for a whole world cell
+from about 500 m on: one draw, plus one per shadow cascade. It writes `<prefix>.tscn` (a MeshInstance3D to put where the cell was),
+`.res`, `_albedo.png`, `_orm.png`, `_emission.png` if something glows, and the manifest `<prefix>.json`. Default prefix
+`res://hlod/<cell name>`. Headless, no GPU. Import the project before showing the proxy. Showing it in place of the cell
+is the streamer's work and is not built yet.
+
+- **Shape.** Each piece that hangs together takes the coarsest of Godot's automatic LODs at which cell and proxy stay
+  within `--max-error` (0.25 m) of each other, measured both ways at up to 600,000 points and per part of the cell. The build
+  fails, and names the parts, if one ends up farther off. A solid piece under twice `--max-error` across may go when what is left is that near.
+- **Material.** Albedo, cut-out, roughness, metallic, emission, vertex colours and triplanar textures go into one atlas at
+  `--texel` (0.25 m), coarser if it would pass `--max-atlas`. A texel takes the look of the nearest source surface facing its
+  way, so tiling textures and flattened windows survive. Islands are spaced for
+  mipmaps, half as wide where the atlas would not fit; then small bright things lose colour to their neighbours far away. Double-sided surfaces get back faces; the material itself culls.
+- **Groups** in the manifest: `solid`, `solid_double_sided`, `cut_out`, `cut_out_double_sided`. Cut-out cards are not simplified.
+  Blended materials bake as solid (glass), or as cut-out where their texture has holes.
+- **Left out**, and listed under `skipped` with the reason: nodes in the group `aaa_no_hlod`, hidden nodes (not listed), stand-ins
+  (`visibility_range_begin` above 0), skinned meshes, particles, CSG and other non-meshes. Put trees that have impostors, and
+  plants in general, in `aaa_no_hlod`: thousands of leaf cards stay thousands of triangles.
+- **Stale or not.** The manifest has the SHA-256 of the cell and of everything it depends on, to the end (scenes, meshes, materials, textures,
+  scripts; of `.import` files the settings only), and of each output. `aaa hlod-check` compares them. What a script loads by a path made at run time is not seen.
+- **Repeatable.** Same sources, settings and Godot build: same bytes.
+
+Not baked: normal maps, lightmaps, detail layers, MultiMesh instance colours, and of a ShaderMaterial all but the albedo and
+cut-out found under the usual parameter names ("Impostors"); without a renderer Godot does not give a shader's default colours.
+`warnings` in the report names the materials concerned.
+
+Check (`addons/aaa_world/hlod_check.gd`): `textures`, then `cell`, make a generic 128 m cell with no third-party asset;
+`compare` draws cell and proxy from the same five cameras, a pixel as large as at 1440p and 75 degrees. Measured 2026-12-31 on a
+4-core cloud machine and llvmpipe (picture `docs/images/hlod-cell.jpg`; no GPU time measured yet):
+
+- Generic cell: 85,650 triangles to 2,904 in 12 to 19 s (20 s on one core); largest distance 0.25 m each way, 99 % of
+  the cell within 0.19 m. 123 to 219 draws in view to 1, 122 to 341 shadow draws to 1 or 2. From 500 m the silhouettes overlap by 0.998 to
+  1.000 and the light is -0.02 to +0.06 stops off. Files: mesh 139 KB, textures 1.2 MB (three of 1064 x 1064).
+- A cell of 588 parts from the hall kit and Poly Haven props, some at 3 x size, 155 x 265 m: 1,880,616 triangles to 356,874
+  (178,437 before the backs of double-sided materials), 83 to 85 s, over the 60 s target. It needs `--max-atlas 4096`.
 
 ## Lens (`AaaLens`)
 

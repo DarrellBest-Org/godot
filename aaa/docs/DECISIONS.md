@@ -1,5 +1,16 @@
 # Decisions
 
+## 2026-12-31 · HLOD proxies: Godot's LODs per piece, our own check and bake
+
+A cell's proxy (`aaa hlod`) is simplified by `ImporterMesh.generate_lods` and unwrapped by `ArrayMesh.lightmap_unwrap`, both in
+the stock engine; Python merges, measures and bakes. The engine's LOD chain halves triangle counts and does not bound
+the distance, so we measure it, and choose a level for each connected piece: one level for the whole cell stopped at the
+most delicate lamp (19,536 triangles against 2,424 per piece on the test cell, the second with normals ignored while
+simplifying, so window edges may collapse). Texels look up the nearest source surface instead of carrying UVs, because
+merged walls have tiling textures. It all runs headless on the CPU, so the result does not depend on a GPU. Alternatives:
+Blender's decimate and bake (a second tool, slower, needed on every machine that rebuilds); rendering the atlas in Godot (depends on the driver);
+a new mesh library (the engine already ships meshoptimizer and xatlas).
+
 ## 2026-12-26 · GitHub Issues for ownership, history and evidence
 
 Issues are enabled. The [workflow](../../AGENTS.md#github-issues-workflow) supersedes the file-based tracking
