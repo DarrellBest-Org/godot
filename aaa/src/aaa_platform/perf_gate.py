@@ -352,6 +352,210 @@ class Record:
         return {key: getattr(self, key) for key in kept}
 
 
+MAX_RECEIPT_BYTES = 16 * MB
+MAX_RECEIPT_PASSES = 8192
+# RenderingDevice backends that can supply the harness's captured GPU timestamps.
+_NATIVE_RENDERING_DRIVERS = frozenset({"vulkan", "d3d12", "metal"})
+_VIEWPORT = r"viewport [0-9]+"
+_SCOPED_PASS = re.compile(rf"(frame|{_VIEWPORT})/(\S(?:.*\S)?)")
+_SOFTWARE_GPU = re.compile(r"llvmpipe|lavapipe|softpipe|swiftshader|software|basic render driver|\bwarp\b", re.I)
+
+
+def validate_receipt(path: Path, required_passes: list[str]) -> dict[str, Any]:
+    """Validate one existing --perf artifact without starting Godot or judging a budget."""
+
+    def require(valid: bool, message: str) -> None:
+        if not valid:
+            raise AaaError("bad_perf_receipt", message)
+
+    def object_field(data: dict[str, Any], key: str) -> dict[str, Any]:
+        value = data.get(key)
+        if not isinstance(value, dict):
+            raise AaaError("bad_perf_receipt", f"{key} must be a JSON object.")
+        return value
+
+    def text(value: Any) -> bool:
+        return isinstance(value, str) and value.strip().casefold() not in {"", "unknown", "none", "n/a"}
+
+    def count(value: Any, minimum: int = 1) -> bool:
+        return type(value) is int and value >= minimum
+
+    def timing(value: Any) -> bool:
+        return type(value) in (int, float) and 0 <= value < math.inf
+
+    try:
+        require(path.is_file(), f"Cannot read {path}: expected a regular perf.json file.")
+        with path.open("rb") as stream:
+            payload = stream.read(MAX_RECEIPT_BYTES + 1)
+        require(len(payload) <= MAX_RECEIPT_BYTES, "perf.json exceeds the 16 MiB receipt limit.")
+        data = json.loads(payload)
+    except OSError as error:
+        raise AaaError("bad_perf_receipt", f"Cannot read {path}: {error}.") from None
+    except (ValueError, RecursionError):
+        raise AaaError("bad_perf_receipt", "perf.json requires valid JSON within the receipt limits.") from None
+
+    require(isinstance(data, dict), "A receipt must be a JSON object with run and perf fields.")
+    run, perf = object_field(data, "run"), object_field(data, "perf")
+    hardware = object_field(run, "hardware")
+    settings = object_field(perf, "conditions")
+    require(perf.get("ok") is True, "The receipt must describe a successful perf step.")
+    require(text(run.get("display_server")), "Missing or invalid run.display_server provenance.")
+    require(
+        run["display_server"].strip().casefold() != "headless",
+        "Native GPU timings are unavailable in a headless run.",
+    )
+    for key in ("run_id", "engine", "scene", "quality", "rendering_driver", "renderer"):
+        require(text(run.get(key)), f"Missing or invalid run.{key} provenance.")
+    require(
+        run["rendering_driver"].strip().casefold() in _NATIVE_RENDERING_DRIVERS,
+        "run.rendering_driver must be a native timestamp backend: Vulkan, D3D12 or Metal.",
+    )
+    for key, pattern in (
+        ("engine_hash", r"[0-9a-f]{7,40}"),
+        ("engine_sha256", r"[0-9a-f]{64}"),
+        ("revision", r"[0-9a-f]{12,40}"),
+    ):
+        value = run.get(key)
+        require(
+            isinstance(value, str) and re.fullmatch(pattern, value) is not None,
+            f"Missing or invalid run.{key} provenance (use a clean project revision).",
+        )
+    require(type(run.get("debug_build")) is bool, "Missing run.debug_build provenance.")
+    size = run.get("render_size")
+    require(
+        isinstance(size, list) and len(size) == 2 and all(count(axis) for axis in size),
+        "run.render_size must give the actual render width and height.",
+    )
+    require(text(hardware.get("gpu")) and text(hardware.get("gpu_api")), "Missing GPU name or API version.")
+    require(type(hardware.get("gpu_is_software")) is bool, "Missing hardware.gpu_is_software provenance.")
+    require(
+        not hardware["gpu_is_software"] and not _SOFTWARE_GPU.search(f"{hardware['gpu']} {run['renderer']}"),
+        "Native GPU timings are unavailable on a software renderer.",
+    )
+    driver: Any = hardware.get("gpu_driver")
+    require(
+        isinstance(driver, list) and len(driver) == 2 and all(text(part) for part in driver),
+        "hardware.gpu_driver must give the detected driver name and version.",
+    )
+    require(not _SOFTWARE_GPU.search(driver[0]), "Native GPU timings are unavailable on a software driver.")
+
+    during = settings.get("during")
+    require(
+        during in ("route", "idle") and perf.get("during") == during,
+        "perf.during and conditions.during must agree on route or idle.",
+    )
+    requested_route = settings.get("route")
+    require(isinstance(requested_route, str), "Missing or invalid conditions.route.")
+    require(isinstance(settings.get("spot"), str), "Missing conditions.spot.")
+    overrides = settings.get("overrides")
+    require(
+        isinstance(overrides, list) and all(isinstance(item, str) for item in overrides),
+        "conditions.overrides must list the run's setting overrides.",
+    )
+    require(
+        type(settings.get("vsync")) is bool and count(settings.get("max_fps"), minimum=0),
+        "conditions must give vsync and max_fps.",
+    )
+    seconds: Any = settings.get("seconds")
+    require(timing(seconds) and seconds > 0, "conditions.seconds must be positive and finite.")
+    if during == "route":
+        actual_route = settings.get("route_actual")
+        require(
+            settings.get("route_ok") is True and text(actual_route), "A route receipt needs a successful, named route."
+        )
+        require(
+            requested_route == "" or requested_route == actual_route,
+            "conditions.route must match the actual route when a route is explicitly requested.",
+        )
+    else:
+        require(
+            requested_route == "" and "route_ok" not in settings and "route_actual" not in settings,
+            "An idle receipt cannot carry a route request or result.",
+        )
+
+    frames: Any = perf.get("frames")
+    gpu_frames: Any = perf.get("gpu_frames")
+    require(
+        count(frames) and count(gpu_frames) and gpu_frames <= frames,
+        "perf.frames and perf.gpu_frames must give positive and consistent sample counts.",
+    )
+    if "samples" in perf:
+        raw = object_field(perf, "samples")
+        # The recorder samples render CPU/GPU once per frame and physics on its own count.
+        counts = {"frame_ms": frames, "gpu_total_ms": gpu_frames}
+        counts.update({key: frames for key in ("render_cpu_ms", "render_gpu_ms") if key in raw})
+        if "physics_ms" in raw:
+            physics_frames = perf.get("physics_frames")
+            require(count(physics_frames, minimum=0), "Missing or invalid perf.physics_frames for samples.physics_ms.")
+            counts["physics_ms"] = physics_frames
+        for key, expected in counts.items():
+            values = raw.get(key)
+            if not isinstance(values, list) or len(values) != expected or not all(timing(value) for value in values):
+                raise AaaError("bad_perf_receipt", f"samples.{key} must contain {expected} finite nonnegative timings.")
+            if key in ("frame_ms", "gpu_total_ms"):
+                require(any(value > 0 for value in values), f"samples.{key} must contain positive measured time.")
+    main = perf.get("main_viewport")
+    require(
+        isinstance(main, str) and re.fullmatch(_VIEWPORT, main) is not None, "Missing or invalid perf.main_viewport."
+    )
+    rows = perf.get("passes_gpu_ms")
+    if not isinstance(rows, list) or not 0 < len(rows) <= MAX_RECEIPT_PASSES:
+        raise AaaError(
+            "bad_perf_receipt", f"perf.passes_gpu_ms must contain 1 to {MAX_RECEIPT_PASSES} named pass rows."
+        )
+    seen: set[str] = set()
+    measured_main = False
+    passes = []
+    for index, row in enumerate(rows):
+        label = f"passes_gpu_ms[{index}]"
+        name = row.get("pass") if isinstance(row, dict) else None
+        if not isinstance(name, str) or (match := _SCOPED_PASS.fullmatch(name)) is None:
+            raise AaaError("bad_perf_receipt", f"{label}.pass must be a viewport or frame scope and a pass name.")
+        require(name not in seen, f"{label}.pass duplicates a previous row.")
+        seen.add(name)
+        median, p95, samples = row.get("median"), row.get("p95"), row.get("frames")
+        require(timing(median), f"{label}.median must be finite nonnegative GPU milliseconds.")
+        require(timing(p95) and p95 >= median, f"{label}.p95 must be finite and at least the median.")
+        require(count(samples) and samples <= gpu_frames, f"{label}.frames must be between 1 and gpu_frames.")
+        require(samples != 1 or median == p95, f"{label} with one sample must have the same median and p95.")
+        measured_main |= match[1] == main and p95 > 0
+        passes.append({"pass": name, "median": median, "p95": p95, "frames": samples})
+    require(measured_main, "perf.main_viewport must have at least one pass with positive measured GPU time.")
+    for name in required_passes:
+        require(name in seen, f"Missing required pass: {name!r}.")
+
+    provenance = (
+        "run_id",
+        "revision",
+        "engine",
+        "engine_hash",
+        "engine_sha256",
+        "debug_build",
+        "scene",
+        "quality",
+        "renderer",
+        "rendering_driver",
+        "display_server",
+        "render_size",
+    )
+    condition_keys = ("during", "route", "route_actual", "seconds", "spot", "overrides", "vsync", "max_fps")
+    return {
+        "ok": True,
+        "status": PASS,
+        "run": {key: run[key] for key in provenance}
+        | {"hardware": {key: hardware[key] for key in ("gpu", "gpu_api", "gpu_driver", "gpu_is_software")}},
+        "conditions": {
+            key: settings[key]
+            for key in condition_keys
+            if key in settings and (key != "route_actual" or during == "route")
+        },
+        "frames": frames,
+        "gpu_frames": gpu_frames,
+        "main_viewport": main,
+        "passes_gpu_ms": passes,
+    }
+
+
 def read_record(run: dict[str, Any], perf: dict[str, Any]) -> Record:
     """A run's record from its description (``run``) and its perf summary, as in the run's perf.json."""
     hardware = run.get("hardware", {})

@@ -68,6 +68,7 @@ review), 2 usage error or missing tool.
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP highest passing 0.05, LPIPS 0.013: both pass the pool's run-to-run noise and fail the Sun at half energy in every view the sun reaches, see "Approved baselines") |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
 | `aaa baseline list` | The approved frames and where they came from |
+| `aaa perf-receipt PERF_JSON [--require-pass NAME]...` | Validate one native `--perf` receipt and print its provenance and per-pass median/p95 in JSON. Exit 0 for a valid receipt, 1 for missing or invalid evidence. See “Native performance receipt” |
 | `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
@@ -337,6 +338,37 @@ few runs fit the same defaults. All of this is one scene on one GPU: a scene wit
 temporal effects) or another GPU needs its own `--threshold`. In the one measured run, the dimmer sun passed on every metric in the
 two views it does not reach (SSIM 0.996 and 0.992, FLIP within 0.010 of the default in the materials view); no test
 holds that. `tests/test_integration.py` holds the five sunlit views and a repeat run to the defaults.
+
+## Native performance receipt
+
+On an available native GPU, use the pinned editor and take one serial measurement of the reference scene.
+
+```sh
+aaa playtest --scene res://slices/pool/pool.tscn --route walkthrough --perf 30 --quality high --resolution 2560x1440 --no-shots
+aaa perf-receipt artifacts/runs/RUN/perf.json
+```
+
+Replace `RUN` with the ID from the playtest output. Keep the original `perf.json`, `result.json` and `godot.log` with the
+full engine and scene source SHAs. Compare the reported settings with the intended run settings. Repeat
+`--require-pass 'viewport 0/Render Opaque Pass'` with exact scoped names when the scene requires specific passes.
+
+The validator reads at most 16 MiB and accepts at most 8,192 pass rows. It checks the editor SHA-256 and engine
+revision, project revision, renderer and graphics backend, GPU and API version, OS-reported driver name and version,
+resolved route, preset, actual render size and other recorded settings. It preserves each pass’s sample count,
+median and p95. Vulkan, D3D12 and Metal receipts can qualify when the GPU and driver provenance checks pass.
+The recorded mode must agree with the run conditions. A route must succeed, and an explicit route name must match
+the resolved name. An empty route request selects the default route.
+
+Receipts with raw samples must include finite frame and GPU timestamp arrays that match their recorded counts and
+contain positive measured time. Each pass must have a name, finite nonnegative timings, and the same median and p95
+if it has only one sample. The main viewport must have positive GPU time. An individual timestamp can legitimately
+round to zero. A short capture can produce percentiles with few samples, so keep the counts with the evidence.
+
+The harness queries the OS adapter driver and hashes the editor after timing finishes. Driver reporting is available
+on supported non-headless Linux/BSD and Windows configurations. On Linux/BSD it depends on the OS’s driver lookup
+and tools such as `lspci` and `modinfo`. Older, headless, software-rendered or unversioned-driver receipts fail with
+`bad_perf_receipt`. A receipt verdict covers one artifact’s recorded evidence. Budget and baseline judgments still
+come from `aaa perf-gate`.
 
 ## Performance gate
 

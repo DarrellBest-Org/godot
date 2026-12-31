@@ -658,6 +658,12 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--note", default="", help="what was checked")
     baseline_commands.add_parser("list", help="the approved baselines")
 
+    receipt = commands.add_parser("perf-receipt", help="validate native GPU evidence in one --perf artifact")
+    receipt.add_argument("receipt", metavar="PERF_JSON", help="perf.json from a completed --perf run")
+    receipt.add_argument(
+        "--require-pass", action="append", default=[], metavar="NAME", help="require an exact scoped pass"
+    )
+
     gate = commands.add_parser(
         "perf-gate",
         help="hold --perf runs to the scene's budget and approved baseline: exit 0 pass, 1 fail, 3 cannot tell",
@@ -954,6 +960,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         if args.baseline_command == "approve":
             return platform.baseline_approve(args.run, args.view, args.note)
         return platform.baseline_list()
+    if args.command == "perf-receipt":
+        return platform.perf_receipt(args.receipt, args.require_pass)
     if args.command == "perf-gate":
         setup = {
             "seconds": args.perf,
