@@ -437,6 +437,21 @@ def test_the_sorter_follows_the_scene_and_gives_the_offsets_back(settings: Setti
     assert "SCRIPT ERROR" not in run.output, run.output[-2000:]
 
 
+@pytest.mark.godot
+def test_the_glass_slice_sorts_its_own_panes(settings: Settings) -> None:
+    script = Path(__file__).parent / "gdscripts" / "glass_slice_order.gd"
+    command = [str(settings.require_godot()), "--headless", "--path", str(settings.require_project())]
+    run = process.run([*command, "--script", str(script)], timeout=120)
+    marker = "BUILD GLASSSLICE "
+    views = json.loads(run.lines_with(marker)[0][len(marker) :])
+    print(json.dumps(views))
+    assert len(views) == 6, run.output[-2000:]
+    for name, order in views.items():
+        assert len(order) == 14, (name, order)  # eight sample panes, green and amber, two bottles, two window panes
+        assert order.index("Green") < order.index("Amber"), (name, order)
+    assert "SCRIPT ERROR" not in run.output, run.output[-2000:]
+
+
 def _checkers(folder: Path) -> str:
     """Coloured squares 0.125 m wide with edges softened over 1 cm, on a 2.4 m board."""
     n, metres = 1536, 2.4

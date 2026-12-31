@@ -4,6 +4,7 @@
 [ext_resource type="Material" path="res://materials/glass_bottle.tres" id="2_u0c8c"]
 [ext_resource type="Material" path="res://materials/glass_window.tres" id="3_fy2pk"]
 [ext_resource type="Material" path="res://materials/water_clear.tres" id="4_1c4pe"]
+[ext_resource type="Script" uid="uid://beywnb7g7y8ty" path="res://addons/aaa_render/glass_sorter.gd" id="5_sort1"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_tb8m8"]
 sky_top_color = Color(0.32, 0.5, 0.8, 1)
@@ -689,6 +690,9 @@ mesh = SubResource("BoxMesh_wc7v2")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 1.4)
 material_override = ExtResource("4_1c4pe")
 mesh = SubResource("PlaneMesh_w1nj7")
+
+[node name="GlassSorter" type="Node" parent="." unique_id=1480266317]
+script = ExtResource("5_sort1")
 
 [node name="view_1_all" type="Camera3D" parent="." unique_id=152009121 groups=["aaa_view"]]
 transform = Transform3D(1, 0, 0, 0, 0.988012, 0.15437692, 0, -0.15437692, 0.988012, 0, 1.5, 4.2)

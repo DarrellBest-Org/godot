@@ -1572,7 +1572,7 @@ panes seen off to the side mix in the wrong order and pop as the camera moves. `
 (`addons/aaa_render/glass_sorter.gd`) is a node that draws them in their true order. Put it under the panes' parent, or
 set `root`; call `refresh()` after adding glass. It finds a plane between every two panes and keeps the pane on the
 camera's side in front, through `sorting_offset`, which it gives back when removed. No engine change, and moving panes
-are followed. No kit or slice uses it yet.
+are followed. `slices/glass` uses it; no kit does yet.
 
 Check (`addons/aaa_render/glass_dolly_check.gd`, `tests/test_glass.py`): the camera slides 1.2 m past 50 overlapping
 tinted panes in five layers, 30 frames of 320 x 180. Each frame is drawn twice from the same camera, as sorted and in

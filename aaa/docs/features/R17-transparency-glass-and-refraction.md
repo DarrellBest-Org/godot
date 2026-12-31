@@ -1,6 +1,6 @@
 # R17 Transparency, glass and refraction (added 2026-12-21)
 
-**Rating: 44 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
+**Rating: 40 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
 
 **Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug. Built: thickness-aware refraction (Snell within 0.01 px), Beer-Lambert absorption, frosted blur, dispersion, Fresnel and procedural grime, SSIM 0.93 to 0.99 against Cycles on single panes. Two panes in a row still look wrong (needs an engine change), 50 panes over a dolly pop 0 times with `AaaGlassSorter` (5 without it), other transparents are not refracted through glass, no GPU numbers, not yet used in the pool.
 
@@ -42,7 +42,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - **Not yet:** No kit or slice but `slices/glass` uses the new materials. PASS-MS is unmeasured (no GPU).
 - **Gap to 100:** OIT (panes that cut through each other or overlap in a ring, and glass among other transparents);
   glass seen through glass (two thick panes double hard edges, two deep colours mix wrongly); condensation;
-  transparency in RT effects; fog in front of a pane's reflection; the sorter in a real slice.
+  transparency in RT effects; fog in front of a pane's reflection; the sorter in the pool and hall.
 
 ## How it gets built
 
