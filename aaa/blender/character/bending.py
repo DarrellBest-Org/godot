@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+import chest
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator
 from scipy.ndimage import gaussian_filter1d
@@ -490,6 +491,7 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
     return out
 
 
+RAISED = ("arm_level", "arm_up", "arm_front")  # what the breast goes along with
 OPEN = 45.0  # degrees up to which the skin behind a knee has an open outline
 ELBOW = {"hinge": True, "wide": 1.5, "face": 0.75, "broad": 5.0, "crease": True}
 KNEE = {"hinge": True, "wide": 2.5, "face": 0.82, "shin": True, "broad": 8.0, "crease": True}
@@ -604,6 +606,11 @@ def shapes(
             at = joint(here, own, share[skin], rests[rig[0].index(bone)], near)
             shape = Shape(bone, at.turn, np.zeros_like(points), share, np.zeros(len(points)))
             goal = bent(here, at, own, near)
+            if bend.name in RAISED and side + "Shoulder" in rig[0]:
+                collar = rig[0].index(side + "Shoulder")
+                whole = weights[skin, collar], share[skin]
+                girdle = chest.Girdle(mirror, rests[collar][:3, 3], at.centre, at.down, *whole)
+                goal = goal + chest.lifted(own, faces, goal, at.turn, girdle)
             off = goal - straight(own, at)
             pull = np.zeros_like(points)
             pull[skin] = off
