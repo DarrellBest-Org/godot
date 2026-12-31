@@ -21,6 +21,7 @@ var _server := TCPServer.new()
 var _peers: Array[Peer] = []
 var _token: PackedByteArray
 var _session: RefCounted
+var _busy := false  # an edit takes some frames; the next request waits for it
 
 
 func _init(token: String, session: RefCounted) -> void:
@@ -49,12 +50,18 @@ func poll() -> void:
 		peer.stream = _server.take_connection()
 		_peers.append(peer)
 	for peer: Peer in _peers.duplicate():
+		if _busy:
+			return
 		if _serve(peer):
-			peer.stream.disconnect_from_host()
-			_peers.erase(peer)
+			_close(peer)
 
 
-## True when this connection is finished with.
+func _close(peer: Peer) -> void:
+	peer.stream.disconnect_from_host()
+	_peers.erase(peer)
+
+
+## True when this connection is finished with; one with a request closes when that is answered.
 func _serve(peer: Peer) -> bool:
 	peer.stream.poll()
 	if peer.stream.get_status() != StreamPeerTCP.STATUS_CONNECTED:
@@ -69,10 +76,17 @@ func _serve(peer: Peer) -> bool:
 		_reply(peer, null, _error("too_long", "a request is one line of at most %d bytes" % MAX_LINE))
 		return true
 	_answer(peer, peer.received.slice(0, end).get_string_from_utf8())
-	return true
+	return false
 
 
 func _answer(peer: Peer, line: String) -> void:
+	_busy = true
+	await _handle(peer, line)
+	_busy = false
+	_close(peer)
+
+
+func _handle(peer: Peer, line: String) -> void:
 	var json := JSON.new()  # JSON.parse_string would print the line's error to the log
 	if json.parse(line) != OK or not json.data is Dictionary:
 		return _reply(peer, null, _error("bad_request", "expected one JSON object"))
@@ -84,7 +98,7 @@ func _answer(peer: Peer, line: String) -> void:
 	var id: Variant = request.get("id")
 	request.erase("token")
 	request.erase("id")
-	var result: Variant = _session.call(&"handle", request)
+	var result: Variant = await _session.call(&"handle", request)
 	if not result is Dictionary or (result as Dictionary).is_empty():  # a script error ends a function early
 		result = _error("op_failed", "the operation stopped on a script error: see the editor's log")
 	_reply(peer, id, result)

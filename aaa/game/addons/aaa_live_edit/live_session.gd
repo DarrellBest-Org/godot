@@ -2,10 +2,14 @@
 extends RefCounted
 ## The operations of live edit on the one scene its session was opened for.
 ##
-## `create` and `move` are transactions on one object: validate, apply, compare what the scene would now save with what
-## it would have saved before, and only then enter the editor's undo history. Whatever else changed (a tool script that
-## moved the node back, or touched another node) means undo could not restore the scene, so the edit is taken back and
-## the history never sees it. Undo and redo go through the editor's own menu, as a person's Ctrl+Z does, and only for
+## `create` and `move` are transactions on one object: validate, apply, let the scene react for some frames, compare what
+## it would now save with what it would have saved before, and only then enter the editor's undo history. Whatever else
+## changed (a tool script that moved the node back, or touched another node) means undo could not restore the scene, so
+## the edit is taken back and the history never sees it.
+##
+## A script may react later than that. So the session also remembers the scene it last verified for the place the undo
+## history is at: when the scene differs and the history has not moved, something changed it unrecorded, and nothing is
+## edited, undone or saved from then on. Undo and redo go through the editor's own menu, as a person's Ctrl+Z does, and only for
 ## an action of this session that is next in line, so an agent never undoes someone else's work.
 
 const Snapshot := preload("res://addons/aaa_live_edit/scene_snapshot.gd")
@@ -28,11 +32,14 @@ const TYPES: PackedStringArray = [
 	"StaticBody3D", "Area3D", "CollisionShape3D", "ReflectionProbe", "Decal", "Path3D",
 ]
 const GLOBAL_HISTORY := EditorUndoRedoManager.GLOBAL_HISTORY
+## How long the scene gets to react to an edit before it is checked: deferred calls, and scripts that wait a frame or two.
+const SETTLE_FRAMES := 5
 const MAX_CHILDREN := 200
 const MAX_NAME := 128
 
 var _scene_path: String
 var _undo_redo: EditorUndoRedoManager
+var _verified := {}  # "place": _place_in_history(), "revision": what the scene was there
 var _transactions := {}  # id -> {"action": name in the history, "before": revision, "after": revision, "global": version}
 
 
@@ -55,20 +62,28 @@ func handle(request: Dictionary) -> Dictionary:
 	var root := EditorInterface.get_edited_scene_root()
 	if root == null or root.scene_file_path != _scene_path:
 		return _error("wrong_scene", "the editor shows another scene now: switch back to %s" % _scene_path)
+	var current := Snapshot.take(root)
+	if _verified.get("place") != _place_in_history(root):  # the start, or a person edited, undid or reloaded
+		_verify(root, current.revision)
+	if request["op"] == "state":
+		return _state(root, request, current)
+	if _is_unrecorded(current):
+		return _error("unrecorded_change", "something (a tool script?) changed the scene outside its undo history: "
+				+ "reload the scene in the editor, or stop with discard")
 	match request["op"]:
-		"state": return _state(root, request)
-		"create": return _create(root, request)
-		"move": return _move(root, request)
-		"undo": return _step(root, request, true)
-		"redo": return _step(root, request, false)
-		"save": return _save(root)
+		"create": return await _create(root, request, current)
+		"move": return await _move(root, request, current)
+		"undo": return await _step(root, request, true)
+		"redo": return await _step(root, request, false)
+		"save": return _save(root, current)
 	return _error("bad_request", "no such op")
 
 
 # --- operations ----------------------------------------------------------------------------------------
 
-func _state(root: Node, request: Dictionary) -> Dictionary:
-	var state := _summary(Snapshot.take(root))
+func _state(root: Node, request: Dictionary, current: Snapshot) -> Dictionary:
+	var state := _summary(current)
+	state["unrecorded_change"] = _is_unrecorded(current)
 	var selected: Array[Dictionary] = []
 	for node in EditorInterface.get_selection().get_selected_nodes():
 		if node == root or root.is_ancestor_of(node):
@@ -83,7 +98,7 @@ func _state(root: Node, request: Dictionary) -> Dictionary:
 	return state
 
 
-func _create(root: Node, request: Dictionary) -> Dictionary:
+func _create(root: Node, request: Dictionary, before: Snapshot) -> Dictionary:
 	var parent := _find(root, request["parent"])
 	var node_name: String = request["name"]
 	if parent == null:
@@ -96,7 +111,6 @@ func _create(root: Node, request: Dictionary) -> Dictionary:
 		return _error("bad_name", "name must be 1 to %d characters without any of . : @ / \" %%" % MAX_NAME)
 	if parent.has_node(NodePath(node_name)):
 		return _error("name_taken", "the parent already has a child of that name")
-	var before := Snapshot.take(root)
 	var refused := _refuse(before, request)
 	if not refused.is_empty():
 		return refused
@@ -108,14 +122,18 @@ func _create(root: Node, request: Dictionary) -> Dictionary:
 	parent.add_child(node)
 	if is_instance_valid(node) and node.get_parent() == parent:
 		node.owner = root
-	var after := Snapshot.take(root)
 	var path := node_name if parent == root else "%s/%s" % [root.get_path_to(parent), node_name]
-	if not is_instance_valid(node) or not _changed_only(before, after, path) or node.transform != wanted:
+	await _settle()
+	if not is_instance_valid(root):
+		return _scene_closed()
+	var after := Snapshot.take(root)
+	if not _is_edited(root) or not is_instance_valid(node) or not _changed_only(before, after, path) \
+			or node.transform != wanted:
 		if is_instance_valid(node):
 			if node.get_parent() != null:
 				node.get_parent().remove_child(node)
 			node.free()
-		return _rolled_back(root, before)
+		return await _rolled_back(root, before)
 
 	var action := "Agent: create %s [%s]" % [node_name, request["transaction"]]
 	_undo_redo.create_action(action, UndoRedo.MERGE_DISABLE, root)
@@ -126,7 +144,7 @@ func _create(root: Node, request: Dictionary) -> Dictionary:
 	return _commit(root, request, action, before, after, null, _describe(root, node))
 
 
-func _move(root: Node, request: Dictionary) -> Dictionary:
+func _move(root: Node, request: Dictionary, before: Snapshot) -> Dictionary:
 	var found := _find(root, request["node"])
 	if found == null:
 		return _no_node("node")
@@ -137,7 +155,6 @@ func _move(root: Node, request: Dictionary) -> Dictionary:
 		return _error("not_editable", "the node is inside an instanced scene: edit that scene instead")
 	if node.has_meta(&"_edit_lock_"):
 		return _error("locked", "someone locked that node in the editor")
-	var before := Snapshot.take(root)
 	var refused := _refuse(before, request)
 	if not refused.is_empty():
 		return refused
@@ -154,12 +171,15 @@ func _move(root: Node, request: Dictionary) -> Dictionary:
 	if wanted == old:
 		return _error("no_change", "the node is already there")
 	node.transform = wanted
+	await _settle()
+	if not is_instance_valid(root):
+		return _scene_closed()
 	var after := Snapshot.take(root)
-	if not is_instance_valid(node) or node.transform != wanted \
-			or not _changed_only(before, after, str(root.get_path_to(node))):
+	if not _is_edited(root) or not is_instance_valid(node) or node.transform != wanted \
+			or not _changed_only(before, after, described["path"]):
 		if is_instance_valid(node):
 			node.transform = old
-		return _rolled_back(root, before)
+		return await _rolled_back(root, before)
 
 	var action := "Agent: move %s [%s]" % [node.name, request["transaction"]]
 	_undo_redo.create_action(action, UndoRedo.MERGE_DISABLE, root)
@@ -171,7 +191,7 @@ func _move(root: Node, request: Dictionary) -> Dictionary:
 func _step(root: Node, request: Dictionary, back: bool) -> Dictionary:
 	var verb := "undo" if back else "redo"
 	var history := _history(root)
-	var index := -1 if history == null else history.get_current_action() + (0 if back else 1)
+	var index := history.get_current_action() + (0 if back else 1)
 	var next := "" if index < 0 or index >= history.get_history_count() else history.get_action_name(index)
 	var id := ""
 	for candidate: String in _transactions:
@@ -183,25 +203,30 @@ func _step(root: Node, request: Dictionary, back: bool) -> Dictionary:
 	# The editor's undo takes the newest action of the scene and of the project-wide history.
 	if _undo_redo.get_history_undo_redo(GLOBAL_HISTORY).get_version() != transaction["global"]:
 		return _error("not_next", "something project-wide was edited since: %s it in the editor first" % verb)
-	var start := Snapshot.take(root)
-	if start.revision != transaction["after" if back else "before"]:
-		return _error("stale_revision", "the scene was changed outside the undo history since that transaction")
+	var expected: String = transaction["before" if back else "after"]
 	var version := history.get_version()
 	if not _press("ui_undo" if back else "ui_redo") or history.get_version() == version:
 		return _error("editor_busy", "the editor did not %s: is a mouse button held or a dialog open?" % verb)
+	_verify(root, expected)  # what has to be there now: if it is not, nothing more is done with this scene
+	await _settle()
+	if not is_instance_valid(root):
+		return _scene_closed()
 	var now := Snapshot.take(root)
-	if now.revision != transaction["before" if back else "after"]:
+	if now.revision != expected:
 		return _error("%s_mismatch" % verb, "the editor's %s did not give the recorded scene back" % verb)
 	var result := _summary(now)
 	result["transaction"] = id
 	return result
 
 
-func _save(root: Node) -> Dictionary:
+func _save(root: Node, before: Snapshot) -> Dictionary:
 	var error := EditorInterface.save_scene()
 	if error != OK or _is_dirty():
 		return _error("save_failed", "the editor did not save the scene: %s" % error_string(error))
-	return _summary(Snapshot.take(root))
+	var saved := Snapshot.take(root)
+	if saved.revision != before.revision:
+		return _error("save_failed", "the scene changed while it was saved: read the state and compare the file")
+	return _summary(saved)
 
 
 # --- transactions --------------------------------------------------------------------------------------
@@ -219,18 +244,42 @@ func _changed_only(before: Snapshot, after: Snapshot, path: String) -> bool:
 	return after.changed_since(before) == PackedStringArray([path]) and after.keeps_order_of(before)
 
 
+func _settle() -> void:
+	for _i in SETTLE_FRAMES:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+
+
+## Remembers what the scene is at this place in its history.
+func _verify(root: Node, revision: String) -> void:
+	_verified = {"place": _place_in_history(root), "revision": revision}
+
+
+func _is_unrecorded(current: Snapshot) -> bool:
+	return current.revision != _verified["revision"]
+
+
+## Different after every action, undo, redo and reload of the scene.
+func _place_in_history(root: Node) -> Array:
+	var history := _history(root)
+	return [root.get_instance_id(), history.get_version(), history.get_current_action_name()]
+
+
 ## Enters what was already applied into the scene's history, without applying it again.
 func _commit(root: Node, request: Dictionary, action: String, before: Snapshot, after: Snapshot, was: Variant,
 		now: Dictionary) -> Dictionary:
 	_undo_redo.commit_action(false)
 	_transactions[request["transaction"]] = {"action": action, "before": before.revision, "after": after.revision,
 			"global": _undo_redo.get_history_undo_redo(GLOBAL_HISTORY).get_version()}
+	_verify(root, after.revision)
 	var result := _summary(after)
 	result.merge({"transaction": request["transaction"], "previous_revision": before.revision, "before": was, "after": now})
 	return result
 
 
 func _rolled_back(root: Node, before: Snapshot) -> Dictionary:
+	await _settle()  # what reacted to the edit may react to taking it back
+	if not is_instance_valid(root):
+		return _scene_closed()
 	var restored: bool = Snapshot.take(root).revision == before.revision
 	var failure := _error("edit_not_isolated", "the scene did not take the edit as asked, or something else changed "
 			+ "with it (a tool script?), so undo could not have restored it. "
@@ -241,10 +290,14 @@ func _rolled_back(root: Node, before: Snapshot) -> Dictionary:
 
 # --- the editor ----------------------------------------------------------------------------------------
 
-## The undo history of the scene, or null while it has none.
 func _history(root: Node) -> UndoRedo:
-	var id := _undo_redo.get_object_history_id(root)
-	return null if _transactions.is_empty() else _undo_redo.get_history_undo_redo(id)
+	EditorInterface.get_unsaved_scenes()  # makes the history of a scene nobody has edited yet
+	return _undo_redo.get_history_undo_redo(_undo_redo.get_object_history_id(root))
+
+
+## False once another scene's tab was chosen: histories and undo are about the edited scene only.
+static func _is_edited(root: Node) -> bool:
+	return EditorInterface.get_edited_scene_root() == root
 
 
 func _is_dirty() -> bool:
@@ -343,6 +396,10 @@ static func _is_id(text: String) -> bool:
 
 static func _no_node(field: String) -> Dictionary:
 	return _error("no_node", "%s names no node of this scene: it may have been renamed, moved or deleted" % field)
+
+
+static func _scene_closed() -> Dictionary:
+	return _error("wrong_scene", "the scene was closed or reloaded during the operation")
 
 
 static func _error(code: String, message: String) -> Dictionary:

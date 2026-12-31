@@ -180,10 +180,15 @@ it creates and moves single 3D nodes. For everything else there is `scene_edit`,
 
 - **Revision:** a digest of what the scene would save. Give the one you last read as `revision` and an edit is refused
   (`stale_revision`) if anything changed since. A built-in resource counts by its id, not its contents.
-- **All or nothing:** after an edit the scene is compared with what it was. If anything but that node changed, or it
+- **All or nothing:** after an edit the scene gets five frames to react, then it is compared with what it was. If anything but that node changed, or it
   did not end up as asked (a tool script moved it back), the edit is taken back, never enters the undo history and
   fails with `edit_not_isolated`. `rollback` is `restored`, or `failed` when a script changed something that cannot be
-  put back. A script that reacts a frame later is not seen.
+  put back.
+- **Changes nobody recorded:** if the scene later differs although nothing entered its undo history (a script that
+  reacted after those frames, or a rollback that failed), `state` says `unrecorded_change` and create, move, undo, redo
+  and save are refused with that code, so such a change never reaches the file through this session. Reload the scene
+  in the editor or stop with `discard`. If a person edits or undoes something first, the scene as it is then becomes
+  the new starting point: that work is theirs to judge. A scene whose tool scripts keep changing what it saves cannot be edited.
 - **Undo** never touches someone else's work: if the newest action in the scene, or in the project-wide history, is
   not the session's, it is refused with `not_next`.
 - **Receipt:** `artifacts/runs/<session>/receipt.json` has every action except `state`: number, time, input, outcome or

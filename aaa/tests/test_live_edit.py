@@ -66,6 +66,8 @@ func _process(_delta: float) -> void:
 			history.add_do_method(ProjectSettings, "set_setting", "person/x", 1)
 			history.add_undo_method(ProjectSettings, "set_setting", "person/x", null)
 			history.commit_action()
+		"reload":
+			EditorInterface.reload_scene_from_path(root.scene_file_path)
 		"other_scene":
 			EditorInterface.open_scene_from_path(order["node"])
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(ORDERS))
@@ -98,6 +100,32 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and is_inside_tree():
 		get_node("../Crate").position = position
 """
+# These react later: at the end of the frame, two frames on, or long after the edit was answered. `meddles` picks the
+# neighbour over the node itself; each reaction moves it further, so nothing puts it back.
+LATE = """@tool
+extends Node3D
+
+@export var frames := 0
+@export var seconds := 0.0
+@export var meddles := false
+
+func _init() -> void:
+	set_notify_local_transform(true)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and is_inside_tree() and position.x > 1.0:
+		_react.call_deferred()
+
+func _react() -> void:
+	for _i in frames:
+		await get_tree().process_frame
+	if seconds > 0.0:
+		await get_tree().create_timer(seconds).timeout
+	if meddles:
+		get_node("../Crate").position.y += 1.0
+	elif position.x > 1.0:
+		position.x = 1.0
+"""
 
 SCENE = """[gd_scene format=3]
 
@@ -105,6 +133,7 @@ SCENE = """[gd_scene format=3]
 [ext_resource type="Script" path="res://snapper.gd" id="2"]
 [ext_resource type="Script" path="res://picky.gd" id="3"]
 [ext_resource type="Script" path="res://meddler.gd" id="5"]
+[ext_resource type="Script" path="res://late.gd" id="6"]
 
 [sub_resource type="BoxMesh" id="box"]
 size = Vector3(1, 2, 3)
@@ -132,6 +161,22 @@ script = ExtResource("3")
 
 [node name="Meddler" type="Node3D" parent="."]
 script = ExtResource("5")
+
+[node name="SnapsDeferred" type="Node3D" parent="."]
+script = ExtResource("6")
+
+[node name="SnapsAfterFrames" type="Node3D" parent="."]
+script = ExtResource("6")
+frames = 2
+
+[node name="MeddlesDeferred" type="Node3D" parent="."]
+script = ExtResource("6")
+meddles = true
+
+[node name="MeddlesMuchLater" type="Node3D" parent="."]
+script = ExtResource("6")
+seconds = 1.0
+meddles = true
 """
 PROP = """[gd_scene format=3]
 
@@ -203,6 +248,7 @@ def imported(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "snapper.gd": SNAPPER,
         "picky.gd": PICKY,
         "meddler.gd": MEDDLER,
+        "late.gd": LATE,
     }
     for name, text in files.items():
         (project / name).write_text(text, encoding="utf-8")
@@ -283,6 +329,52 @@ def test_an_edit_a_tool_script_interferes_with_is_taken_back(desk: Desk) -> None
 
 
 @pytest.mark.godot
+def test_a_reaction_a_moment_later_is_caught_and_taken_back(desk: Desk) -> None:
+    file = desk.project / "level.tscn"
+    desk.ask("save")
+    before, saved_bytes = desk.mark(), file.read_bytes()
+    for node in ("SnapsDeferred", "SnapsAfterFrames"):
+        error = desk.refused("move", node=node, position=[3, 0, 0])
+        assert (error.code, error.details["rollback"]) == ("edit_not_isolated", "restored"), node
+        assert desk.mark() == before, node
+    assert desk.refused("undo").code == "not_next"
+    desk.ask("save")
+    assert file.read_bytes() == saved_bytes, "a rolled back edit leaves nothing to save"
+
+
+@pytest.mark.godot
+def test_what_could_not_be_rolled_back_is_never_built_on_or_saved(desk: Desk) -> None:
+    error = desk.refused("move", node="MeddlesDeferred", position=[3, 0, 0])
+    assert (error.code, error.details["rollback"]) == ("edit_not_isolated", "failed")
+    assert desk.ask("state")["unrecorded_change"] is True
+    assert desk.refused("move", node="Shelf", position=[1, 0, 0]).code == "unrecorded_change"
+    assert desk.refused("save").code == "unrecorded_change"
+    assert (desk.project / "level.tscn").read_text(encoding="utf-8") == SCENE
+    desk.person("reload")
+    assert desk.mark() == (desk.started["state"]["revision"], False)
+    assert desk.ask("move", node="Shelf", position=[1, 0, 0])["dirty"] is True
+
+
+@pytest.mark.godot
+def test_a_reaction_long_after_the_edit_blocks_the_session(desk: Desk) -> None:
+    moved = desk.ask("move", node="MeddlesMuchLater", position=[3, 0, 0])
+    deadline = time.monotonic() + 20
+    while desk.ask("state")["revision"] == moved["revision"]:
+        assert time.monotonic() < deadline, "the script never reacted"
+        time.sleep(0.1)
+    assert desk.ask("state")["unrecorded_change"] is True
+    for op, fields in (
+        ("move", {"node": "Shelf", "position": [1, 0, 0]}),
+        ("create", {"parent": ".", "type": "Node3D", "name": "New"}),
+        ("undo", {}),
+        ("save", {}),
+    ):
+        assert desk.refused(op, **fields).code == "unrecorded_change", op
+    assert (desk.project / "level.tscn").read_text(encoding="utf-8") == SCENE
+    assert desk.editor.stop(desk.session, discard=True)["discarded"] == [LEVEL]
+
+
+@pytest.mark.godot
 def test_stale_and_wrong_targets_change_nothing(desk: Desk) -> None:
     first = desk.ask("state")["revision"]
     desk.person("rename", "Crate", "Box")
@@ -324,7 +416,7 @@ def test_someone_elses_work_is_never_undone(desk: Desk) -> None:
     assert desk.refused("undo", transaction=second["transaction"]).code == "not_next"
     third = desk.ask("move", node="Crate", position=[0, 3, 0])
     desk.person("silent_rename", "Rack", "Shelf")
-    assert desk.refused("undo", transaction=third["transaction"]).code == "stale_revision"
+    assert desk.refused("undo", transaction=third["transaction"]).code == "unrecorded_change"
 
     desk.person("other_scene", "res://prop.tscn")
     assert desk.refused("move", node="Inside", position=[1, 1, 1]).code == "wrong_scene"

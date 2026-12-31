@@ -1,8 +1,8 @@
 # T1 Agent control (CLI and MCP)
 
-**Rating: 71 / 100.** Goal: 100. Agents build, play, inspect and fix a project end to end.
+**Rating: 68 / 100.** Goal: 100. Agents build, play, inspect and fix a project end to end.
 
-**Rating basis:** No stock agent tooling. Our CLI and MCP (merged) are the strongest part of the platform. Raised from 68 to 71 for the first slice of the live editor bridge (issue #444): two transactions on one 3D node with undo, and receipts that replay (`tests/test_live_edit.py`). They lose points because almost all editor operations are still out of its reach, live games save no traces, and no Codex agent has been recorded using it.
+**Rating basis:** No stock agent tooling. Our CLI and MCP (merged) are the strongest part of the platform. The first slice of the live editor bridge (issue #444: two transactions on one 3D node with undo, and receipts that replay) does not change the rating before its Codex acceptance run. They lose points because almost all editor operations are still out of its reach, live games save no traces, and no Codex agent has been recorded using it.
 
 ## What 100 looks like
 
