@@ -368,7 +368,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T7 | [Engine builds and releases](aaa/docs/features/T7-engine-builds-and-releases.md) | 25 | Tools |
 | T8 | [Engine (C++) changes](aaa/docs/features/T8-engine-c-changes.md) | 25 | Engine C++ |
 | T9 | [Platforms](aaa/docs/features/T9-platforms.md) | 55 | Tools |
-| T10 | [Asset pipeline and interchange](aaa/docs/features/T10-asset-pipeline-and-interchange.md) (new) | 50 | GDExtension |
+| T10 | [Asset pipeline and interchange](aaa/docs/features/T10-asset-pipeline-and-interchange.md) (new) | 50 | Tools |
 | T11 | [Crash reporting and telemetry](aaa/docs/features/T11-crash-reporting-and-telemetry.md) (new) | 30 | Add-on |
 | T12 | [Automated QA bots](aaa/docs/features/T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](aaa/docs/features/T13-memory-and-load-budgets.md) (new) | 25 | Tools |

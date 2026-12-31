@@ -1,0 +1,72 @@
+{
+  "licence": "CC0-1.0",
+  "author": "DarrellBest-Org/godot contributors",
+  "source": "authored by tests/data/usd_reference/author.py",
+  "meshes": [
+    "/World/Floor",
+    "/World/Tower/Bricks",
+    "/World/Tower/Cap",
+    "/World/TwoTone",
+    "/World/Drum",
+    "/World/Fern",
+    "/World/Panel",
+    "/World/Window",
+    "/World/Rainbow",
+    "/World/Plain",
+    "/World/Ball",
+    "/World/CrateLeft/Body",
+    "/World/CrateRight/Body",
+    "/World/CrateMirrored/Body",
+    "/World/Pebbles[0]/Pebble",
+    "/World/Pebbles[1]/Pebble",
+    "/World/Pebbles[2]/Pebble"
+  ],
+  "excluded": {
+    "/World/Hidden": "invisible",
+    "/World/Proxy": "purpose guide"
+  },
+  "materials": {
+    "/World/Looks/Tiles": [
+      "/World/Floor"
+    ],
+    "/World/Looks/Brick": [
+      "/World/Tower/Bricks"
+    ],
+    "/World/Looks/Stone": [
+      "/World/Tower/Cap",
+      "/World/Pebbles[0]/Pebble",
+      "/World/Pebbles[1]/Pebble",
+      "/World/Pebbles[2]/Pebble"
+    ],
+    "/World/Looks/RedPlastic": [
+      "/World/TwoTone",
+      "/World/Ball"
+    ],
+    "/World/Looks/Metal": [
+      "/World/TwoTone",
+      "/World/Drum"
+    ],
+    "/World/Looks/Leaf": [
+      "/World/Fern"
+    ],
+    "/World/Looks/Glow": [
+      "/World/Panel"
+    ],
+    "/World/Looks/Glass": [
+      "/World/Window"
+    ],
+    "/World/Looks/VertexPaint": [
+      "/World/Rainbow"
+    ],
+    "/World/CrateLeft/Looks/Paint_blue": [
+      "/World/CrateLeft/Body"
+    ],
+    "/World/CrateRight/Looks/Paint_green": [
+      "/World/CrateRight/Body",
+      "/World/CrateMirrored/Body"
+    ]
+  },
+  "no_material": [
+    "/World/Plain"
+  ]
+}

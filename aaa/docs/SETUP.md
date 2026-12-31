@@ -37,7 +37,7 @@ python3 -m venv ~/tools/bpyenv && ~/tools/bpyenv/bin/pip install bpy==5.2.6
 
 # The platform tools
 cd <repo>/aaa
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # dev includes usd-core (`aaa usd-import`); alone it is '.[usd]'
 
 # Machines without a display or GPU (cloud): a virtual display and software Vulkan
 sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1

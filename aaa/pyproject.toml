@@ -25,7 +25,9 @@ perceptual = [  # compare.py loads LPIPS' bundled weights by path; timm fetches 
     "lpips==0.1.4",
     "timm==1.0.32",
 ]
-dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
+# Pixar's own USD library, for `aaa usd-import`. About 150 MB installed, so only for those who need it.
+usd = ["usd-core>=26.5"]
+dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10", "usd-core>=26.5"]
 
 [project.scripts]
 aaa = "aaa_platform.cli:main"
@@ -62,5 +64,5 @@ exclude = ["src/aaa_platform/blender_scripts/"]
 
 [[tool.mypy.overrides]]
 # scikit-image, SciPy and pyloudnorm ship no type information.
-module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*", "lpips.*", "torch.*", "timm.*"]
+module = ["skimage.*", "scipy.*", "pyloudnorm.*", "flip_evaluator.*", "lpips.*", "torch.*", "timm.*", "pxr.*"]
 ignore_missing_imports = true
