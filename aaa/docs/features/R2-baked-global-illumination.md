@@ -27,7 +27,7 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- Every region of every reference view within 0.5 stop of Cycles at equal exposure (STOPS, `aaa reference`).
+- Every region of every reference view within 0.5 stop of Cycles at equal exposure (STOPS, `acceptance` in the `aaa reference` receipt).
 - FLIP mean 0.1 or less against the Cycles clay frame (FLIP, to build).
 - Pool MEDIUM bake 30 s or less, HIGH 300 s or less on RTX 3080 (`aaa bake` log).
 - 0 seam markers over 0.5 stop (LEAK, `aaa seams`).
@@ -42,7 +42,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** GPU lightmapper (`LightmapGI`), SH directional maps, lightmap probes. The bake is not script-bound.
-- **Ours:** `aaa bake` drives the editor's bake from the CLI (merged). MEDIUM bake 13 s on RTX 3080 (PR 10, merged). Every pool view within 1 stop of Cycles (PR 22, merged).
+- **Ours:** `aaa bake` drives the editor's bake from the CLI (merged). MEDIUM bake 13 s on RTX 3080 (PR 10, merged). Every pool view within 1 stop of Cycles (PR 22, merged),
+  measured with the overall brightness matched. The per-region numbers at equal exposure (#469) are still to be taken.
 - **Gap to 100:** Half a stop tighter, script-bound bake, MultiMesh in the bake, streaming, district scale.
 
 ## How it gets built

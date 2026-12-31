@@ -52,7 +52,7 @@ review), 2 usage error or missing tool.
 | `aaa stain [--seed N] [--out PNG] [--size W H] [--streaks 0..1]` | Procedural water stain from a leak (RGBA decal, leak at the top) |
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 profile (Types A, B, C) to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
-| `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
+| `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops, with the brightness matched and at equal exposure |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa audit [res://FOLDER ...] [--max-texture PX] [--max-materials N] [--max-texels-per-meter PX] [--no-cache] [--strict]` | Space- and time-waste audit (extends `aaa validate`, Godot-free with incremental cache): unused assets (computed paths listed as `unsure`, never `unused`), duplicate files, textures larger than they can show, missing mipmaps or VRAM compression, meshes without LODs, too many materials, scripts with empty `_process`/`_physics_process`. Each finding carries `size_bytes`, `savings_bytes`, `vram_savings_bytes` and `fix`; `--strict` exits 1 on any finding |
 | `aaa ui-audit res://SCENE.tscn [--expansion F] [--rendered] [--out DIR]` | Walks gamepad focus with D-pad events (unreachable controls, focus traps), tests popup close focus restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text for clipped labels, and draws `focus_map.png`; exit 1 on any fault. See "UI audit" |
@@ -2589,6 +2589,20 @@ the game's lighting against ground truth:
    at the same exposure (the scene's `tonemap_exposure`, which both renders use). `framing` fits the game
    frame's edges to the reference's (scale 0.97 to 1.03, shift up to 6 px at 320 wide); `aligned: false` means
    the cameras differ and part of the gap is misalignment, so fix the camera before chasing that gap.
+6. The grid in step 4 cannot show a frame that is too dark or too bright everywhere, because the medians are matched
+   first. `equal_exposure_cells` is the same grid without that match, only corrected for the two exposures;
+   `equal_exposure_worst` is its largest region and `equal_exposure_gap.png` draws it. `acceptance` holds those
+   regions against the 0.5 stop limit of R2 (`limit_stops`; unrounded values, the limit itself passes). `status` is:
+   - `pass`: every region is within the limit.
+   - `fail`: at least one region is over it.
+   - `unavailable`: an exposure is missing or not a finite number above 0, `framing.aligned` is false, or no region
+     fails but over half the pixels of one are black or clipped in either frame, where a difference cannot be
+     read. `reasons` says which. It never counts as a pass.
+
+   `acceptance` covers one view and one R2 criterion, and does not change `ok` or the exit code. Regions are means, so a
+   coarser `--grid` averages more away: quote the grid with the result. Both frames are tonemapped, so with two
+   different exposures the correction is only close in the mid-tones; `aaa reference` gives both renders the same one.
+   With `--bake none` the bounce light is not clay's, so a pass there is not evidence for R2.
 
 With `--bake none` the clay frame uses the game's own lightmap, baked with real albedos: rebake after geometry
 changes, or stale bounce light shows up as a gap. 640x360 at 64 samples takes about a minute in Cycles on 4

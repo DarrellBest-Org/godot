@@ -30,7 +30,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa reference` with Cycles (merged); fixes (PRs 18, 20, merged).
+- **Ours:** `aaa reference` with Cycles (merged); fixes (PRs 18, 20, merged). Each receipt
+  also has the stops per region at equal exposure and a pass, fail or unavailable result against R2's 0.5 stop limit
+  (#469), checked on synthetic frames; no scene has been measured with it yet.
 - **Gap to 100:** In-engine tracer (R19).
 
 ## How it gets built

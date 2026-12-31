@@ -626,7 +626,9 @@ async def render_lighting_reference(
     path-traces it in Blender Cycles with every surface the same grey clay, renders the game's own clay frame of
     the same view (the aaa_render addon's clay override) and compares them cell by cell in stops after matching
     their median brightness: positive cells are too bright in the game, negative too dark. worst lists the
-    largest gaps; side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
+    largest gaps. equal_exposure_cells is the same grid without matching the medians, so it also shows a frame that is
+    too dark everywhere; acceptance says whether each of its regions is within 0.5 stops (pass, fail, or unavailable
+    with the reasons). side_by_side and heatmap are PNGs to look at. Needs Blender and a display; takes a few
     minutes (most of it the game run). bake: the clay variant's lightmap is baked first (scene = its
     LightmapGI's settings, or low, medium, high, ultra), so its bounce light is clay's; none uses the scene's own
     real-albedo lightmap instead (quicker, not like for like). keep_glass keeps stained glass (AaaStainedGlass) and
