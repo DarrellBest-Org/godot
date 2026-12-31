@@ -34,8 +34,14 @@ STEADY = {
 def _rows(minutes: float = 66.0, *, ended: bool = True, machine: dict[str, Any] | None = None, **change: Any) -> list:
     """A soak of a lap a minute. ``change`` maps a quantity to its value at minute m; the first five minutes, the
     warm-up, always climb from a tenth lower, and between checkpoints memory is a fifth higher."""
-    about = {"gpu": GPU, "software": False, "headless": False, "renderer": "forward_plus", "size": [1920, 1080]}
-    about |= {"engine": "4.7.2", "cpu": "cpu", "os": "Linux"} | (machine or {})
+    about = {"gpu": GPU, "adapter": "discrete", "headless": False, "renderer": "forward_plus", "size": [1920, 1080]}
+    about |= {
+        "driver": "vulkan",
+        "gpu_api": "1.4.312",
+        "engine": "4.7.2",
+        "cpu": "AMD Ryzen 9 5900X, 24 threads",
+        "os": "Linux 24.04",
+    } | (machine or {})
     rows: list[dict[str, Any]] = [{"kind": "machine", "t": 1.0, **about}]
     for minute in range(1, int(minutes) + 1):
         now = {key: change[key](minute) if key in change else value for key, value in STEADY.items()}
@@ -110,7 +116,7 @@ def test_orphan_nodes_out_of_nothing_fail() -> None:
     ("rows", "config", "reason"),
     [
         (_rows(30), soak.SoakConfig(), "of 60 minutes"),
-        (_rows(machine={"gpu": "llvmpipe", "software": True}), soak.SoakConfig(), "software renderer"),
+        (_rows(machine={"gpu": "llvmpipe", "adapter": "cpu"}), soak.SoakConfig(), "software renderer"),
         (_rows(machine={"size": [1152, 648]}), soak.SoakConfig(), "drawn at 1152x648"),
         (_rows(), soak.SoakConfig(scene=soak.Scene(cells=8)), "fixed scene"),
         (_rows(machine={"gpu": "", "headless": True}, video_bytes=lambda _: 0), soak.SoakConfig(), "headless"),
@@ -155,11 +161,52 @@ def test_counters_left_out_of_the_rows_never_pass() -> None:
 
 
 @pytest.mark.parametrize(
-    "machine", [{"gpu": ""}, {"gpu": None}, {"software": None}, {"headless": None}, {"os": "Windows", "gpu": " "}]
+    "machine", [{"gpu": ""}, {"gpu": None}, {"gpu": "Unknown GPU"}, {"gpu": "none"}, {"gpu": " "}, {"headless": None}]
 )
 def test_a_gpu_that_was_not_named_never_passes(machine: dict[str, Any]) -> None:
     report = soak.analyse(_rows(machine=machine), soak.SoakConfig())
     assert report["status"] == "cannot_tell" and report["gaps"] == ["the game did not say which GPU drew it"]
+
+
+@pytest.mark.parametrize(
+    ("machine", "reason"),
+    [
+        ({"gpu": "llvmpipe (LLVM 20.1.2, 256 bits)"}, "software renderer"),  # though it calls itself discrete
+        ({"gpu": "SwiftShader Device (Subzero)"}, "software renderer"),
+        ({"gpu": "Microsoft Basic Render Driver", "driver": "d3d12", "os": "Windows 11"}, "software renderer"),
+        ({"adapter": "cpu"}, "software renderer"),
+        ({"adapter": "virtual"}, "type is virtual"),
+        ({"adapter": "other"}, "type is other"),
+        ({"adapter": None}, "type is None"),
+        ({"renderer": "gl_compatibility", "driver": "opengl3"}, "gl_compatibility on opengl3"),
+        ({"renderer": "unknown"}, "drawn by unknown"),
+        ({"driver": "dummy"}, "on dummy"),
+        ({"gpu_api": ""}, "API unknown"),
+        ({"os": "unknown"}, "not a system"),
+        ({"os": None}, "not a system"),
+        ({"os": "Linuxish 1"}, "not a system"),
+        ({"engine": "unknown"}, "did not say its engine"),
+        ({"cpu": ""}, "did not say its cpu"),
+    ],
+)
+def test_a_machine_that_is_not_proven_real_never_passes(machine: dict[str, Any], reason: str) -> None:
+    report = soak.analyse(_rows(machine=machine), soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and len(report["gaps"]) == 1 and reason in report["gaps"][0]
+
+
+@pytest.mark.parametrize(
+    "field", ["gpu", "adapter", "headless", "renderer", "driver", "gpu_api", "os", "engine", "cpu"]
+)
+def test_each_field_of_the_machine_is_needed(field: str) -> None:
+    rows = _rows()
+    del rows[0][field]
+    assert soak.analyse(rows, soak.SoakConfig())["status"] == "cannot_tell"
+
+
+@pytest.mark.parametrize("system", ["Linux 24.04", "unknown", "", None, "FreeBSD 14", "Windowsish"])
+def test_process_memory_may_only_be_missing_where_it_cannot_be_read(system: Any) -> None:
+    report = soak.analyse(_rows(process_bytes=lambda _: None, machine={"os": system}), soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and report["lines"][1]["status"] == "cannot_tell"
 
 
 def test_a_machine_row_that_says_nothing_never_passes() -> None:
@@ -377,6 +424,9 @@ def test_a_video_memory_leak_is_found(tmp_path: Path, monkeypatch: pytest.Monkey
     leak = f"		_held.append(ImageTexture.create_from_image({image}))\n"
     report = _small_soak(tmp_path, monkeypatch, leak, resolution=(320, 180))
     lines = {line["name"]: line for line in report["lines"]}
-    assert report["machine"]["size"] == [320, 180] and report["aborted"] is None
+    machine = report["machine"]
+    assert machine["size"] == [320, 180] and report["aborted"] is None
+    assert machine["adapter"] in soak.REAL_ADAPTERS or machine["software"], machine
+    assert machine["renderer"] in soak.RENDERERS and machine["driver"] in soak.DRIVERS and machine["gpu_api"], machine
     assert lines["video_bytes"]["status"] == lines["texture_bytes"]["status"] == "fail"
     assert lines["tiles"]["status"] == "pass"

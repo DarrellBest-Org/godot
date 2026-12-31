@@ -12,6 +12,14 @@ extends "res://addons/aaa_world/world_fly.gd"
 ## at once: what was measured outlives a crash. Nothing is kept here, or the soak would measure itself.
 
 const HEARTBEAT_SECONDS := 60.0  # soak.py takes a longer silence for a hang
+## What draws, in soak.py's words.
+const ADAPTERS := {
+	RenderingDevice.DEVICE_TYPE_DISCRETE_GPU: "discrete",
+	RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU: "integrated",
+	RenderingDevice.DEVICE_TYPE_VIRTUAL_GPU: "virtual",
+	RenderingDevice.DEVICE_TYPE_CPU: "cpu",
+	RenderingDevice.DEVICE_TYPE_OTHER: "other",
+}
 
 var _out: FileAccess
 var _cycle := 0
@@ -146,7 +154,9 @@ func _machine() -> Dictionary:
 		"kind": "machine", "t": _seconds(),
 		"gpu": RenderingServer.get_video_adapter_name(),
 		"gpu_api": RenderingServer.get_video_adapter_api_version(),
-		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
+		"adapter": ADAPTERS.get(RenderingServer.get_video_adapter_type(), "unknown"),
+		"gpu_driver": " ".join(OS.get_video_adapter_driver_info()),
+		"driver": RenderingServer.get_current_rendering_driver_name(),
 		"headless": _headless,
 		"renderer": RenderingServer.get_current_rendering_method(),
 		"size": [root.size.x, root.size.y],

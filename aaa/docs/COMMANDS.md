@@ -468,12 +468,16 @@ Close other games and run no other GPU measurement meanwhile.
   through all of them over the time measured. Both must be 1 % or less. The limit is not an option: over it, find the
   leak and file it.
 - **Quantities**, all held to it: Godot's own allocations (0 in release builds: cannot tell), the whole process (its own
-  memory from `/proc`, swapped out or not; Linux only, elsewhere "not checked"), video and texture memory, resident tiles,
+  memory from `/proc`, swapped out or not; "not checked" on Windows and macOS), video and texture memory, resident tiles,
   objects, nodes, resources and orphan nodes. If the process grows and Godot's allocations do not, look at the driver, a
   library or fragmentation.
 - **Cannot tell** (exit 3): level, but under 60 minutes, headless, on a software renderer, drawn at another size than asked
-  for, or with a budget that is not for this GPU. The same when any counter is missing or no number at one checkpoint, no GPU
-  is named, or nothing was sampled for a minute. The report names each reason.
+  for, or with a budget that is not for this GPU. The same when any counter is missing or no number at one checkpoint, or
+  nothing was sampled for a minute. The report names each reason.
+- **Which machine** has to be proven, or it cannot tell either: a named GPU that calls itself discrete or integrated and has
+  no software renderer's name, `forward_plus` or `mobile` on Vulkan, Direct3D 12 or Metal with an API version, Linux,
+  Windows or macOS, the engine and the processor. A virtual GPU is no proof. Only Windows and macOS may leave out the
+  whole process.
 - **Fail** (exit 1): anything over the limit or the budget, and a soak that crashed, logged an engine error, printed nothing
   for 7 minutes or was interrupted. Samples are written as they are taken, so an aborted soak still has its report, with
   the error and the log.

@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 import statistics
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
@@ -36,6 +37,14 @@ MIN_CHECKPOINTS = 6
 ENDS = 5  # checkpoints whose median is the start, and the end (fewer in a short soak); more than a reload cycle
 LONGEST_GAP_SECONDS = 60.0  # between samples; or ten times what was asked for. More: the hour was not watched
 QUIET_SECONDS = 420.0  # the game prints every minute, and may wait 120 s for the streamer
+# What proves a real GPU. Each is a list of what is known to be right, so that anything new or left out is no proof.
+REAL_ADAPTERS = ("discrete", "integrated")  # a virtual one may be a software renderer elsewhere
+RENDERERS = ("forward_plus", "mobile")
+DRIVERS = ("vulkan", "d3d12", "metal")
+SYSTEMS = ("Linux", "Windows", "macOS")
+NO_PROCESS_MEMORY = ("Windows", "macOS")  # systems where the game cannot read what its process uses
+SOFTWARE = re.compile(r"llvmpipe|lavapipe|softpipe|swiftshader|software|basic render|\bwarp\b", re.IGNORECASE)
+UNNAMED = re.compile(r"\W*|.*\b(unknown|none|null|n/a)\b.*", re.IGNORECASE)
 MB = perf_gate.MB
 Row = dict[str, Any]
 
@@ -47,7 +56,7 @@ class Quantity:
 
 
 # All must be recorded, or the soak cannot pass. "process_bytes" alone may be null, and only where the game has no way
-# to read it (not on Linux): shown as not checked.
+# to read it (NO_PROCESS_MEMORY): shown as not checked.
 QUANTITIES = {
     "static_bytes": Quantity("RAM, Godot's own allocations", True),
     "process_bytes": Quantity("RAM, whole process", True),
@@ -234,14 +243,51 @@ def judge_budget(path: Path, machine: Row, samples: list[Row], resolution: str) 
     return str(verdict["platform"]), verdict["lines"]
 
 
+def _known(value: Any) -> bool:
+    return isinstance(value, str) and UNNAMED.fullmatch(value.strip()) is None
+
+
+def _is_software(machine: Row) -> bool:
+    """By the adapter's type or its name: either is enough, whatever the other says."""
+    return machine["adapter"] == "cpu" or SOFTWARE.search(str(machine["gpu"])) is not None
+
+
+def _machine_gaps(machine: Row) -> list[str]:
+    """What the machine's row leaves open. A pass is one named machine's, so what it does not say is a gap."""
+    gaps = []
+    if machine["headless"] is True:
+        gaps.append("headless: nothing was drawn, so there is no video memory")
+    elif machine["software"]:
+        gaps.append(f"software renderer ({machine['gpu']}): not a real GPU's memory")
+    else:
+        if machine["headless"] is not False or not _known(machine["gpu"]):
+            gaps.append("the game did not say which GPU drew it")
+        elif machine["adapter"] not in REAL_ADAPTERS:
+            gaps.append(f"no proof of a real GPU: the adapter's type is {machine['adapter']}")
+        if machine["renderer"] not in RENDERERS or machine["driver"] not in DRIVERS or not _known(machine["gpu_api"]):
+            drawn = f"{machine['renderer']} on {machine['driver']}, API {machine['gpu_api'] or 'unknown'}"
+            gaps.append(f"no proof of a real GPU: drawn by {drawn}")
+    if _system(machine) not in SYSTEMS:
+        gaps.append(f"not a system this soak knows: {machine['os']}")
+    unknown = [key for key in ("engine", "cpu") if not _known(machine[key])]
+    if unknown:
+        gaps.append(f"the game did not say its {' and '.join(unknown)}")
+    return gaps
+
+
+def _system(machine: Row) -> str:
+    return str(machine["os"]).partition(" ")[0]
+
+
 def analyse(
     rows: list[Row], config: SoakConfig, *, aborted: dict[str, Any] | None = None, budget: Path | None = None
 ) -> dict[str, Any]:
     """The report on a soak. ``aborted`` is the error that ended it early: it fails, with what was measured so far."""
     machine = next((row for row in rows if row["kind"] == "machine"), None)
     if machine is not None:  # what an incomplete row leaves out is unknown, never assumed
-        unknown = dict.fromkeys(("cpu", "os", "engine", "renderer"), "unknown")
-        machine = {"gpu": "", "software": None, "headless": None, "size": [], **unknown, **machine}
+        unknown = dict.fromkeys(("cpu", "os", "engine", "renderer", "driver", "gpu_api", "adapter"), "unknown")
+        machine = {"gpu": "", "headless": None, "size": [], **unknown, **machine}
+        machine["software"] = _is_software(machine)
     samples = [row for row in rows if row["kind"] in ("sample", "checkpoint")]
     if machine is None or not samples:
         raise AaaError("soak_failed", "The soak wrote no samples.")
@@ -254,9 +300,9 @@ def analyse(
     measured = [row for row in checkpoints if row["t"] >= config.warmup_minutes * 60.0]
     minutes = (measured[-1]["t"] - measured[0]["t"]) / 60.0 if measured else 0.0
 
-    linux = str(machine.get("os", "")).startswith("Linux")
+    unreadable = _system(machine) in NO_PROCESS_MEMORY
     lines = [
-        judge_quantity(key, measured, samples, may_be_missing=key == "process_bytes" and not linux)
+        judge_quantity(key, measured, samples, may_be_missing=key == "process_bytes" and unreadable)
         for key in QUANTITIES
     ]
     size = "x".join(str(side) for side in machine["size"])
@@ -272,12 +318,7 @@ def analyse(
     longest = max((b["t"] - a["t"] for a, b in itertools.pairwise(samples)), default=0.0)
     if longest > max(LONGEST_GAP_SECONDS, 10.0 * config.sample_seconds):
         gaps.append(f"nothing was sampled for {longest:.0f} s: that time was not watched")
-    if machine["headless"]:
-        gaps.append("headless: nothing was drawn, so there is no video memory")
-    elif machine["software"]:
-        gaps.append(f"software renderer ({machine['gpu']}): not a real GPU's memory")
-    elif machine["software"] is not False or machine["headless"] is not False or not str(machine["gpu"] or "").strip():
-        gaps.append("the game did not say which GPU drew it")
+    gaps += _machine_gaps(machine)
     if not machine["headless"] and tuple(machine["size"]) != config.resolution:
         gaps.append(f"drawn at {size}, not the {'x'.join(map(str, config.resolution))} asked for")
     if config.scene != Scene():
@@ -335,7 +376,8 @@ def render_text(report: dict[str, Any]) -> str:
     out += [f"NOTE      {gap}" for gap in report["gaps"]]
     out += [
         f"machine   {machine['gpu'] or 'no GPU (headless)'}; {machine['cpu']}; {machine['os']}",
-        f"engine    {machine['engine']}, {machine['renderer']}, {'x'.join(map(str, machine['size']))}",
+        f"engine    {machine['engine']}, {machine['renderer']} on {machine['driver']}, "
+        f"{'x'.join(map(str, machine['size']))}",
         f"measured  {report['measured_minutes']:g} minutes after {report['warmup_minutes']:g} of warm-up, "
         f"{report['checkpoints_measured']} checkpoints, {report['samples']} samples",
         f"flown     {report['laps']} laps, the world freed and built again {report['reloads']} times",
