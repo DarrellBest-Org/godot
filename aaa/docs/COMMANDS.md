@@ -2571,6 +2571,7 @@ decals than that, 512 by default, and drops the rest without a warning. Our proj
 their own. Godot has no decal pass, so the cost is the whole GPU frame with the decals less the frame without them.
 The run gets no verdict (`cannot_tell`) when any number in its report is missing, not finite or does not fit the request,
 or when the GPU is not exactly `--gpu`: an RTX 3080 Ti or Laptop GPU does not count as an RTX 3080.
+It also needs the GPU driver's name and version, which Godot reads on Linux with `lspci` and `modinfo` (`pciutils`, `kmod`).
 Tests: `tests/test_decal_gate.py`.
 
 The pool's three scatters (10 stains, 12 wall

@@ -20,6 +20,12 @@ DEFAULT_LIMIT_MS = 1.0
 DEFAULT_GPU = "RTX 3080"  # docs/features/README.md, "Reference hardware and frame budget"
 DEFAULT_SIZE = (2560, 1440)
 MIN_GPU_FRAMES = 20
+# What each vendor's adapters are called in front of the model, by the vendor names Godot reports.
+BRANDS = {
+    "NVIDIA": ("NVIDIA GeForce", "NVIDIA"),
+    "AMD": ("AMD Radeon", "AMD"),
+    "Intel": ("Intel(R) Arc(TM)", "Intel(R)"),
+}
 SIDES = ("shown", "hidden")
 SEAM_REACH = 2.0  # metres from the marker to the decal's centre
 OPAQUE_PASS = "Render Opaque Pass"
@@ -111,6 +117,10 @@ def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
         return result | {"status": FAIL, "reason": why + "."}
     if raw["software"]:
         return result | {"status": CANNOT_TELL, "reason": f"{raw['gpu']} is a software renderer: no GPU was timed."}
+    driver = raw.get("driver_info")
+    if not isinstance(driver, list) or len(driver) < 2 or not all(isinstance(x, str) and x.strip() for x in driver):
+        reason = f"The GPU driver's name and version are unknown ({driver!r}). On Linux Godot asks lspci and modinfo."
+        return result | {"status": CANNOT_TELL, "reason": reason}
     broken = next(filter(None, (_broken_round(pair) for pair in raw["rounds"])), None)
     if broken:
         return result | {"status": CANNOT_TELL, "reason": f"A round's timings cannot be used: {broken}."}
@@ -128,8 +138,8 @@ def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
         "gpu_frames_a_side": min(frames),
         "passes_ms": {name: _pass_cost(raw["rounds"], name) for name in DECAL_PASSES},
     }
-    if raw["device_type"] != "discrete" or not _is_model(raw["gpu"], config.gpu):
-        reason = f"Timed on {raw['gpu']} ({raw['device_type']}), but the bar is for {config.gpu}."
+    if raw["device_type"] != "discrete" or not _is_model(raw["gpu"], raw["vendor"], config.gpu):
+        reason = f"Timed on {raw['gpu']} ({raw['vendor']}, {raw['device_type']}), but the bar is for {config.gpu}."
         return result | {"status": CANNOT_TELL, "reason": reason}
     if min(costs) <= 0.0:
         reason = "A round came out at zero or less, so the noise is as large as the cost."
@@ -149,9 +159,12 @@ def _time(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value >= 0.0
 
 
-def _is_model(name: str, model: str) -> bool:
-    """Whether the adapter is this very model: an RTX 3080 Ti or a Laptop GPU is another card."""
-    return f" {name.strip()}".lower().endswith(f" {model.strip()}".lower())
+def _is_model(name: str, vendor: str, model: str) -> bool:
+    """Whether the adapter is this very model from a known vendor, by its whole name: an RTX 3080 Ti or a Laptop GPU
+    is another card. ``model`` may be given with the vendor's brand or without."""
+    names = {model, *(f"{brand} {model}" for brand in BRANDS.get(vendor, ()))}
+    known = any(name.startswith(f"{brand} ") for brand in BRANDS.get(vendor, ()))
+    return known and name.lower() in {full.strip().lower() for full in names}
 
 
 def _broken_run(raw: dict[str, Any], config: CostConfig) -> str | None:
@@ -169,6 +182,8 @@ def _broken_run(raw: dict[str, Any], config: CostConfig) -> str | None:
         return f"asked for {raw['asked']} decals, not {config.count}"
     if raw["placed"] > config.count or raw["drawn"] > raw["placed"]:
         return f"{raw['drawn']} drawn of {raw['placed']} placed and {config.count} asked for"
+    if raw["drawn"] > raw["limit"]:
+        return f"{raw['drawn']} drawn, though the project allows {raw['limit']}"
     if raw.get("size") != list(config.size):
         return f"the picture is {raw.get('size')}, not {list(config.size)}"
     rounds = raw.get("rounds")

@@ -632,7 +632,9 @@ def build_parser() -> argparse.ArgumentParser:
     decal.add_argument("--rounds", type=int, default=6, help="times shown and hidden are compared")
     decal.add_argument("--seconds", type=float, default=2.0, help="recording a side of each round")
     decal.add_argument("--limit-ms", type=float, default=decal_gate.DEFAULT_LIMIT_MS)
-    decal.add_argument("--gpu", default=decal_gate.DEFAULT_GPU, help="the GPU the limit is for (part of its name)")
+    decal.add_argument(
+        "--gpu", default=decal_gate.DEFAULT_GPU, help="the GPU the limit is for (its model, such as RTX 3080)"
+    )
     decal.add_argument("--out", help="folder for the report (default: artifacts/decal_gate)")
 
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")

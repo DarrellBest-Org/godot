@@ -107,6 +107,7 @@ def _raw(costs: list[float], **changes: Any) -> dict[str, Any]:
         "vendor": "NVIDIA",
         "device_type": "discrete",
         "api_version": "1.4.303",
+        "driver_info": ["nvidia", "580.95.05"],
         "engine": "4.7.2-stable (official)",
         "software": False,
         "asked": 1000,
@@ -167,6 +168,22 @@ def test_only_a_full_run_on_the_reference_gpu_is_judged(raw: dict[str, Any], sta
         ({"gpu": "NVIDIA GeForce RTX 3080 Laptop GPU"}, "Laptop"),
         ({"gpu": "NVIDIA GeForce GTX 3080"}, "GTX 3080"),
         ({"device_type": "virtual"}, "virtual"),
+        ({"gpu": "not RTX 3080"}, "not RTX 3080"),
+        ({"gpu": "RTX 3080"}, "Timed on RTX 3080"),
+        ({"gpu": "NVIDIA GeForce not RTX 3080"}, "not RTX 3080"),
+        ({"vendor": "AMD"}, "AMD, discrete"),
+        ({"vendor": "Acme", "gpu": "Acme RTX 3080"}, "Acme"),
+        ({"vendor": "Unknown"}, "Unknown, discrete"),
+        ({"limit": 999}, "allows 999"),
+        ({"limit": 0}, "allows 0"),
+        ({"drawn": 600, "limit": 512}, "allows 512"),
+        ({"driver_info": None}, "driver"),
+        ({"driver_info": []}, "driver"),
+        ({"driver_info": ["nvidia"]}, "driver"),
+        ({"driver_info": ["nvidia", " "]}, "driver"),
+        ({"driver_info": ["", "580.95.05"]}, "driver"),
+        ({"driver_info": ["nvidia", 580]}, "driver"),
+        ({"driver_info": "nvidia 580.95.05"}, "driver"),
     ],
 )
 def test_a_report_that_does_not_fit_the_request_gets_no_verdict(changes: dict[str, Any], reason: str) -> None:
@@ -195,6 +212,12 @@ def test_one_bad_number_in_any_round_gets_no_verdict(place: int, side: str, chan
     raw = _raw([0.5, 0.5, 0.6])  # min() and max() skip a NaN that comes after a number
     raw["rounds"][place][side] |= changes
     assert _judge(raw)["status"] == "cannot_tell"
+
+
+@pytest.mark.parametrize("gpu", ["RTX 3080", "rtx 3080", "NVIDIA GeForce RTX 3080"])
+def test_the_model_may_be_named_with_its_brand_or_without(gpu: str) -> None:
+    config = decal_gate.CostConfig(rounds=3, gpu=gpu)
+    assert decal_gate.judge_cost(_raw([0.5] * 3, limit=1000), config)["status"] == "pass"
 
 
 def test_rounds_without_a_side_or_the_cluster_passes_get_no_verdict() -> None:
