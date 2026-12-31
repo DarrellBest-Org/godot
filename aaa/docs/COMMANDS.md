@@ -472,7 +472,8 @@ Close other games and run no other GPU measurement meanwhile.
   objects, nodes, resources and orphan nodes. If the process grows and Godot's allocations do not, look at the driver, a
   library or fragmentation.
 - **Cannot tell** (exit 3): level, but under 60 minutes, headless, on a software renderer, drawn at another size than asked
-  for, or with a budget that is not for this GPU. The report names each reason.
+  for, or with a budget that is not for this GPU. The same when any counter is missing or no number at one checkpoint, no GPU
+  is named, or nothing was sampled for a minute. The report names each reason.
 - **Fail** (exit 1): anything over the limit or the budget, and a soak that crashed, logged an engine error, printed nothing
   for 7 minutes or was interrupted. Samples are written as they are taken, so an aborted soak still has its report, with
   the error and the log.

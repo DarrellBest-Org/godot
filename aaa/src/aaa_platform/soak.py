@@ -15,6 +15,7 @@ less can fail, as memory that grows in ten minutes grows in an hour, but otherwi
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import statistics
@@ -33,6 +34,7 @@ LIMIT_PERCENT = 1.0  # T13: "RAM growth 1% or less". Not an option: a soak over 
 FULL_MINUTES = 60.0
 MIN_CHECKPOINTS = 6
 ENDS = 5  # checkpoints whose median is the start, and the end (fewer in a short soak); more than a reload cycle
+LONGEST_GAP_SECONDS = 60.0  # between samples; or ten times what was asked for. More: the hour was not watched
 QUIET_SECONDS = 420.0  # the game prints every minute, and may wait 120 s for the streamer
 MB = perf_gate.MB
 Row = dict[str, Any]
@@ -44,7 +46,8 @@ class Quantity:
     memory: bool  # in bytes; zero is a counter that did not count
 
 
-# "process_bytes" is null where the system does not say (Windows, macOS): shown as not checked, never as a pass.
+# All must be recorded, or the soak cannot pass. "process_bytes" alone may be null, and only where the game has no way
+# to read it (not on Linux): shown as not checked.
 QUANTITIES = {
     "static_bytes": Quantity("RAM, Godot's own allocations", True),
     "process_bytes": Quantity("RAM, whole process", True),
@@ -144,11 +147,20 @@ def _percent(change: float, start: float) -> float | None:
     return change / start * 100.0 if start else (0.0 if change <= 0 else None)
 
 
-def judge_quantity(key: str, checkpoints: list[Row], samples: list[Row]) -> dict[str, Any]:
+def _number(value: Any) -> float | None:
+    """A counter's value, or None for anything that is not one: missing, text, true, NaN, infinite, below zero."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def judge_quantity(
+    key: str, checkpoints: list[Row], samples: list[Row], *, may_be_missing: bool = False
+) -> dict[str, Any]:
     """One quantity's line: start, end, peak, growth and trend of the measured checkpoints, and its verdict."""
     quantity = QUANTITIES[key]
     highest = key.replace("_bytes", "_peak_bytes")  # since the row before, for what the game reads every frame
-    everywhere = [float(row[name]) for row in samples for name in (key, highest) if row.get(name) is not None]
+    everywhere = [value for row in samples for name in (key, highest) if (value := _number(row.get(name))) is not None]
     line: dict[str, Any] = {
         "name": key,
         "label": quantity.label,
@@ -163,12 +175,12 @@ def judge_quantity(key: str, checkpoints: list[Row], samples: list[Row]) -> dict
         "status": CANNOT_TELL,
         "note": "",
     }
-    recorded = [row.get(key) for row in checkpoints]
-    if checkpoints and all(value is None for value in recorded):
+    if may_be_missing and checkpoints and all(row.get(key) is None for row in checkpoints):
         return line | {"status": NOT_CHECKED, "note": "this system does not report it"}
-    if any(value is None or not math.isfinite(value) for value in recorded):
-        return line | {"note": "some checkpoints have no number"}
-    values = [float(value) for value in recorded if value is not None]
+    recorded = [_number(row.get(key)) for row in checkpoints]
+    values = [value for value in recorded if value is not None]
+    if len(values) < len(recorded):
+        return line | {"note": f"{len(recorded) - len(values)} of {len(recorded)} checkpoints did not record it"}
     if quantity.memory and values and min(values) <= 0:
         return line | {"note": "the counter read zero: a headless run or a release build"}
     if len(values) < MIN_CHECKPOINTS:
@@ -197,7 +209,11 @@ def judge_budget(path: Path, machine: Row, samples: list[Row], resolution: str) 
 
     platforms = tuple(replace(row, limits=memory_only(row.limits)) for row in full.platforms)
     budget = replace(full, limits=memory_only(full.limits), platforms=platforms, passes=(), hitches=())
-    peaks = {name: max((float(row.get(key) or 0) for row in samples), default=0.0) for name, key in PEAKS.items()}
+    peaks: dict[str, float] = {}
+    for name, key in PEAKS.items():
+        values = [value for row in samples if (value := _number(row.get(key))) is not None]
+        if values and len(values) == len(samples) and max(values) > 0:  # else not recorded: the gate cannot tell
+            peaks[name] = max(values) / MB
     record = perf_gate.Record(
         run_id="soak",
         identity={"gpu": machine["gpu"], "quality": "", "resolution": resolution},
@@ -205,7 +221,7 @@ def judge_budget(path: Path, machine: Row, samples: list[Row], resolution: str) 
         software=machine["software"],
         headless=machine["headless"],
         capped="",
-        values={name: peak / MB for name, peak in peaks.items() if peak > 0},
+        values=peaks,
         passes={},
     )
     verdict = perf_gate.judge([record], budget, None)
@@ -223,16 +239,26 @@ def analyse(
 ) -> dict[str, Any]:
     """The report on a soak. ``aborted`` is the error that ended it early: it fails, with what was measured so far."""
     machine = next((row for row in rows if row["kind"] == "machine"), None)
+    if machine is not None:  # what an incomplete row leaves out is unknown, never assumed
+        unknown = dict.fromkeys(("cpu", "os", "engine", "renderer"), "unknown")
+        machine = {"gpu": "", "software": None, "headless": None, "size": [], **unknown, **machine}
     samples = [row for row in rows if row["kind"] in ("sample", "checkpoint")]
     if machine is None or not samples:
         raise AaaError("soak_failed", "The soak wrote no samples.")
+    times = [_number(row.get("t")) for row in samples]
+    if any(time is None for time in times) or any(b < a for a, b in itertools.pairwise(row["t"] for row in samples)):
+        raise AaaError("bad_samples", "The samples' times are missing, not numbers or out of order.")
     if aborted is None and rows[-1]["kind"] != "end":
         aborted = {"code": "soak_failed", "message": "The game ended before the soak did."}
     checkpoints = [row for row in samples if row["kind"] == "checkpoint"]
     measured = [row for row in checkpoints if row["t"] >= config.warmup_minutes * 60.0]
     minutes = (measured[-1]["t"] - measured[0]["t"]) / 60.0 if measured else 0.0
 
-    lines = [judge_quantity(key, measured, samples) for key in QUANTITIES]
+    linux = str(machine.get("os", "")).startswith("Linux")
+    lines = [
+        judge_quantity(key, measured, samples, may_be_missing=key == "process_bytes" and not linux)
+        for key in QUANTITIES
+    ]
     size = "x".join(str(side) for side in machine["size"])
     gaps = []  # what a pass would still need
     platform, budget_lines = "", list[dict[str, Any]]()
@@ -243,10 +269,15 @@ def analyse(
             gaps.append(f"the budget was not applied: {error}")
     if minutes < FULL_MINUTES:
         gaps.append(f"measured {minutes:.1f} of {FULL_MINUTES:g} minutes after the warm-up")
+    longest = max((b["t"] - a["t"] for a, b in itertools.pairwise(samples)), default=0.0)
+    if longest > max(LONGEST_GAP_SECONDS, 10.0 * config.sample_seconds):
+        gaps.append(f"nothing was sampled for {longest:.0f} s: that time was not watched")
     if machine["headless"]:
         gaps.append("headless: nothing was drawn, so there is no video memory")
     elif machine["software"]:
         gaps.append(f"software renderer ({machine['gpu']}): not a real GPU's memory")
+    elif machine["software"] is not False or machine["headless"] is not False or not str(machine["gpu"] or "").strip():
+        gaps.append("the game did not say which GPU drew it")
     if not machine["headless"] and tuple(machine["size"]) != config.resolution:
         gaps.append(f"drawn at {size}, not the {'x'.join(map(str, config.resolution))} asked for")
     if config.scene != Scene():
@@ -348,8 +379,7 @@ def plot(rows: list[Row], report: dict[str, Any], target: Path) -> Path:
     starts = {line["name"]: line["start"] for line in report["lines"]}
 
     def series(label: str, colour: str, chosen: list[Row], read: Callable[[Row], float | None]) -> world.Line:
-        values = [read(row) for row in chosen]
-        points = [math.nan if value is None else value for value in values]
+        points = [math.nan if (value := read(row)) is None else value for row in chosen]
         return world.Line(label, colour, [row["t"] / 60.0 for row in chosen], points)
 
     def growth(key: str, label: str, colour: str) -> world.Line:
@@ -357,7 +387,9 @@ def plot(rows: list[Row], report: dict[str, Any], target: Path) -> Path:
         return series(label, colour, measured, lambda row: (row[key] / start - 1.0) * 100.0 if start else None)
 
     def scaled(key: str, label: str, colour: str, unit: float = MB) -> world.Line:
-        return series(label, colour, samples, lambda row: None if row[key] is None else row[key] / unit)
+        return series(
+            label, colour, samples, lambda row: None if (value := _number(row.get(key))) is None else value / unit
+        )
 
     limit = report["limit_percent"]
     colours = (world.BLUE, world.ORANGE, world.GREEN)

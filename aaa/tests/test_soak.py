@@ -126,9 +126,72 @@ def test_a_steady_soak_that_is_not_the_one_asked_for_never_passes(
 def test_a_counter_that_did_not_count_is_no_pass() -> None:
     release = soak.analyse(_rows(static_bytes=lambda _: 0), soak.SoakConfig())
     assert release["status"] == "cannot_tell" and "release build" in release["lines"][0]["note"]
-    windows = soak.analyse(_rows(process_bytes=lambda _: None), soak.SoakConfig())
+    windows = soak.analyse(_rows(process_bytes=lambda _: None, machine={"os": "Windows 11"}), soak.SoakConfig())
     assert windows["status"] == "pass" and windows["lines"][1]["status"] == "not_checked"
     assert "not checked" in soak.render_text(windows)
+
+
+@pytest.mark.parametrize("value", [None, float("nan"), float("inf"), -1, "12", True])
+@pytest.mark.parametrize("names", [(name,) for name in STEADY] + [tuple(STEADY)])
+def test_a_missing_or_broken_counter_never_passes(tmp_path: Path, names: tuple[str, ...], value: Any) -> None:
+    rows = _rows()
+    for row in rows[1:-1]:
+        row.update(dict.fromkeys(names, value))
+    report = soak.analyse(rows, soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and report["gaps"] == []
+    assert {line["name"] for line in report["lines"] if line["status"] == "cannot_tell"} == set(names)
+    json.dumps(report, allow_nan=False)
+    assert "did not record it" in soak.render_text(report)
+    assert soak.plot(rows, report, tmp_path / "soak.png").is_file()
+
+
+def test_counters_left_out_of_the_rows_never_pass() -> None:
+    rows = [{key: value for key, value in row.items() if key not in STEADY} for row in _rows()]
+    report = soak.analyse(rows, soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and {line["status"] for line in report["lines"]} == {"cannot_tell"}
+    once = _rows()
+    del once[60]["nodes"]
+    assert soak.analyse(once, soak.SoakConfig())["status"] == "cannot_tell", "one checkpoint is enough"
+
+
+@pytest.mark.parametrize(
+    "machine", [{"gpu": ""}, {"gpu": None}, {"software": None}, {"headless": None}, {"os": "Windows", "gpu": " "}]
+)
+def test_a_gpu_that_was_not_named_never_passes(machine: dict[str, Any]) -> None:
+    report = soak.analyse(_rows(machine=machine), soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and report["gaps"] == ["the game did not say which GPU drew it"]
+
+
+def test_a_machine_row_that_says_nothing_never_passes() -> None:
+    rows = _rows()
+    rows[0] = {"kind": "machine", "t": 1.0}
+    report = soak.analyse(rows, soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and "unknown" in soak.render_text(report)
+
+
+@pytest.mark.parametrize("time", [None, float("nan"), "60", 10.0])
+def test_times_that_are_no_clock_are_refused(time: Any) -> None:
+    rows = _rows()
+    rows[50]["t"] = time
+    with pytest.raises(AaaError) as refused:
+        soak.analyse(rows, soak.SoakConfig())
+    assert refused.value.code == "bad_samples"
+
+
+def test_an_hour_with_a_hole_in_it_never_passes() -> None:
+    rows = [row for row in _rows() if not 1200 < row["t"] < 1500]
+    report = soak.analyse(rows, soak.SoakConfig())
+    assert report["status"] == "cannot_tell" and "nothing was sampled for 300 s" in report["gaps"][0]
+
+
+def test_a_peak_that_was_not_recorded_is_not_within_the_budget(tmp_path: Path) -> None:
+    file = tmp_path / "budget.toml"
+    file.write_text(BUDGET.format(ram=250), encoding="utf-8")
+    rows = _rows()
+    rows[30]["video_peak_bytes"] = None
+    report = soak.analyse(rows, soak.SoakConfig(), budget=file)
+    assert report["status"] == "cannot_tell"
+    assert [line["status"] for line in report["budget_lines"]] == ["pass", "cannot_tell"]
 
 
 def test_an_aborted_soak_fails_with_what_it_measured() -> None:
