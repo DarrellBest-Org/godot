@@ -145,6 +145,25 @@ def test_it_has_lighter_versions(body: Path) -> None:
     assert [level["file"] for level in levels["suit"]] == ["suit", "suit", "suit_3", "suit_4"]
 
 
+def test_nothing_solid_is_in_the_air_before_a_raised_thigh(body: Path, tools: None) -> None:
+    import build_body
+    import sew
+    from scipy.spatial import cKDTree
+
+    suit = sew.read(body, "suit")
+    joint, turn = suit.joint("LeftUpperLeg"), 100.0
+    moves = sew.mixed_shapes({name: shape[0] for name, shape in suit.shapes.items()}, turn)
+    skin = sew.leaned(suit.points + moves, sew.thighs(suit.weights, suit.names), joint, turn)
+    normals = build_body.normals(skin, suit.triangles)
+    sides = zip(joint + np.array([-0.02, -0.03, 0.0]), joint + np.array([0.12, 0.2, 0.3]), strict=True)
+    air = np.stack(np.meshgrid(*[np.arange(*side, 0.006) for side in sides]), -1).reshape(-1, 3)
+    far, near = cKDTree(skin).query(air, k=8)
+    before = ((air[:, None] - skin[near]) * normals[near]).sum(2).min(1) > 0.01
+    air = air[before & (far[:, 0] > 0.015) & (far[:, 0] < 0.045)]
+    assert len(air) > 1000
+    assert (sew.raised(suit, turn).distance(air) > 0.0).all(), "cloth would catch on it"
+
+
 def test_bones_show_through_the_skin(body: Path, tools: None) -> None:
     import anatomy
     import build_body
@@ -516,6 +535,30 @@ def _project(settings: Settings, tmp_path: Path, body: Path) -> Platform:
 
 
 @pytest.mark.godot
+def test_clothes_put_on_and_off_many_times_leave_nothing_behind(body: Path, settings: Settings, tmp_path: Path) -> None:
+    """From files each time a part is worn it has new meshes: what is cut out of them must go with them."""
+    dressed = tmp_path / "dressed"
+    shutil.copytree(body, dressed)
+    shutil.copy(dressed / "suit.glb", dressed / "shirt.glb")  # a second part, which hides some of the first
+    about = json.loads((dressed / "body.json").read_text())
+    about["covered"]["shirt"] = []
+    about["covered_parts"] = {"shirt": {"suit": list(range(0, 4000))}}
+    (dressed / "body.json").write_text(json.dumps(about))
+    here = _project(settings, tmp_path, dressed)
+    script = "res://addons/aaa_character/wear_check.gd"
+    for folder in (str(dressed), "res://people/built"):  # from its folder, and imported
+        lines = here.build(script, [folder, "suit", "shirt", "20"])["lines"]
+        report = json.loads(next(line[len("BUILD WEAR ") :] for line in lines if line.startswith("BUILD WEAR ")))
+        files = {level["file"] for level in about["levels"]["suit"]}  # two levels can share one
+        assert report["cut"] == len(files) > 1, "the suit is cut out once for each of its meshes"
+        assert report["same"], "a level that comes back is not cut out again"
+        assert report["over_only"] == 0 and report["known"] == [0] * 20
+        late = report["objects"][4:]
+        assert max(late) - min(late) <= 2, "nothing is left behind"
+        assert max(report["memory"][-5:]) < 1.01 * max(report["memory"][4:9]), "and memory stays as it is"
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = _project(settings, tmp_path, body)
@@ -541,6 +584,9 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         assert not [shape for shape in built if "knee" in shape], "so all other shapes of the knees are compared"
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
+        *under, off = report["under"]
+        assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
+        assert off == 1.0, "and shows again without it"
         for part, arms in report["walk"].items() if report["engine"] else []:
             assert {3, 4} <= set(arms["levels"]) or part.startswith("cuts"), f"{part} has to cross the last change"
             assert 4 in arms["levels"] and arms["deep"] < 3 and arms["pixels"] < 1, f"an arm in the body: {part} {arms}"
