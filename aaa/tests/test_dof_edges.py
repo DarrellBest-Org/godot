@@ -170,6 +170,8 @@ def _timed(costs: list[float]) -> dict[str, Any]:
         for cost in costs
     ]
     return {
+        "engine": "4.7.2-stable (official)",
+        "driver_info": ["nvidia", "580.95.05"],
         "gpu": "NVIDIA GeForce RTX 3080",
         "vendor": "NVIDIA",
         "device_type": "discrete",
@@ -218,6 +220,18 @@ def _set(path: list[Any], value: Any) -> Any:
         _set(["device_type"], "virtual"),
         _set(["device_type"], None),
         _set(["api_version"], None),
+        _set(["engine"], None),
+        _set(["engine"], " "),
+        lambda raw: raw.pop("engine"),
+        lambda raw: raw.pop("driver_info"),
+        _set(["driver_info"], None),
+        _set(["driver_info"], []),
+        _set(["driver_info"], ["nvidia"]),
+        _set(["driver_info"], ["nvidia", " "]),
+        _set(["driver_info"], ["", "580.95.05"]),
+        _set(["driver_info"], ["Unknown", "Unknown"]),
+        _set(["driver_info"], ["nvidia", 580]),
+        _set(["driver_info"], "nvidia 580.95.05"),
         _set(["gpu"], None),
         _set(["software"], True),
         _set(["software"], None),

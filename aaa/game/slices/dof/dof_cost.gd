@@ -59,7 +59,7 @@ func _run() -> void:
 		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
 		"vendor": RenderingServer.get_video_adapter_vendor(),
 		"device_type": DEVICE_TYPES.get(RenderingServer.get_video_adapter_type(), "other"),
-		"api_version": RenderingServer.get_video_adapter_api_version(), "driver": Array(OS.get_video_adapter_driver_info()),
+		"api_version": RenderingServer.get_video_adapter_api_version(), "driver_info": Array(OS.get_video_adapter_driver_info()),
 		"size": [_size.x, _size.y],
 		"preset": "high", "rings": _effect().rings, "cases": cases,
 	}, "\t"))

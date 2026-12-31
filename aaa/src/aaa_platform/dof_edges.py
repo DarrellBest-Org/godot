@@ -247,12 +247,16 @@ def judge_cost(raw: Mapping[str, Any], config: CostConfig) -> dict[str, Any]:
     result: dict[str, Any] = {key: value for key, value in raw.items() if key != "cases"}
     result |= {"limit_ms": config.limit_ms, "reference_gpu": config.gpu}
     gpu = raw.get("gpu")
-    unsaid = [key for key in ("gpu", "vendor", "device_type", "api_version") if not _is_text(raw.get(key))]
+    unsaid = [key for key in ("engine", "gpu", "vendor", "device_type", "api_version") if not _is_text(raw.get(key))]
     if unsaid or not isinstance(raw.get("software"), bool):
-        reason = f"The recording does not say which GPU it is from ({', '.join(unsaid) or 'software'})."
+        reason = f"The recording does not say which engine and GPU it is from ({', '.join(unsaid) or 'software'})."
         return result | {"status": CANNOT_TELL, "reason": reason}
     if raw["software"]:
         return result | {"status": CANNOT_TELL, "reason": f"{gpu} is a software renderer: no GPU was timed."}
+    driver = raw.get("driver_info")
+    if not isinstance(driver, list) or len(driver) != 2 or not all(_is_text(part) for part in driver):
+        reason = f"The GPU driver's name and version are unknown ({driver!r}). On Linux Godot asks lspci and modinfo."
+        return result | {"status": CANNOT_TELL, "reason": reason}
     problem = _incomplete(raw, config.rounds)
     if problem:
         return result | {"status": CANNOT_TELL, "reason": problem}
@@ -316,7 +320,7 @@ def _same_device(raw: Mapping[str, Any], wanted: str) -> bool:
 
 
 def _is_text(value: object) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+    return isinstance(value, str) and value.strip().casefold() not in ("", "unknown")
 
 
 def _is_flip(value: object) -> bool:
