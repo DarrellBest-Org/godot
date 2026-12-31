@@ -67,7 +67,7 @@ Do not recreate `BOARD.md`, add backlog claims or push tracking commits to `mast
 This fork is public. Never post private game details, support logs, credentials or internal links.
 
 1. **Check.** Fetch `origin/master` and the actual target. Read matching issues and their comments, open PRs
-   (including drafts), active branches and worktrees. Search by catalog ID, topic and files. Reuse the issue
+   (including drafts), active branches and existing checkout claims. Search by catalog ID, topic and files. Reuse the issue
    for the work or [open one](https://github.com/DarrellBest-Org/godot/issues/new?template=work.yml)
    with scope and measurable acceptance criteria. Identify the catalog feature.
 2. **Claim before editing.** Append a UTC-dated comment naming the person or agent, scope, files, branch,
@@ -78,9 +78,7 @@ This fork is public. Never post private game details, support logs, credentials 
    self-assign in addition only when the worker has a distinct, assignable GitHub identity. Do not impersonate or
    assign another contributor. Choose one highest-impact unblocked, independently testable child issue, never an
    entire roadmap umbrella. Record prerequisite issue IDs and concrete acceptance/evidence; split oversized work
-   before claiming. Reuse existing safe checkouts, sync before editing, keep unfinished dirty work untouched, and
-   isolate each change on its own branch or designated safe worktree. Check storage and avoid unnecessary duplicate
-   engine trees or assets; do not relax the fresh-clone quality gate below when it applies. Select the least expensive
+   before claiming. Follow the [branch-only checkout workflow](#branch-only-checkout-workflow) below. Select the least expensive
    capable model/reasoning level (Sol Medium for routine work, Sol High for difficult debugging, Astra High for
    architecture/independent review, Astra Max only for exceptional difficulty or explicit owner direction). Stay within
    approved budgets and the local-machine testing policy; no paid CI without owner authorization.
@@ -111,6 +109,28 @@ prs so we don't duplicate work"). Before each piece of work, also list recent br
 (`pulls?state=all`, `branches`) and any contributor forks the owner names, read what they are building, and do not
 duplicate it.
 
+## Branch-only checkout workflow
+
+**Owner direction (2026-12-31).** Branch-only work supersedes the earlier guidance allowing agents to choose a
+separate designated worktree. Dated evidence and handoff records still describe the work that actually happened.
+
+- Use one dedicated issue branch in the already existing canonical checkout on the chosen machine. Record the
+  checkout and exclusive writer claim on the issue before local work. Fetch and verify the exact integration
+  base SHA and check the working tree, index, local-only commits and current writer before creating or switching
+  to the branch. A connector-only change uses the dedicated issue branch on GitHub and leaves local checkout
+  ownership with its current holder.
+- Queue other issues while the checkout has a writer or unfinished work. Preserve dirty, staged, untracked and
+  unmerged work. Leave the checkout in place for its owner to finish or hand off. Do not switch, stash, reset,
+  clean or otherwise move someone else's work. Do not create a Git worktree, duplicate clone or other source
+  copy for ordinary development, review or testing. Use an alternate only if it already exists, is authorized for
+  this task and is verified safe under the same checks and exclusive writer claim.
+- Before releasing the checkout, switching issues or moving machines, push the issue branch and verify that the
+  remote ref matches the handoff commit. Record the branch, verified head SHA, remaining work and any blockers
+  on the issue. The next writer takes a new checkout claim only after release and verifies the handoff revision.
+- Clean up only with authorization and verified ownership or inactivity. Check that the work is merged or pushed
+  and that there is no unfinished, untracked or local-only data before removing anything. Keep earlier issue
+  records and other contributors' work intact.
+
 ## Branches, commits, PRs
 
 - One branch per change. Use a PR for every change, including documentation. Never force-push a shared branch.
@@ -139,6 +159,13 @@ aaa doctor && aaa playtest --route --smoke 10  # the harness still boots and wal
   them needs a reviewer's explicit yes.
 - Deterministic where claimed: same seed gives byte-identical exports. Do not add unseeded randomness.
 - Passing tests are evidence, not proof. Look at the picture.
+
+For stage 4 and the fresh-clone checks above, use an already existing authorized checkout only if it is verified
+as a fresh, clean clone at the exact revision with no prior `.godot/` import cache. Verify any required Git LFS
+objects and record the import state. If no existing checkout meets the requirement, record the exact blocked
+check and reason on the issue and PR, and keep the gate open. A warm cache, unverified checkout or hosted diff
+review cannot satisfy fresh-clone QA. Independent review, native and visual evidence, LFS, applicable checks
+and the coordinator or owner merge decision still apply.
 
 ## Evidence that a feature works
 
