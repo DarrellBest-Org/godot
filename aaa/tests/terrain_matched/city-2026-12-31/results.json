@@ -1,5 +1,5 @@
 {
- "note": "Every run, in the order they ran. frame, gpu, render_cpu in ms (median, 95th, 99th percentile, longest). City: its own TerrainView. ours: AaaTerrain, patch_cells 56. RTX PRO 6000, 2560x1440, uncapped, 1,800 frames a run, a machine others used too (load 21 to 32 of 32 threads).",
+ "note": "Every run, in the order they ran. frame, gpu, render_cpu in ms (median, 95th, 99th percentile, longest). City: its own TerrainView. ours: AaaTerrain, patch_cells 56. RTX PRO 6000, 2560x1440, uncapped, 1,800 frames a run, a machine others used too (load 21 to 32 of 32 threads). paced_40_m_s: 3,600 frames a run, held at 60 frames a second.",
  "terrain_alone": [
   {
    "ground": "steep",
@@ -4068,6 +4068,83 @@
    "frames_over_50ms": 8,
    "world_cpu_ms": 5.21,
    "world_gpu_ms": 4.75
+  }
+ ],
+ "paced_40_m_s": [
+  {
+   "terrain": "ours",
+   "first_run": true,
+   "frames": 3599,
+   "frame": [
+    16.67,
+    16.69,
+    16.72,
+    19.91
+   ],
+   "over_25_ms": 0,
+   "over_17_7_ms": 1,
+   "gpu_max": 2.1,
+   "machine_load": 12.59
+  },
+  {
+   "terrain": "City",
+   "first_run": false,
+   "frames": 3599,
+   "frame": [
+    16.67,
+    18.21,
+    19.4,
+    20.22
+   ],
+   "over_25_ms": 0,
+   "over_17_7_ms": 263,
+   "gpu_max": 2.11,
+   "machine_load": 8.57
+  },
+  {
+   "terrain": "ours",
+   "first_run": false,
+   "frames": 3599,
+   "frame": [
+    16.67,
+    17.75,
+    19.12,
+    21.04
+   ],
+   "over_25_ms": 0,
+   "over_17_7_ms": 189,
+   "gpu_max": 1.79,
+   "machine_load": 14.45
+  },
+  {
+   "terrain": "ours",
+   "first_run": false,
+   "frames": 3599,
+   "frame": [
+    16.67,
+    16.7,
+    16.73,
+    18.75
+   ],
+   "over_25_ms": 0,
+   "over_17_7_ms": 1,
+   "gpu_max": 1.65,
+   "machine_load": 24.69
+  },
+  {
+   "terrain": "City",
+   "first_run": false,
+   "frames": 3599,
+   "frame": [
+    16.67,
+    16.97,
+    17.78,
+    20.07
+   ],
+   "over_25_ms": 0,
+   "over_17_7_ms": 42,
+   "gpu_max": 2.24,
+   "machine_load": 14.83
   }
  ]
 }

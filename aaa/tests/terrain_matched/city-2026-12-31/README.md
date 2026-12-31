@@ -45,6 +45,20 @@ Left City, right ours: [steep](steep.jpg), [coast](coast.jpg) (drawn in software
 - By the card's time ours was quicker in all 8 pairs of runs on the steep ground, in 6 of 8 at the coast and in 5 of 8 on the flat one. So: quicker on steep ground, no slower elsewhere.
 - Ours stands sooner after a start (1.5 to 2.0 s against 2.5 to 3.1 s) and takes 100 to 270 MB more of the process's memory: it keeps the heights as floats besides City's own copy.
 
+## At a steady 40 m/s
+
+A drive of 60 s over the steep ground at 40 m/s, held at 60 frames a second (16.67 ms), the terrain alone, in ms:
+
+| Terrain, in the order run | p50 | p95 | p99 | Longest | Over 25 ms | Over 17.7 ms | Longest GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ours (first run) | 16.67 | 16.69 | 16.72 | 19.91 | 0 | 1 | 2.10 |
+| City | 16.67 | 18.21 | 19.40 | 20.22 | 0 | 263 | 2.11 |
+| ours | 16.67 | 17.75 | 19.12 | 21.04 | 0 | 189 | 1.79 |
+| ours | 16.67 | 16.70 | 16.73 | 18.75 | 0 | 1 | 1.65 |
+| City | 16.67 | 16.97 | 17.78 | 20.07 | 0 | 42 | 2.24 |
+
+No frame took over 25 ms with either terrain. The longest was 21.0 ms with ours and 20.2 ms with City's. The number of frames over 17.7 ms differs as much between two runs of one terrain as between the terrains, so it does not show which is steadier.
+
 ## The whole game
 
 Rides of 90 s through the finished city at 22 m/s, MEDIUM, 1440p, everything on, City's ground swapped for ours in every near tile:
