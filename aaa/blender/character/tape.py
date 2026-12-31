@@ -27,6 +27,7 @@ COLUMNS = {
     "span": "span", "chest_depth": "chestdepth", "foot": "footlength", "hand": "handlength",
     "chest_height": "chestheight", "waist_height": "waistheightomphalion",
     "shoulder_height": "acromialheight", "shoulder_breadth": "biacromialbreadth",
+    "hand_breadth": "handbreadth", "hand_girth": "handcircumference", "wrist": "wristcircumference",
 }  # fmt: skip
 DENSITY = 1010.0  # kg per cubic metre, lungs included
 

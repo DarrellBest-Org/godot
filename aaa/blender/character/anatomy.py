@@ -12,7 +12,7 @@ from itertools import pairwise
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 
 
 class Finer:
@@ -346,6 +346,71 @@ def laid(
     moves = np.interp(high, steps, less) * ahead_of + np.interp(high, steps, more) * (1.0 - ahead_of)
     moves *= np.clip(share, 0.0, 1.0) * ((high > 0.0) & (high < 1.0))
     return -moves[:, None] * ahead
+
+
+def _girth(vertices: np.ndarray, sides: np.ndarray, at: np.ndarray, frame: np.ndarray) -> tuple[float, float]:
+    """The breadth, along ``frame[1]``, and the girth of a limb that is cut at a point across ``frame[0]``."""
+    a, b = ((vertices[sides[:, i]] - at) @ frame.T for i in range(2))
+    cut = (a[:, 0] < 0.0) != (b[:, 0] < 0.0)
+    a, b = a[cut], b[cut]
+    points = (a + (a[:, :1] / (a[:, :1] - b[:, :1])) * (b - a))[:, 1:]
+    return float(np.ptp(points[:, 0])), float(ConvexHull(points).area)
+
+
+def handed(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    shares: tuple[np.ndarray, np.ndarray, np.ndarray],
+    joints: dict[str, np.ndarray],
+    wanted: tuple[float, float, float],
+) -> np.ndarray:
+    """How far each vertex moves to give a hand and its wrist a person's width. MakeHuman's hands are as long as they
+    should be, but broad, a woman's by a centimetre, on thin wrists. ``shares`` are how much of each vertex goes with
+    the forearm, with the hand and its fingers, and with the thumb past its knuckle; ``joints`` are one side's, and
+    ``wanted`` the breadth and the girth of the hand and the girth of the wrist."""
+    fore, hand, thumb = shares
+    wrist, elbow = joints["Hand"], joints["LowerArm"]
+    knuckles = [joints[name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
+    along = _unit(np.mean(knuckles, axis=0) - wrist)
+    long = float((np.mean(knuckles, axis=0) - wrist) @ along)
+    across = knuckles[0] - knuckles[3]
+    across = _unit(across - along * (across @ along))
+    frame = np.stack([along, across, np.cross(along, across)])
+    out = vertices.copy()
+
+    # The wrist gets rounder all around, fading out up the forearm and into the palm.
+    sides = triangles[((fore + hand)[triangles] > 0.5).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    way = _unit(wrist - elbow)
+    first = np.cross(way, across)
+    ring = np.stack([way, _unit(np.cross(first, way)), _unit(first)])
+    more = wanted[2] / _girth(out, sides, wrist - 0.01 * way, ring)[1] - 1.0
+    high = (out - wrist) @ way
+    near = _smooth(-0.55 * float(np.linalg.norm(wrist - elbow)), -0.01, high) * (1.0 - _smooth(0.0, 0.7 * long, high))
+    off = out - wrist - high[:, None] * way
+    out += (np.clip(fore + hand - thumb, 0.0, 1.0) * near * more)[:, None] * off
+
+    # The hand gets narrower towards the knuckles, and the fingers with it.
+    sides = triangles[((hand - thumb)[triangles] > 0.5).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    at = wrist + 0.97 * long * along
+    breadth, girth = _girth(out, sides, at, frame)
+    narrow = wanted[0] / breadth
+    # A flat ring's girth is about twice its breadth and twice a share of its thickness: what is left is the thickness.
+    thin = float(np.clip((wanted[1] - 1.64 * wanted[0]) / (girth - 1.64 * breadth), 0.8, 1.25))
+    place = (out - wrist) @ frame.T
+    part = _smooth(0.0, 0.85 * long, place[:, 0])
+    moves = (part * (narrow - 1.0) * place[:, 1])[:, None] * frame[1] + (part * (thin - 1.0) * place[:, 2])[
+        :, None
+    ] * frame[2]
+    # The thumb keeps its length: it goes along with its knuckle and gets as much thinner as the hand.
+    root, tip = joints["ThumbProximal"], joints["ThumbDistal"]
+    spot = frame @ (root - wrist)
+    share = float(_smooth(0.0, 0.85 * long, spot[:1])[0])
+    carried = share * ((narrow - 1.0) * spot[1] * frame[1] + (thin - 1.0) * spot[2] * frame[2])
+    axis = _unit(tip - root)
+    beside = out - root - ((out - root) @ axis)[:, None] * axis
+    slim = 0.5 * (narrow + thin) - 1.0
+    moves += thumb[:, None] * (carried + slim * beside - moves)
+    return out + np.clip(hand, 0.0, 1.0)[:, None] * moves - vertices
 
 
 RAISED = 0.008  # metres that the shoulders are higher with the arms as this body holds them than with hanging arms

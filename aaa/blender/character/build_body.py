@@ -162,6 +162,7 @@ class Maker:
         self.links = np.concatenate([sides, sides[:, ::-1]])
         arms = [any(part in name for part in ARM) for name in self.rig.names]
         self.trunk = 1.0 - self.rig.weights[:, arms].sum(1)
+        self.hands = []  # the shares of the forearm, the hand and the thumb, for each side
         self.girdles = []  # for each side how much of a vertex goes with the collarbone, and how much with the arm
         for side in ("Left", "Right"):
             collar = self.rig.names.index(side + "Shoulder")
@@ -171,6 +172,14 @@ class Maker:
                 np.arange(len(share)), self.skin
             )  # the points that say where the joints are
             self.girdles.append((np.where(marks, 0.0, self.rig.weights[:, collar]), np.where(marks, 1.0, share)))
+            shares = []
+            for root in ("LowerArm", "Hand", "ThumbProximal"):
+                held = bending.below(self.rig.names, self.rig.parents, side + root)
+                held = held if root != "LowerArm" else [self.rig.names.index(side + root)]
+                own = (self.rig.heads[held] > 0.0).any(0) | (self.rig.tails[held] > 0.0).any(0)
+                own &= ~np.isin(np.arange(len(share)), self.skin)
+                shares.append(np.where(own & (root != "LowerArm"), 1.0, self.rig.weights[:, held].sum(1)))
+            self.hands.append(tuple(shares))
 
     def smooth(self, plain: np.ndarray, fat: float, muscle: float) -> tuple[np.ndarray, np.ndarray, Callable]:
         """The body's vertices and normals before our anatomy is put on them, and what puts it on."""
@@ -229,7 +238,17 @@ class Maker:
             ends = joints[side + "Shoulder"], joints[side + "UpperArm"]
             high, far = usual["shoulder_height"] + anatomy.RAISED - anatomy.ROOF, 0.5 * usual["shoulder_breadth"]
             lower += anatomy.lowered(out, self.triangles, collar, arm, ends, high, far)
-        return out + lower
+        out = out + lower
+        a, b, c = (out[self.triangles[:, i]] for i in range(3))
+        heavy = float(abs((a * np.cross(b, c)).sum() / 6.0)) * tape.DENSITY
+        joints = dict(zip(self.rig.names, self.rig.heads @ out, strict=True))
+        reach = float(np.linalg.norm(out[self.tape.hand] - joints["LeftHand"], axis=1).max())
+        usual = self.survey.given(stature=float(out[self.skin, 1].max()), weight=heavy, hand=reach)
+        wanted = usual["hand_breadth"], usual["hand_girth"], usual["wrist"]
+        for side, shares in zip(("Left", "Right"), self.hands, strict=True):
+            own = {name[len(side) :]: at for name, at in joints.items() if name.startswith(side)}
+            out = out + anatomy.handed(out, self.triangles, shares, own, wanted)
+        return out
 
     def fit(self, wanted: dict[str, float], start: np.ndarray | None = None) -> tuple[np.ndarray, dict[str, float]]:
         """The settings of the body that comes closest, and what it measures."""

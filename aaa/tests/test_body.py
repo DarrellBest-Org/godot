@@ -357,6 +357,32 @@ def test_shoulders_are_as_high_as_in_people(tools: None, sex: str) -> None:
             assert top == pytest.approx(usual["shoulder_height"], abs=0.012), f"{sex} {build}"
 
 
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_hands_are_as_wide_as_in_people(tools: None, sex: str) -> None:
+    import anatomy
+    import build_body
+
+    maker = build_body.Maker(sex)
+    for build in ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7]):  # muscle, weight, height
+        points = maker.body(np.concatenate([build, np.zeros(len(build_body.PAIRS))]))
+        found = maker.tape(points, maker.survey)
+        usual = maker.survey.given(**{name: found[name] for name in ("stature", "weight", "hand")})
+        joints = dict(zip(maker.rig.names, maker.rig.heads @ points, strict=True))
+        for (_, hand, thumb), side in zip(maker.hands, ("Left", "Right"), strict=True):
+            wrist = joints[side + "Hand"]
+            knuckles = [joints[side + name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
+            along = np.mean(knuckles, axis=0) - wrist
+            across = knuckles[0] - knuckles[3]
+            across = across - along * (across @ along) / (along @ along)
+            frame = np.stack([along, across, np.cross(along, across)])
+            frame /= np.linalg.norm(frame, axis=1)[:, None]
+            corners = maker.triangles[((hand - thumb)[maker.triangles] > 0.5).all(1)]
+            sides = corners[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+            breadth, girth = anatomy._girth(points, sides, wrist + 0.97 * along, frame)
+            assert breadth == pytest.approx(usual["hand_breadth"], abs=0.003), f"{sex} {build}"
+            assert girth == pytest.approx(usual["hand_girth"], abs=0.007), f"{sex} {build}"
+
+
 def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:
     import anatomy
 

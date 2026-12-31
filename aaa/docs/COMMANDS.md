@@ -2079,7 +2079,7 @@ Make a whole body from measurements (numpy and scipy, no Blender; one to two min
 measurements have on average, from a survey of 6,068 people (ANSUR II; `tape.py` lists the measurements). The mesh and its
 shapes start from [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
 `~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine, lowers the drawn-up
-shoulders to where the survey has them and adds what that mesh lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones,
+shoulders to where the survey has them, makes hands and wrists as wide as it has them, and adds what that mesh lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones,
 shoulder blades, spine, tendons and muscles, clearer on lean
 and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh.
 `body_skin.py` paints the skin for the same person as the head: pale, creased palms and soles, redder joints, veins, freckles and
