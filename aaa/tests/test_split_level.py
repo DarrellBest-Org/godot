@@ -26,8 +26,11 @@ FIXTURE = TESTS / "data" / "split_level"
 ADDONS = TESTS.parent / "game" / "addons"
 SCENE_TOOL_ADDONS = ("aaa_bridge", "aaa_core")  # what `aaa scene edit` runs inside the project
 
+LEVEL = "level.tscn"
 CRATE = "objects/crate.tscn"
 LAMP = "objects/lamp.tscn"
+
+Edit = tuple[str, dict[str, str]]  # a scene and one operation of `aaa scene edit` on it
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -49,6 +52,13 @@ def _platform(project: Path) -> Platform:
 
 def _set(node_property: str, value_text: str) -> dict[str, str]:
     return {"op": "set", "node": ".", "property": node_property, "value_text": value_text}
+
+
+def _new_object(name: str, position: str) -> list[Edit]:
+    """Adds an object the way the convention asks: its own scene with its own place, then one instance in the level."""
+    scene = f"objects/{name.lower()}.tscn"
+    instance = {"op": "instance_scene", "parent": ".", "scene": f"res://{scene}", "name": name}
+    return [(scene, _set("position", position)), (LEVEL, instance)]
 
 
 def _load_level(project: Path) -> dict[str, Any]:
@@ -73,16 +83,16 @@ def shared(tmp_path: Path) -> Path:
     return tmp_path / "shared.git"
 
 
-def _edit_in_parallel(shared: Path, edits: dict[str, tuple[str, dict[str, str]]]) -> dict[str, list[str]]:
-    """Each person clones main, edits one scene with the scene tool and pushes a branch, both at the same time.
+def _edit_in_parallel(shared: Path, edits: dict[str, list[Edit]]) -> dict[str, list[str]]:
+    """Each person clones main, edits scenes with the scene tool and pushes a branch, both at the same time.
     Returns the files each of them changed."""
 
     def work(person: str) -> list[str]:
-        scene, op = edits[person]
         clone = shared.parent / person
         _git(shared.parent, "clone", "-q", str(shared), person)
         _git(clone, "switch", "-q", "-c", person)
-        _platform(clone).edit_scene(f"res://{scene}", [op])
+        for scene, op in edits[person]:
+            _platform(clone).edit_scene(f"res://{scene}", [op], create=True)
         _git(clone, "add", "-A")
         _git(clone, "commit", "-q", "-m", f"Edit by {person}")
         _git(clone, "push", "-q", "origin", person)
@@ -97,8 +107,8 @@ def test_parallel_edits_to_two_objects_merge_without_conflicts(shared: Path) -> 
     changed = _edit_in_parallel(
         shared,
         {
-            "ana": (CRATE, _set("position", "Vector3(5, 0.5, 4)")),
-            "ben": (LAMP, _set("light_energy", "6.5")),
+            "ana": [(CRATE, _set("position", "Vector3(5, 0.5, 4)"))],
+            "ben": [(LAMP, _set("light_energy", "6.5"))],
         },
     )
     assert changed == {"ana": [CRATE], "ben": [LAMP]}, "an edit must stay inside its object's file"
@@ -121,8 +131,8 @@ def test_parallel_edits_to_the_same_object_conflict_in_its_file_only(shared: Pat
     _edit_in_parallel(
         shared,
         {
-            "ana": (LAMP, _set("light_energy", "6.5")),
-            "ben": (LAMP, _set("light_energy", "0.5")),
+            "ana": [(LAMP, _set("light_energy", "6.5"))],
+            "ben": [(LAMP, _set("light_energy", "0.5"))],
         },
     )
     merged = tmp_path / "merged"
@@ -139,3 +149,33 @@ def test_parallel_edits_to_the_same_object_conflict_in_its_file_only(shared: Pat
     conflict = report["conflicts"][0]
     assert conflict["kind"] == "property_conflict" and conflict["property"] == "light_energy"
     assert (conflict["base"], conflict["ours"], conflict["theirs"]) == ("2.0", "6.5", "0.5")
+
+
+@pytest.mark.godot
+def test_objects_added_in_parallel_combine_with_the_scene_merge(shared: Path, tmp_path: Path) -> None:
+    changed = _edit_in_parallel(
+        shared,
+        {"ana": _new_object("Chair", "Vector3(1, 0, 1)"), "ben": _new_object("Table", "Vector3(-1, 0, 1)")},
+    )
+    assert changed == {"ana": [LEVEL, "objects/chair.tscn"], "ben": [LEVEL, "objects/table.tscn"]}
+
+    # Both add a line at the same place in the level, which git alone cannot order.
+    merged = tmp_path / "merged"
+    _git(tmp_path, "clone", "-q", str(shared), "merged")
+    _git(merged, "merge", "--no-ff", "-m", "Merge ana", "origin/ana")
+    second = _git(merged, "merge", "--no-ff", "-m", "Merge ben", "origin/ben", check=False)
+    assert second.returncode == 1, second.stdout
+    assert _git(merged, "diff", "--name-only", "--diff-filter=U").stdout.split() == [LEVEL]
+
+    versions = [tmp_path / f"{name}.tscn" for name in ("base", "ours", "theirs")]
+    for stage, version in enumerate(versions, start=1):
+        version.write_text(_git(merged, "show", f":{stage}:{LEVEL}").stdout, encoding="utf-8")
+    base, ours, theirs = map(str, versions)
+    report = Platform().scene_merge(base, ours, theirs, out=str(merged / LEVEL))
+    assert report["ok"] is True and report["conflict_count"] == 0, report
+    _git(merged, "add", LEVEL)
+    _git(merged, "commit", "-q", "--no-edit")
+
+    level = _load_level(merged)
+    assert level["objects"] == ["Floor", "Crate", "Lamp", "Chair", "Table"]
+    assert level["crate_position"] == [2.0, 0.5, -3.0] and level["lamp_energy"] == 2.0

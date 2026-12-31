@@ -34,6 +34,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - Run `python -m pytest tests/test_split_level.py` from `aaa`. Two clones edit different objects of one level at the
   same time through `aaa scene edit`'s service call, git merges both branches with 0 conflicts, and Godot loads the
   level with both edits. The control has both clones edit the same lamp: git reports a conflict in that lamp's file only.
+  Two objects added in parallel conflict in the level file, and the scene merge combines them for Godot to load.
 
 ## Where we are
 
