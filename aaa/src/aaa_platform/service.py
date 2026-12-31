@@ -66,7 +66,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
-from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
+from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget, validate_receipt
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
 SEAM_EPSILON = 1e-5  # 10 um: far below anything a player could see move
@@ -1336,6 +1336,9 @@ class Platform:
         return self.baselines.entries()
 
     # --- performance gate -----------------------------------------------------------------------------------
+
+    def perf_receipt(self, receipt: str, required_passes: list[str]) -> dict[str, Any]:
+        return validate_receipt(self._path(receipt), required_passes)
 
     def perf_gate(
         self,

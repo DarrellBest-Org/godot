@@ -211,6 +211,141 @@ def write(artifacts: Path, run_id: str, summary: dict[str, Any] | None = None, s
     return run_id
 
 
+@pytest.fixture
+def receipt() -> dict[str, Any]:
+    return {
+        "run": {
+            **RUN,
+            "run_id": "native-receipt",
+            "revision": "a" * 12,
+            "engine_hash": "b" * 40,
+            "engine_sha256": "c" * 64,
+            "display_server": "X11",
+            "rendering_driver": "vulkan",
+            "hardware": {**RUN["hardware"], "gpu_driver": ["nvidia", "580.95.05"]},
+        },
+        "perf": {
+            "ok": True,
+            "frames": 100,
+            "gpu_frames": 80,
+            "main_viewport": "viewport 0",
+            "passes_gpu_ms": [
+                {"pass": "viewport 0/Render Directional/SpotLight Shadows", "median": 1.0, "p95": 1.25, "frames": 75},
+                {"pass": "viewport 0/Render Opaque Pass", "median": 3.0, "p95": 3.5, "frames": 80},
+                {"pass": "frame/Frame Begin", "median": 0.0, "p95": 0.0, "frames": 80},
+            ],
+            "conditions": {
+                "during": "route", "route": "", "route_actual": "PoolWalk", "route_ok": True,
+                "spot": "", "seconds": 30, "overrides": [], "vsync": False, "max_fps": 0,
+            },
+        },
+    }  # fmt: skip
+
+
+def test_native_receipt_cli_accepts_and_preserves_named_pass_timings(
+    receipt: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "perf.json"
+    path.write_text(json.dumps(receipt))
+    pass_id = "viewport 0/Render Directional/SpotLight Shadows"
+    assert cli.main(["perf-receipt", str(path), "--require-pass", pass_id]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "pass"
+    assert result["run"]["engine_sha256"] == "c" * 64
+    assert result["conditions"]["route_actual"] == "PoolWalk"
+    assert result["passes_gpu_ms"] == receipt["perf"]["passes_gpu_ms"]
+
+    assert cli.main(["perf-receipt", str(path), "--require-pass", "viewport 0/Render Sky"]) == 1
+    assert "Render Sky" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        (("perf", "passes_gpu_ms"), None, "passes_gpu_ms"),
+        (("perf", "passes_gpu_ms"), [], "passes_gpu_ms"),
+        (("perf", "passes_gpu_ms", 0, "pass"), "viewport 0/ ", "pass"),
+        (("perf", "passes_gpu_ms", 0, "median"), float("nan"), "median"),
+        (("perf", "passes_gpu_ms", 0, "median"), True, "median"),
+        (("perf", "passes_gpu_ms", 0, "p95"), float("inf"), "p95"),
+        (("perf", "passes_gpu_ms", 0, "p95"), 0.5, "p95"),
+        (("perf", "passes_gpu_ms", 0, "p95"), None, "p95"),
+        (("perf", "passes_gpu_ms", 0, "frames"), 0, "frames"),
+        (("perf", "passes_gpu_ms", 0, "frames"), 81, "frames"),
+        (("perf", "gpu_frames"), 0, "gpu_frames"),
+        (("perf", "main_viewport"), "viewport 9", "main_viewport"),
+        (("perf", "conditions", "route_ok"), False, "route"),
+        (("perf", "conditions", "vsync"), None, "vsync"),
+        (("run", "render_size"), [0, 1440], "render_size"),
+        (("run", "display_server"), "headless", "headless"),
+        (("run", "engine_hash"), None, "engine_hash"),
+        (("run", "engine_sha256"), None, "engine_sha256"),
+        (("run", "renderer"), None, "renderer"),
+        (("run", "quality"), "", "quality"),
+        (("run", "hardware", "gpu_is_software"), True, "software"),
+        (("run", "hardware", "gpu_is_software"), None, "gpu_is_software"),
+        (("run", "hardware", "gpu"), "llvmpipe (LLVM 20)", "software"),
+        (("run", "hardware", "gpu_driver"), ["nvidia", ""], "gpu_driver"),
+        (("run", "hardware", "gpu_driver"), None, "gpu_driver"),
+    ],
+)
+def test_native_receipt_cli_rejects_incomplete_evidence(
+    receipt: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    path: tuple[str | int, ...],
+    value: Any,
+    message: str,
+) -> None:
+    element: Any = receipt
+    for key in path[:-1]:
+        element = element[key]
+    if value is None:
+        del element[path[-1]]
+    else:
+        element[path[-1]] = value
+    file = tmp_path / "perf.json"
+    file.write_text(json.dumps(receipt))
+    assert cli.main(["perf-receipt", str(file)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["error"]["code"] == "bad_perf_receipt"
+    assert message in report["error"]["message"]
+
+
+def test_native_receipt_refuses_duplicate_zero_only_and_too_many_rows(
+    receipt: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "perf.json"
+    rows = receipt["perf"]["passes_gpu_ms"]
+    zero_rows = [{**row, "median": 0, "p95": 0} for row in rows]
+    for table, message in (
+        ([*rows, rows[0]], "duplicates"),
+        (zero_rows, "positive measured GPU time"),
+        ([rows[0]] * 8193, "8192"),
+    ):
+        receipt["perf"]["passes_gpu_ms"] = table
+        path.write_text(json.dumps(receipt))
+        assert cli.main(["perf-receipt", str(path)]) == 1
+        assert message in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_native_receipt_cli_refuses_missing_malformed_and_oversized_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = tmp_path / "perf.json"
+    for content, message in ((None, "Cannot read"), (b"{", "JSON"), (b"[]", "receipt")):
+        if content is not None:
+            file.write_bytes(content)
+        assert cli.main(["perf-receipt", str(file)]) == 1
+        assert message in json.loads(capsys.readouterr().out)["error"]["message"]
+
+    with file.open("wb") as handle:
+        handle.truncate(16 * 1024 * 1024 + 1)
+    assert cli.main(["perf-receipt", str(file)]) == 1
+    assert "16 MiB" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
 def runs(artifacts: Path, prefix: str, count: int = 5, scale: float = 1.0, **run: Any) -> list[str]:
     made = []
     for index in range(count):

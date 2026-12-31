@@ -448,7 +448,17 @@ func _step_route_and_perf() -> Array[Dictionary]:
 			"vsync": can_capture() and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 			"max_fps": Engine.max_fps,
 		}
-		write_json("perf.json", {"run": describe_run(), "perf": summary})
+		if _args.has("route"):
+			summary["conditions"]["route_actual"] = steps[0].get("route", "")
+			summary["conditions"]["route_ok"] = steps[0]["ok"]
+		var run := describe_run()
+		run["display_server"] = DisplayServer.get_name()
+		run["rendering_driver"] = RenderingServer.get_current_rendering_driver_name()
+		if can_capture():
+			# Driver probing and hashing can block. The recorder has stopped and its samples are final.
+			run["hardware"]["gpu_driver"] = Array(OS.get_video_adapter_driver_info())
+			run["engine_sha256"] = FileAccess.get_sha256(OS.get_executable_path())
+		write_json("perf.json", {"run": run, "perf": summary})
 		summary.erase("samples")
 		var frame: Dictionary = summary["frame_ms"]
 		print("PERF frames=%d median_ms=%.2f p95_ms=%.2f max_ms=%.2f gpu_median_ms=%.2f load_ms=%d" % [
