@@ -214,7 +214,7 @@ func _beside_deep(body: AaaBody) -> float:
 	var out := 0.0
 	var rig := body.skeleton
 	for solid in body.solid_body._solids:
-		if solid.trunk:
+		if body.solid_body._trunk.any(func(part: AaaSolidBody.Trunk) -> bool: return part.bone == solid.bone):
 			var back := rig.get_bone_global_pose(solid.bone).affine_inverse()
 			for side: String in ["Left", "Right"]:
 				var shoulder := rig.get_bone_global_pose(rig.find_bone(side + "UpperArm")).origin

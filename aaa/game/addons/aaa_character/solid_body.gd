@@ -79,6 +79,7 @@ var _turn := 0  # which of `every` frames this is
 var _since := 0.0  # seconds since an arm was last worked out
 var _of: Skeleton3D
 var _solids: Array[Dictionary] = []
+var _trunk: Array[Trunk] = []  # those of them that an upper arm is kept out of
 var _arms: Array[Dictionary] = []
 
 
@@ -102,6 +103,7 @@ func settle() -> void:
 func _find(rig: Skeleton3D) -> void:
 	_of = rig
 	_solids.clear()
+	_trunk.clear()
 	var before := _arms
 	_arms = []
 	for bone: String in tubes:
@@ -154,9 +156,11 @@ func _find(rig: Skeleton3D) -> void:
 		_solids.append({
 			"rim": rim,
 			"bent": bent, "below": rig.find_bone(bone.replace("Upper", "Lower")), "angles": angles, "bend": 0.0,
-			"bone": at, "trunk": bone in TRUNK, "low": float(tube.low), "high": high, "ends": bool(tube.ends), "round": "Leg" in bone,
+			"bone": at, "low": float(tube.low), "high": high, "ends": bool(tube.ends), "round": "Leg" in bone,
 			"far": far, "rows": tube.far.size(), "columns": columns, "most": most + (0.03 if not bent.is_empty() else 0.0),
 		})
+		if bone in TRUNK:
+			_trunk.append(Trunk.new(_solids[-1]))
 	for k in 2:
 		var side: String = ["Left", "Right"][k]
 		var bones := ["UpperArm", "LowerArm", "Hand"].map(func(n: String) -> int: return rig.find_bone(side + n))
@@ -225,43 +229,87 @@ func _process_modification_with_delta(delta: float) -> void:
 	_since = 0.0
 
 
+## A tube of the trunk, with nothing to look up by name: this runs for everybody in every frame.
+class Trunk:
+	var bone: int
+	var low: float
+	var high: float
+	var cap: float  # above which height its end lets a point be only so deep, or INF
+	var most: float
+	var far: PackedFloat32Array
+	var rim: PackedFloat32Array
+	var rows: int
+	var columns: int
+	var back: Transform3D
+	var turn: Basis
+
+	func _init(solid: Dictionary) -> void:
+		bone = solid.bone
+		low = solid.low
+		high = solid.high
+		cap = high if solid.ends else INF
+		most = solid.most
+		far = solid.far
+		rim = solid.rim
+		rows = solid.rows
+		columns = solid.columns
+
+
 ## Swings the upper arms out of the trunk. This has no memory: how far depends on nothing but the pose, and changes as evenly.
 func _swing(rig: Skeleton3D) -> void:
-	if swing <= 0.0:
+	if swing <= 0.0 or _trunk.is_empty():
 		return
-	var trunk: Array[Dictionary] = []
-	for solid in _solids:
-		if solid.trunk:
-			var pose := rig.get_bone_global_pose(solid.bone)
-			solid.back = pose.affine_inverse()
-			solid.turn = pose.basis.orthonormalized()
-			trunk.append(solid)
+	for part in _trunk:
+		var pose := rig.get_bone_global_pose(part.bone)
+		part.back = pose.affine_inverse()
+		part.turn = pose.basis.orthonormalized()
+	var thick := forearm[0] + sleeve + gap
+	var bones := PackedInt32Array()  # both are turned at the end: the skeleton goes over all its bones after each change
+	var turned: Array[Quaternion] = []
 	for arm in _arms:
-		var upper := rig.get_bone_global_pose(arm.bones[0])
+		var shoulder: int = arm.bones[0]
+		var upper := rig.get_bone_global_pose(shoulder)
 		var along := rig.get_bone_global_pose(arm.bones[1]).origin - upper.origin
 		var way := along
-		var thick := forearm[0] + sleeve + gap
 		for i in 2:
 			var most := Vector3.ZERO  # how far the elbow has to go
+			var longest := 0.0
 			for at in BESIDE:
 				var point := upper.origin + way * at
-				for solid in trunk:
-					var level: float = (solid.back * point).y
-					if level < solid.low or level > solid.high:
+				for part in _trunk:
+					var here := part.back * point
+					if here.y < part.low or here.y > part.high:
 						continue
-					var push := _out([solid], point, thick) / at
-					if push.length_squared() > most.length_squared():
-						most = push
+					var deep := _aside(part, here, thick) / at
+					if deep > longest:
+						longest = deep
+						var away := Vector3(here.x, 0.0, here.z)
+						most = part.turn * (away.normalized() if away.length_squared() > 1e-8 else Vector3.BACK) * deep
 					break
-			if most == Vector3.ZERO:
+			if longest == 0.0:
 				break
 			way = (way + most).normalized() * along.length()
 		var angle := along.angle_to(way)
 		if angle < 1e-4:
 			continue
 		var turn := Quaternion(along.cross(way).normalized(), swing * angle / pow(1.0 + pow(angle / SWING, 4.0), 0.25))
-		var parent := rig.get_bone_global_pose(rig.get_bone_parent(arm.bones[0])).basis.get_rotation_quaternion()
-		rig.set_bone_pose_rotation(arm.bones[0], parent.inverse() * turn * upper.basis.get_rotation_quaternion())
+		var parent := rig.get_bone_global_pose(rig.get_bone_parent(shoulder)).basis.get_rotation_quaternion()
+		bones.append(shoulder)
+		turned.append(parent.inverse() * turn * upper.basis.get_rotation_quaternion())
+	for i in bones.size():
+		rig.set_bone_pose_rotation(bones[i], turned[i])
+
+
+## How deep a ball is in a tube of the trunk, or 0. As `_depth` for what is neither round nor bent.
+static func _aside(part: Trunk, at: Vector3, thick: float) -> float:
+	var away := sqrt(at.x * at.x + at.z * at.z)
+	if away > part.most + thick:
+		return 0.0
+	var row := (at.y - part.low) / (part.high - part.low) * (part.rows - 1)
+	if away > part.rim[mini(int(row), part.rows - 2)] + thick:
+		return 0.0
+	var column := fposmod(atan2(at.x, at.z) / TAU, 1.0) * part.columns
+	return maxf(minf(_at(part.far, row, column, part.rows, part.columns) + thick - away, (part.cap - at.y) * CAP), 0.0)
 
 
 func _place(rig: Skeleton3D, delta := 1.0) -> void:
