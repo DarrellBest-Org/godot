@@ -3,16 +3,17 @@
     python guides.py <head dir>
 
 writes ``scalp.guides`` beside ``scalp.hair``; build_head.py does so by itself. A guide is the middle of a lock: of
-hairs that lie near each other from root to tip. File: "AHG1", then little-endian uint32 guides, points per guide and
-strands, per point of a guide its place (3 float32, metres) and how firmly the head holds it (float32: 1 lies on the
-scalp or in a tie, 0 hangs free), then per strand four float32. Three are its guides with their shares: the whole part
-is the guide, the rest its share. The fourth says which stretch of its guides the strand runs along, as a plait is drawn
-as many short pieces: the whole part is where that begins, in thousandths, the rest is half of its length, both as
-shares of the guide.
+hairs that lie near each other from root to tip. File: "AHG2", then little-endian uint32 guides, points per guide and
+strands, the MD5 of the groom file that they are of (16 bytes), per point of a guide its place (3 float32, metres) and
+how firmly the head holds it (float32: 1 lies on the scalp or in a tie, 0 hangs free), then per strand four float32.
+Three are its guides with their shares: the whole part is the guide, the rest its share. The fourth says which stretch
+of its guides the strand runs along, as a plait is drawn as many short pieces: the whole part is where that begins, in
+thousandths, the rest is half of its length, both as shares of the guide.
 """
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import sys
 from dataclasses import dataclass
@@ -152,11 +153,13 @@ def pick(
     )
 
 
-def write(path: Path, guides: Guides) -> None:
+def write(path: Path, guides: Guides, hair: Path) -> None:
+    """``hair`` is the groom file they are of: with any other, `AaaHairMotion` leaves the hair as it was combed."""
     rows = np.concatenate([guides.points, guides.held[..., None]], 2)
     path.write_bytes(
-        b"AHG1"
+        b"AHG2"
         + struct.pack("<III", *guides.held.shape, len(guides.shares))
+        + hashlib.md5(hair.read_bytes(), usedforsecurity=False).digest()
         + rows.astype("<f4").tobytes()
         + np.column_stack([guides.shares, guides.runs]).astype("<f4").tobytes()
     )
@@ -192,7 +195,7 @@ def make(path: Path, hair: groom.Strands | None = None) -> Guides:
     else:
         points, normals, *_ = groom.read(path)
         guides = pick(points, normals, tied=None if hair is None else hair.tie)
-    write(path.with_suffix(".guides"), guides)
+    write(path.with_suffix(".guides"), guides, path)
     return guides
 
 

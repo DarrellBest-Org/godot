@@ -35,24 +35,137 @@ const USUAL := 0.25  # `density` unless a game asks for more
 			rebuild()
 
 
+## All hair is built at once and not on another thread, some tenths of a second in which the game stands still: for films and
+## tests, which have to be the same each time. Otherwise what was drawn before stays until the new hair is there.
+static var at_once := false
+
 ## Points along each strand of the groom that is drawn.
 var points := 0
+## The groom that is drawn, and the share of it. `groom` and `density` say what was asked for last.
+var drawn := ""
+var drawn_density := 0.0
+
+var _next: Build  # that it waits for
+var _left := false  # it left the tree before that was there
+
+
+## A mesh that somebody asked for. Everybody who asks for the same one gets the same.
+class Build:
+	signal ended
+	var key: String
+	var aside: AaaAside  # that it is built in; none if it was there
+	var mesh: ArrayMesh
+	var wanted := 0
+	var done := false
+
+
+static var _building := {}  # by what they are of
+static var _built := {}  # those that somebody still has, as WeakRefs
+
+
+func _enter_tree() -> void:
+	if _left:
+		rebuild()
+
+
+func _exit_tree() -> void:
+	_left = _next != null
+	_let_go()
 
 
 func _ready() -> void:
 	rebuild()
 
 
+## Whether it still waits for the hair that was asked for last.
+func is_building() -> bool:
+	return _next != null
+
+
 func rebuild() -> void:
-	mesh = build(groom, density) if groom != "" else null
-	if mesh != null:
-		var file := FileAccess.open(groom, FileAccess.READ)
-		file.seek(8)
-		points = file.get_32()
+	_let_go()
+	_left = false
 	if material_override == null:
 		var material := ShaderMaterial.new()
 		material.shader = load(SHADER)
 		material_override = material
+	if groom == "":
+		_show(null)
+		return
+	var one := want(groom, density, at_once)
+	if one.done:
+		_show(one.mesh)
+		return
+	_next = one
+	_next.ended.connect(_take, CONNECT_ONE_SHOT)
+
+
+## Asks for the mesh of a groom, which is built on another thread unless it is there or wanted `now`. Whoever asks may give it
+## up with `give_up` before it is done.
+static func want(path: String, share: float, now := false) -> Build:
+	var key := "%s %s %d" % [path, share, FileAccess.get_modified_time(path)]
+	var there: ArrayMesh = _built[key].get_ref() if _built.has(key) else null
+	if there == null and not now and _building.has(key):
+		_building[key].wanted += 1
+		return _building[key]
+	var one := Build.new()
+	one.key = key
+	one.wanted = 1
+	one.mesh = there
+	if there == null and now:
+		one.mesh = build(path, share)
+		_keep(key, one.mesh)
+	one.done = there != null or now
+	if one.done:
+		return one
+	_building[key] = one
+	one.aside = AaaAside.begin(func(aside: AaaAside) -> void: one.mesh = build(path, share, aside))
+	one.aside.ended.connect(func() -> void:
+		if _building.get(key) == one:
+			_building.erase(key)
+			_keep(key, one.mesh)
+		one.done = true
+		one.ended.emit(), CONNECT_ONE_SHOT)
+	return one
+
+
+## What nobody wants any more ends early.
+static func give_up(one: Build) -> void:
+	one.wanted -= 1
+	if one.wanted > 0 or one.done:
+		return
+	one.aside.stop = true
+	if _building.get(one.key) == one:
+		_building.erase(one.key)
+
+
+static func _keep(key: String, made: ArrayMesh) -> void:
+	for other: String in _built.keys():
+		if _built[other].get_ref() == null:
+			_built.erase(other)
+	if made != null:
+		_built[key] = weakref(made)
+
+
+func _take() -> void:
+	var made := _next.mesh
+	_next = null
+	_show(made)
+
+
+func _let_go() -> void:
+	if _next == null:
+		return
+	_next.ended.disconnect(_take)
+	give_up(_next)
+	_next = null
+
+
+func _show(made: ArrayMesh) -> void:
+	mesh = made
+	points = made.get_meta(&"points") if made != null else 0
+	drawn = groom if made != null else ""
+	drawn_density = density
 	rebuilt.emit()
 
 
@@ -73,8 +186,9 @@ static func picked(strands: int, share: float) -> PackedInt32Array:
 	return out
 
 
-## The ribbon mesh of a groom file, or null (with an error) if the file is missing or not a groom.
-static func build(path: String, share: float = USUAL) -> ArrayMesh:
+## The ribbon mesh of a groom file, or null (with an error) if the file is missing or not a groom. On another thread, null as
+## well as soon as `aside` is asked to stop.
+static func build(path: String, share: float = USUAL, aside: AaaAside = null) -> ArrayMesh:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		push_error("AaaHair: cannot open %s" % path)
@@ -129,6 +243,8 @@ static func build(path: String, share: float = USUAL) -> ArrayMesh:
 	line.resize(points)
 	var step := size / 65535.0
 	for s in count:
+		if aside != null and aside.stop:
+			return null
 		var from := some[s]
 		var head := from * 8
 		var colour := Color8(heads[head], heads[head + 1], heads[head + 2])
@@ -183,4 +299,5 @@ static func build(path: String, share: float = USUAL) -> ArrayMesh:
 	format |= Mesh.ARRAY_CUSTOM_RGBA8_SNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
 	var out := ArrayMesh.new()
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
+	out.set_meta(&"points", points)
 	return out

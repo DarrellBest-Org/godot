@@ -262,7 +262,8 @@ func _cut_out(hidden: Array[PackedByteArray]) -> Mesh:
 		_cut[_whole] = {}
 	var known: Dictionary = _cut[_whole]
 	if not known.has(hidden):
-		known.clear()
+		if known.size() >= 4:  # with and without a coat or a head
+			known.erase(known.keys()[0])
 		known[hidden] = trim(_whole, hidden)
 	return known[hidden]
 

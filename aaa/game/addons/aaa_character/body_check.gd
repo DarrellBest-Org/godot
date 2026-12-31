@@ -16,6 +16,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var arguments := OS.get_cmdline_user_args()
 	_stage()
 	for argument in arguments.slice(1):

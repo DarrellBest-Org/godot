@@ -1858,7 +1858,8 @@ The parts also work alone, on any mesh:
   `density` is the share of the strands to build, a quarter unless a game asks for more (`AaaHair.USUAL`). They are picked evenly
   over the head and drawn wider for those left out, so the hair stays as full: from about 1.5 m away it looks like all of it, at half a
   metre strands and stubble are coarser. **For a close-up ask for all of it:** `body.put_on_head(folder, 1.0)`, or `hair_density = 1.0` on
-  an `AaaHead`, also later (building it takes 2 s and stops the game meanwhile, a quarter 0.5 s). That is up to 2.6 million triangles, drawn
+  an `AaaHead`, also later. It is built on another thread; what was drawn before
+  stays until then, and one mesh does for all who have the same hair. For films and tests set `AaaHair.at_once = true`: the frame waits. That is up to 2.6 million triangles, drawn
   again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `AaaHairMotion` + `hair_motion.glsl`: hair that swings, hangs, blows in the wind and slides over skin and clothes. Add it
@@ -1870,8 +1871,14 @@ The parts also work alone, on any mesh:
   calls it). Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
   stays as it was combed. What it lies on is worked out on another thread, some tenths of a second in which the hair hangs as
   combed; then it goes over into motion. For films and tests set `at_once`: the frame waits, and the same frames give the same
-  motion. Another `groom` brings its own guides; one without them, or with those of another, hangs as combed. Check:
-  `tests/test_hair_motion.py`.
+  motion. Another `groom` brings its own guides. They name the groom file that they are of (its MD5), and every number
+  is looked over before any is used: hair without guides, with those of another groom, damaged ones or ones from before this
+  (`AHG1`; `guides.py` makes them anew) hangs as combed, and it says why. Check: `tests/test_hair_motion.py`.
+- **Nobody has to wait for somebody who comes.** `var kit := AaaBody.prepare(folder, ["suit"])` reads a body and its clothes on another
+  thread; hold on to it, and once `kit.done`, `AaaBody.from(folder)` and `wear` are quick. `body.bring_head(folder)` does as
+  `put_on_head`, but gets the head and its hair ready first and says `head_brought(worked)`; until then the old head stays, and
+  what was asked for last counts. The first head and the first body of a game still cost a few long frames, for shaders and for
+  reading meshes back from the graphics card, so prepare them behind a loading screen.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles. With `use_uv` and `stitches` it draws the
   hems, seams and ribs that `sew.py` puts in a map.
 

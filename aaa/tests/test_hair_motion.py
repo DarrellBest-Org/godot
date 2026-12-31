@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import shutil
 import struct
@@ -91,14 +92,15 @@ def test_a_plait_goes_by_its_own_line(style: str) -> None:
 
 def test_the_file_says_it_all_and_the_same_each_time(tmp_path: Path) -> None:
     hair, made = _pick("bob")
+    (tmp_path / "bob.hair").write_bytes(b"its strands")
     for name in ("a.guides", "b.guides"):
-        guides.write(tmp_path / name, _pick("bob")[1])
+        guides.write(tmp_path / name, _pick("bob")[1], tmp_path / "bob.hair")
     data = (tmp_path / "a.guides").read_bytes()
     assert data == (tmp_path / "b.guides").read_bytes()
-    assert data[:4] == b"AHG1"
+    assert data[:4] == b"AHG2" and data[16:32] == hashlib.md5(b"its strands").digest()
     count, points, strands = struct.unpack_from("<III", data, 4)
     assert (count, points, strands) == (*made.held.shape, len(hair.points))
-    assert len(data) == 16 + count * points * 16 + strands * 16
+    assert len(data) == 32 + count * points * 16 + strands * 16
 
 
 def _hanging(path: Path, count: int, points: int = 12) -> None:
@@ -185,6 +187,67 @@ def test_other_hair_goes_by_its_own_guides(settings: Settings, tmp_path: Path) -
     print(report)
     assert report["seen"] > 0.01 and max(report["looks"]) < 0.02 * report["seen"], "as if it had always been that hair"
     assert report["fast"] == many and report["ending"] == 0
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Settings, tmp_path: Path) -> None:
+    here = _curtain(settings, tmp_path)
+    project = tmp_path / "project"
+    _hanging(project / "more.hair", 6000, 10)
+    guides.make(project / "more.hair")
+    good = (project / "scalp.guides").read_bytes()
+    count, points, strands = struct.unpack_from("<III", good, 4)
+    begin = 32 + count * points * 16
+
+    def damage(name: str, at: int, number: float) -> None:
+        shutil.copy2(project / "scalp.hair", project / f"{name}.hair")
+        data = bytearray(good)
+        struct.pack_into("<f", data, at, number)
+        (project / f"{name}.guides").write_bytes(data)
+
+    damage("nan_place", 32 + 16 * 40 + 4, float("nan"))
+    damage("far_place", 32 + 16 * 40, float("inf"))
+    damage("held", 32 + 16 * 40 + 12, 1.5)
+    damage("nan_share", begin + 16 * 700, float("nan"))
+    damage("no_such_guide", begin + 16 * (strands - 1) + 4, count + 0.4)
+    damage("below_none", begin + 16 * 700 + 8, -1.0)
+    damage("no_share", begin + 16 * 700, 3.0)
+    damage("no_stretch", begin + 16 * 700 + 12, 5000.0)
+    _hanging(project / "other.hair", 2000)  # as many strands, but not the same
+    data = bytearray((project / "other.hair").read_bytes())
+    data[36 + 8 * 2000 + 6 * 500] ^= 64  # one coordinate of one hair
+    (project / "other.hair").write_bytes(data)
+    (project / "other.guides").write_bytes(good)
+    shutil.copy2(project / "scalp.hair", project / "old.hair")
+    (project / "old.guides").write_bytes(b"AHG1" + good[4:16] + good[32:])
+    shutil.copy2(project / "scalp.hair", project / "short.hair")
+    (project / "short.guides").write_bytes(good[:-16])
+    numbers = ["nan_place", "far_place", "held", "nan_share", "no_such_guide", "below_none", "no_share", "no_stretch"]
+    bad = [*numbers, "other", "old", "short"]
+    given = [f"res://{name}.hair" for name in ("scalp", "more", *bad)]
+    with pytest.raises(AaaError) as refused:  # it says so, and goes on
+        here.build("res://addons/aaa_character/hair_beside_check.gd", given, rendered=True)
+    error = refused.value.to_dict()["error"]
+    said = error["errors"]
+    assert len(said) == len(bad), said
+    assert all("is damaged" in line for line in [*said[: len(numbers)], said[-1]])
+    assert "belongs to another groom" in said[-3] and "holds no guides that this can read" in said[-2]
+    lines = Path(error["log"]).read_text(errors="replace").splitlines()
+    mark = "BUILD HAIR BESIDE "
+    report = json.loads(next(line[len(mark) :] for line in lines if line.startswith(mark)))
+    print(report)
+    for name, found in zip(bad, report["bad"], strict=True):
+        assert found == {"strands": 500, "moves": False, "held": False, "same": True, "seen": True}, name
+    changed = report["changed"]
+    assert changed["waits_first"] and changed["came"] > 0, "nothing waits for it"
+    assert changed["stays"] and changed["moved_until_then"], "what was there moves on until the new hair is there"
+    assert changed["changed"] > 0 and changed["came_again"] >= 0
+    assert changed["same"] and changed["shared"], "it is the same hair, and one mesh for all who have it"
+    often = report["often"]
+    assert often["bare"] == 0 and often["ends_right"] >= 0 and often["drawn"], "what was asked for last is there"
+    assert often["going_when_freed"] > 0, "nobody waits for a thread, also when it goes away"
+    assert often["most"] < 90 and 0 <= often["gone_after"] < 600 and often["left"] == 0
 
 
 @pytest.mark.godot

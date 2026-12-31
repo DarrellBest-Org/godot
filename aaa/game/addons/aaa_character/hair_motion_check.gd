@@ -22,6 +22,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	if args.size() not in [1, 4]:
 		push_error("usage: hair_motion_check.gd -- <groom>")
@@ -134,6 +135,7 @@ func _changed(args: PackedStringArray, ball: MeshInstance3D) -> Dictionary:
 	out["seen"] = _apart(none, fresh)
 	# Back and forth faster than it is known what each lies on, and gone in the middle of that.
 	_hair.visible = true
+	AaaHair.at_once = false
 	_motion.at_once = false
 	_motion.set_process(true)
 	for i in 24:
@@ -146,8 +148,7 @@ func _changed(args: PackedStringArray, ball: MeshInstance3D) -> Dictionary:
 		tries += 1
 	await _frames(3)
 	out["fast"] = _leads()
-	var ending: Variant = _motion.get("_ending")
-	out["ending"] = -1 if ending == null else ending.size()
+	out["ending"] = AaaAside.going()
 	_hair.groom = args[0]
 	await _frames(1)
 	_motion.free()

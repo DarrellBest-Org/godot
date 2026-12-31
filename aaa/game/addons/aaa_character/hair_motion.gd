@@ -8,11 +8,12 @@ extends Node
 ## combed stays exactly as it was combed. The same frames give the same motion, with `at_once`.
 
 const SHADER := "res://addons/aaa_character/shaders/hair_motion.glsl"
-const MAGIC := "AHG1"
+const MAGIC := "AHG2"
 const SPACING := 0.014  # metres between the points that stand for the skin
 const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that skin and clothes have to stay as they are before they are gone over again
 const SETTLES := 12  # tenths of a second that it hangs before it is first seen
+const AT_A_TIME := 2  # of them in a frame, while it is drawn as it was combed: all twelve take the graphics card 30 ms
 const FROM_COMBED := 128 + 16 + 12  # where in the frame's bytes it says to begin from the combed shape
 const GROWS := 0.3  # seconds in which it begins to move, once it knows what it lies on
 const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the hair goes along
@@ -51,7 +52,7 @@ var finest := Callable()
 ## Metres from the camera, with a field of view of 75 degrees, at which it stands still again: a head is then a few
 ## dozen pixels high. It goes over into that bit by bit. 0 for never.
 @export_range(0.0, 100.0, 0.5) var far := 15.0
-## Goes over the skin and clothes at once and not on another thread, some tenths of a second in which the game stands still: for
+## Reads its guides and goes over the skin and clothes at once and not on another thread, some tenths of a second in which the game stands still: for
 ## films and tests, which have to be the same each time.
 @export var at_once := false
 
@@ -83,12 +84,16 @@ var _again := true
 var _stale := true
 var _shown := false
 var _search: Search  # going on
-var _ending: Array[int] = []  # tasks of searches that nobody waits for any more
+var _last: AaaAside  # of the last search, which may still be ending
+var _reading: Guides  # its guides, while they are read
 var _found := false
+var _settling := 0  # of SETTLES, those still to come
 var _grown := 1.0  # it goes over from its combed shape into motion
 var _changed := 0
 var _gravity := Vector3.DOWN * 9.81
+static var _root: Window  # with it the shaders go
 # On the render thread
+static var _programs := {}  # by name: shader and pipeline
 var _rd: RenderingDevice
 var _gpu := {}
 
@@ -102,6 +107,9 @@ func _ready() -> void:
 	_rd = RenderingServer.get_rendering_device()
 	if _rd == null:  # the Compatibility renderer, or no picture at all: the hair stays as it was combed
 		return
+	if _root != get_tree().root:
+		_root = get_tree().root
+		_root.tree_exiting.connect(_forget_programs)
 	_load()
 	_hair.rebuilt.connect(_dealt_again)
 	if skeleton != null:
@@ -113,28 +121,23 @@ func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(_send):
 		RenderingServer.frame_pre_draw.disconnect(_send)
 	_let_go()
-	for task in _ending:
-		while not WorkerThreadPool.is_task_completed(task):
-			RenderingServer.force_sync()  # it may be waiting for a mesh, which this thread has to hand over
-		WorkerThreadPool.wait_for_task_completion(task)
-	_ending.clear()
 
 
 func _process(delta: float) -> void:
 	_delta += delta
-	for i in range(_ending.size() - 1, -1, -1):
-		if WorkerThreadPool.is_task_completed(_ending[i]):
-			WorkerThreadPool.wait_for_task_completion(_ending[i])
-			_ending.remove_at(i)
 
 
-## Hangs as it is combed from now on, and keeps nothing of what it knew about the skin or on the graphics card. A search
-## that is going on ends by itself: no frame waits for it.
+## Hangs as it is combed from now on, and keeps nothing of what it knew about the skin or on the graphics card. What
+## goes on beside the game ends by itself: no frame waits for it.
 func _let_go() -> void:
-	if _search != null and _search.task != -1:
+	if _search != null:
 		_search.stop = true
-		_ending.append(_search.task)
+		if _search.aside != null:
+			_search.aside.stop = true
 	_search = null
+	if _reading != null and _reading.aside != null:
+		_reading.aside.stop = true
+	_reading = null
 	_found = false
 	_stale = true
 	_changed = 0
@@ -176,63 +179,120 @@ func _ready_to_move() -> bool:
 	return _guides > 0 and _rd != null and is_inside_tree()
 
 
-## The guides of the groom that the hair has now, or none.
+## The guides of the groom that is drawn now, or none. Until they are read it hangs as it was combed.
 func _load() -> void:
 	_guides = 0
-	_loaded = _hair.groom
-	_dealt = _hair.density
-	if _hair.mesh != null and _read(_hair.groom.get_basename() + ".guides"):
-		_gpu = {"guides": _guides, "points": _points, "at_rest": _combed, "maps": [_turns, _shifts]}
-		_deal()
+	_loaded = _hair.drawn
+	_dealt = _hair.drawn_density
+	if _hair.mesh == null or not FileAccess.file_exists(_loaded.get_basename() + ".guides"):
+		return
+	var reading := Guides.new()
+	_reading = reading
+	if at_once:
+		reading.read(_loaded)
+		_have_read(reading)
+		return
+	var groom := _loaded
+	reading.aside = AaaAside.begin(func(_aside: AaaAside) -> void: reading.read(groom))
+	reading.aside.ended.connect(func() -> void: _have_read(reading), CONNECT_ONE_SHOT)
 
 
-func _read(path: String) -> bool:
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return false
-	if file.get_length() < 16 or file.get_buffer(4).get_string_from_ascii() != MAGIC:
-		push_error("AaaHairMotion: %s holds no guides" % path)
-		return false
-	var guides := file.get_32()
-	_points = file.get_32()
-	var strands := file.get_32()
-	if guides < 1 or _points < 2 or _points > 32 or file.get_length() != 16 + guides * _points * 16 + strands * 16:
-		push_error("AaaHairMotion: %s is damaged" % path)
-		return false
-	var groom := FileAccess.open(_hair.groom, FileAccess.READ)
-	groom.seek(4)
-	if groom.get_32() != strands:
-		push_error("AaaHairMotion: %s belongs to another groom: guides.py makes it anew" % path)
-		return false
-	_combed = file.get_buffer(guides * _points * 16)
-	var numbers := _combed.to_float32_array()
-	_reach = AABB(Vector3(numbers[0], numbers[1], numbers[2]), Vector3.ZERO)
-	for i in guides * _points:
-		_reach = _reach.expand(Vector3(numbers[i * 4], numbers[i * 4 + 1], numbers[i * 4 + 2]))
-	_all_shares = file.get_buffer(strands * 16)
-	_guides = guides
-	return true
+func _have_read(reading: Guides) -> void:
+	if reading != _reading:
+		return
+	_reading = null
+	if reading.count == 0:
+		return
+	_guides = reading.count
+	_points = reading.points
+	_combed = reading.combed
+	_reach = reading.reach
+	_all_shares = reading.shares
+	_gpu = {"guides": _guides, "points": _points, "at_rest": _combed, "maps": [_turns, _shifts]}
+	_deal()
+
+
+## What is in a file of guides. All of it is looked over before any of it reaches the graphics card: hair whose guides are
+## damaged, or those of another groom, stays as it was combed.
+class Guides:
+	const FAR := 100.0  # metres: no hair is out there
+
+	var aside: AaaAside
+	var count := 0  # 0 if they are no good
+	var points := 0
+	var combed: PackedByteArray
+	var shares: PackedByteArray
+	var reach: AABB
+
+	func read(groom: String) -> void:
+		var path := groom.get_basename() + ".guides"
+		var file := FileAccess.open(path, FileAccess.READ)
+		if file == null or file.get_length() < 32 or file.get_buffer(4).get_string_from_ascii() != MAGIC:
+			push_error("AaaHairMotion: %s holds no guides that this can read: guides.py makes them anew" % path)
+			return
+		var guides := file.get_32()
+		points = file.get_32()
+		var strands := file.get_32()
+		if guides < 1 or points < 2 or points > 32 or file.get_length() != 32 + guides * points * 16 + strands * 16:
+			push_error("AaaHairMotion: %s is damaged" % path)
+			return
+		if file.get_buffer(16).hex_encode() != FileAccess.get_md5(groom):
+			push_error("AaaHairMotion: %s belongs to another groom: guides.py makes it anew" % path)
+			return
+		combed = file.get_buffer(guides * points * 16)
+		shares = file.get_buffer(strands * 16)
+		if not _in_order(guides, strands):
+			push_error("AaaHairMotion: %s is damaged" % path)
+			return
+		count = guides
+
+	## Not one number may be none (NaN) or out of its range, which is written so that NaN is never in it.
+	func _in_order(guides: int, strands: int) -> bool:
+		var numbers := combed.to_float32_array()
+		reach = AABB(Vector3(numbers[0], numbers[1], numbers[2]), Vector3.ZERO)
+		for i in guides * points:
+			var at := Vector3(numbers[i * 4], numbers[i * 4 + 1], numbers[i * 4 + 2])
+			var held := numbers[i * 4 + 3]
+			if not (absf(at.x) < FAR and absf(at.y) < FAR and absf(at.z) < FAR and held >= 0.0 and held <= 1.0):
+				return false
+			reach = reach.expand(at)
+		var each := shares.to_float32_array()
+		for i in strands:
+			var whole := 0.0
+			for k in 3:
+				var share := each[i * 4 + k]
+				if not (share >= 0.0 and share < guides):
+					return false
+				whole += share - floorf(share)
+			if not (whole > 0.9 and whole < 1.1 and each[i * 4 + 3] >= 0.0 and each[i * 4 + 3] <= 1001.0):
+				return false
+		return true
 
 
 ## Tells each strand that is built its guides: the shader knows a strand by its number in the mesh.
 func _deal() -> void:
-	var some := AaaHair.picked(_all_shares.size() / 16, _hair.density)
-	var from := _all_shares.to_int32_array()
-	var shares := PackedInt32Array()
-	shares.resize(WIDE * ceili(some.size() / float(WIDE)) * 4)
-	for i in some.size():
-		for k in 4:
-			shares[i * 4 + k] = from[some[i] * 4 + k]
-	_shares = ImageTexture.create_from_image(Image.create_from_data(WIDE, shares.size() / (WIDE * 4), false, Image.FORMAT_RGBAF, shares.to_byte_array()))
+	var bytes := _all_shares.duplicate()  # it is filled up to whole rows
+	if _dealt < 1.0:
+		var some := AaaHair.picked(_all_shares.size() / 16, _dealt)
+		var from := _all_shares.to_int32_array()
+		var shares := PackedInt32Array()
+		shares.resize(some.size() * 4)
+		for i in some.size():
+			for k in 4:
+				shares[i * 4 + k] = from[some[i] * 4 + k]
+		bytes = shares.to_byte_array()
+	var rows := ceili(bytes.size() / (16.0 * WIDE))
+	bytes.resize(rows * WIDE * 16)
+	_shares = ImageTexture.create_from_image(Image.create_from_data(WIDE, rows, false, Image.FORMAT_RGBAF, bytes))
 
 
 ## Another share of the same strands goes with the guides that are there. Anything else is other hair.
 func _dealt_again() -> void:
-	if _hair.mesh == null or _hair.groom != _loaded or _hair.density == _dealt:
+	if _hair.mesh == null or _hair.drawn != _loaded or _hair.drawn_density == _dealt:
 		_let_go()
 		_load()
 		return
-	_dealt = _hair.density
+	_dealt = _hair.drawn_density
 	if _guides == 0:
 		return
 	_deal()
@@ -273,7 +333,7 @@ class Search:
 	var rigid_rest: Array[Transform3D] = []
 	var skin: PackedByteArray  # what it found
 	var stop := false
-	var task := -1
+	var aside: AaaAside  # that it is gone over in, if it is not done at once
 
 
 ## Goes over the skin and clothes near the hair for the points that stand for them, in the space of the skeleton at rest.
@@ -333,7 +393,8 @@ func _collect() -> Search:
 			if mesh.get_blend_shape_value(i) != 0.0 and not names[i].begins_with("left_") and not names[i].begins_with("right_"):
 				shapes[i] = mesh.get_blend_shape_value(i)
 		search.meshes.append({
-			"mesh": mesh.mesh, "shapes": shapes, "bound": bound, "binds": binds, "rest": rest, "neck": neck, "built_at_rest": built_at_rest,
+			"mesh": mesh.mesh, "copy": AaaMeshCopy.of(source) if source is ArrayMesh else null, "shapes": shapes,
+			"hidden": [] if mesh.mesh is ArrayMesh else mesh.mesh.get(&"hidden_vertices"), "bound": bound, "binds": binds, "rest": rest, "neck": neck, "built_at_rest": built_at_rest,
 			"own": 1.0 if head != null and head.is_ancestor_of(mesh) else 0.0,
 			"relative": source is ArrayMesh and source.blend_shape_mode == Mesh.BLEND_SHAPE_MODE_RELATIVE,
 		})
@@ -370,17 +431,19 @@ static func _sift(search: Search) -> void:
 		for surface in from.get_surface_count():
 			if search.stop:
 				return
-			var arrays := from.surface_get_arrays(surface)
+			var copy: AaaMeshCopy = mesh.copy
+			var arrays := copy.arrays(surface) if copy != null else from.surface_get_arrays(surface)
 			if arrays[Mesh.ARRAY_NORMAL] == null:
 				continue
 			var shapes := []
 			if not (mesh.shapes as Dictionary).is_empty():
-				var moved := from.surface_get_blend_shape_arrays(surface)
+				var moved: Array = from.surface_get_blend_shape_arrays(surface) if copy == null else []
 				for i: int in mesh.shapes:
-					shapes.append([mesh.shapes[i], moved[i][Mesh.ARRAY_VERTEX]])
+					shapes.append([mesh.shapes[i], copy.shape(surface, i, mesh.shapes.keys()) if copy != null else moved[i][Mesh.ARRAY_VERTEX]])
 			var places: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(places.size()))
+			var hidden: PackedByteArray = mesh.hidden[surface] if mesh.hidden != null and surface < mesh.hidden.size() else PackedByteArray()
+			var index := AaaMeshCopy.drawn(arrays, hidden)
 			var held: Variant = arrays[Mesh.ARRAY_BONES]
 			var weights: Variant = arrays[Mesh.ARRAY_WEIGHTS]
 			var per := 0 if held == null else int(held.size() / places.size())
@@ -520,6 +583,8 @@ func _send() -> void:
 		if not _again:
 			_show(false)
 		_again = true
+		if not at_once:
+			_grown = 0.0
 		return
 	var size := _hair.global_basis.get_scale().x
 	if not is_equal_approx(size, _size):
@@ -529,16 +594,17 @@ func _send() -> void:
 		_again = true
 		_show(false)
 	# While somebody drags a slider it goes by the skin as it was.
-	if _stale and _search == null and (not _found or Time.get_ticks_msec() - _changed > WAIT):
-		_search = _collect()
-		if not at_once:
-			_search.task = WorkerThreadPool.add_task(_sift.bind(_search), false, "AaaHairMotion")
-	var begin := false
-	if _search != null and (_search.task == -1 or WorkerThreadPool.is_task_completed(_search.task)):
-		if _search.task == -1:
-			_sift(_search)
+	# However fast it is asked for something else, it has no more than one of them going on.
+	if _stale and _search == null and (not _found or Time.get_ticks_msec() - _changed > WAIT) and (_last == null or _last.done):
+		var search := _collect()
+		_search = search
+		if at_once:
+			_sift(search)
 		else:
-			WorkerThreadPool.wait_for_task_completion(_search.task)
+			search.aside = AaaAside.begin(func(_aside: AaaAside) -> void: _sift(search))
+			_last = search.aside
+	var begin := false
+	if _search != null and (_search.aside == null or _search.aside.done):
 		if _search.size == _size:
 			_take(_search)
 			if not _found and not at_once:
@@ -552,7 +618,12 @@ func _send() -> void:
 		return
 	var here := _hair.global_transform.orthonormalized()
 	var now := _posed()
-	_grown = minf(_grown + _delta / GROWS, 1.0)
+	if _again:
+		_settling = SETTLES
+	var rounds := mini(SETTLES if at_once or _grown > 0.0 else AT_A_TIME, _settling)
+	_settling -= rounds
+	if rounds == 0:
+		_grown = minf(_grown + _delta / GROWS, 1.0)
 	share *= smoothstep(0.0, 1.0, _grown)
 	var delta := minf(_delta, LONGEST)
 	_delta = 0.0
@@ -565,7 +636,7 @@ func _send() -> void:
 	if _again or _was.size() != now.size():
 		_was = now.duplicate()
 		_hair_was = here
-	if delta <= 0.0 and not _again:
+	if delta <= 0.0 and rounds == 0:
 		return
 	_time += delta
 	# It was combed on somebody who stood; without a skeleton, upright in its own axes.
@@ -575,7 +646,7 @@ func _send() -> void:
 	var origin := here.origin
 	_put(frame, Transform3D(here.basis, Vector3.ZERO))
 	_put(frame, Transform3D(_hair_was.basis, Vector3.ZERO))
-	_put4(frame, origin - _hair_was.origin, 0.1 if _again else delta)
+	_put4(frame, origin - _hair_was.origin, 0.1 if rounds > 0 else delta)
 	_put4(frame, _gravity, 0.0)
 	_put4(frame, down, 4.0 * damping)
 	_put4(frame, wind, gusts)
@@ -583,7 +654,7 @@ func _send() -> void:
 	frame.put_float(28.0 * stiffness)
 	frame.put_float(friction)
 	frame.put_float(_time)
-	for number: int in [_guides, _points, _samples, maxi(ceili(0.1 * rate), 1) if _again else steps]:
+	for number: int in [_guides, _points, _samples, maxi(ceili(0.1 * rate), 1) if rounds > 0 else steps]:
 		frame.put_32(number)
 	_put4(frame, Vector3(gap, now.size(), 20.0 * cling), _size)
 	var bones := StreamPeerBuffer.new()
@@ -598,7 +669,7 @@ func _send() -> void:
 				_put(standing, Transform3D(Basis.IDENTITY, -_combed_at.origin))
 		rest = standing.data_array
 	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, rest, _combed_at.basis,
-		_skin if begin else PackedByteArray(), _samples, _again, _size))
+		_skin if begin else PackedByteArray(), _samples, _again, _size, rounds))
 	if _again:
 		_show(true)
 	(_hair.material_override as ShaderMaterial).set_shader_parameter("guide_share", share)
@@ -637,7 +708,7 @@ static func _put4(out: StreamPeerBuffer, three: Vector3, last: float) -> void:
 
 # From here on the render thread.
 
-func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest: PackedByteArray, upright: Basis, skin: PackedByteArray, samples: int, again: bool, size: float) -> void:
+func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest: PackedByteArray, upright: Basis, skin: PackedByteArray, samples: int, again: bool, size: float, rounds: int) -> void:
 	var guides: int = gpu.guides  # of the hair it was asked for, which may be other hair by now
 	var all: int = guides * gpu.points
 	if not gpu.has("pipelines") and not _build(gpu):
@@ -647,7 +718,7 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest:
 		_dress(gpu, skin, bones.size(), samples)
 	if again:
 		var combed: PackedFloat32Array = (gpu.at_rest as PackedByteArray).to_float32_array()
-		for i in combed.size():
+		for i in combed.size() if size != 1.0 else 0:
 			if i % 4 < 3:
 				combed[i] *= size
 		_rd.buffer_update(gpu.combed, 0, combed.size() * 4, combed.to_byte_array())
@@ -661,14 +732,35 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest:
 	var after := [[&"clear", all], [&"clear", all], [&"show", guides]]
 	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
 	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
-	if again:
+	if rounds > 0:
 		# It has hung there for a while already when it is first seen.
-		var passes := [[&"place", all]]
-		for round in SETTLES:
+		var passes := [[&"place", all]] if again else []
+		for round in rounds:
 			passes.append_array([[&"near", all], [&"move", guides]])
 		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))]] + passes + after)
 	else:
 		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", all], [&"move", guides]] + after)
+
+
+## The shaders, which are the same for all hair and stay once some has moved: it takes long to make them.
+func _compile(file: RDShaderFile) -> bool:
+	var made := {}
+	for version: StringName in file.get_version_list():
+		var spirv := file.get_spirv(version)
+		if not spirv.compile_error_compute.is_empty():
+			push_error("AaaHairMotion: %s" % spirv.compile_error_compute)
+			return false
+		var shader := _rd.shader_create_from_spirv(spirv)
+		made[version] = [shader, _rd.compute_pipeline_create(shader)]
+	_programs = made
+	return true
+
+
+static func _forget_programs() -> void:
+	RenderingServer.call_on_render_thread(func() -> void:
+		for one: Array in _programs.values():
+			RenderingServer.get_rendering_device().free_rid(one[0])  # and its pipeline
+		_programs = {})
 
 
 func _build(gpu: Dictionary) -> bool:
@@ -677,17 +769,9 @@ func _build(gpu: Dictionary) -> bool:
 		push_error("AaaHairMotion: %s" % (SHADER if file == null else file.base_error))
 		return false
 	gpu.owned = []
-	var pipelines := {}
-	for version: StringName in file.get_version_list():
-		var spirv := file.get_spirv(version)
-		if not spirv.compile_error_compute.is_empty():
-			push_error("AaaHairMotion: %s" % spirv.compile_error_compute)
-			return false
-		var shader := _rd.shader_create_from_spirv(spirv)
-		gpu.owned.append(shader)
-		gpu.shader = shader
-		pipelines[version] = [shader, _rd.compute_pipeline_create(shader)]
-	gpu.pipelines = pipelines
+	if _programs.is_empty() and not _compile(file):
+		return false
+	gpu.pipelines = _programs
 	var blank := PackedByteArray()
 	blank.resize(gpu.guides * gpu.points * 16)
 	gpu.frame = _rd.uniform_buffer_create(272)

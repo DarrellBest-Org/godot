@@ -13,6 +13,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty():
 		push_error("usage: head_check.gd -- <head folder> [groom or rig ...]")

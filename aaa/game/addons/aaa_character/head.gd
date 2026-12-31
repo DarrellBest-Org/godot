@@ -75,6 +75,7 @@ var neck_movement := Transform3D.IDENTITY:
 var mount := Transform3D.IDENTITY
 
 var _rig: AaaFaceRig
+var _built_as := []  # what all that was set to when it was built last
 var _names: PackedStringArray = []
 var _name_index := {}
 var _strengths := {}
@@ -91,7 +92,75 @@ var _stale := false
 
 
 func _ready() -> void:
-	rebuild()
+	if _built_as != _wanted():  # it may have been built before it came here
+		rebuild()
+
+
+func _wanted() -> Array:
+	return [folder, iris_tint, cloth_tint, skin_profile, hair_density]
+
+
+## What a head needs that takes long to read, got ready on other threads while the game goes on: hold on to it, and as soon as it
+## is `done`, a head from that folder is there within a frame, with its hair. `AaaBody.bring_head` does all that.
+class Kit:
+	signal ended
+	var done := false
+	var _left := 1
+	var _hairs: Array[AaaHair.Build] = []
+	var _held := []
+
+	func _one_less() -> void:
+		_left -= 1
+		if _left == 0:
+			done = true
+			ended.emit()
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE:
+			for hair in _hairs:
+				AaaHair.give_up(hair)
+
+
+static var _keeps := {}  # what all heads share, for good: a shader that nobody holds is made anew for the next head
+
+
+static func kept(path: String) -> Resource:
+	if not _keeps.has(path):
+		_keeps[path] = load(path)
+	return _keeps[path]
+
+
+static func prepare(from: String, density := AaaHair.USUAL) -> Kit:
+	var kit := Kit.new()
+	for groom: String in WIDTHS:
+		var path := from.path_join(groom + ".hair")
+		if density <= 0.0 or not FileAccess.file_exists(path):
+			continue
+		var hair := AaaHair.want(path, 1.0 if groom in WHOLE else density)
+		kit._hairs.append(hair)
+		if not hair.done:
+			kit._left += 1
+			hair.ended.connect(kit._one_less, CONNECT_ONE_SHOT)
+	var found := []
+	var aside := AaaAside.begin(func(_aside: AaaAside) -> void:
+		found.append(AaaFaceRig.read(from.path_join("head.rig")))
+		for file in ResourceLoader.list_directory(from):
+			if file.get_extension() in ["glb", "jpg", "png"]:
+				found.append(load(from.path_join(file)))
+		for shader: String in ["skin", "eye", "tears", "cloth", "mouth", "hair"]:
+			found.append(load(SHADERS % shader))
+		for texture: String in ["iris.png", "sclera.jpg", "knit_normal.png", "knit_height.png"]:
+			found.append(load("res://addons/aaa_character/textures/" + texture)))
+	var weak: WeakRef = weakref(kit)  # who gives it up has no more to do with it
+	aside.ended.connect(func() -> void:
+		var it: Kit = weak.get_ref()
+		if it == null:
+			return
+		if not found.is_empty() and found[0] != null:
+			AaaFaceRig.keep(from.path_join("head.rig"), found[0])
+		it._held = found
+		it._one_less(), CONNECT_ONE_SHOT)
+	return kit
 
 
 func _process(delta: float) -> void:
@@ -279,6 +348,7 @@ func rebuild() -> bool:
 		_rig.drive(hair.material_override)
 	_rig.bend_neck(neck_movement)
 	_show()
+	_built_as = _wanted()
 	return true
 
 
@@ -418,16 +488,16 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 				"lid_shade": Vector3(LID_SHADE, eye["lids"][0], eye["lids"][1]),
 				"iris_tint": iris_tint * Color(tint[0], tint[1], tint[2]),
 				"sclera_tint": Color(white[0], white[1], white[2]),
-				"iris_texture": load("res://addons/aaa_character/textures/iris.png"),
-				"sclera_texture": load("res://addons/aaa_character/textures/sclera.jpg"),
+				"iris_texture": kept("res://addons/aaa_character/textures/iris.png"),
+				"sclera_texture": kept("res://addons/aaa_character/textures/sclera.jpg"),
 			})
 		"tears":
 			return _shader("tears", {})
 		"cloth":
 			return _shader("cloth", {
 				"albedo_tint": cloth_tint,
-				"weave_normal": load("res://addons/aaa_character/textures/knit_normal.png"),
-				"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
+				"weave_normal": kept("res://addons/aaa_character/textures/knit_normal.png"),
+				"weave_height": kept("res://addons/aaa_character/textures/knit_height.png"),
 			})
 	return _shader("mouth", {
 		"enamel": slot == "teeth",
@@ -437,7 +507,7 @@ func _material(slot: String, mesh: MeshInstance3D, measures: Dictionary) -> Shad
 
 func _shader(shader: String, parameters: Dictionary) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
-	material.shader = load(SHADERS % shader)
+	material.shader = kept(SHADERS % shader)
 	for key: String in parameters:
 		material.set_shader_parameter(key, parameters[key])
 	return material

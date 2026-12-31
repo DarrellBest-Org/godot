@@ -23,6 +23,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2:
 		push_error("usage: hair_levels_check.gd -- <body folder> <groom>")

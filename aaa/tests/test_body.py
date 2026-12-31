@@ -15,6 +15,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 CHARACTER = Path(__file__).resolve().parents[1] / "blender" / "character"
@@ -645,6 +646,26 @@ def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path:
     away = [jump["metres"] for jump in report["jumps"]]
     assert away == sorted(away)
     assert report["worst_switch_drop"] < 0.02, "G1's budget for POP, over the part of the picture that a person fills"
+
+
+@pytest.mark.godot
+def test_a_body_and_its_head_come_without_waiting(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    project = tmp_path / "project"
+    head = settings.root / "game" / "slices" / "portrait" / "head"
+    shutil.copytree(head, project / "head", ignore=shutil.ignore_patterns("*.import"))
+    (project / "none").mkdir()
+    here.import_assets()
+    given = [str(body), "res://head", "res://none"]
+    with pytest.raises(AaaError) as refused:  # it says that there is no head in that folder
+        here.build("res://addons/aaa_character/bring_check.gd", given)
+    error = refused.value.to_dict()["error"]
+    assert any("res://none has no head.glb and head.json" in line for line in error["errors"])
+    assert not [line for line in error["errors"] if "SCRIPT" in line], error["errors"]
+    lines = Path(error["log"]).read_text(errors="replace").splitlines()
+    report = json.loads(next(line for line in lines if line.startswith("BUILD BRING "))[len("BUILD BRING ") :])
+    assert [what for what, right in report.items() if not right] == [], report
+    assert len(report) == 12
 
 
 @pytest.mark.godot
