@@ -1,4 +1,6 @@
-"""Writes a binary glTF of a few textured parts. Small on purpose: positions, normals, UVs, embedded images."""
+"""Writes a binary glTF of a few textured parts, and checks one for contents no model should have.
+
+Small on purpose: positions, normals, UVs, embedded images."""
 
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 FLOAT, UINT = 5126, 5125
+WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 
 
 @dataclass(frozen=True)
@@ -117,3 +120,47 @@ def write(path: Path, name: str, surfaces: list[Surface]) -> None:
         file.write(struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(blob)))
         file.write(struct.pack("<II", len(text), 0x4E4F534A) + text)
         file.write(struct.pack("<II", len(blob), 0x004E4942) + bytes(blob))
+
+
+def problems(path: Path) -> list[str]:
+    """What is wrong with a .glb that Godot 4.7.2 may still import without an error: a mesh without triangles, or
+    vertex data that is not finite. Also says when the file cannot be read at all."""
+    data = path.read_bytes()
+    try:
+        magic, _, total = struct.unpack_from("<4sII", data)
+        length = struct.unpack_from("<I", data, 12)[0]
+        if magic != b"glTF" or total != len(data):
+            return [f"not a whole binary glTF file ({len(data)} bytes)"]
+        gltf = json.loads(data[20 : 20 + length])
+        blob = data[28 + length :]
+        meshes = [gltf["meshes"][node["mesh"]] for node in gltf.get("nodes", []) if "mesh" in node]
+        if not meshes:
+            return ["no mesh"]
+        found = []
+        for mesh in meshes:
+            for primitive in mesh["primitives"]:
+                attributes = primitive["attributes"]
+                corners = gltf["accessors"][primitive.get("indices", attributes["POSITION"])]["count"]
+                if corners < 3:
+                    found.append(f"{mesh.get('name', 'a mesh')} has a part without triangles")
+                found += [
+                    f"{mesh.get('name', 'a mesh')} has {name} values that are not finite numbers"
+                    for name, index in attributes.items()
+                    if not _finite(gltf, blob, index)
+                ]
+        return found
+    except (struct.error, ValueError, KeyError, IndexError, TypeError) as error:
+        return [f"unreadable: {error!r}"]
+
+
+def _finite(gltf: dict[str, Any], blob: bytes, index: int) -> bool:
+    accessor = gltf["accessors"][index]
+    if accessor["componentType"] != FLOAT:
+        return True
+    view = gltf["bufferViews"][accessor["bufferView"]]
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    width = WIDTHS[accessor["type"]]
+    values = np.ndarray(
+        (accessor["count"], width), "<f4", blob, start, (view.get("byteStride", 4 * width), 4)
+    )  # raises TypeError when the buffer is too short
+    return bool(np.isfinite(values).all())

@@ -1,0 +1,15 @@
+{
+  "kits": [
+    {"name": "pool", "script": "pool_kit.py", "seed": 7, "models": 35},
+    {"name": "hall_shell", "script": "hall_shell_kit.py", "seed": 7, "models": 12},
+    {"name": "hall_gallery", "script": "hall_gallery_kit.py", "seed": 7, "models": 9},
+    {"name": "hall_props", "script": "hall_props_kit.py", "seed": 7, "models": 18},
+    {"name": "rubble_brick", "script": "rubble_brick.py", "seed": 7, "models": 1},
+    {"name": "rubble_concrete", "script": "rubble_concrete.py", "seed": 7, "models": 1},
+    {"name": "rubble_litter", "script": "rubble_litter.py", "seed": 7, "models": 1},
+    {"name": "rubble_rooftile", "script": "rubble_rooftile.py", "seed": 5, "models": 1},
+    {"name": "rubble_shingle", "script": "rubble_shingle.py", "seed": 11, "models": 1},
+    {"name": "rubble_stucco", "script": "rubble_stucco.py", "seed": 7, "models": 1},
+    {"name": "rubble_timber", "script": "rubble_timber.py", "seed": 7, "models": 1}
+  ]
+}

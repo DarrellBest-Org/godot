@@ -123,6 +123,12 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("out")
     export.add_argument("--seed", type=int)
     export.add_argument("--blend", help="also save the editable .blend here")
+    gate = kit.add_parser("gate", help="export every kit of a manifest several times: identical, sound and valid")
+    gate.add_argument("--manifest", help="kits to gate (default: blender/kits.json)")
+    gate.add_argument("--only", nargs="+", metavar="NAME", help="just these kits")
+    gate.add_argument("--runs", type=int, default=3, help="exports per kit (default 3)")
+    gate.add_argument("--jobs", type=int, default=1, help="exports at once after the first round (default 1)")
+    gate.add_argument("--out", help="folder for the exports and report.json (default: the artifacts folder)")
     script = kit.add_parser("run", help="run any Blender script, with arguments after --")
     script.add_argument("script")
     script.add_argument("args", nargs=argparse.REMAINDER)
@@ -916,6 +922,8 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "kit":
         if args.kit_command == "export":
             return platform.export_kit(args.script, args.out, args.seed, args.blend)
+        if args.kit_command == "gate":
+            return platform.kit_gate(args.manifest, only=args.only, runs=args.runs, jobs=args.jobs, out=args.out)
         return platform.blender_script(args.script, _rest(args.args))
     if args.command == "data":
         if args.data_command == "check":
