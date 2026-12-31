@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_floor"]
+size = Vector2(12, 12)
+
+[node name="Floor" type="MeshInstance3D" unique_id=603588829]
+mesh = SubResource("PlaneMesh_floor")

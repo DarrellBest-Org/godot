@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[node name="Lamp" type="OmniLight3D" unique_id=129152452]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+light_energy = 2.0
+omni_range = 8.0

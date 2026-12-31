@@ -1,0 +1,13 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://objects/floor.tscn" id="1_floor"]
+[ext_resource type="PackedScene" path="res://objects/crate.tscn" id="2_crate"]
+[ext_resource type="PackedScene" path="res://objects/lamp.tscn" id="3_lamp"]
+
+[node name="Level" type="Node3D" unique_id=1032442499]
+
+[node name="Floor" parent="." unique_id=1331438975 instance=ExtResource("1_floor")]
+
+[node name="Crate" parent="." unique_id=1600114981 instance=ExtResource("2_crate")]
+
+[node name="Lamp" parent="." unique_id=1536615751 instance=ExtResource("3_lamp")]

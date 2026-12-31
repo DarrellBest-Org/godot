@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[sub_resource type="BoxMesh" id="BoxMesh_crate"]
+
+[node name="Crate" type="MeshInstance3D" unique_id=334330591]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0.5, -3)
+mesh = SubResource("BoxMesh_crate")
