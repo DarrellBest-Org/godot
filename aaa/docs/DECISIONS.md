@@ -23,7 +23,7 @@ Normal maps keep BC5, which already takes 8 bits a texel. High quality made 9 of
 panels (mean SSIM 0.984 to 0.981 and 0.976 to 0.969) and gained 0.001 under the even sky. The exception is
 `brown_mud_dry`: its overcast panel scores 0.897 with BC5 and 0.908 in high quality, so it alone has it, at 0.006 to 0.007 less
 in the sun. Two steps of the import cost that panel, not BC5 itself: Godot renormalises the mipmaps of normal maps (0.931
-to 0.911), and a headless import encodes with a fast CPU encoder (0.911 to 0.897). Without those, it needs no exception.
+to 0.911), and a headless import encodes with a fast CPU encoder (0.911 to 0.897). #532 is about both.
 
 Rejected: high quality as the project's default for textures (it would reach every normal map and 2D picture), and
 uncompressed maps (32 bits a texel).
