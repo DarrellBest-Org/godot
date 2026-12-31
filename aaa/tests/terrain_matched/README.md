@@ -1,5 +1,8 @@
 # R14 / PR #309: real City terrain comparison (not merge approval)
 
+**Newer: [31 December 2026](city-2026-12-31/README.md)**, with steep and coastal ground, City's real materials, collision and the whole game, on the terrain as it is now. What
+follows is about the terrain before that and its first streaming fixes; its hold list is answered there.
+
 This isolated diagnostic uses the actual City of No Angels C# TerrainView, TerrainPatchTree, TerrainLod, HeightField and MeshJobs, using the existing optimized compiled City assembly from checkout 789ac6cf5f7d56a2b6a021c560e48ccfc0c48325. Its build timestamp postdates the checkout commit. Candidate original head: 10c4f769f109c7e96b01a9fc0323b6c119b97321. Custom Godot 4.7.2 Mono binary: ce658197e. Native rendering: RTX PRO 6000 Blackwell, driver 595.112.07, Vulkan Forward+.
 
 ## Reproduce

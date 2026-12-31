@@ -253,7 +253,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 38, post 42, geometry 43, tools 46).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -273,7 +273,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 37)
+### Rendering and lighting (average 38)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -290,7 +290,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R11 | [Decals](aaa/docs/features/R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 24 | Add-on |
-| R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
+| R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 34 | Add-on |
 | R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
 | R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](aaa/docs/features/R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |
