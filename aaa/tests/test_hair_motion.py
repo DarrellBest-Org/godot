@@ -244,6 +244,9 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     assert changed["stays"] and changed["moved_until_then"], "what was there moves on until the new hair is there"
     assert changed["changed"] > 0 and changed["came_again"] >= 0
     assert changed["same"] and changed["shared"], "it is the same hair, and one mesh for all who have it"
+    redressed = report["redressed"]
+    assert redressed["moves"] and redressed["else"] > 1.0
+    assert 0.0 < redressed["then"] < 1.5 * redressed["else"], "other clothes do not make hair that swings start anew"
     often = report["often"]
     assert often["bare"] == 0 and often["ends_right"] >= 0 and often["drawn"], "what was asked for last is there"
     assert often["going_when_freed"] > 0, "nobody waits for a thread, also when it goes away"

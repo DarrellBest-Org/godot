@@ -89,6 +89,7 @@ var _reading: Guides  # its guides, while they are read
 var _found := false
 var _settling := 0  # of SETTLES, those still to come
 var _grown := 1.0  # it goes over from its combed shape into motion
+var _redressed := false  # another skin or other clothes under it, which are not on the graphics card yet
 var _changed := 0
 var _gravity := Vector3.DOWN * 9.81
 static var _root: Window  # with it the shaders go
@@ -603,15 +604,15 @@ func _send() -> void:
 		else:
 			search.aside = AaaAside.begin(func(_aside: AaaAside) -> void: _sift(search))
 			_last = search.aside
-	var begin := false
 	if _search != null and (_search.aside == null or _search.aside.done):
 		if _search.size == _size:
 			_take(_search)
+			# Hair that moves already goes on from where it is: to settle it anew would take the graphics card 30 ms.
+			_again = _again or at_once or not _found or _grown <= 0.0
 			if not _found and not at_once:
 				_grown = 0.0
 			_found = true
-			_again = true
-			begin = true
+			_redressed = true
 		_search = null
 	if not _found:  # it hangs as it was combed until then
 		_delta = 0.0
@@ -633,9 +634,10 @@ func _send() -> void:
 		for i in _was.size():
 			_was[i] = by * _was[i]
 		_hair_was = here
-	if _again or _was.size() != now.size():
+	if _again or _redressed or _was.size() != now.size():  # they may be other bones
 		_was = now.duplicate()
-		_hair_was = here
+		if _again:
+			_hair_was = here
 	if delta <= 0.0 and rounds == 0:
 		return
 	_time += delta
@@ -662,18 +664,20 @@ func _send() -> void:
 		for one in all:
 			_put(bones, Transform3D(one.basis, one.origin - origin))
 	var rest := PackedByteArray()
-	if _again:  # its room is measured where it was combed
+	var anew := _again or _redressed
+	if anew:  # its room is measured where it was combed
 		var standing := StreamPeerBuffer.new()
 		for twice in 2:
 			for one in now:
 				_put(standing, Transform3D(Basis.IDENTITY, -_combed_at.origin))
 		rest = standing.data_array
 	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, rest, _combed_at.basis,
-		_skin if begin else PackedByteArray(), _samples, _again, _size, rounds))
+		_skin if _redressed else PackedByteArray(), _samples, anew, _size, rounds))
 	if _again:
 		_show(true)
 	(_hair.material_override as ShaderMaterial).set_shader_parameter("guide_share", share)
 	_again = false
+	_redressed = false
 	_was = now
 	_hair_was = here
 
@@ -725,7 +729,7 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest:
 		var standing := StreamPeerBuffer.new()
 		_put(standing, Transform3D(upright, Vector3.ZERO))
 		var first := standing.data_array + frame.slice(64)
-		first.encode_float(FROM_COMBED, 1.0)
+		first.encode_float(FROM_COMBED, 1.0 if rounds > 0 else 2.0)  # other clothes under hair that moves
 		_rd.buffer_update(gpu.frame, 0, first.size(), first)
 		_rd.buffer_update(gpu.bones, 0, rest.size(), rest)
 		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", all], [&"room", all], [&"lay", guides]])

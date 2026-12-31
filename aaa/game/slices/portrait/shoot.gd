@@ -18,6 +18,7 @@ func _run() -> void:
 		push_error("usage: shoot.gd -- <out folder> <views> <heads> [face ...]")
 		quit(1)
 		return
+	AaaHair.at_once = true  # the pictures do not wait for it
 	root.msaa_3d = Viewport.MSAA_4X
 	root.positional_shadow_atlas_size = 4096
 	root.set_positional_shadow_atlas_quadrant_subdiv(0, Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_1)

@@ -61,7 +61,7 @@ layout(set = 0, binding = 0, std140) uniform Frame {
 	mat4 hair;  // the axes of the hair now, from its origin
 	mat4 hair_was;
 	vec4 moved;  // how far its origin went in this frame; in w the seconds that took
-	vec4 gravity;  // now; in w 1 to begin again from the combed shape
+	vec4 gravity;  // now; in w 1 to begin again from the combed shape, 2 to only measure there what each point needs
 	vec4 gravity_combed;  // where it was combed, in the hair's own axes; in w how much air slows it, per second
 	vec4 wind;  // metres a second; in w how uneven it is
 	vec4 firm;  // how firmly it keeps its shape as a whole, bend by bend; friction; seconds since the start
@@ -287,8 +287,11 @@ void main() {
 	// Hair that was combed into a shoulder comes to lie on it.
 	// Not what runs through an ear, under the hair that covers it: head and hair stay as they are to each other.
 	bool of_head = samples[nearest[i][0]].normal.w > 0.5;
-	places[i] = vec4(at, off < -GRAZE && !of_head ? LEAST : clamp(off, -DEEP, frame.more.x));
-	speeds[i] = vec4(0.0);
+	bool begins = frame.gravity.w < 1.5;
+	places[i] = vec4(begins ? at : places[i].xyz, off < -GRAZE && !of_head ? LEAST : clamp(off, -DEEP, frame.more.x));
+	if (begins) {
+		speeds[i] = vec4(0.0);
+	}
 	uvec4 best = uvec4(i);
 	vec4 far = vec4(1e9);
 	int own = int(i) / frame.counts.y;

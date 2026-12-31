@@ -21,7 +21,8 @@ func _run() -> void:
 	camera.position = Vector3(0.0, -0.1, 0.4)
 	root.add_child(camera)
 	print("BUILD HAIR BESIDE ", JSON.stringify({
-		"changed": await _changed(args[0], args[1]), "often": await _often(args[0], args[1]), "bad": await _bad(args.slice(2)),
+		"changed": await _changed(args[0], args[1]), "redressed": await _redressed(args[0]),
+		"often": await _often(args[0], args[1]), "bad": await _bad(args.slice(2)),
 	}))
 	quit(0)
 
@@ -70,6 +71,46 @@ func _changed(one: String, other: String) -> Dictionary:
 	twin.free()
 	_hair.free()
 	return out
+
+
+## The clothes under hair that swings are changed: how far (mm) its tips go in the frame in which it learns of them, and in the
+## frames before and after it.
+func _redressed(groom: String) -> Dictionary:
+	_add(groom)
+	await _until(func() -> bool: return _moves() and _motion.get("_grown") == 1.0)
+	_motion.set_process(false)  # so that each frame is a sixtieth of a second
+	_motion.wind = Vector3(6.0, 0.0, 0.0)
+	var out := {"then": -1.0, "else": 0.0, "moves": true}
+	var was := await _tips()
+	for i in 40:
+		if i == 4:
+			_motion.refresh()
+			_motion.set("_changed", -100000)  # as if some time ago
+		var search: bool = _motion.get("_search") != null or _motion.get("_stale")
+		var now := await _tips()
+		var learnt: bool = search and _motion.get("_search") == null and not _motion.get("_stale")
+		if learnt:
+			out.then = 1000.0 * now.distance_to(was)
+		else:
+			out.else = maxf(out.else, 1000.0 * now.distance_to(was))
+		out.moves = out.moves and _moves()
+		was = now
+	_hair.free()
+	return out
+
+
+## Where the ends of the guides are after another frame, on average.
+func _tips() -> Vector3:
+	_motion.set("_delta", 1.0 / 60.0)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var gpu: Dictionary = _motion.get("_gpu")
+	var numbers := RenderingServer.get_rendering_device().buffer_get_data(gpu.places).to_float32_array()
+	var sum := Vector3.ZERO
+	for guide: int in gpu.guides:
+		var at: int = 4 * (gpu.points * (guide + 1) - 1)
+		sum += Vector3(numbers[at], numbers[at + 1], numbers[at + 2])
+	return sum / gpu.guides
 
 
 ## Asked for something else again and again, and gone in the middle of it: how many threads' work there ever is, that nothing waits
