@@ -240,6 +240,13 @@ class Guides:
 		if file.get_buffer(16).hex_encode() != FileAccess.get_md5(groom):
 			push_error("AaaHairMotion: %s belongs to another groom: guides.py makes it anew" % path)
 			return
+		# The groom is the one that these guides name, and says itself how many strands there are to be guided. How many
+		# points each has is its own affair: the shader looks a point up by how far along its strand it is.
+		var drawn := FileAccess.open(groom, FileAccess.READ)
+		drawn.seek(4)  # behind the magic
+		if strands < 1 or strands != drawn.get_32():
+			push_error("AaaHairMotion: %s is damaged" % path)
+			return
 		combed = file.get_buffer(guides * points * 16)
 		shares = file.get_buffer(strands * 16)
 		if not _in_order(guides, strands):

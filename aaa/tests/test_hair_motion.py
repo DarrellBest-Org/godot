@@ -214,6 +214,11 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     damage("below_none", begin + 16 * 700 + 8, -1.0)
     damage("no_share", begin + 16 * 700, 3.0)
     damage("no_stretch", begin + 16 * 700 + 12, 5000.0)
+    # In order in itself and named after the right groom, but for another number of strands than that has.
+    for name, claimed in (("for_none", 0), ("for_one", 1), ("for_more", strands + 1)):
+        shutil.copy2(project / "scalp.hair", project / f"{name}.hair")
+        rows = (good[begin:] + good[-16:])[: 16 * claimed]
+        (project / f"{name}.guides").write_bytes(good[:12] + struct.pack("<I", claimed) + good[16:begin] + rows)
     _hanging(project / "other.hair", 2000)  # as many strands, but not the same
     data = bytearray((project / "other.hair").read_bytes())
     data[36 + 8 * 2000 + 6 * 500] ^= 64  # one coordinate of one hair
@@ -224,6 +229,7 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     shutil.copy2(project / "scalp.hair", project / "short.hair")
     (project / "short.guides").write_bytes(good[:-16])
     numbers = ["nan_place", "far_place", "held", "nan_share", "no_such_guide", "below_none", "no_share", "no_stretch"]
+    numbers += ["for_none", "for_one", "for_more"]
     bad = [*numbers, "other", "old", "short"]
     given = [f"res://{name}.hair" for name in ("scalp", "more", *bad)]
     with pytest.raises(AaaError) as refused:  # it says so, and goes on
