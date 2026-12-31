@@ -85,6 +85,7 @@ var _solids: Array[Dictionary] = []
 var _swung: Array[Quaternion] = []  # how far each upper arm was last swung, as the bone above it has it
 var _found: Array[Quaternion] = []  # what that was when it was last worked out
 var _on: Array[Quaternion] = []  # and how much farther it goes with each frame until the next time
+var _bent: Array[Quaternion] = []  # how shoulders and elbows were bent in the last two frames, before any of this
 var _swings := 0
 var _worked := 0  # which of them was last worked out
 var _trunk: Array[Trunk] = []  # those of them that an upper arm is kept out of
@@ -219,6 +220,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	if rig != _of:
 		_find(rig)
+	_mind_cuts(rig, delta)
 	_swing(rig)
 	if _solver != null:
 		_solver.margin = gap
@@ -237,6 +239,39 @@ func _process_modification_with_delta(delta: float) -> void:
 	for arm in _arms:
 		_clear(rig, arm, _since)
 	_since = 0.0
+
+
+## Starts anew when the animation jumps. That has to be seen before the upper arms are swung: with the swing, a jump can look
+## like a very fast movement, and a hand is then thrown on by it. This runs for everybody in every frame, so it only reads how
+## shoulder and elbow are bent, which does not make the skeleton work out its bones, and looks closer when that changes fast.
+func _mind_cuts(rig: Skeleton3D, delta: float) -> void:
+	if delta <= 0.0 or swing <= 0.0:
+		return
+	var known := _bent.size() == 4 * _arms.size()
+	if not known:
+		_bent.resize(4 * _arms.size())
+	var most := minf(CUT, START * delta * delta)  # metres
+	var little := most * most / 24.0  # a hand is at most 0.85 metres from the shoulder: turned by less, it moves half of that
+	var cut := false
+	for a in _arms.size():
+		var bones: Array = _arms[a].bones
+		var upper := rig.get_bone_pose_rotation(bones[0])
+		var lower := rig.get_bone_pose_rotation(bones[1])
+		var i := 4 * a  # how both were a frame ago, and the frame before that
+		if known and (1.0 - absf(upper.dot(_bent[i])) > little or 1.0 - absf(lower.dot(_bent[i + 1])) > little):
+			var arm := rig.get_bone_rest(bones[1]).origin
+			var fore := rig.get_bone_rest(bones[2]).origin
+			var before := _bent[i] * (arm + _bent[i + 1] * fore)
+			var step := upper * (arm + lower * fore) - before
+			var went := before - _bent[i + 2] * (arm + _bent[i + 3] * fore)
+			if step.length() > CUT or (step - went).length() > most:
+				cut = true
+		_bent[i + 2] = _bent[i] if known and not cut else upper
+		_bent[i + 3] = _bent[i + 1] if known and not cut else lower
+		_bent[i] = upper
+		_bent[i + 1] = lower
+	if cut:
+		settle()
 
 
 ## A tube of the trunk, with nothing to look up by name: this runs for everybody in every frame.

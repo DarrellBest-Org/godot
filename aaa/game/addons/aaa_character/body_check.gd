@@ -377,22 +377,23 @@ func _cut(body: AaaBody) -> float:
 	var look := func() -> void: seen.hand = rig.get_bone_global_pose(hand).origin
 	rig.skeleton_updated.connect(look)
 	var most := 0.0
-	for swing: float in [0.0, 1.0]:
-		body.solid_body.swing = swing
+	for tried: Array in [[0.0, 28.0], [1.0, 22.0], [1.0, 25.0], [1.0, 28.0], [1.0, 31.0], [1.0, 34.0]]:  # the swing, and how far down the arm comes
+		body.solid_body.swing = tried[0]
 		body.solid_body.settle()
 		var hands: Array[Vector3] = []
 		for frame in 14:
 			rig.reset_bone_poses()
 			if frame > 3:
-				rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(Vector3.BACK, deg_to_rad(-28.0)) * rig.get_bone_global_rest(arm).basis.get_rotation_quaternion())
+				rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(Vector3.BACK, deg_to_rad(-tried[1])) * rig.get_bone_global_rest(arm).basis.get_rotation_quaternion())
 			var wanted := rig.get_bone_global_pose(hand).origin
 			rig.advance(1.0 / 30.0)
 			await process_frame
 			hands.append(seen.hand)
-			if swing == 0.0:
+			if tried[0] == 0.0:
 				most = maxf(most, wanted.distance_to(seen.hand))
 		for frame in range(4, 14):
 			most = maxf(most, hands[frame].distance_to(hands[13]))
+	body.solid_body.swing = 1.0
 	rig.skeleton_updated.disconnect(look)
 	rig.reset_bone_poses()
 	rig.modifier_callback_mode_process = mode
