@@ -5,7 +5,7 @@ extends SceneTree
 ##
 ## Prints "BUILD CLOTH MOTION {json}": millimetres unless it says something else. The time between frames is given, not
 ## measured, so a run can be compared with the next. With another net it only says for both how far the sides of a slit in
-## front go through each other.
+## front go through each other. A post with "legs" is two of them, and it says how a skirt over them fares as they stride.
 
 ## Moves the bone aside after the animation, as AaaSolidBody and the others do.
 class Aside:
@@ -42,9 +42,17 @@ func _run() -> void:
 	root.add_child(camera)
 	_rig = Skeleton3D.new()
 	_rig.add_bone("Spine")
+	for leg: Array in about.post.get("legs", []):
+		_rig.add_bone(leg[0])
+		_rig.set_bone_rest(_rig.get_bone_count() - 1, Transform3D(Basis.IDENTITY, Vector3(leg[1], leg[2], 0.0)))
+	_rig.reset_bone_poses()
 	root.add_child(_rig)
 	_post = _mesh(about.post, "left_wide")
 	_skirt = _mesh(about.skirt, "")
+	if about.post.has("legs"):
+		print("BUILD CLOTH MOTION ", JSON.stringify(await _stride(args[1])))
+		quit(0)
+		return
 	var cloth := ShaderMaterial.new()
 	cloth.shader = load("res://addons/aaa_character/shaders/cloth.gdshader")
 	_skirt.set_surface_override_material(0, cloth)
@@ -205,7 +213,7 @@ static func _mesh_from(about: Dictionary, names: Array) -> ArrayMesh:
 	var weights := PackedFloat32Array()
 	for i in points.size():
 		numbers.append(Vector2(i % 256, i / 256) / 256.0)
-		bones.append_array([0, 0, 0, 0])
+		bones.append_array([int(about.bones[i]) if about.has("bones") else 0, 0, 0, 0])
 		weights.append_array([1.0, 0.0, 0.0, 0.0])
 	arrays[Mesh.ARRAY_TEX_UV2] = numbers
 	arrays[Mesh.ARRAY_BONES] = bones
@@ -310,6 +318,45 @@ func _crossed(net: String, over: Array, under: Array) -> float:
 			most = maxf(most, (now[pair[1]] - now[pair[0]]).dot(out))
 	_rig.transform = Transform3D.IDENTITY
 	return most * 1000.0 if pairs.size() > 5 else -1.0
+
+
+## Strides and turns under a skirt. Gives how far the cloth half way between two of the net's points gets into a leg,
+## and how much longer than sewn it gets.
+func _stride(net: String) -> Dictionary:
+	_motion = AaaClothMotion.new()
+	_motion.net = net
+	_motion.skeleton = _rig
+	_motion.body = [_post]
+	_motion.at_once = true
+	_motion.damping = 20.0  # as a coat
+	_motion.bend = 0.9
+	_skirt.add_child(_motion)
+	_motion.set_process(false)
+	await _frames(30)
+	var sewn := _carried()
+	var beside: PackedInt32Array = (_motion.get("_knots") as PackedByteArray).to_int32_array()
+	var out := {"between": 0.0, "stretch": 0.0, "swing": 0.0}
+	for i in 150:
+		var stride := 0.55 * sin(1.4 * TAU * i * STEP)
+		_rig.set_bone_pose_rotation(1, Quaternion(Vector3.RIGHT, stride))
+		_rig.set_bone_pose_rotation(2, Quaternion(Vector3.RIGHT, -stride))
+		_rig.rotation.y = 0.7 * sin(0.9 * TAU * i * STEP)
+		await _frames(1)
+		var now := _places()
+		out.swing = maxf(out.swing, _furthest(now, _carried()))
+		for p in now.size():
+			for k in 9:
+				var other := beside[20 * p + k]
+				if other <= p:
+					continue
+				var long := sewn[p].distance_to(sewn[other])
+				if long > 0.0:
+					out.stretch = maxf(out.stretch, now[p].distance_to(now[other]) / long - 1.0)
+				for bone in [1, 2]:
+					var at: Vector3 = (Transform3D(_rig.basis) * _rig.get_bone_global_pose(bone)).affine_inverse() * ((now[p] + now[other]) / 2.0)
+					if at.y < -0.1:  # where it is not held
+						out.between = maxf(out.between, (_round - Vector2(at.x, at.z).length()) * 1000.0)
+	return out
 
 
 func _frames(count: int) -> void:

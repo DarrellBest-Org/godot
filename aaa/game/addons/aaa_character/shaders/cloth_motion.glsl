@@ -9,7 +9,8 @@ there = "#define RELAX\n#define FROM places\n#define TO others";
 back = "#define RELAX\n#define FROM others\n#define TO places";
 end = "#define END";
 over = "#define ORDER\n#define FROM places";
-clear = "#define CLEAR";
+clear = "#define CLEAR\n#define SEARCH";
+clear_again = "#define CLEAR";
 taut = "#define TAUT\n#define FROM places\n#define TO others";
 taut_back = "#define TAUT\n#define FROM others\n#define TO places";
 show = "#define SHOW";
@@ -46,6 +47,7 @@ const float ROOM = 0.006;  // metres between a hand and the net, which is coarse
 const float PRESSED = 0.003;  // metres that cloth keeps off the body where a hand presses it down
 const float GIVES = 12.0;  // metres a second that a hand pushes cloth at most: more than its threads pull it back
 const float OVER = 0.06;  // metres that cloth may hang over a hand and still be pushed back under it
+const float STRETCH = 1.05;  // how much longer than sewn hanging cloth gets
 const float FACES = 1.5;  // how much more the way that cloth faces counts than that of the skin when it is pushed out
 const float DEEP = 0.03;  // metres that it is pushed out at most, unless it is deeper in
 const float LAP = 0.05;  // metres from each other in which the two sides of a slit feel one another
@@ -203,7 +205,8 @@ float hanging(uint i) {
 /** Which way cloth that is `off` too deep comes out, and how far: what hangs from the hips rather the way it faces
  * itself, or the inside of a thigh would push a coat to the side, into a crumple. */
 vec3 outwards(uint i, vec3 way, float off) {
-	vec3 by = normalize(way + FACES * hanging(i) * samples[i].normal.xyz + 1e-6);
+	float level = clamp(1.0 - 1.5 * way.y, 0.0, 1.0);  // what faces up lifts it: a calf that is raised behind, a lap
+	vec3 by = normalize(way + FACES * level * hanging(i) * samples[i].normal.xyz + 1e-6);
 	return by * min(off / max(dot(by, way), 0.35), max(off, DEEP));
 }
 
@@ -289,7 +292,9 @@ void main() {
 	if (i >= uint(frame.counts.x)) {
 		return;
 	}
+#ifdef SEARCH
 	nearest[i] = closest(places[i].xyz, knots[i].touches, 1.0, nearest[i]);
+#endif
 	vec3 way;
 	vec3 goes;
 	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - mix(0.5, 1.0, hanging(i)) * min(knots[i].off, frame.more.x);
@@ -493,6 +498,32 @@ void main() {
 #endif
 
 #ifdef TAUT
+/** How far the cloth half way between two threads has to go to be out of the skin that is near either. */
+vec3 between(uint i, uint j, vec3 at, float room) {
+	vec3 first = vec3(0.0);
+	float least = 1e9;
+	for (int k = 0; k < 8; k++) {
+		Sample skin = samples[k < 4 ? nearest[i][k] : nearest[j][k - 4]];
+		vec3 to = at - skin.place.xyz;
+		if (dot(to, to) < least) {
+			least = dot(to, to);
+			first = skin.normal.xyz;
+		}
+	}
+	vec3 way = vec3(0.0);
+	float off = 0.0;
+	float all = 0.0;
+	for (int k = 0; k < 8; k++) {
+		Sample skin = samples[k < 4 ? nearest[i][k] : nearest[j][k - 4]];
+		vec3 to = at - skin.place.xyz;
+		float share = 1.0 / (dot(to, to) + 1e-5) * step(0.2, dot(skin.normal.xyz, first));
+		off += share * dot(to, skin.normal.xyz);
+		way += share * skin.normal.xyz;
+		all += share;
+	}
+	return outwards(i, normalize(way + 1e-6), max(room - off / max(all, 1e-6), 0.0));
+}
+
 void main() {
 	uint i = gl_GlobalInvocationID.x;
 	if (i >= uint(frame.counts.x)) {
@@ -504,17 +535,30 @@ void main() {
 		vec3 off = at - samples[i].place.xyz;
 		vec3 mean = vec3(0.0);
 		float all = 0.0;
+		vec3 drawn = vec3(0.0);
+		float tight = 0.0;
+		vec3 out_ = vec3(0.0);
 		for (int k = 0; k < ACROSS; k++) {
 			uint j = knots[i].beside[k];
 			if (j != i) {
 				mean += FROM[j].xyz - samples[j].place.xyz;
 				all += 1.0;
+				// Cloth does not stretch: or two threads end up on both sides of a leg, and what is between them in it.
+				vec3 apart = FROM[j].xyz - at;
+				float now = length(apart);
+				float over = now - STRETCH * distance(samples[j].place.xyz, samples[i].place.xyz);
+				if (over > 0.0) {
+					drawn += 0.5 * over * apart / now;
+					tight += 1.0;
+				}
+				vec3 push = between(i, j, 0.5 * (at + FROM[j].xyz), 0.5 * min(knots[i].off, frame.more.x));
+				out_ = dot(push, push) > dot(out_, out_) ? push : out_;
 			}
 		}
 		vec3 to = mean / max(all, 1.0) - off;
 		vec3 normal = samples[i].normal.xyz;
 		float up = dot(to, normal);
-		at += hangs * (0.5 * (to - up * normal) + max(up, 0.0) * normal);
+		at += hangs * (0.5 * (to - up * normal) + max(up, 0.0) * normal + drawn / max(tight, 1.0) + out_);
 	}
 	TO[i] = vec4(at, 0.0);
 }

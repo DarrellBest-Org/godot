@@ -165,6 +165,43 @@ def test_the_sides_of_a_slit_do_not_go_through_each_other(settings: Settings, tm
 
 @pytest.mark.godot
 @pytest.mark.render
+def test_a_skirt_stays_outside_of_two_legs_that_stride(settings: Settings, tmp_path: Path) -> None:
+    round_, apart = 0.06, 0.07
+    high = np.linspace(LOW, HIGH, 61)
+    spots, normals, faces = tube(WIDE + 0.2 * (HIGH - high), high, 90)
+    normals[high.repeat(90) > HIGH - 0.02] = [0.0, 1.0, 0.0]
+    leg = tube(np.full(41, round_), np.linspace(LOW - 0.3, HIGH, 41), 32)
+    points = np.concatenate([leg[0] + [side, 0.0, 0.0] for side in (apart, -apart)])
+    both = (points, np.tile(leg[1], (2, 1)), np.concatenate([leg[2], leg[2] + len(leg[0])]))
+    place, free = np.arange(len(spots)), np.ones(len(spots))
+    made = net.make(
+        spots, normals, faces, sew.rim(faces), np.zeros((len(spots), 2)), both[:2], place, HIGH - 0.02, None, [], free
+    )
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="cloth"\n')
+    meshes: dict[str, dict[str, object]] = {
+        name: {"points": x.ravel().tolist(), "normals": n.ravel().tolist(), "triangles": f.ravel().tolist()}
+        for name, (x, n, f) in {"skirt": (spots, normals, faces), "post": both}.items()
+    }
+    meshes["post"]["wide"] = 0.0
+    meshes["post"]["legs"] = [["LeftUpperLeg", apart, HIGH], ["RightUpperLeg", -apart, HIGH]]
+    meshes["post"]["bones"] = np.repeat([1, 2], len(leg[0])).tolist()
+    (project / "legs.json").write_text(json.dumps({"round": round_, **meshes}))
+    net.write(project / "legs.net", made)
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    given = ["res://legs.json", "res://legs.net"]
+    lines = here.build("res://addons/aaa_character/cloth_motion_check.gd", given, rendered=True)["lines"]
+    report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
+    print(report)
+    assert report["swing"] > 50.0
+    assert report["between"] < 1.0, "a leg does not come through between two threads"
+    assert report["stretch"] < 1.0, "no thread stays behind on the other side of a leg"
+
+
+@pytest.mark.godot
+@pytest.mark.render
 def test_a_skirt_swings_and_keeps_off_what_is_under_it(settings: Settings, tmp_path: Path) -> None:
     spots, normals, faces, made, post = skirt()
     project = tmp_path / "project"

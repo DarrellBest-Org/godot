@@ -22,7 +22,8 @@ const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
 const SWINGS := 0.1  # metres that cloth leaves its place at most, unless it hangs from the hips
-const TIGHT := 12  # times in a frame that cloth which does is drawn tight
+const SEARCHES := 12  # rounds of that for each search of the nearest skin
+const TIGHT := 24  # times in a frame that cloth which does is drawn tight
 const OVER := 16  # in the file, beside a slit: this side lies over the other
 const SLIT := 256  # the number of the slit is counted in these
 const ARM: Array[String] = ["Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"]  # in the names of an arm's bones
@@ -608,7 +609,8 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amoun
 		passes.append_array([[&"clear", points, 0], [&"clear", points, 0]])
 		if _hangs:
 			for round in TIGHT:  # by turns with the body, or its push would leave a crumple where a thigh begins
-				passes.append_array([[&"taut", points, 0], [&"taut_back", points, 0], [&"clear", points, 0]])
+				var clear := &"clear" if round % SEARCHES == SEARCHES - 1 else &"clear_again"  # by the skin found last
+				passes.append_array([[&"taut", points, 0], [&"taut_back", points, 0], [clear, points, 0]])
 	if _layers.size() > 1:
 		passes.append([&"over", points, steps])
 	passes.append([&"show", points, 0])
