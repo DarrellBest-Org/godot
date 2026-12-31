@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ## The groom is in metres from the bone "Head". Prints "BUILD HAIR LEVELS {json}": for each way of the camera which levels were
 ## shown, how far (mm) the hair of the two ever was apart, how deep it was in the skin of each, how many times a point lay
-## against it, and how far a bone was from where it was drawn. In the middle of each way both are gone over again, as after a change of clothes.
+## against it, and how far a bone was from where it was drawn. Then once more with each by its own bones ("own, ..."). In the middle of each way both are gone over again, as after a change of clothes.
 
 const STEP := 1.0 / 60.0
 const FRAMES := 240
@@ -55,15 +55,22 @@ func _run() -> void:
 		_motions.append(motion)
 	# A new mesh makes the skeleton work once more, which rounds its bones otherwise, and a lock that is squeezed by an arm can
 	# then slip to its other side. What is asked here is what the levels do to the hair of one and the same movement.
+	var own: AaaDrawnPoses = _motions[1].get("_drawn")
 	_motions[1].set("_drawn", _motions[0].get("_drawn"))
 	var report := {}
 	for way: String in ["out", "back", "to and fro", "cuts"]:
 		report[way] = await _walk(way)
+	# And as in a game, each by the bones that it was drawn with itself.
+	_motions[1].set("_drawn", own)
+	for motion in _motions:
+		motion.settle()
+	for way: String in ["out", "back", "cuts"]:
+		report["own, " + way] = await _walk(way, true)
 	print("BUILD HAIR LEVELS ", JSON.stringify(report))
 	quit()
 
 
-func _walk(way: String) -> Dictionary:
+func _walk(way: String, own := false) -> Dictionary:
 	var out := {"levels": {}, "apart": 0.0, "deep": [0.0, 0.0], "touched": 0, "bones": 0.0}
 	for frame in FRAMES:
 		var share := frame / (FRAMES - 1.0)
@@ -88,6 +95,8 @@ func _walk(way: String) -> Dictionary:
 		await RenderingServer.frame_post_draw
 		out.levels[_bodies[1].level] = true
 		out.bones = maxf(out.bones, _bones_off(_bodies[0], _motions[0]))  # the other one goes by the same
+		if own:
+			out.bones = maxf(out.bones, _bones_off(_bodies[1], _motions[1]))
 		var places: Array[PackedFloat32Array] = []
 		for i in 2:
 			var found := _hair(_motions[i])

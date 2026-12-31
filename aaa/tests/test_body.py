@@ -584,6 +584,7 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         assert not [shape for shape in built if "knee" in shape], "so all other shapes of the knees are compared"
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
         assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
+        assert report["layered"] == [], "also when something worn over it hides a part of the suit, while they move"
         *under, off = report["under"]
         assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
         assert off == 1.0, "and shows again without it"
@@ -675,6 +676,7 @@ def test_hair_lies_the_same_on_a_body_that_changes_its_level(
     for way_of_it, found in report.items():
         assert len(found["levels"]) > 1, f"{way_of_it}: it changed its level"
         assert found["touched"] > 1000, "it lies on the shoulders"
-        assert found["apart"] < 0.01, f"{way_of_it}: the level that is shown makes no difference to the hair"
+        if not way_of_it.startswith("own"):
+            assert found["apart"] < 0.01, f"{way_of_it}: the level that is shown makes no difference to the hair"
         assert found["bones"] < 0.1, "it goes by the bones as they are drawn, not as the animation had them"
         assert max(found["deep"]) < 4.0, f"{way_of_it}: it stays out of the skin"
