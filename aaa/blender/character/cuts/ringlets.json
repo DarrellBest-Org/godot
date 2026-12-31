@@ -1,0 +1,7 @@
+{
+  "about": "Long curls to the shoulder.", "strands": 76, "points": 66, "width": 0.00023, "over_edge": true, "parted": true, "kink": 0.6,
+  "areas": [
+    {"where": {"area": "top", "round": [0, 112]}, "blend": 4, "length": {"to": "shoulder", "plus": -1.5}, "comb": {"parting": 1, "back": 0.9, "up": 0.2}, "then": {"down": 1, "back": 0.1}, "lift": 0.6, "volume": 3.8, "weight": 0.6, "texture": {"like": "curly", "lock": 1.9, "pull": 0.98, "fray": 0.06, "curl": [0.85, 2.6], "ribbon": 0.6, "start": 6}},
+    {"length": {"to": "shoulder"}, "comb": {"crown": 0.6, "down": 1}, "lift": 0.5, "volume": 3.5, "weight": 0.6, "texture": {"like": "curly", "lock": 1.9, "pull": 0.98, "fray": 0.06, "curl": [0.85, 2.6], "ribbon": 0.6, "start": 2.5}}
+  ]
+}

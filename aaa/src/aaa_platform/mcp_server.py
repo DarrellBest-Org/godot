@@ -303,6 +303,19 @@ async def import_splats(
 
 
 @server.tool()
+async def generate_lipsync(
+    audio: str,
+    out: str | None = None,
+    text: str = "",
+    fps: int = 60,
+) -> dict[str, Any]:
+    """Analyzes a WAV file into coarticulated 12-viseme curves (.visemes.json) for AaaLipSync: acoustic formant and
+    band classification from audio alone, or English G2P + DTW forced alignment when text is given, with full
+    bilabial closure (p, b, m) and a biomechanical jaw speed limit. Default: artifacts/lipsync/<name>.visemes.json."""
+    return await _call(lambda: platform().lipsync(audio, out, text, fps))
+
+
+@server.tool()
 async def bake_impostor(
     model: str, out: str | None = None, frames: int = 12, frame_size: int = 256, shade_density: float = 0.0
 ) -> dict[str, Any]:
@@ -382,6 +395,25 @@ async def measure_motion_blur(
     below 1 means the blur is closer to the truth than the sharp frame; ghost is pixels past the true smear's end
     (2 or less is the bar); max_change must be 0 where nothing moves. Needs a renderer."""
     return await _call(lambda: platform().motion_blur(cases, modes, speed, shutter, samples, out), _project_lock)
+
+
+@server.tool()
+async def body_bench(
+    bodies: list[str],
+    counts: list[int] | None = None,
+    seconds: float = 4.0,
+    width: int = 1920,
+    height: int = 1080,
+    jumps: bool = True,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Crowds of build_body.py people (folders) walking at 1.6 m and beyond: frame, GPU and CPU times, triangles and
+    video memory with the full body, the finest level, each its own level by size on the screen, and with the joint
+    helpers on for everybody; and the SSIM lost at each change of level. software is true when no real GPU drew it:
+    then its times mean nothing. Needs a renderer."""
+    return await _call(
+        lambda: platform().body_bench(bodies, counts, seconds, (width, height), jumps, out), _project_lock
+    )
 
 
 @server.tool()

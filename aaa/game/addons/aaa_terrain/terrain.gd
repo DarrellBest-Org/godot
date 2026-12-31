@@ -385,6 +385,7 @@ func _set_up(wait: bool) -> void:
 			for k in int(job["strips"]):
 				_overview_maps(job, k)
 			done["bounds"] = Clipmap.measure_bounds(job["heights"], int(job["n"]) - 1)
+			done["textures"] = _overview_textures(job)
 			done["job"] = job
 		)
 
@@ -894,7 +895,7 @@ func rebuild_overview() -> void:
 	WorkerThreadPool.wait_for_group_task_completion(
 		WorkerThreadPool.add_group_task(func(k: int) -> void: _overview_maps(job, k), strips, -1, true)
 	)
-	_apply_overview(job, Clipmap.measure_bounds(job["heights"], overview_cells))
+	_apply_overview(job, Clipmap.measure_bounds(job["heights"], overview_cells), _overview_textures(job))
 	for coord: Vector2i in _edited_tiles:
 		_update_overview_rect(Rect2i(coord * tile_cells, Vector2i(tile_cells + 1, tile_cells + 1)))
 
@@ -1009,7 +1010,8 @@ static func _overview_maps(job: Dictionary, k: int) -> void:
 	job["maps"][k] = [nh, wa, wb]
 
 
-func _apply_overview(job: Dictionary, bounds: Dictionary) -> void:
+## The overview's pictures and textures: height, normal and hole, and two of weights. Any thread.
+static func _overview_textures(job: Dictionary) -> Array:
 	var n: int = job["n"]
 	var nh := PackedByteArray()
 	var wa := PackedByteArray()
@@ -1018,16 +1020,46 @@ func _apply_overview(job: Dictionary, bounds: Dictionary) -> void:
 		nh.append_array(m[0])
 		wa.append_array(m[1])
 		wb.append_array(m[2])
-	_overview_height_img.set_data(n, n, false, Image.FORMAT_RF, (job["heights"] as PackedFloat32Array).to_byte_array())
-	_overview_normal_img.set_data(n, n, false, Image.FORMAT_RGBA8, nh)
+	var images: Array[Image] = [
+		Image.create_from_data(n, n, false, Image.FORMAT_RF, (job["heights"] as PackedFloat32Array).to_byte_array()),
+		Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, nh),
+	]
 	if bool(job["weights"]):
-		_overview_wa_img.set_data(n, n, false, Image.FORMAT_RGBA8, wa)
-		_overview_wb_img.set_data(n, n, false, Image.FORMAT_RGBA8, wb)
-	_upload_overview()
+		images.append(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, wa))
+		images.append(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, wb))
+	var out: Array = []
+	for image in images:
+		out.append([image, ImageTexture.create_from_image(image)])
+	return out
+
+
+func _apply_overview(job: Dictionary, bounds: Dictionary, made: Array) -> void:
+	_overview_height_img = made[0][0]
+	_overview_height_tex = made[0][1]
+	_overview_normal_img = made[1][0]
+	_overview_normal_tex = made[1][1]
+	_material.set_shader_parameter(&"overview_height", _overview_height_tex)
+	_material.set_shader_parameter(&"overview_normal_hole", _overview_normal_tex)
+	if made.size() > 2:
+		_overview_wa_img = made[2][0]
+		_overview_wa_tex = made[2][1]
+		_overview_wb_img = made[3][0]
+		_overview_wb_tex = made[3][1]
+		_material.set_shader_parameter(&"overview_weight_a", _overview_wa_tex)
+		_material.set_shader_parameter(&"overview_weight_b", _overview_wb_tex)
 	# Between two samples the ground may stand past both: by as much as they lie apart, on a slope of 45 degrees.
 	var spacing := (job["ratio"] as Vector2) * float(job["cell"])
 	_clipmap.set_bounds(bounds, spacing, maxf(maxf(spacing.x, spacing.y), 2.0))
 	_placed_at = Vector3(NAN, NAN, NAN)
+
+
+## Takes the overview a worker is at, waiting for it.
+func _finish_overview() -> void:
+	if _overview_task < 0:
+		return
+	_wait_overview()
+	_apply_overview(_overview_done["job"], _overview_done["bounds"], _overview_done["textures"])
+	_overview_done = {}
 
 
 func _wait_overview() -> void:
@@ -1099,9 +1131,7 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	if _overview_task >= 0:
 		if not WorkerThreadPool.is_task_completed(_overview_task):
 			return false
-		_wait_overview()
-		_apply_overview(_overview_done["job"], _overview_done["bounds"])
-		_overview_done = {}
+		_finish_overview()
 	var cam_local := camera_world - global_position
 	var cam_xz := Vector2(cam_local.x, cam_local.z)
 	var cam_moved := is_nan(_last_cam_xz.x) or cam_xz != _last_cam_xz
@@ -1189,16 +1219,11 @@ func _allocate_gpu_pool() -> void:
 	_scratch_wa_img = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	_scratch_wb_img = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 
-	var ov_s := overview_cells + 1
-	_overview_height_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RF)
-	_overview_normal_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RGBA8)
-	var ov_w := ov_s if ground_material == null else 1
-	_overview_wa_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
-	_overview_wb_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
-	_overview_height_tex = ImageTexture.create_from_image(_overview_height_img)
-	_overview_normal_tex = ImageTexture.create_from_image(_overview_normal_img)
-	_overview_wa_tex = ImageTexture.create_from_image(_overview_wa_img)
-	_overview_wb_tex = ImageTexture.create_from_image(_overview_wb_img)
+	# Until the overview is worked out nothing is drawn, so its textures are made with it (_overview_textures).
+	_overview_height_tex = null
+	_overview_normal_tex = null
+	_overview_wa_tex = null
+	_overview_wb_tex = null
 
 
 ## The tiles' texture arrays, with this many layers: slot 0 is "not resident". The full pool is only made when the first tile comes
@@ -1295,13 +1320,9 @@ func _setup_material() -> void:
 	_material.set_shader_parameter(&"overview_cells", overview_cells)
 	_material.set_shader_parameter(&"page_table", _page_texture)
 	_bind_pool()
-	_material.set_shader_parameter(&"overview_height", _overview_height_tex)
-	_material.set_shader_parameter(&"overview_normal_hole", _overview_normal_tex)
 	if ground_material != null:
 		return
 	_ensure_default_layer_textures()
-	_material.set_shader_parameter(&"overview_weight_a", _overview_wa_tex)
-	_material.set_shader_parameter(&"overview_weight_b", _overview_wb_tex)
 	_material.set_shader_parameter(&"layer_albedo", _default_albedo_array)
 	_material.set_shader_parameter(&"layer_detail", _default_detail_array)
 
@@ -1568,11 +1589,7 @@ func _wait_all_pending_tasks() -> void:
 		WorkerThreadPool.wait_for_task_completion(_pool_task)
 		_pool_task = -1
 		_pool_made = []
-	if _overview_task >= 0:
-		_wait_overview()
-		if _initialized:
-			_apply_overview(_overview_done["job"], _overview_done["bounds"])
-		_overview_done = {}
+	_finish_overview()
 	for coord: Vector2i in _pending_tasks.keys():
 		var entry: Dictionary = _pending_tasks[coord]
 		if not bool(entry["done"]):
@@ -2088,6 +2105,7 @@ func _finalize_tiles(touched: Array[Vector2i], bounds: Rect2i, recompute_nrm: bo
 ## Updates only the overview texels intersecting `bounds` (plus 1-texel normal margin), reading current heights,
 ## holes, and painted/procedural weights so edits stay consistent even after tiles unload.
 func _update_overview_rect(bounds: Rect2i) -> void:
+	_finish_overview()
 	var total_x := float(grid_size.x * tile_cells)
 	var total_z := float(grid_size.y * tile_cells)
 	var ox0 := clampi(floori(float(bounds.position.x) / total_x * float(overview_cells)) - 1, 0, overview_cells)

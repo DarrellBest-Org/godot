@@ -1,0 +1,6 @@
+{
+  "about": "Locs to the shoulder.", "strands": 90, "points": 12, "width": 0.0003, "kink": 1.0, "over_edge": true,
+  "areas": [
+    {"length": {"to": "shoulder", "plus": 1}, "comb": {"crown": 0.6, "back": 1.1, "down": 0.3}, "then": {"down": 1, "back": 0.2}, "lift": 0.1, "volume": 1.1, "weight": 0.8, "stiff": 0.65, "plait": {"kind": "loc", "across": 1.45, "thick": 0.85, "turn": 3.0}, "texture": "sleek"}
+  ]
+}

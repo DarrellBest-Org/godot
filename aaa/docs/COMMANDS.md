@@ -27,10 +27,12 @@ review), 2 usage error or missing tool.
 | `aaa fit-camera PHOTO GUESS.json [--budget N] [--keep-position] [--scene res://...] [--resolution WxH]` | The game camera that matches a photo (`posefit.py`) |
 | `aaa templates` | Where the editor reads export templates and which targets are installed |
 | `aaa loudness FILE [--target LUFS] [--tolerance LU] [--peak-ceiling DBFS]` | Integrated LUFS, loudest 3 s, peak of a WAV or clip; exit 1 off target |
+| `aaa lipsync FILE.wav [--text "..."] [-o FILE.visemes.json] [--fps N]` | Audio-to-viseme curves (12 visemes, coarticulation, bilabial closure, jaw speed limit) from WAV audio alone or English G2P + DTW forced alignment (`lipsync.py`, numpy only) |
 | `aaa decal TEXT [--seed N] [--out PNG] [--size W H] [--age 0..1]` | Procedural spray-paint graffiti tag as an RGBA decal texture |
 | `aaa impostor res://MODEL [--out res://PREFIX] [--frames N] [--frame-size PX] [--shade-density D]` | Octahedral impostor of a model: atlases and a one-quad scene (needs a renderer) |
 | `aaa lod-pop res://MODEL [--threshold PX] [--out DIR]` | POP at a mesh's automatic LOD switches: the model alone under a sun, the camera dollying from 1.8 to 24 radii in geometric steps, at the LOD threshold (pixels, Godot's default 1) and again with LODs off. A change in triangles drawn marks each switch; `switches` give its pair SSIM, the same pair's at full detail and `switch_drop` (their difference: what the swap adds); `pop` and `full_detail_pop` are the runs' worst pair drop below the median. Needs a renderer |
 | `aaa lod-gate res://PATH ... [--max-drop D] [--threshold PX]` | The LOD gate: `lod-pop` for every model under the folders or models given that is imported with automatic LODs (`meshes/generate_lods=true`), worst `worst_switch_drop` first; exit 1 when any is over `--max-drop` (G1's POP budget, 0.02) or a run failed. On an RTX 3080 about 27 s for the first model and 7 s a model after (the pool's kit and Poly Haven folders, 62 models: 7 min 20 s) |
+| `aaa body-bench BODY ... [--counts N ...] [--seconds S] [--size W H] [--no-jumps] [--out DIR]` | How many people from `build_body.py` (their folders) fit into a frame: crowds of 1, 10, 25 and 50 walk in rows from 1.6 m on, each measured four ways: the full body for everybody (Godot's own levels of detail thin its triangles out), level 1 for everybody, each its own level, and the same with the joint helpers on for all. Frame and render CPU times, `poses_ms` (a frame without drawing: poses, helpers, scripts), `gpu_ms` and `frame_ms_no_helpers` with the joint helpers off (else the graphics card waits for the scripts, slows its clock and looks slower than it is), triangles with shadows, vertices that follow the bones, video memory. `jumps` gives the SSIM lost at each change of level, as `lod-pop` does, for the picture and for the part that the person fills. `software: true` means that no graphics card drew it and its times say nothing. Bodies outside the project need `AAA_ALLOW_PATHS`. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa physics-bench [--scene S ...] [--count N ...] [--seed N] [--warmup-steps N] [--steps N] [--limit-ms MS] [--limit-bodies N] [--rendered] [--record FPS [--keep-frames]] [--out DIR]` | 60 Hz 3D physics benchmark (G13) across `falling_boxes`, `stacked_wall`, `ragdolls`, `characters` and `ray_casts`: median/p95/max `step_ms`, active body counts, memory, engine, processor, thread count, Markdown table and honest pass/fail against the 5,000-body 4 ms/step bar; `--record` captures `clip.mp4` and `sheet.png` of the debug view. See "Physics benchmark" |
 | `aaa anim-audit TARGET [--fps HZ] [--ground-y M] [--foot-sole-offset M] [--plant-height-cm CM] [--max-slide-cm CM] [--max-penetration-cm CM] [--max-loop-pos-cm CM] [--max-loop-deg DEG] [--pop-pos-cm CM] [--pop-deg DEG] [--foot-bone NAME ...] [--stride-velocity VX VY VZ] [--limits JSON] [--no-default-limits] [--no-root-motion] [--no-plot] [--out DIR]` | Audits every `Skeleton3D` animation clip in a `res://` scene/model or folder (headless): foot slide while planted, feet through the ground, loops that do not close, joints past their limits, pops and non-finite keyframes, plus foot height and speed PNG plots; exit 1 on any fault. See "Animation audit" |
@@ -114,10 +116,12 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `ui_audit` | service, CLI and MCP (`tests/test_ui_audit.py`) | see "UI audit" |
 | `audit_assets` | service, CLI and MCP (`tests/test_audit.py`) | see "Asset audit" |
 | `measure_loudness` | service and CLI (`tests/test_loudness.py`) | see "Loudness" |
+| `generate_lipsync` | service and CLI (`tests/test_lipsync.py`) | see "Lip sync" under People |
 | `make_graffiti_decal` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `bake_impostor` | service (`tests/test_impostors.py`, a test model baked, then compared) | see "Impostors" |
 | `measure_lod_pop` | service (`tests/test_lod_pop.py`, the Poly Haven barrel) | CLI `aaa lod-pop` too |
 | `lod_gate` | service (`tests/test_lod_pop.py`, the old tyre folder and the pool gable) | CLI `aaa lod-gate` too |
+| `body_bench` | service (`tests/test_body.py`, a crowd of three) | CLI `aaa body-bench` too |
 | `make_tile_wear` | service and CLI (`tests/test_tilewear.py`) | see "Worn tile" |
 | `scan_material` | service, CLI and MCP (`tests/test_scan.py`) | see "Scanned materials" |
 | `bake_wear` | service (`tests/test_wear.py`: synthetic rooms, no Godot) | CLI `aaa wear`; see "Wear volumes" |
@@ -255,8 +259,24 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
   Logs `footstep` events: kind, surface, speed, take, position.
 - `audio_zone.gd`: a box (`size`) with room tone (`ambience`, `ambience_db`), reverb (room size, damping, wet)
   and a floor `surface`. Highest `priority` wins, then the smallest. `for_listener = false`: footsteps only.
+  Setting `auto_reverb = true` computes Sabine/Eyring RT60 per octave band and early-reflection predelay from
+  room volume and `wall_material`/`floor_material`/`ceiling_material` (or explicit `surface_areas`).
 - `audio_director.gd`, one per scene: puts the current camera in a zone, crossfades room tone on the `Ambience`
-  bus, moves the `SFX` bus reverb to the zone's settings, logs `audio_zone` events, reports `audio.zone` state.
+  bus, moves the `SFX` bus reverb to the zone's settings (and restores initial `predelay_msec`/`predelay_feedback`
+  when leaving an `auto_reverb` zone), logs `audio_zone` events, reports `audio.zone` state.
+- `acoustics.gd` (`AaaAcoustics`): pure architectural acoustics — 6-band absorption and surface-mass tables with
+  textbook sources (`tile`, `carpet`, `plaster`, `ceiling_tile`, `water`, `concrete`, `drywall`, `wood`, `brick`,
+  `glass`), Sabine/Eyring RT60, early-reflection delay, Godot `AudioEffectReverb` mapping, field-incidence mass
+  law, composite door transmission, and opening-bend diffraction.
+- `audio_portal.gd` (`AaaAudioPortal`): a rectangular opening (`size`, `open_fraction`, `door_material`) between
+  two `audio_zone` rooms (or open air), resolved explicitly or by probing along +/- local Z.
+- `sound_propagation.gd` (`AaaSoundPropagation`): light-path room/portal occlusion and propagation driver for
+  existing `AudioStreamPlayer3D` nodes. Lazily discovers rooms, portals and players regardless of scene-tree order,
+  runs zero-allocation Pareto multi-label Dijkstra through portals plus direct mass-law wall tracing, cross-fades
+  two near-equal openings, drives virtual position/volume and a per-source `AudioEffectLowPassFilter` bus with
+  exponential smoothing, budgets at most `max_updates_per_frame` solves per frame, draws paths when `debug_draw`
+  is set, and exposes `external_solver` for a future backend (such as Steam Audio). Check headless:
+  `godot --headless --path game --script res://addons/aaa_audio/propagation_check.gd` (`tests/test_acoustics.py`).
 - `sound_event.gd` (`AaaSoundEvent`): data resource for playing one sound by name with layers (`make_layer`,
   `add_sound_set_layer`), random pitch and level jitter, no-repeat take windows, onset delays, and optional
   intro / looping body / outro phases. Immutable at run time so multiple pools share one asset without cross-talk.
@@ -274,6 +294,7 @@ A game opts in by adding the `Harness` autoload (`addons/aaa_harness/harness.gd`
   per-voice physical/virtual/intro/outro lanes, voice counts against the limit line, and ducking curves. Check:
   `godot --headless --path game --script res://addons/aaa_audio/sound_events_check.gd -- <work_dir>` (`tests/test_sound_events.py`).
   Real mixer playback check: `godot --headless --max-fps 120 --path game --script res://addons/aaa_audio/sound_events_live_check.gd -- OUTPUT_DIR` (existing absolute directory). Uses the project's CC0 ambience/footsteps/drips/creaks, recording the Master effect chain before its fader. Allows the mixer to drain before shutdown; emits WAV, timeline and runtime event summary.
+  **Integration note:** the room propagation driver and pooled positional players have overlapping bus, position and gain ownership; use independently until #281's combined reuse regression passes.
 - Buses (`default_bus_layout.tres`): Master, SFX (reverb), Ambience. Sounds in `audio/`, credits in
   `audio/CREDITS.md` (all CC0, from the owner's packs).
 
@@ -1816,19 +1837,32 @@ Measured on a shared 4-core 2.3 GHz Xeon, headless and without a skinned mesh:
 
 `AaaHead` puts a head together from a folder: `folder` (with `head.glb`, `head.json`, `head.rig`, skin maps and
 `*.hair` grooms),
-`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density`. The camera's or world's Compositor needs an `AaaSkinScatter`.
+`iris_tint`, `cloth_tint`, `skin_profile`, `hair_density` (see `AaaHair` below). The camera's or world's Compositor needs an `AaaSkinScatter`.
 The parts also work alone, on any mesh:
 
 - `AaaSkinScatter` (CompositorEffect, Forward+): spreads the light that fell on skin by Burley's diffusion profile, in
   real millimetres. `profiles` holds four (light skin, dark skin, the white of an eye, wax) as millimetres for red, green and blue;
   `world_scale` for worlds not in metres; `samples`. Only materials with `skin.gdshader` (or eyes) are touched.
+  Call `AaaSkinScatter.fit_lights(scene)` once your lights are there: with Godot's own `shadow_transmittance_bias`, red
+  lines glow between fingers when a light is behind them. It sets that to 0 on lights that still have Godot's value.
 - `skin.gdshader`: `profile`, `transmission` and `transmission_tint` (light through ears and nose), maps for albedo, normal and roughness/oil/cavity.
 - `eye.gdshader`: a refracting cornea over a flat iris; put it on a ball whose +Z is the gaze. `tip` and `iris_radius`
   in metres, `pupil`, `lid_shade`.
 - `AaaHair` + `hair.gdshader`: strands from a `.hair` file, lit fibre by fibre (reflection, light through, inner bounce).
-  `density` builds fewer of them. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  The file says for every point of a strand how much light reaches it through the hair about it and from which side, so hair
+  is dark inside and lit where the light comes from; `depth_shade` sets how much, `pass_through` how much goes on from strand
+  to strand and takes their colour. Files from before this (`AHR2`) still load, evenly lit.
+  `root_pigment` makes hair darker and redder where it has just grown (0 is one colour; heads made up from a file get 1.1,
+  less with grey hair), and `root_reach` says how far from the skin that goes. `forward` sends the light that strands pass on
+  the way it came (0 to all sides alike; such heads get 1): a gold edge on blond hair with a lamp behind it, deeper colour in front.
+  `density` is the share of the strands to build, a quarter unless a game asks for more (`AaaHair.USUAL`). They are picked evenly
+  over the head and drawn wider for those left out, so the hair stays as full: from about 1.5 m away it looks like all of it, at half a
+  metre strands and stubble are coarser. **For a close-up ask for all of it:** `body.put_on_head(folder, 1.0)`, or `hair_density = 1.0` on
+  an `AaaHead`, also later (building it takes 2 s and stops the game meanwhile, a quarter 0.5 s). That is up to 2.6 million triangles, drawn
+  again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
-- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles.
+- `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles. With `use_uv` and `stitches` it draws the
+  hems, seams and ribs that `sew.py` puts in a map.
 
 `AaaWardrobe` puts clothes, hair and other things on a body with a `Skeleton3D`:
 
@@ -1892,6 +1926,16 @@ The face moves:
 - `gaze` (degrees to the wearer's left and up) or `look_at_point(world)` turns the eyes; the lids go with them.
 - `mount`, `follow_neck` and `neck_movement`: for a head on another body's neck, see `--neck` below.
 - `alive` (0 to 1): blinks, small jumps of the eyes, slow play in brow and mouth. `alive_seed` keeps two heads apart.
+- **Lip sync (`aaa lipsync`, `AaaLipSync`)**: `aaa lipsync FILE.wav [--text "..."] -o FILE.visemes.json` produces
+  60 fps coarticulated 12-viseme curves (`sil`, `PP`, `FF`, `TH`, `DD`, `KK`, `CH`, `SS`, `RR`, `AA`, `EE`, `OO`)
+  using numpy only (acoustic formant/band classification alone, or English letter-to-viseme rules + DTW forced
+  alignment when `--text` is given), with full bilabial closure (`p, b, m`) and a biomechanical jaw speed limit
+  (8.0 normalized units/s). `AaaLipSync` plays those curves on `AaaHead` (blending over expressions via
+  `apply_speech`/`clear_speech`), a `MeshInstance3D` with ARKit blend shapes, or any face via its editable
+  `viseme_map` (12 visemes to the 55 ARKit names), synced to `AudioStreamPlayer(3D/2D)` by the latency-compensated
+  audio clock (zero drift, `set_process(false)` when silent, zero per-frame heap allocations). For unprepared speech,
+  `play_live()` provides a clearly marked lesser fallback (`Mode.LIVE_FALLBACK`) driven by an
+  `AudioEffectSpectrumAnalyzer`.
 
 The expressions live on the face kit's own coarse mesh, in `head.rig`; skin, teeth, tears and every strand follow one of
 its triangles in the vertex shader (`rig.gdshaderinc`, `AaaFaceRig`). For another mesh on the head (glasses, a scar), include
@@ -1944,9 +1988,14 @@ python candidates.py <ICT-FaceKit>/FaceXModel people/short_beard_38.json faces.j
 
 Seven examples are in
 `blender/character/people/` (`docs/images/portrait-people.jpg`; `docs/images/portrait-skin.jpg` shows three before and after the skin of 2026-12-22).
+`sex` makes a face a woman's or a man's ("female" or "male"): the kit's average is moved until women and men differ in eleven
+sizes as 3,997 measured people do (NIOSH survey of 2004; `sexes.py` lists the sizes and what is our estimate: brow, eyebrows,
+eyes and chin), and what the seed drew towards the other sex is mostly taken out. It also changes the defaults of `brow_ridge`, `lips`, `lean`
+and `brows`, and women get no beard shadow. Without it the face lies between the two, as before. It moves the face of a seed, so
+draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
-`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` "swept"
-is short hair brushed back from the forehead, without a parting. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
+`lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` names
+a haircut, see below. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
 and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
 than 15 GB of memory, 3072 about 9 GB, 2048 about 4 GB. `--light` leaves out the subdivision: 55,000 triangles
 instead of 141,000, hair not counted, for people a few metres away. To look at heads and expressions:
@@ -1955,6 +2004,50 @@ instead of 141,000, hair not counted, for people a few metres away. To look at h
 godot --path aaa/game --script res://slices/portrait/shoot.gd --resolution 800x800 -- \
     /tmp/shots view_1,view_2 res://slices/portrait/head "rest:" "smile:mouthSmile*=0.8;gaze=10/0"
 ```
+
+#### Haircuts
+
+`hair_style` is a file in `blender/character/cuts/`, or the name of a JSON file of your own next to the person's (ending
+in `.json`). A new cut needs no code. There are:
+
+| | |
+|---|---|
+| Short | `bald`, `buzz`, `crop`, `fringe_crop`, `high_and_tight`, `pixie`, `pompadour`, `short`, `skin_fade`, `spiky`, `swept`, `undercut`, `mohawk` |
+| Long | `bob`, `half_shaved`, `long`, `long_fringe`, `mullet` |
+| Tied | `bun`, `high_tail`, `tied`, `top_knot` |
+| Curls and coils | `afro`, `coily`, `curly`, `ringlets` |
+| Plaited | `box_braids`, `cornrows`, `locs`, `twists` |
+
+```json
+{
+  "about": "Textured crop on top; the sides fade from bare skin over the ear.", "strands": 104, "points": 7,
+  "areas": [
+    {"where": "top", "blend": 1.5, "length": {"top": 3.8, "front": 3.2, "sides": 2.6},
+     "comb": {"crown": 0.8, "forward": 1}, "lift": 0.55, "volume": 1.3, "texture": {"like": "choppy", "lock": 0.9}},
+    {"length": {"up": [[-22, 0.05], [-6, 0.15], [10, 0.5], [24, 1.6]]}, "taper": false, "comb": {"down": 1}}
+  ]
+}
+```
+
+The first area that holds a place on the scalp decides what grows there; the last one has no `where` and takes what is left.
+Lengths are in centimetres. A setting that does not exist stops the build and is named.
+
+| In an area | |
+|---|---|
+| `where` | `all`, `fringe`, `top`, `crown`, `sides`, `back`, `nape`, or limits that all have to hold: `round` [from, to] degrees from the nose (0) to the nape (180), `up` [from, to] degrees over the brows, `over` or `under` a line of [round, up] points, `across` [from, to] centimetres to the wearer's left of the middle, `side` "left" or "right", `edge` [from, to] centimetres inside the hairline. `{"area": "top", "round": [0, 90]}` narrows a named one; a list means any of them. The ear is at 92 to 108 round, -17 to -40 up |
+| `blend` | centimetres over which it mixes with the next areas; 0.3 is a clipped edge |
+| `length` | a number; `top`, `front`, `sides`, `nape` for those places; a table of [place, length] by `up`, `round` or `edge` (a fade); or `to` a landmark (`brow`, `eye`, `nose`, `mouth`, `chin`, `neck`, `shoulder`, `chest`) `plus` some centimetres |
+| `comb`, `then` | ways and how strongly each counts: `crown` (round the whorl), `parting`, `down`, `up`, `forward`, `back`, `left`, `right`, `middle` (to the middle line), `out` (off the head), `tie`. `then` is the way the tips go |
+| `lift`, `stand`, `volume` | how upright it leaves the skin; how far it keeps its way clear of the head (1 for a mohawk); how far off the skin the outer hair lies |
+| `stiff`, `weight`, `taper` | keeps its direction; hangs; `false` leaves out the clipping towards ears and nape |
+| `texture` | `sleek`, `soft`, `choppy`, `wavy`, `curly`, `coily`, or `{"like": one of them, ...}` with `lock` (size), `pull`, `fray`, `ends` (0 blunt), `curl` [radius, pitch] `whole` (curls run through whole locks), `ribbon` (0.6 winds each lock into a hollow ringlet that covers 0.6 of every turn) and `start` (centimetres from the root to the first turn). Ringlets need about seven `points` a turn |
+| `plait` | `kind` "plait", "twist" or "loc", `across` (the patch each takes), `thick`, `turn`; `rows` true for plaits along the scalp |
+| `bare` | `true`: nothing grows |
+
+For the whole cut: `strands` a square centimetre, `points` a strand, `width` in metres, `top` (what a person's
+`hair_length` replaces; without it the cut has one length), `parted`, `over_edge` (long enough to hide its own hairline),
+`kink` (how curled a beard grows with it) and `tie` (`round`, `up`, and the length of the `tail` or the radius of a `bun`).
+Curls need five points a turn. A cut is held to 100,000 strands and 13 MB; hair never hangs before the eyes.
 
 A made-up head can sit on a body that already exists, with its own neck, skeleton and clothes. Measure a ring of points
 around that neck and the skin colour there, write them to a JSON file (`neck.py` describes it) and build with
@@ -1971,7 +2064,9 @@ head.follow_neck(neck_now, bone, neck_at_rest, head_at_rest)  # all four strippe
 
 `follow_neck` bends the lower neck with the body's neck bone (in the vertex shader, hair too); call it whenever the pose
 changes. Without it a turned head opens a gap at the ring. Put the ring under the chin and where the body's skin follows
-the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the skin of both parts `skin.gdshader` and the same
+the neck bone almost alone, usually 5 to 7 cm under the head bone. Give the file `shoulders` too (`build_body.py` does):
+long hair then lies on them and on the clothes instead of going through. It lies as for a head held straight over hanging
+arms; it does not move when the pose does. Give the skin of both parts `skin.gdshader` and the same
 profile. Pictures, at rest and turned, and last a turned head without and with `follow_neck`: `docs/images/portrait-neck.jpg`.
 The bodies in that picture, with their heads replaced by ours, are by [Renderpeople](https://sketchfab.com/renderpeople) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
@@ -1979,6 +2074,112 @@ The bodies in that picture, with their heads replaced by ours, are by [Renderpeo
 [Manuel Animated 001 - 3D Dancing Man](https://sketchfab.com/3d-models/manuel-animated-001-3d-dancing-man-e65e0fef4e0743868c8d5bff36d61116) and
 [Eric Rigged 001 - Rigged 3D Business Man](https://sketchfab.com/3d-models/eric-rigged-001-rigged-3d-business-man-a46bc9f67aaa415bb4f3241eef900e7f).
 The models themselves are not in this repository.
+
+Make a whole body from measurements (numpy and scipy, no Blender; one to two minutes). What you leave out is what people with the given
+measurements have on average, from a survey of 6,068 people (ANSUR II; `tape.py` lists the measurements). The mesh and its
+shapes start from [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
+`~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine and adds what that mesh
+lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones, shoulder blades, spine, tendons and muscles, clearer on lean
+and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh.
+`body_skin.py` paints the skin for the same person as the head: pale, creased palms and soles, redder joints, veins, freckles and
+moles, nails, and a small tile of pores. It ends at the neck in one even colour that the head's neck runs into. `--size` is the
+width of its maps (4096 texels unless given). Put `AaaSkinScatter` on the Compositor, or the skin looks flat. Same inputs give
+the same files:
+
+```bash
+cd aaa/blender/character
+python build_body.py <body dir> --sex female --measure stature=1.70 weight=62 --person people/long_hair_27.json
+python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_hair_27.json --neck <body dir>/neck.json
+```
+
+```gdscript
+var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
+body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
+body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
+body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
+```
+
+The full body stays what everything is made from and measured on. A game shows lighter versions, which `build_body.py` makes
+with it (`thinner.py`) from the same measurements:
+
+| `body.level` | Triangles of skin + plain head | Vertices | Off by at most | Shown from about, 1080 pixels high, 50 degrees |
+|---|---|---|---|---|
+| 0, `body.glb` | 73,600 + 33,700 | 56,000 | | `AaaBody.from(folder, true)` only |
+| 1, `body_1.glb` | 50,000 + 20,000 | 36,800 | 0.5 mm | close-up |
+| 2, `body_2.glb` | 25,000 + 10,000 | 18,800 | 1.5 mm | 1.8 m |
+| 3, `body_3.glb` | 11,000 + 4,500 | 8,600 | 3 mm | 3.8 m |
+| 4, `body_4.glb` | 3,500 + 1,500 | 3,000 | 8 mm | 10.5 m |
+
+A lighter version has some of the full one's points, and none is moved, so maps, bones, sliders, joint shapes, the neck's ring
+and the list of covered skin stay right. "Off" is what 99.9% of the skin stays within, in bent poses and other sizes too.
+`AaaBody` picks the level by the size on the screen, so that it is no more than `pixels` (1) off, and its suit goes with it.
+`fixed_level` keeps one. At level 4 the helpers below rest, all but `solid_body`. In an engine without `LimbCollisionSolver3D` that
+is slow, so there it rests at level 4 too, and works every other frame at level 3;
+`far_helpers = true` keeps them all at work. Resting and changes of level leave `active` and `influence` of these helpers and
+of the joints as a game set them; `influence` is less only in the quarter of a second in which a helper lets go or comes back. The level goes by the camera of the viewport that the body is in. Real heads, hair
+and clothes sewn from patterns have no lighter versions yet. `body_levels_check.gd` compares the levels, `aaa body-bench` times
+them.
+
+Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they bend, and the shirt and shorts with them:
+`bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
+an engine without that class the joints bend as before.
+
+Before those, five modifiers change what an animation left undone, by what was measured in people. `AaaBody` has one of each; `active = false` turns it off:
+
+| | What it does |
+|---|---|
+| `body.joint_limits` | `AaaJointLimits` keeps every joint within what people can do: a wrist folds to 72 degrees at most, a knee does not bend back, a fingertip does not come out at the back of the hand, a leg goes back by 36 degrees and an arm by 60. The bones of the back share one limit (85 degrees forwards, 50 turned), and so do neck and head. Walks, runs, turns and crouches recorded from people come through unchanged. The angles and where they come from are in the script |
+| `body.pelvis` | `AaaPelvis` rolls the pelvis along with a raised thigh, 18% of the way from the first degree on, and rounds the lower back, so that buttock and thigh move as one. Legs and chest keep the direction of the pose, and it only adds what an animation does not roll the pelvis by itself |
+| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
+| `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things. An engine with `LimbCollisionSolver3D` (`aaa/4.7`) does the work itself, about 30 times faster; `solid_body_check.gd` compares the two |
+| `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
+
+`AaaFist.close(body.skeleton, "Left")` closes a hand to a fist: fingertips on the palm, the thumb across index and middle
+finger. A third argument from 0 to 1 closes it partly.
+
+On another character, add them to the skeleton in this order, before its `PoseDriver3D` nodes. `AaaJointLimits`, `AaaPelvis` and
+`AaaCollarbones` need only the humanoid bones, `AaaForearms` the twist bones, `AaaSolidBody` the `tubes` and `forearm` of a `body.json` (`solids.py`).
+
+Its bones have the names and axes of `SkeletonProfileHumanoid`, so animations made for that play as they are. The sliders
+(`height`, `weight`, `muscle`, `chest`, `depth`, `waist`, `hips`, `thighs`, `calves`, `neck`, `legs`, `shoulders`, `arms`, `hands`,
+`feet`) keep the neck's ring as it is, so any head goes on staying put. `height` and `weight` go from the 5th to the 95th
+percentile. The survey is of soldiers: few of them are very heavy, and none is a child or old. `body_check.gd` measures and
+draws bodies.
+
+### Clothes from flat patterns (`sew.py`)
+
+`sew.py` cuts a garment for a body that `build_body.py` made, sews it on that body in a cloth simulation and lets it hang:
+
+```bash
+cd aaa/blender/character
+python sew.py <body dir> t_shirt --over suit     # over the shorts and shirt that were built with the body
+```
+
+```gdscript
+body.wear("suit")
+body.wear("t_shirt", &"top")
+```
+
+It writes `t_shirt.glb` and `t_shirt_stitches.png` into the body's folder, and in `body.json` which skin the garment hides.
+It takes about two minutes, needs no Blender, and the same inputs give the same files. `--spacing` is the width of the
+cloth's triangles (0.01 m, about 18,000 to 20,000 triangles for a T-shirt), `--part` another name for the files. The colour is
+`albedo_tint` of the material on the garment's mesh.
+
+A garment is a JSON file: one of `garments/`, or a path to your own. Its lengths are worked out from the wearer's
+measurements, so one file fits everybody:
+
+| | |
+|---|---|
+| `sizes` | lengths in metres, from `chest`, `hips`, `neck`, `shoulders`, `stature` and each other: `"half": "chest / 4 + 0.025"` |
+| `pieces` | outlines of straight edges and curves. `mirror` draws half a piece, `pair` cuts one for each side, `on` says where it starts on the body |
+| `seams` | which edges are sewn together |
+| `fits` | a size that is changed until two rows of edges are as long as each other, as a sleeve and its armhole |
+| `finish` | for each edge a `hem` (how wide it is folded over) or rows of `stitch` (metres from the edge) |
+| `rib`, `thick`, `stiff` | for a collar: the edge that its ribs start at, how far it stands out, how many times as stiffly it folds |
+| `fabric` | `weight` (kg a square metre), `stretch`, `bend` |
+
+The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
+the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

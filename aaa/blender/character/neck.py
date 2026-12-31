@@ -10,9 +10,15 @@ JSON file, in metres and in any axes (the head bone's, for a head that hangs fro
     below      as many points a little further down: the slope there is continued upwards
     skin       optional, for each point whether the body shows skin there. Where it does not (a collar), the neck stays
                inside instead of ending on the ring
+    normals    optional, the direction the body's skin faces at each point of the ring, as the game shades it. Otherwise
+               it is worked out from ring and below
     roughness  optional, of the body's skin (0 mirror to 1 matte; 0.86 unless given)
     shine      optional, how strongly the body's skin reflects lights against this head's (1 the same, 0 not at all):
                the other body is often drawn by another shader
+    detail     optional, 0 to 1: how much of its own detail (pores, spots, oil) the body's skin has. The neck keeps
+               its own the nearer to the ring for it
+    shoulders  optional, what long hair falls on: "points" on the skin and clothes below the ring, a few a square
+               centimetre, and the "normals" there
     colours    linear albedo of the body's skin, one for each point or a single one
 
 The neck above the ring is bent onto it within a few centimetres and goes on for a little below it, inside the body.
@@ -88,6 +94,12 @@ class Neck:
         self.shine = float(values.get("shine", 1.0))
         if not 0.0 <= self.shine <= 1.0:
             raise ValueError(f"{file}: shine must be 0 to 1")
+        self._plain = 1.0 - 0.7 * float(np.clip(values.get("detail", 0.0), 0.0, 1.0))
+        self._facing = None
+        if "normals" in values:
+            facing = np.array(values["normals"], float) @ axes.T
+            if facing.shape != ring.shape:
+                raise ValueError(f"{file}: normals must be one for each point of the ring")
         skin = np.array(values.get("skin", [True] * len(ring)), bool)
         up = axes @ np.array(values["neck_up"], float)
         self.up = up / np.linalg.norm(up)
@@ -102,6 +114,16 @@ class Neck:
             raise ValueError(f"{file}: below must lie under ring")
         self._skin = _Outline(_around(angle, skin.astype(float)))
         self._ring = _Outline(_around(angle, radius))
+        if "normals" in values:
+            out, along = self._directions(angle)
+            parts = (facing * out).sum(1), (facing * along).sum(1), facing @ self.up
+            self._facing = [_Outline(_around(angle, part)) for part in parts]
+        self.shoulders = None
+        if "shoulders" in values:
+            on, off = (np.array(values["shoulders"][name], float) for name in ("points", "normals"))
+            if on.ndim != 2 or on.shape != off.shape or on.shape[1] != 3 or len(on) < 8:
+                raise ValueError(f"{file}: shoulders need as many normals as points, 8 or more")
+            self.shoulders = to_kit(on), off @ axes.T
         slope = np.clip((self._ring.radius - _around(low_angle, low)) / drop, -0.8, 0.8)
         self._slope = _Outline(ndimage.gaussian_filter1d(slope, TURNS / 40.0, mode="wrap"))
         colours = np.broadcast_to(np.maximum(np.array(values["colours"], float).reshape(-1, 3), 0.002), (len(ring), 3))
@@ -112,6 +134,11 @@ class Neck:
         off = points - self.middle
         side, front = off @ self.side, off @ self.front
         return off @ self.up, np.arctan2(side, front), np.hypot(side, front)
+
+    def _directions(self, angle: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Away from the neck's axis, and around it."""
+        sin, cos = np.sin(angle)[:, None], np.cos(angle)[:, None]
+        return self.side * sin + self.front * cos, self.side * cos - self.front * sin
 
     def _section(self, vertices: np.ndarray, triangles: np.ndarray, height: float) -> np.ndarray:
         """Outline of the skin at a height over the ring."""
@@ -160,9 +187,11 @@ class Neck:
         height, angle, radius = self.place(points)
         step = 0.05
         bend = (self._goal(angle + step) - self._goal(angle - step)) / (2.0 * step * np.maximum(radius, 1e-6))
-        sin, cos = np.sin(angle)[:, None], np.cos(angle)[:, None]
-        out, along = self.side * sin + self.front * cos, self.side * cos - self.front * sin
+        out, along = self._directions(angle)
         body = out - along * bend[:, None] - self.up * self._runs(angle)[:, None]
+        if self._facing is not None:
+            outward, onward, upward = (part(angle)[:, None] for part in self._facing)
+            body = out * outward + along * onward + self.up * upward
         body /= np.linalg.norm(body, axis=1, keepdims=True)
         mixed = own + (body - own) * smooth(1.5, 0.0, height)[:, None]
         return mixed / np.linalg.norm(mixed, axis=1, keepdims=True)
@@ -191,13 +220,13 @@ class Neck:
             gain = np.exp((whole + (local - whole) * smooth(COLOUR_REACH, 0.3, height)) * share)
             value = albedo[..., i] * gain ** (1.0 / 2.2)
             plain = 255.0 * goal(angle) ** (1.0 / 2.2)
-            value += MOTTLE[1] * smooth(MOTTLE[0], 0.0, height) * (plain - value)
+            value += MOTTLE[1] * smooth(MOTTLE[0] * self._plain, 0.0, height) * (plain - value)
             out[..., i] = np.clip(np.round(value), 0, 255)
         return out
 
     def sheen(self, surface: np.ndarray, normal: np.ndarray, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's."""
-        share = smooth(SHEEN_REACH, 0.2, self.place(position)[0])[..., None]
+        share = smooth(SHEEN_REACH * self._plain, 0.2, self.place(position)[0])[..., None]
         plain = ((surface, np.array([self.rough, 0.0, 1.0]) * 255.0), (normal, np.array([127.5, 127.5, 255.0])))
         surface, normal = (np.round(own + share * (goal - own)).astype(np.uint8) for own, goal in plain)
         return surface, normal

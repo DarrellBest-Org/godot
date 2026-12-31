@@ -164,6 +164,10 @@ def test_it_runs_into_the_bodys_plain_skin(tmp_path: Path) -> None:
     shiny.fit(head, triangles)
     assert int(shiny.sheen(surface, normal, position)[0][0, 0, 0]) in (127, 128), "as the body says"
     assert 90 < matte[0, 1, 0] < matte[0, 0, 0], "bit by bit"
+    detailed = neck.Neck(_file(tmp_path, detail=1.0), head)
+    detailed.fit(head, triangles)
+    near = detailed.sheen(surface, normal, position)[0]
+    assert np.array_equal(near[0, 0], matte[0, 0]) and np.array_equal(near[0, 1], surface[0, 1]), "sooner on real skin"
     assert np.array_equal(matte[0, 2], surface[0, 2]) and np.array_equal(flat[0, 2], normal[0, 2]), "not the face"
 
 
@@ -207,3 +211,15 @@ def test_bad_files_say_what_is_wrong(tmp_path: Path) -> None:
     aside, below = ((np.array(good[name]) + far).tolist() for name in ("ring", "below"))
     with pytest.raises(ValueError, match="does not go around"):
         neck.Neck(_file(tmp_path, ring=aside, below=below), head).fit(head, triangles)
+
+
+def test_shoulders_come_into_the_heads_own_space(tmp_path: Path) -> None:
+    head, _ = _head()
+    on = np.stack([np.linspace(-18.0, 18.0, 12), np.full(12, JOIN - 4.0), np.linspace(-2.0, 3.0, 12)], -1)
+    file = {"points": _there(on, 0.93), "normals": [AXES[1].tolist()] * 12}
+    points, normals = neck.Neck(_file(tmp_path, 0.93, shoulders=file), head).shoulders
+    assert points == pytest.approx(on, abs=1e-6)
+    assert normals == pytest.approx(np.tile([0.0, 1.0, 0.0], (12, 1)), abs=1e-6)
+    assert neck.Neck(_file(tmp_path), head).shoulders is None
+    with pytest.raises(ValueError, match="as many normals as points"):
+        neck.Neck(_file(tmp_path, shoulders=file | {"normals": file["normals"][:9]}), head)

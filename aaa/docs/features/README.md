@@ -12,7 +12,7 @@ One file per feature. Each file covers:
 
 **The goal is 100 on every feature, the agent tooling included** (owner, 2026-12-21).
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 38, post 42, geometry 43, tools 46).
 
 The first catalog had 52 features at 40. 29 features were added at the 2026 bar, most starting near 0. 31 existing ratings were changed after the deeper review, each explained in its spec's Rating basis line:
 
@@ -118,7 +118,7 @@ is part of the first feature that needs it.
 
 ## Index
 
-### Rendering and lighting (average 37)
+### Rendering and lighting (average 38)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -135,7 +135,7 @@ is part of the first feature that needs it.
 | R11 | [Decals](R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](R13-water.md) | 24 | Add-on |
-| R14 | [Terrain](R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
+| R14 | [Terrain](R14-terrain.md) | 34 | Add-on |
 | R15 | [Light cookies and IES profiles](R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
 | R16 | [Many lights](R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |

@@ -280,6 +280,17 @@ func _check_import_while_running() -> Dictionary:
 	root.add_child(t)
 	t.import_heights(heights, n, n, 1.0, false)
 	var ready_at_once := t.is_ready()
+	# An edit meanwhile waits for it and stays.
+	var early := Terrain.new()
+	early.auto_follow_camera = false
+	early.tile_cells = 100
+	early.grid_size = Vector2i(10, 10)
+	root.add_child(early)
+	early.import_heights(heights, n, n, 1.0, false)
+	early.raise_rect(Rect2(495.0, 195.0, 10.0, 10.0), 7.0)
+	var edited_early := early.height_at(500.0, 200.0) - _rough(500.0, 200.0)
+	root.remove_child(early)
+	early.free()
 	var frames := 0
 	while not t.is_ready() and frames < 2000:
 		t.step(Vector3(5000.0, 80.0, 5000.0), 0.016)
@@ -295,7 +306,7 @@ func _check_import_while_running() -> Dictionary:
 		worst = maxf(worst, absf(t.height_at(floorf(x), floorf(z)) - _rough(floorf(x), floorf(z))))
 	var overview := t._overview_height_img.get_pixel(125, 50).r
 	var out := {
-		"ready_at_once": ready_at_once, "ready": t.is_ready(), "far_mb": far_mb, "near_mb": near_mb, "worst_m": worst,
+		"ready_at_once": ready_at_once, "edited_early_m": edited_early, "ready": t.is_ready(), "far_mb": far_mb, "near_mb": near_mb, "worst_m": worst,
 		"overview_error_m": absf(overview - _rough(500.0, 200.0)), "own_material": t._material == own, "weights_kept": t._weight_a_array != null,
 	}
 	root.remove_child(t)

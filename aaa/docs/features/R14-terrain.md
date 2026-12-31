@@ -1,8 +1,12 @@
 # R14 Terrain
 
-**Rating: 8 / 100.** Goal: 100. Large outdoor ground.
+**Rating: 34 / 100.** Goal: 100. Large outdoor ground.
 
-**Rating basis:** No stock terrain. CONA's height field is game code, not platform. Nothing in the fork.
+**Rating basis:** No stock terrain. `AaaTerrain` (`addons/aaa_terrain`) is a height field: a geometry clipmap the engine culls patch by patch, tiles
+streamed on worker threads, holes, digging and stamps with undo, eight blended layers or a game's own ground shader, terrains side by side, and
+collision near bodies (`tests/test_terrain.py`). Sub-features 1, 4, 6 and 8 are built and 3 is half done. Measured on the RTX PRO 6000 against City of No Angels' own
+terrain on its real ground ([results](../../tests/terrain_matched/city-2026-12-31/README.md)): closer to the true height, no slower, no frame over 25 ms on the terrain alone. No 3D mesh
+terrain, no modifiers that stay editable, no PCG hooks, no brushes in the editor, and nothing measured on the RTX 3080.
 
 ## What 100 looks like
 
@@ -37,15 +41,17 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None (third-party add-ons only).
-- **Ours:** Nothing.
-- **Gap to 100:** The whole system.
+- **Ours:** `addons/aaa_terrain`, the example `slices/terrain/terrain.tscn`, and the comparison with City's terrain in `tests/terrain_matched`.
+- **Gap to 100:** Overhangs and tunnels, editable modifiers, 16 layers, PCG hooks, brushes in the editor.
 
 ## How it gets built
 
-- **Engine or add-on:** Add-on, or a maintained add-on adopted.
+- **Engine or add-on:** Add-on.
 - **Depends on:** [G6](G6-large-worlds-and-streaming.md), [G26](G26-procedural-content-generation-in-the-engine.md)
 
 Next steps, in order:
 
-1. Survey maintained Godot terrain add-ons
-2. Decide adopt or build
+1. Brushes in the editor for sculpting, painting and holes, over the calls that are there, with a round-trip test
+2. Splines and stamps kept as modifiers
+3. Hooks for PCG (G26)
+4. A pass time on the RTX 3080

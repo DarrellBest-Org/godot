@@ -67,13 +67,24 @@ Do not recreate `BOARD.md`, add backlog claims or push tracking commits to `mast
 This fork is public. Never post private game details, support logs, credentials or internal links.
 
 1. **Check.** Fetch `origin/master` and the actual target. Read matching issues and their comments, open PRs
-   (including drafts), active branches and worktrees. Search by catalog ID, topic and files. Reuse the issue
+   (including drafts), active branches and existing checkout claims. Search by catalog ID, topic and files. Reuse the issue
    for the work or [open one](https://github.com/DarrellBest-Org/godot/issues/new?template=work.yml)
    with scope and measurable acceptance criteria. Identify the catalog feature.
 2. **Claim before editing.** Append a UTC-dated comment naming the person or agent, scope, files, branch,
    base SHA and any dependencies. Recheck for overlapping claims. Coordinate on the issue before touching
    shared files. After three days without commits, verify inactivity on the branch and PR, then record the
    stale claim and handoff before taking it over. Never erase another contributor’s history.
+   Always name the actual worker and the issue ID, planned proof and definition of done in this dated claim;
+   self-assign in addition only when the worker has a distinct, assignable GitHub identity. Do not impersonate or
+   assign another contributor. Choose one highest-impact unblocked, independently testable child issue, never an
+   entire roadmap umbrella. Record prerequisite issue IDs and concrete acceptance/evidence; split oversized work
+   before claiming. Follow the [branch-only checkout workflow](#branch-only-checkout-workflow) below. Use Astra Max
+   by default for visual and 3D game production, including models, images, worlds, art, presentation and visual
+   iteration. Downgrade for that work only with explicit owner direction. For nonvisual work, select the least
+   expensive capable model and reasoning level: Sol Medium for routine implementation, Sol High for difficult
+   implementation or debugging, and Astra Max only for exceptional difficulty or explicit owner direction. Use
+   Astra High for architecture and independent review. Stay within approved budgets and the local-machine
+   testing policy; no paid CI without owner authorization.
 3. **Keep a timeline.** Append a new comment for each meaningful change of scope, owner or status
    (claimed, in progress, blocked, handoff, in review, merged, verified or reopened). Keep earlier entries,
    including failed attempts. Name the blocker or decision, the relevant commit and the next step.
@@ -87,6 +98,11 @@ This fork is public. Never post private game details, support logs, credentials 
    Record the destination branch, merge SHA, verification result and remaining work, then release the claim.
    Keep the issue open for incomplete scope. Close only after verification and keep feature tracking active below 100.
    Reopen with a reproduction and the affected revision if the problem returns.
+   Give the owner a per-PR decision (including batches): exact reviewed head/base, actual matched evidence (images
+   or video for visuals/motion, measured cost for performance, and a playable sample where audio behavior changes),
+   what passed, skipped or failed, and why it was merged, held or sent back. Keep contributor-supplied evidence
+   distinct from independent checks. A new revision after fixes needs a new exact-revision receipt and independent
+   review; no bypass of required checks/protected merges. Close only after the merged destination revision is verified.
 
 The catalog records ratings. A change in capability must update the feature spec and rating basis,
 `aaa/docs/features/README.md` and the summary here. Keep hardware checks visible on the issue.
@@ -95,6 +111,28 @@ Other people work on this fork too: `walkingcorpses` (collaborator since 2026-12
 prs so we don't duplicate work"). Before each piece of work, also list recent branches and PRs from every author
 (`pulls?state=all`, `branches`) and any contributor forks the owner names, read what they are building, and do not
 duplicate it.
+
+## Branch-only checkout workflow
+
+**Owner direction (2026-12-31).** Branch-only work supersedes the earlier guidance allowing agents to choose a
+separate designated worktree. Dated evidence and handoff records still describe the work that actually happened.
+
+- Use one dedicated issue branch in the already existing canonical checkout on the chosen machine. Record the
+  checkout and exclusive writer claim on the issue before local work. Fetch and verify the exact integration
+  base SHA and check the working tree, index, local-only commits and current writer before creating or switching
+  to the branch. A connector-only change uses the dedicated issue branch on GitHub and leaves local checkout
+  ownership with its current holder.
+- Queue other issues while the checkout has a writer or unfinished work. Preserve dirty, staged, untracked and
+  unmerged work. Leave the checkout in place for its owner to finish or hand off. Do not switch, stash, reset,
+  clean or otherwise move someone else's work. Do not create a Git worktree, duplicate clone or other source
+  copy for ordinary development, review or testing. Use an alternate only if it already exists, is authorized for
+  this task and is verified safe under the same checks and exclusive writer claim.
+- Before releasing the checkout, switching issues or moving machines, push the issue branch and verify that the
+  remote ref matches the handoff commit. Record the branch, verified head SHA, remaining work and any blockers
+  on the issue. The next writer takes a new checkout claim only after release and verifies the handoff revision.
+- Clean up only with authorization, verified actual ownership, and verified inactivity. Check that the work is merged or pushed
+  and that there is no unfinished, untracked or local-only data before removing anything. Keep earlier issue
+  records and other contributors' work intact.
 
 ## Branches, commits, PRs
 
@@ -124,6 +162,13 @@ aaa doctor && aaa playtest --route --smoke 10  # the harness still boots and wal
   them needs a reviewer's explicit yes.
 - Deterministic where claimed: same seed gives byte-identical exports. Do not add unseeded randomness.
 - Passing tests are evidence, not proof. Look at the picture.
+
+For stage 4 and the fresh-clone checks above, use an already existing authorized checkout only if it is verified
+as a fresh, clean clone at the exact revision with no prior `.godot/` import cache. Verify any required Git LFS
+objects and record the import state. If no existing checkout meets the requirement, record the exact blocked
+check and reason on the issue and PR, and keep the gate open. A warm cache, unverified checkout or hosted diff
+review cannot satisfy fresh-clone QA. Independent review, native and visual evidence, LFS, applicable checks
+and the coordinator or owner merge decision still apply.
 
 ## Evidence that a feature works
 
@@ -208,7 +253,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 38, post 42, geometry 43, tools 46).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -228,7 +273,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 12. G18 and G16: cinematics and VFX.
 13. R24 and T16: scans and splats.
 
-### Rendering and lighting (average 37)
+### Rendering and lighting (average 38)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
@@ -245,7 +290,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R11 | [Decals](aaa/docs/features/R11-decals.md) | 64 | Add-on |
 | R12 | [Subsurface scattering](aaa/docs/features/R12-subsurface-scattering.md) | 50 | Engine C++ |
 | R13 | [Water](aaa/docs/features/R13-water.md) | 24 | Add-on |
-| R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 8 | Add-on, or a maintained add-on adopted |
+| R14 | [Terrain](aaa/docs/features/R14-terrain.md) | 34 | Add-on |
 | R15 | [Light cookies and IES profiles](aaa/docs/features/R15-light-cookies-and-ies-profiles.md) (new) | 41 | Add-on |
 | R16 | [Many lights](aaa/docs/features/R16-many-lights.md) (new) | 45 | Engine C++ |
 | R17 | [Transparency, glass and refraction](aaa/docs/features/R17-transparency-glass-and-refraction.md) (new) | 40 | Engine C++ |

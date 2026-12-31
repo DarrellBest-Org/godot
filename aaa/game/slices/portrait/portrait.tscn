@@ -43,6 +43,7 @@ compositor_effects = Array[CompositorEffect]([SubResource("CompositorEffect_pul7
 [node name="Head" type="Node3D" parent="." unique_id=250289426]
 script = ExtResource("1_1ohwh")
 folder = "res://slices/portrait/head"
+hair_density = 1.0
 
 [node name="World" type="WorldEnvironment" parent="." unique_id=475789303]
 environment = SubResource("Environment_j2x76")
