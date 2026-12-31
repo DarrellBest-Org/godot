@@ -133,7 +133,7 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["swing"] > 30.0 and report["stretch"] < 0.1, "it swings and does not stretch"
     assert report["touched"] > 100 and report["inside"] < 2.0, "it lies against the ball, not in it"
     without, there = report["strands_in"]
-    assert without > 20 and there < 0.1 * without, "nor do the hairs between the guides"
+    assert without > 20 and there == 0, "nor do the hairs between the guides"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["finest"] == [True, False], "it goes over the finest meshes, once, and gives them back"
     assert report["same"], "the same movement moves it the same way"
@@ -198,6 +198,8 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     project = tmp_path / "project"
     _hanging(project / "more.hair", 6000, 10)
     guides.make(project / "more.hair")
+    _hanging(project / "third.hair", 900, 16)
+    guides.make(project / "third.hair")
     good = (project / "scalp.guides").read_bytes()
     count, points, strands = struct.unpack_from("<III", good, 4)
     begin = 32 + count * points * 16
@@ -233,7 +235,7 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     numbers = ["nan_place", "far_place", "held", "nan_share", "no_such_guide", "below_none", "no_share", "no_stretch"]
     numbers += ["for_none", "for_one", "for_more"]
     bad = [*numbers, "other", "old", "short"]
-    given = [f"res://{name}.hair" for name in ("scalp", "more", *bad)]
+    given = [f"res://{name}.hair" for name in ("scalp", "more", "third", *bad)]
     with pytest.raises(AaaError) as refused:  # it says so, and goes on
         here.build("res://addons/aaa_character/hair_beside_check.gd", given, rendered=True)
     error = refused.value.to_dict()["error"]
@@ -257,6 +259,9 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     assert 0.0 < redressed["then"] < 1.5 * redressed["else"], "other clothes do not make hair that swings start anew"
     often = report["often"]
     assert often["bare"] == 0 and often["ends_right"] >= 0 and often["drawn"], "what was asked for last is there"
+    seen, took = zip(*often["shares"], strict=True)
+    assert seen[0] == seen[4] == 1.0 and seen[1] == seen[3] == 0.0 and 0.1 < seen[2] < 0.9, "near, too far, half way"
+    assert min(took) >= 0, "from each it moves as much as it should, in the middle of the changes"
     assert often["counted"], "the harness waits for what is still being made"
     assert often["going_when_freed"] > 0, "nobody waits for a thread, also when it goes away"
     assert often["most"] < 90 and 0 <= often["gone_after"] < 600 and often["left"] == 0

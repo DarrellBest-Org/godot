@@ -1,6 +1,6 @@
 extends SceneTree
 ## Whether hair and its guides are made beside the game and not in its way, and what becomes of hair whose guides are damaged:
-## godot --path . -s res://addons/aaa_character/hair_beside_check.gd -- <a groom> <another> <groom with bad guides>...
+## godot --path . -s res://addons/aaa_character/hair_beside_check.gd -- <a groom> <another> <a third> <groom with bad guides>...
 ## Prints "BUILD HAIR BESIDE <json>".
 
 const WAIT := 1200  # frames at most
@@ -22,7 +22,7 @@ func _run() -> void:
 	root.add_child(camera)
 	print("BUILD HAIR BESIDE ", JSON.stringify({
 		"changed": await _changed(args[0], args[1]), "redressed": await _redressed(args[0]),
-		"often": await _often(args[0], args[1]), "bad": await _bad(args.slice(2)),
+		"often": await _often(args.slice(0, 3)), "bad": await _bad(args.slice(3)),
 	}))
 	quit(0)
 
@@ -113,30 +113,48 @@ func _tips() -> Vector3:
 	return sum / gpu.guides
 
 
+## How much of its motion is shown.
+func _share() -> float:
+	var share: Variant = (_hair.material_override as ShaderMaterial).get_shader_parameter("guide_share")
+	return (1.0 if share == null else float(share)) if _moves() else 0.0
+
+
 ## Asked for something else again and again, and gone in the middle of it: how many threads' work there ever is, that nothing waits
-## for it to end, and that nothing of it is left.
-func _often(one: String, other: String) -> Dictionary:
-	var out := {"most": 0, "going_when_freed": 0, "bare": 0, "counted": true}
-	_add(one)
+## for it to end, and that nothing of it is left. Meanwhile it is seen from near, from where it moves half and from where it does
+## not move any more.
+func _often(grooms: Array) -> Dictionary:
+	var out := {"most": 0, "going_when_freed": 0, "bare": 0, "counted": true, "shares": []}
+	_add(grooms[0])
 	await _until(_moves)
+	var camera := root.get_camera_3d()
+	var near := camera.position.z
+	var away: Array[float] = [near, 1.1 * _motion.far, 0.85 * _motion.far, 2.0 * _motion.far, near]
 	for i in 60:
 		_hair.density = 0.2 + 0.01 * i  # each is another mesh
-		_hair.groom = [other, one][i % 2]
+		_hair.groom = grooms[(i + 1) % 3]
+		camera.position.z = away[i / 12]
 		out.most = maxi(out.most, AaaAside.going())
 		out.counted = out.counted and Engine.get_meta(&"aaa_going") == AaaAside.going()
 		if i % 3 == 0:
 			await process_frame
+		if i % 12 == 5:  # it moves as much as it should from there, and is changed again
+			var seen: float = _motion.call("_seen")
+			var right := func() -> bool: return not _hair.is_building() and absf(_share() - seen) < 0.01
+			out.shares.append([seen, await _until(right)])
 		out.bare += int(_hair.mesh == null)
+	camera.position.z = near
 	out["ends_right"] = await _until(func() -> bool: return not _hair.is_building() and _moves())
 	out["drawn"] = _hair.drawn == _hair.groom and _hair.drawn_density == _hair.density
 	_hair.free()
 	for i in 12:
-		_add([one, other][i % 2])
+		_add(grooms[i % 3])
+		camera.position.z = away[i % 5]
 		_hair.density = 0.9 - 0.01 * i
 		if i % 2 == 0:
 			await process_frame
 		_hair.free()
 		out.going_when_freed = maxi(out.going_when_freed, AaaAside.going())
+	camera.position.z = near
 	out["gone_after"] = await _until(func() -> bool: return AaaAside.going() == 0)
 	out["left"] = AaaAside.going() + AaaHair._building.size()
 	return out
