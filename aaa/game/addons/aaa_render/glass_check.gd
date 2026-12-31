@@ -11,7 +11,7 @@ extends SceneTree
 ##   "msaa": Viewport.MSAA, default 0 (off),
 ##   "screen_reads": false to call AaaGlass.set_screen_reads(..., false) on the shot,
 ##   "sky": [r, g, b] linear radiance all round (what panes reflect; default black),
-##   "panes": [{"z": 0.5, "yaw": degrees, "size": metres, "x": 0.0, "kind": "glass" | "plain" | "alpha",
+##   "panes": [{"z": 0.5, "yaw": degrees, "size": metres, "x": 0.0, "y": 0.0, "kind": "glass" | "plain" | "alpha",
 ##              "params": {shader parameters; an array is a colour}}]  "alpha": black StandardMaterial3D, params.alpha
 ## }]}
 ## Writes <name>.f32 per shot: rows of linear RGB 32-bit floats, before any 8-bit rounding, and <name>.png to look at.
@@ -43,11 +43,11 @@ func _shoot(shot: Dictionary, size: Vector2i, out_dir: String) -> String:
 	viewport.own_world_3d = true
 	viewport.use_hdr_2d = true
 	viewport.msaa_3d = int(shot.get("msaa", 0)) as Viewport.MSAA
-	viewport.add_child(_world(shot.get("sky", [0.0, 0.0, 0.0])))
+	viewport.add_child(world(shot.get("sky", [0.0, 0.0, 0.0])))
 	if shot.has("backdrop"):
-		viewport.add_child(_backdrop(shot))
-	for pane: Dictionary in shot["panes"]:
-		viewport.add_child(_pane(pane))
+		viewport.add_child(backdrop(shot))
+	for each: Dictionary in shot["panes"]:
+		viewport.add_child(pane(each))
 	if not shot.get("screen_reads", true):
 		AaaGlass.set_screen_reads(viewport, false)
 	var camera := Camera3D.new()
@@ -74,7 +74,7 @@ func _shoot(shot: Dictionary, size: Vector2i, out_dir: String) -> String:
 	return shot["name"]
 
 
-func _world(radiance: Array) -> WorldEnvironment:
+static func world(radiance: Array) -> WorldEnvironment:
 	var shader := Shader.new()
 	shader.code = "shader_type sky;\nuniform vec3 radiance;\nvoid sky() { COLOR = radiance; }\n"
 	var material := ShaderMaterial.new()
@@ -90,20 +90,20 @@ func _world(radiance: Array) -> WorldEnvironment:
 	return world
 
 
-func _backdrop(shot: Dictionary) -> MeshInstance3D:
+static func backdrop(shot: Dictionary) -> MeshInstance3D:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	material.albedo_texture = ImageTexture.create_from_image(Image.load_from_file(shot["backdrop"]))
-	var picture := _quad(shot["backdrop_size"], material)
+	var picture := quad(shot["backdrop_size"], material)
 	picture.position.z = shot.get("backdrop_z", 0.0)
 	return picture
 
 
-func _pane(pane: Dictionary) -> MeshInstance3D:
-	var params: Dictionary = pane.get("params", {})
+static func pane(config: Dictionary) -> MeshInstance3D:
+	var params: Dictionary = config.get("params", {})
 	var material: Material
-	if pane["kind"] == "alpha":
+	if config["kind"] == "alpha":
 		var alpha := StandardMaterial3D.new()
 		alpha.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		alpha.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -111,19 +111,19 @@ func _pane(pane: Dictionary) -> MeshInstance3D:
 		material = alpha
 	else:
 		var glass := ShaderMaterial.new()
-		glass.shader = AaaGlass.FULL if pane["kind"] == "glass" else AaaGlass.PLAIN
+		glass.shader = AaaGlass.FULL if config["kind"] == "glass" else AaaGlass.PLAIN
 		glass.set_shader_parameter(&"closed_mesh", false)
 		for key: String in params:
 			var value: Variant = params[key]
 			glass.set_shader_parameter(key, Vector3(value[0], value[1], value[2]) if value is Array else value)
 		material = glass
-	var instance := _quad(pane["size"], material)
-	instance.position = Vector3(pane.get("x", 0.0), 0.0, pane["z"])
-	instance.rotation_degrees.y = pane.get("yaw", 0.0)
+	var instance := quad(config["size"], material)
+	instance.position = Vector3(config.get("x", 0.0), config.get("y", 0.0), config["z"])
+	instance.rotation_degrees.y = config.get("yaw", 0.0)
 	return instance
 
 
-func _quad(size: float, material: Material) -> MeshInstance3D:
+static func quad(size: float, material: Material) -> MeshInstance3D:
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(size, size)
 	var instance := MeshInstance3D.new()

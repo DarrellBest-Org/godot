@@ -2,7 +2,7 @@
 
 **Rating: 40 / 100.** Goal: 100. Glass, windows, liquids and other see-through surfaces.
 
-**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug. Built: thickness-aware refraction (Snell within 0.01 px), Beer-Lambert absorption, frosted blur, dispersion, Fresnel and procedural grime, SSIM 0.93 to 0.99 against Cycles on single panes. Two panes in a row still look wrong (needs an engine change), other transparents are not refracted through glass, no GPU numbers, not yet used in the pool.
+**Rating basis:** Stock sorted alpha and screen-texture refraction; our glass split at import (merged) fixed one shadow bug. Built: thickness-aware refraction (Snell within 0.01 px), Beer-Lambert absorption, frosted blur, dispersion, Fresnel and procedural grime, SSIM 0.93 to 0.99 against Cycles on single panes. Two panes in a row still look wrong (needs an engine change), 50 panes in layers 0.3 m apart pop 5 times over a dolly, other transparents are not refracted through glass, no GPU numbers, not yet used in the pool.
 
 ## What 100 looks like
 
@@ -22,7 +22,7 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- 0 sorting pops in a 50-pane window test over a dolly (POP, to build).
+- 0 sorting pops in a 50-pane window test over a dolly (`tests/test_glass.py`, by drawing order; built 2026-12-31).
 - SSIM 0.9 or higher vs Cycles for a rough glass panel.
 
 ## Evidence that proves it
@@ -36,10 +36,12 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   Snell's law against the depth texture, Beer-Lambert colour, frosted blur from the screen copy's mips, dispersion,
   two-face Fresnel reflection, procedural dust, runs and cracks, and a plain-alpha fallback (`AaaGlass`). SSIM against
   Cycles 0.945 and 0.930 for rough panes (roughness 0.2 and 0.4), 0.992 clear (`tests/test_glass.py`, llvmpipe).
+  50-pane dolly: 0 pops with layers 0.6 m apart (a seeded swap is caught), 5 with layers 0.3 m apart, the worst 33 of
+  255 levels, because Godot sorts by the distance to each pane's centre. The criterion of 0 is not met.
   Details and limits: [COMMANDS.md](../COMMANDS.md), "Glass and refracting water".
 - **Not yet:** No kit or slice but `slices/glass` uses the new materials. PASS-MS is unmeasured (no GPU).
 - **Gap to 100:** OIT; glass seen through glass (two thick panes double hard edges, two deep colours mix wrongly);
-  condensation; transparency in RT effects; fog in front of a pane's reflection; the 50-pane POP test.
+  condensation; transparency in RT effects; fog in front of a pane's reflection; 0 pops in the 50-pane test.
 
 ## How it gets built
 

@@ -1565,10 +1565,24 @@ The Cycles frames come from `blender/glass_reference.py`, a real slab with the s
 keeps the side by side (bare, ours, Cycles). Pictures: `docs/images/glass-vs-cycles.jpg`, `docs/images/glass-slice.jpg`
 (old materials left, new right).
 
+Sorting pops (`addons/aaa_render/glass_dolly_check.gd`, same test file): the camera slides 1.2 m past 50 overlapping
+tinted panes in five layers, 30 frames of 320 x 180. Each frame is drawn twice from the same camera, as Godot sorts it
+and in the drawing order of the frame before, so a difference is the pop alone and not motion. More than 2 of 255
+levels in any pixel counts. The order the script works out is checked against Godot's own picture in every frame.
+
+| Layers apart | Order changes | Pops | Worst |
+|---|---|---|---|
+| 0.6 m, two overlapping panes swapped at frame 15 (control) | 28 | 1, at frame 15 | 17 levels, 1,153 px |
+| 0.3 m | 29 | 5 (R17 asks for 0: an expected failure in the suite) | 33 levels (frame 2), 902 px (frame 15) |
+
+Picture (order before, order after, change x 5): `docs/images/glass-sorting-pop.png`.
+
 Limits:
 
 - Two thick panes one behind the other double the hard edges of the picture, because each knows only the opaque scene
   (SSIM 0.53 against Cycles, worse than no pane). Thin panes are fine. `show_behind` 0 trades that for losing the pane behind.
+- Overlapping panes off to the side of a perspective camera can pop. Godot sorts them by the distance from the camera
+  to each centre, not by which is in front, so the order of two close layers flips as the camera slides past.
 - Two deeply coloured panes one behind the other mix wrongly, since blending has one opacity for three channels:
   green behind amber gave (0.74, 0.26, -0.06) where the product of the two is (0.20, 0.18, 0.01).
 - Glass shows other transparent things (particles, alpha labels, decal cards) unrefracted. Use alpha scissor for print.
