@@ -44,6 +44,10 @@ func _initialize() -> void:
 	_bottle("Bottle1", Vector3(2.15, 0.2, 0.05), _glass("glass_frosted", {"roughness": 0.3, "thickness": 0.01}))
 	_window()
 	_water()
+	if not _before:
+		var sorter := AaaGlassSorter.new()
+		sorter.name = "GlassSorter"
+		_add(sorter)
 	for view: Array in VIEWS:
 		var camera := Camera3D.new()
 		camera.name = view[0]

@@ -22,6 +22,23 @@ static func set_screen_reads(node: Node, enabled: bool) -> int:
 	return changed
 
 
+## The mesh instances at or below `node` that show one of the two glass shaders.
+static func panes(node: Node) -> Array[MeshInstance3D]:
+	var found: Array[MeshInstance3D] = []
+	var nodes: Array[Node] = [node]
+	nodes.append_array(node.find_children("*", "MeshInstance3D", true, false))
+	for each: Node in nodes:
+		var instance := each as MeshInstance3D
+		if instance == null or instance.mesh == null:
+			continue
+		for i in instance.mesh.get_surface_count():
+			var material := instance.get_active_material(i) as ShaderMaterial
+			if material != null and (material.shader == FULL or material.shader == PLAIN):
+				found.append(instance)
+				break
+	return found
+
+
 static func _materials(node: Node) -> Array[ShaderMaterial]:
 	var found: Array[ShaderMaterial] = []
 	var nodes: Array[Node] = [node]
