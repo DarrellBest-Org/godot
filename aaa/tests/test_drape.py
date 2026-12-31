@@ -133,3 +133,61 @@ def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:
     inner = np.hypot(a, b) < 0.05
     assert np.ptp(hung[inner]) < 0.3 * np.ptp(folds[inner]), "the folds are gone"
     assert hung[inner].mean() == pytest.approx(0.006, abs=0.001), "and the cloth is as far from the skin"
+
+
+def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat() -> None:
+    import bending
+    from scipy.spatial.transform import Rotation
+
+    angle = next(one.angle for one in bending.BENDS if one.name == "arm_down")
+    down = Rotation.from_rotvec([0.0, 0.0, np.radians(angle)])
+    centre = np.array([0.17, 1.45, 0.0])
+
+    def tube(radius: float, top: float, low: float) -> tuple[np.ndarray, np.ndarray]:
+        """Around an upright line, facing out."""
+        around, rows = 32, 24
+        turn, level = np.meshgrid(np.arange(around) * 2 * np.pi / around, np.linspace(top, low, rows))
+        points = np.stack([radius * np.sin(turn), level, radius * np.cos(turn)], 2).reshape(-1, 3)
+        row, column = (x.ravel() for x in np.mgrid[: rows - 1, :around])
+        a, b = row * around + column, row * around + (column + 1) % around
+        return points, np.concatenate([np.stack([a, a + around, b], 1), np.stack([b, a + around, b + around], 1)])
+
+    chest, chest_faces = tube(0.14, 1.42, 1.15)
+    sleeve, sleeve_faces = tube(0.055, -0.03, -0.2)  # from the joint, with the arm down: 2.5 cm into the chest
+    arm, arm_faces = tube(0.04, -0.03, -0.25)
+    spots = np.concatenate([chest, down.inv().apply(sleeve) + centre])
+    faces = np.concatenate([chest_faces, sleeve_faces + len(chest)])
+    if np.sum(np.cross(*(spots[faces[0, 1:]] - spots[faces[0, 0]])) * spots[faces[0, 0]] * [1, 0, 1]) < 0.0:
+        faces, arm_faces = faces[:, ::-1], arm_faces[:, ::-1]
+    of_arm = np.arange(len(spots)) >= len(chest)
+    weights = np.stack([~of_arm, of_arm], 1).astype(float)
+    rest = np.stack([np.eye(4)] * 2)
+    rest[1, :3, 3] = centre
+    still = np.zeros_like(arm)
+    skin = sew.Body(
+        down.inv().apply(arm) + centre, arm_faces, np.tile([0.0, 1.0], (len(arm), 1)), ["Chest", "LeftUpperArm"],
+        rest, {"left_arm_down": (still, still)}, {}, len(arm),
+    )  # fmt: skip
+    none = np.zeros_like(spots)
+    shapes = {"left_arm_down": (none, none), "left_arm_up": (none, none)}
+    garment = sew.Garment(spots, none, spots[:, :2], faces, np.arange(len(spots)), len(faces))
+
+    def deep(swing: float, off: float, there: float) -> float:
+        """With the arm so many degrees off the chest, where so much of the shape for a hanging arm is shown."""
+        turn = Rotation.from_rotvec([np.radians(-swing), 0.0, 0.0])
+        turn = turn * Rotation.from_rotvec([0.0, 0.0, np.radians(angle + off)])
+        cloth = garment.points + there * shapes["left_arm_down"][0]
+        cloth = np.where(of_arm[:, None], turn.apply(cloth - centre) + centre, cloth)
+        return float(sew._depth(cloth[of_arm], cloth, faces[~of_arm[faces].any(1)])[0].max())
+
+    ways = [(swing, off, there) for swing in (-20.0, 0.0, 25.0) for off, there in ((0.0, 1.0), (10.0, 0.4))]
+    before = [deep(*way) for way in ways]
+    garment = sew.parted(garment, weights, shapes, skin)
+    after = [deep(*way) for way in ways]
+    assert max(before) > 0.015 and max(after) < 0.003, (before, after)
+    assert np.allclose(garment.points + shapes["left_arm_up"][0], spots), "a raised arm leaves the cloth as it was"
+    moved = garment.points + shapes["left_arm_down"][0] - spots
+    assert np.abs(moved[spots[:, 0] < -0.05]).max() < 1e-6, "the other side stays as it is"
+    edges = np.concatenate([chest_faces[:, [0, 1]], chest_faces[:, [1, 2]]])
+    bent = np.linalg.norm(moved[edges[:, 0]] - moved[edges[:, 1]], axis=1)
+    assert (bent / np.linalg.norm(chest[edges[:, 0]] - chest[edges[:, 1]], axis=1)).max() < 1.0, "one even dent"

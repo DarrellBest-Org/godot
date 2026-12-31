@@ -2182,6 +2182,8 @@ measurements, so one file fits everybody:
 
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
+Sleeves and the side of the chest are pressed flat against each other where a hanging arm swings from 25 degrees back to 30
+forward, and raised arms take that out again.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 
