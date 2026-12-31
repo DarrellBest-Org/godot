@@ -12,6 +12,17 @@ extends Node3D
 ##   GI_PERF    seconds to record GPU pass times for after the picture (start Godot with --gpu-profile)
 ## Beside the picture it writes GI_OUT.json: what is in the room, for `cycles_room.py`, and what drew it.
 
+const DEFAULTS: Dictionary[String, String] = {
+	"GI_METHOD": "probes",
+	"GI_GATHER": "1",
+	"GI_SUN": "1",
+	"GI_FRAMES": "200",
+	"GI_INSET": "0",
+	"GI_MARGIN": "10",
+	"GI_SKY_LINEAR": "0",
+	"GI_PERF": "0",
+	"GI_OUT": "/tmp/gi_compare",
+}
 const SKY := Color(0.45, 0.55, 0.7)
 const SKY_AMBIENT := 0.4
 const SUN_ENERGY := 3.0
@@ -26,11 +37,11 @@ var _shapes: Array[Dictionary] = []
 
 
 func _ready() -> void:
-	var method := _option("GI_METHOD", "probes")
+	var method := _option("GI_METHOD")
 	var environment := _add_sky(method)
 	_add_shell()
 	_add_props()
-	var sunny := _option("GI_SUN", "1") == "1"
+	var sunny := _option("GI_SUN") == "1"
 	if sunny:
 		_add_sun()
 	var camera := _add_camera()
@@ -39,13 +50,13 @@ func _ready() -> void:
 		push_error("This engine cannot run GI_METHOD=%s." % method)
 		get_tree().quit(1)
 		return
-	var gather := _option("GI_GATHER", "1") == "1"
+	var gather := _option("GI_GATHER") == "1"
 	ProjectSettings.set_setting("rendering/ray_tracing/final_gather", gather)
 	ProjectSettings.set_setting("rendering/global_illumination/probe_gi/screen_space_gather", gather)
-	for i in int(_option("GI_FRAMES", "200")):
+	for i in int(_option("GI_FRAMES")):
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var out := _option("GI_OUT", "/tmp/gi_compare")
+	var out := _option("GI_OUT")
 	get_viewport().get_texture().get_image().save_png(out + ".png")
 	if method == "probes":
 		print("TRIANGLES ", volume.call("get_triangle_count"))
@@ -61,7 +72,7 @@ func _ready() -> void:
 		},
 		"size": [get_viewport().size.x, get_viewport().size.y],
 		"settings": _settings(),
-		"perf": await _measure_passes(float(_option("GI_PERF", "0"))),
+		"perf": await _measure_passes(float(_option("GI_PERF"))),
 	}
 	FileAccess.open(out + ".json", FileAccess.WRITE).store_string(JSON.stringify(report, "  "))
 	get_tree().quit()
@@ -73,13 +84,17 @@ func _measure_passes(seconds: float) -> Variant:
 		return null
 	var recorder: RefCounted = load("res://perf_recorder.gd").new()
 	await recorder.call("record", get_tree(), get_viewport(), seconds)
-	return recorder.call("summary", false)
+	return recorder.call("summary", true)
 
 
+## What this run used, defaults filled in. `report.py` only compares the times of runs that agree on it.
 func _settings() -> Dictionary:
 	var settings := {}
-	for variable: String in ["GI_GATHER", "GI_SUN", "GI_FRAMES", "GI_INSET", "GI_MARGIN", "GI_SKY_LINEAR"]:
-		settings[variable] = OS.get_environment(variable)
+	for variable in DEFAULTS:
+		if variable not in ["GI_METHOD", "GI_OUT"]:
+			settings[variable] = _option(variable)
+	settings["vsync"] = DisplayServer.window_get_vsync_mode()
+	settings["renderer"] = RenderingServer.get_current_rendering_method()
 	settings["ray_tracing"] = ProjectSettings.get_setting("rendering/ray_tracing/enabled", false)
 	return settings
 
@@ -107,15 +122,15 @@ func _rgb(c: Color) -> Array[float]:
 	return [c.r, c.g, c.b]
 
 
-func _option(variable: String, default: String) -> String:
+func _option(variable: String) -> String:
 	var value := OS.get_environment(variable)
-	return value if value != "" else default
+	return value if value != "" else DEFAULTS[variable]
 
 
 func _add_sky(method: String) -> Environment:
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = SKY.srgb_to_linear() if _option("GI_SKY_LINEAR", "0") == "1" else SKY
+	environment.background_color = SKY.srgb_to_linear() if _option("GI_SKY_LINEAR") == "1" else SKY
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = SKY
 	# The probes' box holds the whole room, so there the ambient light plays no part. The stock methods do read it: they get
@@ -194,13 +209,13 @@ func _add_method(method: String, environment: Environment) -> Node3D:
 func _add_probes() -> Node3D:
 	if not ClassDB.class_exists("ProbeGIVolume"):
 		return null
-	var inset := _option("GI_INSET", "0") == "1"
+	var inset := _option("GI_INSET") == "1"
 	var volume: Node3D = ClassDB.instantiate("ProbeGIVolume")
 	volume.position = Vector3(0, 1.97 if inset else 2.0, 0)
 	volume.set("size", Vector3(9.6, 3.7, 9.6) if inset else Vector3(10.4, 4.4, 10.4))
 	volume.set("probe_counts", Vector3i(9, 5, 9))
 	volume.set("hysteresis", 0.95)
-	volume.set("geometry_margin", float(_option("GI_MARGIN", "10")))
+	volume.set("geometry_margin", float(_option("GI_MARGIN")))
 	add_child(volume)
 	return volume
 

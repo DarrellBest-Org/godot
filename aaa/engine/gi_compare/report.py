@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -32,9 +33,13 @@ MOST_NOISE = 0.05  # Stops. A region that moves by more with half the reference'
 BUDGET_MS = 2.5
 BUDGET_SIZE = [2560, 1440]
 BUDGET_CARD = "NVIDIA GeForce RTX 3080"
+LEAST_FRAMES = 30
 CPU_ADAPTER = 4  # RenderingDevice.DEVICE_TYPE_CPU
 # What the names of passes that only bounce light needs contain.
 GI_PASSES = ("GI", "Final Gather", "Ray Tracing Scene")
+# Settings that belong to a way of bouncing light. Runs must agree on every other one before their times are compared.
+METHOD_SETTINGS = {"GI_GATHER", "GI_INSET", "GI_MARGIN", "ray_tracing"}
+CONDITIONS = {"GI_SUN", "GI_FRAMES", "GI_SKY_LINEAR", "GI_PERF", "vsync", "renderer"}  # Every run has to record these.
 
 Report = dict[str, Any]
 
@@ -97,32 +102,80 @@ def verdict(regions: dict[str, Report], limit: float) -> str:
     return "pass" if values and None not in values else "unavailable"
 
 
-def gi_time(run: Report, without: Report | None) -> Report:
+def _faulty(values: Any) -> bool:
+    """Whether a list of times holds anything that is not a time."""
+    if not isinstance(values, list):
+        return True
+    return any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in values)
+
+
+def _frame_ms(run: Report) -> tuple[float, str | None]:
+    """The median GPU time of a run's frames, or why its recording cannot be used."""
+    perf = run.get("perf")
+    if not perf:
+        return 0.0, "no times recorded (GI_PERF)"
+    samples = perf.get("samples", {}).get("render_gpu_ms")
+    if _faulty(samples):
+        return 0.0, "its frame times are missing, or not all finite and at least 0"
+    # Godot answers 0 until the first measured frame is back.
+    if sum(v > 0 for v in samples) < LEAST_FRAMES:
+        return 0.0, f"fewer than {LEAST_FRAMES} frames were timed"
+    median = float(np.median(samples))
+    return median, None if median > 0 else "most frames have no time"
+
+
+def _differences(run: Report, other: Report) -> list[str]:
+    """What two runs do not share, apart from the bounce light itself. Something neither recorded counts too."""
+    settings, others = run.get("settings", {}), other.get("settings", {})
+    unlike = [key for key in ("room", "size", "engine", "adapter") if not run.get(key) or run[key] != other.get(key)]
+    shared = (settings.keys() | others.keys() | CONDITIONS) - METHOD_SETTINGS
+    return unlike + sorted(key for key in shared if settings.get(key) is None or settings[key] != others.get(key))
+
+
+def gi_time(run: Report, baselines: dict[str, Report]) -> Report:
     """What the bounce light costs: the frame's GPU time less that of the same frame without any (GI_METHOD=none).
 
     Named passes alone would miss the relighting of the probes, which has no timestamp of its own. They are listed too.
-    Only the reference card at the reference size is held against the budget.
+    Two runs are only compared when they share every condition, and a difference that is not above 0 is noise or a
+    fault, not a pass. Only the reference card at the reference size is held against the budget.
     """
-    if not run.get("perf") or not without or not without.get("perf"):
-        return {"verdict": "unavailable", "reason": "no pass times recorded (GI_PERF)"}
+
+    def unavailable(reason: str) -> Report:
+        return {"verdict": "unavailable", "reason": reason}
+
+    if run["method"] == "none":
+        return unavailable("this is the frame without bounce light")
     adapter = run["adapter"]
     if adapter["type"] == CPU_ADAPTER:
-        return {"verdict": "unavailable", "reason": f"{adapter['name']} is a software renderer"}
-    if without["adapter"] != adapter or without["size"] != run["size"] or without["engine"] != run["engine"]:
-        return {"verdict": "unavailable", "reason": "the frame without bounce light was not drawn the same way"}
-    passes = run["perf"]["passes_gpu_ms"]
-    if not passes:
-        return {"verdict": "unavailable", "reason": "Godot reported no passes (--gpu-profile)"}
-    cost = run["perf"]["render_gpu_ms"]["median"] - without["perf"]["render_gpu_ms"]["median"]
+        return unavailable(f"{adapter['name']} is a software renderer")
+    whole, fault = _frame_ms(run)
+    if fault:
+        return unavailable(fault)
+    differences = {name: _differences(run, other) for name, other in baselines.items()}
+    matching = [name for name, unlike in differences.items() if not unlike]
+    if len(matching) != 1:
+        return {**unavailable(f"{len(matching)} frames without bounce light match, not 1"), "differences": differences}
+    name = matching[0]
+    without, fault = _frame_ms(baselines[name])
+    if fault:
+        return unavailable(f"{name}: {fault}")
+    passes = run["perf"].get("passes_gpu_ms")
+    if not passes or _faulty([row.get(key) for row in passes for key in ("median", "p95")]):
+        return unavailable("the pass times are missing, or not all finite and at least 0 (--gpu-profile)")
+    cost = whole - without
     result = {
         "adapter": adapter["name"],
         "size": run["size"],
+        "frame_ms": round(whole, 3),
+        "baseline": {"name": name, "frame_ms": round(without, 3), "settings": baselines[name]["settings"]},
         "gi_ms": round(cost, 3),
-        "passes": [row for row in passes if any(name in row["pass"] for name in GI_PASSES)],
+        "passes": [row for row in passes if any(part in row["pass"] for part in GI_PASSES)],
     }
+    if cost <= 0:
+        return {**result, **unavailable("the frame took no longer than the one without bounce light")}
     if adapter["name"] != BUDGET_CARD or run["size"] != BUDGET_SIZE:
         wanted = f"{BUDGET_CARD} at {BUDGET_SIZE[0]}x{BUDGET_SIZE[1]}"
-        return {**result, "verdict": "unavailable", "reason": f"the budget is for {wanted}"}
+        return {**result, **unavailable(f"the budget is for {wanted}")}
     return {**result, "verdict": "pass" if cost <= BUDGET_MS else "fail"}
 
 
@@ -139,27 +192,24 @@ def _load(picture: Path, reference: Reference) -> tuple[Report, np.ndarray]:
 
 def build(reference: Reference, pictures: list[Path], regions: dict[str, Any]) -> tuple[Report, dict[str, np.ndarray]]:
     loaded = {path.stem: _load(path, reference) for path in pictures}
-    without = {_engine(run): run for run, _ in loaded.values() if run["method"] == "none"}
+    without = {name: run for name, (run, _) in loaded.items() if run["method"] == "none"}
     methods: Report = {}
     for path in pictures:
         run, light = loaded[path.stem]
         measured = {name: measure_region(light, reference, region["box"]) for name, region in regions.items()}
         methods[path.stem] = {
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "run_sha256": hashlib.sha256(path.with_suffix(".json").read_bytes()).hexdigest(),
             "engine": run["engine"],
             "adapter": run["adapter"],
             "settings": run["settings"],
             # Judged before rounding: 0.5004 misses a limit of 0.5.
             "stops": {tier: {"limit": limit, "verdict": verdict(measured, limit)} for tier, limit in LIMITS.items()},
             "regions": {name: _rounded(region) for name, region in measured.items()},
-            "time": {"budget_ms": BUDGET_MS, **gi_time(run, without.get(_engine(run)))},
+            "time": {"budget_ms": BUDGET_MS, **gi_time(run, without)},
         }
     receipt = {key: value for key, value in reference.receipt.items() if key != "room"}
     return {"reference": receipt, "regions": regions, "methods": methods}, {k: v[1] for k, v in loaded.items()}
-
-
-def _engine(run: Report) -> str:
-    return str(run["engine"]["hash"])
 
 
 def _rounded(region: Report) -> Report:

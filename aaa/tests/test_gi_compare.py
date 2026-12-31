@@ -155,44 +155,135 @@ def test_another_room_or_a_changed_reference_is_refused(report: ModuleType, tmp_
         report.Reference(reference)
 
 
-def _timed(ms: float, card: str, size: list[int], kind: int = 2, engine: str = "abc") -> dict[str, Any]:
-    passes = [{"pass": f"viewport 0/{name}", "median": 1.0} for name in ("Render GI", "Final Gather", "Tonemap")]
-    return {
-        "adapter": {"name": card, "type": kind},
-        "size": size,
-        "engine": {"hash": engine},
-        "perf": {"render_gpu_ms": {"median": ms}, "passes_gpu_ms": passes},
-    }
-
-
 CARD, FULL = "NVIDIA GeForce RTX 3080", [2560, 1440]
+SETTINGS: dict[str, Any] = {
+    "GI_SUN": "1",
+    "GI_FRAMES": "200",
+    "GI_SKY_LINEAR": "0",
+    "GI_PERF": "10",
+    "vsync": 0,
+    "renderer": "forward_plus",
+    "GI_GATHER": "1",
+    "ray_tracing": False,
+}
+
+
+def _timed(ms: float, method: str = "probes", card: str = CARD, kind: int = 2, **changes: Any) -> dict[str, Any]:
+    names = ("Render GI", "Final Gather", "Tonemap")
+    run = {
+        "method": method,
+        "room": ROOM,
+        "adapter": {"name": card, "type": kind},
+        "size": FULL,
+        "engine": {"hash": "abc"},
+        "settings": SETTINGS,
+        "perf": {
+            "samples": {"render_gpu_ms": [0.0, 0.0] + [ms] * 40},
+            "passes_gpu_ms": [{"pass": f"viewport 0/{name}", "median": 1.0, "p95": 1.1} for name in names],
+        },
+    }
+    return {**run, **changes}
+
+
+def _without(**changes: Any) -> dict[str, Any]:
+    return {"none": _timed(3.5, "none", **changes)}
+
+
+def test_a_matched_time_is_judged_and_names_its_baseline(report: ModuleType) -> None:
+    result = report.gi_time(_timed(6.0, settings={**SETTINGS, "ray_tracing": True}), _without())
+    assert (result["verdict"], result["gi_ms"], result["frame_ms"]) == ("pass", 2.5, 6.0)
+    assert result["baseline"] == {"name": "none", "frame_ms": 3.5, "settings": SETTINGS}
+    assert [row["pass"] for row in result["passes"]] == ["viewport 0/Render GI", "viewport 0/Final Gather"]
+    assert report.gi_time(_timed(6.1), _without())["verdict"] == "fail"
 
 
 @pytest.mark.parametrize(
-    ("card", "size", "kind", "verdict", "timed"),
+    ("changes", "timed"),
     [
-        (CARD, FULL, 2, "pass", True),
-        (CARD, [960, 540], 2, "unavailable", True),
-        ("NVIDIA GeForce RTX 3080 Ti", FULL, 2, "unavailable", True),
-        ("llvmpipe (LLVM 20.1.2, 256 bits)", FULL, 4, "unavailable", False),
+        ({"size": [960, 540]}, True),
+        ({"card": "NVIDIA GeForce RTX 3080 Ti"}, True),
+        ({"card": "llvmpipe (LLVM 20.1.2, 256 bits)", "kind": 4}, False),
     ],
 )
 def test_only_the_reference_card_is_held_to_the_budget(
-    report: ModuleType, card: str, size: list[int], kind: int, verdict: str, timed: bool
+    report: ModuleType, changes: dict[str, Any], timed: bool
 ) -> None:
-    result = report.gi_time(_timed(6.0, card, size, kind), _timed(3.5, card, size, kind))
-    assert result["verdict"] == verdict
+    result = report.gi_time(_timed(6.0, **changes), _without(**changes))
+    assert result["verdict"] == "unavailable"
     assert ("gi_ms" in result) == timed  # another card's time is kept, a software renderer's is not
-    if timed:
-        assert result["gi_ms"] == 2.5
-        assert [row["pass"] for row in result["passes"]] == ["viewport 0/Render GI", "viewport 0/Final Gather"]
 
 
-def test_time_over_budget_fails_and_unmatched_time_is_unavailable(report: ModuleType) -> None:
-    run = _timed(6.1, CARD, FULL)
-    assert report.gi_time(run, _timed(3.5, CARD, FULL))["verdict"] == "fail"
-    assert report.gi_time(run, _timed(3.5, CARD, FULL, engine="stock"))["verdict"] == "unavailable"
-    assert report.gi_time(run, None)["verdict"] == "unavailable"
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"room": {**ROOM, "sun": {"energy": 3.0}}}, "room"),
+        ({"size": [960, 540]}, "size"),
+        ({"engine": {"hash": "stock"}}, "engine"),
+        ({"adapter": {"name": CARD, "type": 2, "driver": ["another"]}}, "adapter"),
+        *(
+            ({"settings": {**SETTINGS, key: "other"}}, key)
+            for key in SETTINGS
+            if key not in ("GI_GATHER", "ray_tracing")
+        ),
+        ({"settings": {**SETTINGS, "msaa": 4}}, "msaa"),
+    ],
+)
+def test_a_baseline_drawn_another_way_is_not_compared(report: ModuleType, changes: dict[str, Any], named: str) -> None:
+    result = report.gi_time(_timed(3.6), _without(**changes))
+    assert result["verdict"] == "unavailable"
+    assert result["differences"] == {"none": [named]}
+
+
+def test_a_condition_neither_run_recorded_is_not_a_match(report: ModuleType) -> None:
+    settings = {key: value for key, value in SETTINGS.items() if key != "GI_SUN"}
+    result = report.gi_time(_timed(3.6, settings=settings), _without(settings=settings))
+    assert (result["verdict"], result["differences"]) == ("unavailable", {"none": ["GI_SUN"]})
+
+
+def test_the_matching_baseline_is_picked_and_two_are_too_many(report: ModuleType) -> None:
+    sky = _timed(1.0, "none", settings={**SETTINGS, "GI_SUN": "0"})
+    assert report.gi_time(_timed(6.0), {**_without(), "sky": sky})["gi_ms"] == 2.5
+    assert report.gi_time(_timed(6.0), {**_without(), "again": _timed(3.5, "none")})["verdict"] == "unavailable"
+    assert report.gi_time(_timed(6.0), {})["verdict"] == "unavailable"
+
+
+@pytest.mark.parametrize("ms", [3.5, 3.0])
+def test_bounce_light_that_seems_free_never_passes(report: ModuleType, ms: float) -> None:
+    result = report.gi_time(_timed(ms), _without())
+    assert (result["verdict"], result["gi_ms"]) == ("unavailable", ms - 3.5)
+    assert report.gi_time(_timed(3.5, "none"), _without())["verdict"] == "unavailable"
+
+
+@pytest.mark.parametrize("broken", ["run", "baseline"])
+@pytest.mark.parametrize(
+    "samples",
+    [
+        None,
+        [],
+        [3.6] * 29,
+        [0.0] * 41 + [3.6] * 40,
+        [3.6] * 40 + [-0.1],
+        [3.6] * 40 + [math.nan],
+        [3.6] * 40 + [math.inf],
+        [3.6] * 40 + [None],
+        [3.6] * 40 + ["3.6"],
+    ],
+    ids=["missing", "empty", "few", "zeros", "negative", "nan", "infinite", "null", "text"],
+)
+def test_a_faulty_recording_gives_no_time(report: ModuleType, broken: str, samples: Any) -> None:
+    perf = {**_timed(3.6)["perf"], "samples": {} if samples is None else {"render_gpu_ms": samples}}
+    run = _timed(3.6, perf=perf) if broken == "run" else _timed(3.6)
+    result = report.gi_time(run, _without(perf=perf) if broken == "baseline" else _without())
+    assert result["verdict"] == "unavailable"
+    assert "gi_ms" not in result
+
+
+@pytest.mark.parametrize("passes", [None, [], [{"pass": "Render GI", "median": -1.0, "p95": 1.0}], [{"pass": "GI"}]])
+def test_faulty_pass_times_give_no_time(report: ModuleType, passes: Any) -> None:
+    run = _timed(3.6)
+    run["perf"]["passes_gpu_ms"] = passes
+    assert report.gi_time(run, _without())["verdict"] == "unavailable"
+    assert report.gi_time(_timed(3.6, perf=None), _without())["verdict"] == "unavailable"
 
 
 def test_the_command_writes_its_evidence_and_reports_a_miss_as_a_result(tmp_path: Path) -> None:
@@ -247,6 +338,7 @@ def test_stock_godot_draws_and_describes_the_room(settings: Settings, tmp_path: 
     run = json.loads((tmp_path / "none.json").read_text())
     assert len(run["room"]["shapes"]) == 44
     assert run["room"]["sun"]["energy"] == 3.0
+    assert (run["settings"]["GI_SUN"], run["settings"]["GI_FRAMES"]) == ("1", "3")  # a default, and what was asked for
     assert Image.open(tmp_path / "none.png").size == (320, 180)
     refused = draw("probes")
     assert refused.returncode == 1

@@ -78,5 +78,6 @@ See [with sun](../../docs/images/gi-vs-cycles-sun.jpg) and [sky only](../../docs
 
 **Time.** On a real graphics card add `GI_DISPLAY=1 GI_SIZE=2560x1440 GI_PERF=10`. `report.json` then has each pass, and the cost of
 bounce light: the frame's GPU time less that of the same frame without any, because relighting the probes has no timestamp of its own.
-Only an RTX 3080 at that size is held against the 2.5 ms budget. Another card's time is kept under its own name, and a software
+The two frames have to share the room, light, size, engine, card, driver and every setting that is not the method's own, and each needs
+30 timed frames without a faulty value. Anything else, or a cost that is not above 0, is `unavailable`. Only an RTX 3080 at that size is held against the 2.5 ms budget. Another card's time is kept under its own name, and a software
 renderer's is never reported.
