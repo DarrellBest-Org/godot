@@ -71,6 +71,8 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
+| `aaa live-edit run res://SCENE.tscn REQUESTS.json [--headless] [--keep-going]` | Opens the scene in a real editor, sends undoable edits in order, closes it; only a `save` request writes the scene. See "Live edit" |
+| `aaa live-edit replay RECEIPT.json [--scene res://...] [--headless]` | Runs a session's receipt again and compares every outcome; exit 1 at the first difference |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 | `aaa patch make OLD NEW OUT --key PRIV.pem [--from-version V] [--to-version V]` | Signed, checksummed binary delta patch (`*.aaapatch`) between two build directories using content-defined chunking (T18). See "Patches and add-on packs" |
 | `aaa patch apply PATCH BUILD --key PUB.pem [--dry-run]` | Verifies RSA-2048 signature, payload/chunk SHA-256 and source build digest, then crash-safely updates `BUILD` byte for byte |
@@ -148,6 +150,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `run_device_input`, `run_bindings` | integration (`test_real_controls_go_through_the_bindings`) | |
 | `run_events` | yes | footstep, audio_zone and any game's own events |
 | `run_report` | yes | bug report with spot, frame, state, log, reproduce command |
+| `editor_start`, `editor_state`, `editor_create`, `editor_move`, `editor_undo`, `editor_redo`, `editor_save`, `editor_replay`, `editor_stop` | service, CLI and MCP (`tests/test_live_edit.py`) | see "Live edit" |
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
@@ -158,6 +161,37 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
+
+## Live edit (`addons/aaa_live_edit`, `aaa live-edit`, `live_edit.py`)
+
+An editor with one scene open, changed one undoable transaction at a time. The first slice of a live editor bridge:
+it creates and moves single 3D nodes. For everything else there is `scene_edit`, which works on the file.
+
+| MCP tool | Request in `REQUESTS.json` | Does |
+|---|---|---|
+| `editor_start` | (the command's `SCENE`) | opens the editor; one per project |
+| `editor_state` | `{"op": "state", "node": "Crate"}` | `revision`, `dirty`, `selected` (nodes selected in the editor), `node` if asked for |
+| `editor_create` | `{"op": "create", "parent": ".", "type": "OmniLight3D", "name": "Lamp", "position": [0, 3, 0]}` | one new node; `state` lists the `node_types` it takes |
+| `editor_move` | `{"op": "move", "node": "Crate", "position": [1, 0, 0]}` | `position`, `rotation_degrees`, `scale`, relative to the parent |
+| `editor_undo`, `editor_redo` | `{"op": "undo"}`, `{"op": "redo"}` | the newest transaction, through the editor's own undo; `transaction` to insist on one |
+| `editor_save` | `{"op": "save"}` | saves everything unsaved in the scene, a person's edits too |
+| `editor_stop` | (at the end) | refused with unsaved edits unless `discard` |
+| `editor_replay` | `aaa live-edit replay` | see below |
+
+- **Revision:** a digest of what the scene would save. Give the one you last read as `revision` and an edit is refused
+  (`stale_revision`) if anything changed since. A built-in resource counts by its id, not its contents.
+- **All or nothing:** after an edit the scene is compared with what it was. If anything but that node changed, or it
+  did not end up as asked (a tool script moved it back), the edit is taken back, never enters the undo history and
+  fails with `edit_not_isolated`. `rollback` is `restored`, or `failed` when a script changed something that cannot be
+  put back. A script that reacts a frame later is not seen.
+- **Undo** never touches someone else's work: if the newest action in the scene, or in the project-wide history, is
+  not the session's, it is refused with `not_next`.
+- **Receipt:** `artifacts/runs/<session>/receipt.json` has every action except `state`: number, time, input, outcome or
+  error code, revision before and after, rollback. The token is never in it, unknown fields are only counted, and the
+  project's and home folders are replaced. A replay runs create, move, undo and redo again, refused ones too, on the
+  scene as it was at the start, and never saves.
+- **Unsaved edits are lost** when `aaa-mcp` ends or `aaa live-edit run` finishes. It does not attach to an editor you
+  already have open.
 
 ## Live run control requests
 

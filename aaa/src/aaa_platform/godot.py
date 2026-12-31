@@ -1090,10 +1090,9 @@ class RunManager:
                 "stale_reply", f"Run {run_id} answered request {reply.get('id')}, not {payload['id']}.", run_id=run_id
             )
         if not reply.get("ok"):
-            failure = reply.get("error", {})
-            raise AaaError(
-                failure.get("code", "request_failed"), failure.get("message", "request failed"), run_id=run_id
-            )
+            failure = {"code": "request_failed", "message": "request failed", **reply.get("error", {})}
+            more = {key: value for key, value in failure.items() if key not in ("code", "message", "run_id")}
+            raise AaaError(failure["code"], failure["message"], run_id=run_id, **more)
         result: dict[str, Any] = reply.get("result", {})
         return result
 
@@ -1129,6 +1128,14 @@ class RunManager:
         for run_id in run_ids:
             with contextlib.suppress(AaaError):
                 self.stop(run_id)
+
+    def kill(self, run_id: str) -> bool:
+        """Ends a run without asking it first. Returns whether any of its processes are left."""
+        run = self._get(run_id)
+        process.kill_group(run.popen)
+        with self._guard:
+            self.runs.pop(run_id, None)
+        return process.group_alive(run.popen)
 
     def kill_all(self) -> None:
         """Ends every live run without asking the game first: for a server that is being terminated itself."""

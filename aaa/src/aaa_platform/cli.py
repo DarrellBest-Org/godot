@@ -22,6 +22,7 @@ Examples::
     aaa perf-gate --scene res://slices/pool/pool.tscn --perf 10    # new runs vs the budget and the baseline
     aaa perf-gate RUN RUN RUN RUN RUN --against OLD OLD OLD OLD OLD
     aaa session requests.json
+    aaa live-edit run res://slices/pool/pool.tscn requests.json    # undoable edits in a real editor
     aaa compare before.png after.png --mode pixel --threshold 0.95
 """
 
@@ -589,6 +590,17 @@ def build_parser() -> argparse.ArgumentParser:
     explore.add_argument("--out", help="folder to also write coverage_map.png and explore.json")
     explore.add_argument("--timeout", type=float, help="wall-clock timeout cap in seconds")
 
+    live = commands.add_parser("live-edit", help="undoable edits of a scene in a real editor, with a receipt")
+    live_commands = live.add_subparsers(dest="live_command", required=True)
+    live_run = live_commands.add_parser("run", help="open an editor, send a JSON list of requests, close it")
+    live_run.add_argument("scene", help="res:// scene to edit")
+    live_run.add_argument("requests", help='JSON file: a list like [{"op": "state"}, ...] (docs/COMMANDS.md)')
+    live_run.add_argument("--headless", action="store_true")
+    live_run.add_argument("--keep-going", action="store_true")
+    live_replay = live_commands.add_parser("replay", help="run a receipt again and compare each outcome")
+    live_replay.add_argument("receipt", help="receipt.json of an earlier session")
+    live_replay.add_argument("--scene", help="the scene as it was then, if it is not at the receipt's path")
+    live_replay.add_argument("--headless", action="store_true")
     session = commands.add_parser("session", help="start a live run, send a JSON list of requests, stop")
     session.add_argument("requests", help="JSON file: a list of control requests (docs/COMMANDS.md)")
     session.add_argument("--quality", default="medium")
@@ -938,6 +950,12 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             root_type=args.root_type,
             save_as=args.save_as,
         )
+    if args.command == "live-edit":
+        if args.live_command == "run":
+            return platform.live_edit(
+                args.scene, _json_file(args.requests), headless=args.headless, keep_going=args.keep_going
+            )
+        return platform.live_edit_replay(args.receipt, scene=args.scene, headless=args.headless)
     if args.command == "survey":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.survey(run_id, args.manifest, args.out)
@@ -1062,6 +1080,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         process.stop_running()
         platform.runs.stop_all()
+        platform.editor.stop_all()
     print(json.dumps(result, indent=2))
     if result.get("status") == "cannot_tell":
         return 3

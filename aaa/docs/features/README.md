@@ -204,7 +204,7 @@ is part of the first feature that needs it.
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
-| T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 68 | Add-on and tools |
+| T1 | [Agent control (CLI and MCP)](T1-agent-control-cli-and-mcp.md) | 71 | Add-on and tools |
 | T2 | [Visual testing and baselines](T2-visual-testing-and-baselines.md) | 73 | Tools |
 | T3 | [Lighting reference](T3-lighting-reference.md) | 67 | Tools; in-engine needs R19 |
 | T4 | [Lighting A/B](T4-lighting-a-b.md) | 47 | Tools |

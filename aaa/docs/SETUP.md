@@ -122,6 +122,11 @@ in a container or a separate user account for that.
 Live games listen on 127.0.0.1 only, and each run has a random token (given to the game in its environment)
 that every control request must carry. A game started by hand with `--aaa-control-port` prints its token.
 
+An editor started by `aaa live-edit` or `editor_start` does the same, on a free port of 127.0.0.1. It takes a fixed
+list of operations on the one scene it was started for: none runs a script, a command or an expression, loads a file or
+sets an arbitrary property. The plugin never listens in an editor you open yourself. A project other than
+`aaa/game` needs `addons/aaa_live_edit` copied into it and enabled in its project settings.
+
 ## Connecting an agent (MCP)
 
 The server speaks MCP over stdio and opens no network port. Live games it starts listen on 127.0.0.1 only.
