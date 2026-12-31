@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -339,48 +341,126 @@ def test_the_outside_of_a_hip_runs_on_into_the_thigh(tools: None) -> None:
     assert not arms[points[:, 0] < 0.0].any(), "what belongs to an arm stays"
 
 
+# Muscle, weight and height of a usual and a strong, heavy, tall body, and then the ends of all three together: from
+# 1.22 m and 18 kg to 2.45 m and 251 kg, far past the people of the survey.
+USUAL = ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7])
+ENDS = tuple([float(x) for x in f"{i:03b}"] for i in range(8))
+
+
+@functools.cache
+def _built(sex: str) -> tuple[Any, list[np.ndarray]]:
+    """What builds bodies of a sex, and the usual ones and the ends."""
+    import build_body
+
+    maker = build_body.Maker(sex)
+    return maker, [maker.body(np.concatenate([one, np.zeros(len(build_body.PAIRS))])) for one in (*USUAL, *ENDS)]
+
+
+def _shoulders(maker: Any, points: np.ndarray) -> list[float]:
+    """How much higher each shoulder is than people as tall have it."""
+    import anatomy
+
+    points = points - [0.0, points[maker.skin, 1].min(), 0.0]
+    near = points[maker.skin]
+    usual = maker.survey.given(stature=float(near[:, 1].max()))
+    out = []
+    for way in (1.0, -1.0):
+        at = np.abs(near[:, 0] - way * 0.5 * usual["shoulder_breadth"]) < 0.012
+        out.append(near[at, 1].max() + anatomy.ROOF - anatomy.RAISED - usual["shoulder_height"])
+    return out
+
+
+def _hands(maker: Any, points: np.ndarray) -> list[tuple[float, float, float]]:
+    """How much more than usual each hand measures across and around, and its wrist around."""
+    import anatomy
+
+    found = maker.tape(points, maker.survey)
+    usual = maker.survey.given(**{name: found[name] for name in ("stature", "weight", "hand")})
+    joints, out = dict(zip(maker.rig.names, maker.rig.heads @ points, strict=True)), []
+
+    def around(share: np.ndarray, at: np.ndarray, along: np.ndarray, across: np.ndarray) -> tuple[float, float]:
+        across = across - along * (across @ along) / (along @ along)
+        frame = np.stack([along, across, np.cross(along, across)])
+        frame /= np.linalg.norm(frame, axis=1)[:, None]
+        corners = maker.triangles[(share[maker.triangles] > 0.5).all(1)]
+        return anatomy._girth(points, corners[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), at, frame)
+
+    for (fore, hand, thumb), side in zip(maker.hands, ("Left", "Right"), strict=True):
+        wrist = joints[side + "Hand"]
+        knuckles = [joints[side + name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
+        along, across = np.mean(knuckles, axis=0) - wrist, knuckles[0] - knuckles[3]
+        breadth, girth = around(hand - thumb, wrist + 0.97 * along, along, across)
+        arm = wrist - joints[side + "LowerArm"]
+        ring = around(fore + hand, wrist - 0.01 * arm / np.linalg.norm(arm), arm, across)[1]
+        out.append((breadth - usual["hand_breadth"], girth - usual["hand_girth"], ring - usual["wrist"]))
+    return out
+
+
 @pytest.mark.parametrize("sex", ["female", "male"])
 def test_shoulders_are_as_high_as_in_people(tools: None, sex: str) -> None:
-    import anatomy
-    import build_body
-
-    maker = build_body.Maker(sex)
-    for build in ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7]):  # muscle, weight, height
-        settings = np.concatenate([build, np.zeros(len(build_body.PAIRS))])
-        points = maker.body(settings)
-        points = points - [0.0, points[maker.skin, 1].min(), 0.0]
-        usual = maker.survey.given(stature=float(points[maker.skin, 1].max()))
-        near = points[maker.skin]
-        for way in (1.0, -1.0):
-            at = np.abs(near[:, 0] - way * 0.5 * usual["shoulder_breadth"]) < 0.012
-            top = near[at, 1].max() + anatomy.ROOF - anatomy.RAISED
-            assert top == pytest.approx(usual["shoulder_height"], abs=0.012), f"{sex} {build}"
+    maker, bodies = _built(sex)
+    for i, (build, points) in enumerate(zip((*USUAL, *ENDS), bodies, strict=True)):
+        most = 0.012 if i < len(USUAL) else 0.014
+        assert _shoulders(maker, points) == pytest.approx([0.0, 0.0], abs=most), f"{sex} {build}"
 
 
 @pytest.mark.parametrize("sex", ["female", "male"])
-def test_hands_are_as_wide_as_in_people(tools: None, sex: str) -> None:
-    import anatomy
+def test_hands_and_wrists_are_as_wide_as_in_people(tools: None, sex: str) -> None:
     import build_body
 
-    maker = build_body.Maker(sex)
-    for build in ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7]):  # muscle, weight, height
-        points = maker.body(np.concatenate([build, np.zeros(len(build_body.PAIRS))]))
-        found = maker.tape(points, maker.survey)
-        usual = maker.survey.given(**{name: found[name] for name in ("stature", "weight", "hand")})
-        joints = dict(zip(maker.rig.names, maker.rig.heads @ points, strict=True))
-        for (_, hand, thumb), side in zip(maker.hands, ("Left", "Right"), strict=True):
-            wrist = joints[side + "Hand"]
-            knuckles = [joints[side + name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
-            along = np.mean(knuckles, axis=0) - wrist
-            across = knuckles[0] - knuckles[3]
-            across = across - along * (across @ along) / (along @ along)
-            frame = np.stack([along, across, np.cross(along, across)])
-            frame /= np.linalg.norm(frame, axis=1)[:, None]
-            corners = maker.triangles[((hand - thumb)[maker.triangles] > 0.5).all(1)]
-            sides = corners[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
-            breadth, girth = anatomy._girth(points, sides, wrist + 0.97 * along, frame)
-            assert breadth == pytest.approx(usual["hand_breadth"], abs=0.003), f"{sex} {build}"
-            assert girth == pytest.approx(usual["hand_girth"], abs=0.007), f"{sex} {build}"
+    maker, bodies = _built(sex)
+    cases = dict(zip(map(str, (*USUAL, *ENDS)), bodies, strict=True))
+    for name, size in (("small hands", -1.0), ("large hands", 1.0)):
+        own = np.zeros(len(build_body.PAIRS))
+        own[list(build_body.PAIRS).index("hands")] = size
+        cases[name] = maker.body(np.concatenate([[0.5, 0.5, 0.5], own]))
+    for name, points in cases.items():
+        for breadth, girth, wrist in _hands(maker, points):
+            assert abs(breadth) < 0.001 and abs(girth) < 0.008 and abs(wrist) < 0.001, f"{sex} {name}"
+
+
+def test_a_limb_without_a_cross_section_is_refused(tools: None) -> None:
+    import anatomy
+
+    frame, sides = np.eye(3), np.array([[0, 1], [2, 3], [4, 5]])
+    ring = np.array([[0.0, 0.0], [0.02, 0.0], [0.0, 0.03]])
+    around = np.stack([np.tile([-0.01, 0.01], 3), *np.repeat(ring, 2, axis=0).T], 1)
+    breadth, girth = anatomy._girth(around, sides, np.zeros(3), frame)
+    assert breadth == pytest.approx(0.02) and girth == pytest.approx(0.05 + np.hypot(0.02, 0.03))
+    for name, points in {"beside it": around + np.array([1.0, 0.0, 0.0]), "a line": around * [1.0, 1.0, 0.0]}.items():
+        with pytest.raises(ValueError, match="no cross-section"):
+            anatomy._girth(points, sides, np.zeros(3), frame)
+            pytest.fail(name)
+    away = np.array([[0.5, 1.4, 0.0], [0.6, 1.4, 0.0], [0.5, 1.5, 0.0]])
+    joints = np.array([0.02, 1.4, 0.0]), np.array([0.15, 1.4, 0.0])
+    with pytest.raises(ValueError, match="no skin"):
+        anatomy.lowered(away, np.array([[0, 1, 2]]), np.ones(3), np.zeros(3), joints, 1.4, 0.2)
+
+
+@pytest.mark.parametrize("part", ["body", "suit"])
+def test_every_level_raises_its_arms_as_the_full_one(body: Path, tools: None, part: str) -> None:
+    import bending
+    import sew
+    from scipy.spatial import cKDTree
+    from scipy.spatial.transform import Rotation
+
+    def raised(file: str, bend: bending.Bend) -> tuple[np.ndarray, np.ndarray]:
+        one = sew.read(body, file)
+        centre = one.joint("LeftUpperArm")
+        arm = [i for i, name in enumerate(one.names) if name.startswith("Left") and sew._of_arm(name)]
+        share = one.weights[:, arm].sum(1)[:, None]
+        points = one.points + one.shapes[f"left_{bend.name}"][0]
+        turned = Rotation.from_rotvec(np.radians(bend.angle) * np.array(bend.axis)).apply(points - centre) + centre
+        near = np.linalg.norm(one.points - centre, axis=1) < 0.25
+        return (points + share * (turned - points)), near
+
+    files = [level["file"] for level in json.loads((body / "body.json").read_text())["levels"][part]]
+    for bend in (one for one in bending.BENDS if one.name in ("arm_level", "arm_up", "arm_front", "arm_down")):
+        full = cKDTree(raised(part, bend)[0])
+        for file, most in zip(files, (0.004, 0.004, 0.006, 0.012), strict=True):
+            points, near = raised(file, bend)
+            assert near.sum() > 20
+            assert full.query(points[near])[0].max() < most, f"{file} {bend.name}"
 
 
 def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:

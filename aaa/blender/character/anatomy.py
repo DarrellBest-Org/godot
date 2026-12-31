@@ -354,6 +354,9 @@ def _girth(vertices: np.ndarray, sides: np.ndarray, at: np.ndarray, frame: np.nd
     cut = (a[:, 0] < 0.0) != (b[:, 0] < 0.0)
     a, b = a[cut], b[cut]
     points = (a + (a[:, :1] / (a[:, :1] - b[:, :1])) * (b - a))[:, 1:]
+    # No points, or all of them on one line: a tape has nothing to go around.
+    if len(points) < 3 or np.linalg.svd(points - points.mean(0), compute_uv=False)[-1] < 1e-6:
+        raise ValueError(f"a limb has no cross-section where it is measured ({len(points)} points)")
     return float(np.ptp(points[:, 0])), float(ConvexHull(points).area)
 
 
@@ -443,6 +446,8 @@ def lowered(
         a, b = ((vertices + moved(angle))[sides[:, i]] for i in range(2))
         cut = (a[:, 0] < far) != (b[:, 0] < far)
         a, b = a[cut], b[cut]
+        if not len(a):
+            raise ValueError(f"a shoulder has no skin {abs(far):.3f} m from the middle")
         return float((a[:, 1] + (far - a[:, 0]) / (b[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])).max()) - height
 
     low, high = 0.0, np.radians(25.0)
