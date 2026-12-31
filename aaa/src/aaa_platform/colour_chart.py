@@ -9,6 +9,7 @@ Every run also draws a look with a seeded error. If that one passes, the check c
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ SEED = 0.01  # the seeded error, of green's full range
 BUDGET_MS = 0.2  # P3's acceptance, on the reference GPU
 WORST = 5
 MAX_TABLE, MAX_CURVE = 256, 65536  # entries a side, as cube_lut.gd
+MAX_NUMBER = float(np.finfo(np.float32).max)
 HEADERS = {  # and how many numbers follow each
     "LUT_1D_SIZE": 1,
     "LUT_3D_SIZE": 1,
@@ -100,16 +102,18 @@ class Cube:
 
 
 def _parse_cube(text: str) -> tuple[dict[str, list[float]], list[list[float]]]:
-    """A .cube file's headers and rows of colour. Anything odd is refused: a look read two ways is two looks."""
+    """A .cube file's headers and rows of colour. Anything odd is refused: a look read two ways is two looks.
+    Numbers have to fit 32 bits, which is what Godot keeps them in."""
     headers: dict[str, list[float]] = {}
     rows: list[list[float]] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.split("\n"), 1):
         words = line.split()
         if not words or words[0].startswith("#") or words[0] == "TITLE":
             continue
         keyword = words[0] if words[0] in HEADERS else None
         values = [float(word) for word in (words[1:] if keyword else words)]
-        if len(values) != (HEADERS[keyword] if keyword else 3) or not np.isfinite(values).all():
+        fits = max(map(abs, values), default=0.0) <= MAX_NUMBER and not any(map(math.isnan, values))
+        if len(values) != (HEADERS[keyword] if keyword else 3) or not fits or "_" in line.removeprefix(keyword or ""):
             raise ValueError(f"line {number}: wrong numbers")
         if keyword is None:
             rows.append(values)
@@ -148,7 +152,7 @@ def read_cube(path: Path) -> Cube:
             elif first:
                 low = np.array(headers.get("DOMAIN_MIN", low))
                 high = np.array(headers.get("DOMAIN_MAX", high))
-            if not (low < high).all():
+            if not (low.astype(np.float32) < high.astype(np.float32)).all():
                 raise ValueError("an input range that ends before it starts")
             return low, high
 

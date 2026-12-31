@@ -82,6 +82,12 @@ MALFORMED = {
     "nan row": "LUT_3D_SIZE 2\n" + "0 0 nan\n" * 8,
     "infinite row": "LUT_3D_SIZE 2\n" + "0 0 inf\n" * 8,
     "size not whole": "LUT_3D_SIZE 2.9\n" + ROWS_OF_8,
+    "size not whole in 64 bits": "LUT_3D_SIZE 2.00000001\n" + ROWS_OF_8,
+    "row too large for 32 bits": "LUT_3D_SIZE 2\n" + "0 0 1e39\n" * 8,
+    "range too large for 32 bits": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 1e39\n" + ROWS_OF_8,
+    "range empty in 32 bits": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 1 1.00000001\n" + ROWS_OF_8,
+    "digits with underscores": "LUT_3D_SIZE 2\n" + "0 0 1_0\n" * 8,
+    "almost a title": 'TITLED "x"\nLUT_3D_SIZE 2\n' + ROWS_OF_8,
     "size twice": "LUT_3D_SIZE 3\nLUT_3D_SIZE 2\n" + ROWS_OF_8,
     "range twice": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 2\nLUT_3D_INPUT_RANGE 0 1\n" + ROWS_OF_8,
     "range backwards": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 1 0\n" + ROWS_OF_8,
@@ -220,7 +226,7 @@ def test_a_shaper_and_ranges_are_read_in_godot_as_here(settings: Settings, tmp_p
 def test_the_loader_refuses_what_the_reference_refuses(settings: Settings, tmp_path: Path) -> None:
     for name, text in MALFORMED.items():
         (tmp_path / f"{name}.cube").write_text(text)
-    (tmp_path / "sound.cube").write_text("LUT_3D_SIZE 2\n" + ROWS_OF_8)
+    (tmp_path / "sound.cube").write_text('TITLE "a_look"\nLUT_3D_SIZE 2\n' + ROWS_OF_8)
     lines = Platform(settings).build("res://addons/aaa_render/lut_parse_check.gd", [str(tmp_path)])["lines"]
     found = next(line for line in lines if line.startswith("BUILD LUTPARSE "))
     errors = json.loads(found.removeprefix("BUILD LUTPARSE "))

@@ -59,15 +59,17 @@ static func parse(text: String) -> Dictionary:
 	for raw in text.split("\n"):
 		number += 1
 		var line := raw.replace("\t", " ").strip_edges()
-		if line.is_empty() or line.begins_with("#") or line.begins_with("TITLE"):
+		if line.is_empty() or line.begins_with("#"):
 			continue
 		var words := line.split(" ", false)
+		if words[0] == "TITLE":
+			continue
 		var keyword := "" if words[0].is_valid_float() else words[0]
 		var values := PackedFloat32Array()
 		for word in words.slice(0 if keyword.is_empty() else 1):
-			if not word.is_valid_float() or not is_finite(word.to_float()):
-				return {"error": "line %d: '%s' is not a number" % [number, word]}
-			values.append(word.to_float())
+			values.append(word.to_float())  # 32 bits: a number too large for them turns infinite here.
+			if not word.is_valid_float() or not is_finite(values[-1]):
+				return {"error": "line %d: '%s' is not a number a look can hold" % [number, word]}
 		var wanted := 1 if sizes.has(keyword) else 2 if keyword.ends_with("_INPUT_RANGE") else 3
 		if not keyword.is_empty() and not sizes.has(keyword) and not ranges.has(keyword):
 			return {"error": "line %d: unknown keyword %s" % [number, keyword]}
@@ -81,9 +83,10 @@ static func parse(text: String) -> Dictionary:
 			rows.append(Vector3(values[0], values[1], values[2]))
 		elif sizes.has(keyword):
 			var most := MAX_TABLE if keyword == "LUT_3D_SIZE" else MAX_CURVE
-			if values[0] != floorf(values[0]) or values[0] < 2 or values[0] > most:
+			var size := words[1].to_float()  # As written: 32 bits would round 2.00000001 to 2.
+			if size != floorf(size) or size < 2 or size > most:
 				return {"error": "line %d: %s is a whole number from 2 to %d" % [number, keyword, most]}
-			sizes[keyword] = int(values[0])
+			sizes[keyword] = int(size)
 			given[keyword] = true
 		else:
 			ranges[keyword] = Vector2(values[0], values[1]) if wanted == 2 else Vector3(values[0], values[1], values[2])
