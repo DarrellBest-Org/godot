@@ -396,3 +396,7 @@ the pool. Pictures with ray tracing off must stay identical when only ray tracin
 - Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
 - Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
 - Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.
+
+## Owed, from the displacement outline check (R21)
+
+- Owed on the RTX 3080: `aaa silhouette --cost` (the cobbles' relief at 1440p, 1 ms or less).

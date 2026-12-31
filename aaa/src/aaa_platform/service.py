@@ -48,6 +48,7 @@ from aaa_platform import patch as patch_tools
 from aaa_platform import physics_bench as phys_bench
 from aaa_platform import reference as lighting_reference
 from aaa_platform import scene_diff as scene_diff_mod
+from aaa_platform import silhouette as outlines
 from aaa_platform import survey as reality
 from aaa_platform import ui_audit as ui_auditor
 from aaa_platform.audit import DEFAULT_MAX_MATERIALS, DEFAULT_MAX_TEXELS_PER_METER, AssetAuditor
@@ -1310,6 +1311,74 @@ class Platform:
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
         return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
+
+    def silhouette(
+        self,
+        *,
+        size: tuple[int, int] = outlines.DEFAULT_SIZE,
+        samples: int = outlines.DEFAULT_SAMPLES,
+        limit_px: float = outlines.DEFAULT_LIMIT_PX,
+        cost: outlines.CostConfig | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """R21's silhouette bar: the outline of a displaced tile, as parallax mapping draws it, within ``limit_px`` of
+        the same tile path-traced in Blender Cycles, from two grazing angles. The tile as a real mesh and the flat tile
+        are the controls (silhouette.py). ``cost`` also times the relief on the GPU, a verdict of its own."""
+        outlines.check_request(size, samples, limit_px)
+        if cost is not None:
+            cost.check()
+        self.settings.require_blender()  # before drawing anything
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "silhouette"
+        request: dict[str, Any] = {"width": size[0], "height": size[1], "step_m": outlines.STEP_M}
+        info = self._displacement_script("silhouette_check", folder, request, "scene.json")
+        for view in info["views"]:
+            (folder / f"{view}_{outlines.REFERENCE}.png").unlink(missing_ok=True)
+        rendered = self.blender.run_script(outlines.BLENDER_SCRIPT, [str(folder), str(samples)])["lines"]
+        line = next(line for line in rendered if line.startswith("REFERENCE "))
+        views = outlines.measure(folder, info, limit_px)
+        report: dict[str, Any] = {
+            "limit_px": limit_px,
+            "scene": {key: value for key, value in info.items() if key != "views"} | {"step_m": outlines.STEP_M},
+            "reference": json.loads(line[len("REFERENCE ") :]),
+            "outline": {"status": outlines.worst_status([view["status"] for view in views.values()]), "views": views},
+            "cost": {"status": outlines.NOT_CHECKED},
+        }
+        if cost is not None:
+            request = {
+                "width": size[0],
+                "height": size[1],
+                "rounds": cost.rounds,
+                "seconds": cost.seconds,
+                "material": outlines.COST_MATERIAL,
+            }
+            # The timestamps come from --gpu-profile; vsync would leave the GPU idling at a lower clock.
+            timed = self._displacement_script(
+                "displacement_cost", folder / "cost", request, "cost.json", ["--gpu-profile", "--disable-vsync"]
+            )
+            report["cost"] = outlines.judge_cost(timed, cost)
+        statuses = [report["outline"]["status"]] + ([report["cost"]["status"]] if cost is not None else [])
+        report = {"ok": True, "status": outlines.worst_status(statuses), **report, "folder": str(folder)}
+        (folder / "silhouette.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def _displacement_script(
+        self, name: str, folder: Path, request: dict[str, Any], writes: str, godot_args: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Runs one of addons/aaa_render's R21 scripts and reads the JSON it wrote."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / writes).unlink(missing_ok=True)  # an earlier run's must not pass for this one's
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request | {"out": str(folder.resolve())}, indent=2), encoding="utf-8")
+        result = self.godot.run_script(
+            f"res://addons/aaa_render/{name}.gd",
+            [str(request_file.resolve())],
+            timeout=900,
+            rendered=True,
+            godot_args=godot_args,
+        )
+        if not (folder / writes).is_file():
+            raise AaaError("silhouette_failed", f"{name}.gd wrote no {writes}.", log=result["log"])
+        return dict(json.loads((folder / writes).read_text(encoding="utf-8")))
 
     # --- approved baselines ---------------------------------------------------------------------------------
 
