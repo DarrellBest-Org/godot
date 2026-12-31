@@ -61,6 +61,7 @@ review), 2 usage error or missing tool.
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
+| `aaa lut-check LOOK.cube [--graded STILL] [--limit N] [--out DIR]` | A .cube look in Godot against its own colours: a 240-patch chart drawn through it, every patch within delta-E `--limit` (1, CIEDE2000) of the still graded in Resolve, or without one of the file applied outside Godot. Fails too if a look with a seeded error passes. On a real GPU, also what the grade costs. Writes `chart.png`, pictures and `report.json`. Needs a renderer; about 10 s on llvmpipe. See "Looks from a grading tool" |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -155,6 +156,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
+| `check_lut` | yes (`tests/test_lut_check.py`) | CLI `aaa lut-check` too |
 | `seam_test` | yes | CLI `aaa seams` too |
 | `run_look`, `run_set` | ops yes, MCP wrappers no | `look`, `set`, `get`, `quality`, `log` ops exercised with `aaa session` |
 | `run_list` | **no** | |
@@ -2422,6 +2424,26 @@ Check (`addons/aaa_render/grade_check.gd`, `tests/test_grade.py`, llvmpipe, 2026
 half 4 stops over middle grey, `local_highlights` 0.5. Every column of the bright half lands at +1.99 stops (+2 asked),
 the one beside the edge included, and the dark half stays: no halo. With the default `local_falloff` 0.3 the bright half
 varies by 0.57 stops. GPU cost is not measured yet. Picture: `docs/images/grade-pool.jpg`.
+
+### Looks from a grading tool (`AaaCubeLut`, `aaa lut-check`)
+
+A .cube file in the project loads as a texture, with nothing to switch on and exported with the game. Put it on the
+Environment: `adjustment_enabled` on, `adjustment_color_correction = load("res://look.cube")`. It works on the finished
+sRGB picture, after the tonemapper, so grade in Resolve from a screenshot of the game, on a timeline without colour
+management, and export "33 Point Cube". Resolve's 1D shaper and input ranges and Adobe's `DOMAIN_MIN`/`DOMAIN_MAX` are read.
+
+Use this loader rather than building the Texture3D yourself: Godot reads a table half an entry off towards its ends, and
+`AaaCubeLut` makes up for it. It takes 0.15 to 0.4 s per look here, so load looks behind a loading screen.
+
+To check the whole trip: run `aaa lut-check look.cube`, grade its `chart.png` with the look in Resolve, export an 8-bit
+still at 1920x1080, and run it again with `--graded still.png`. `file_against_still` in the report then says whether the
+.cube itself matches the still. `cost` is the GPU time a look, `AaaGrade` with every control in use and both add at
+2560x1440; a software renderer gives "unavailable". `ok` covers
+the colours only: read `cost.within_budget` for the budget.
+
+`tests/data/grade/look_v1.cube` (made by `tests/grade_look.py`, not in Resolve), llvmpipe, stock 4.7.2, 2026-12-31, worst patch in
+delta-E: 0.84 on screen, 0.57 with `use_hdr_2d`, 2.4 for the same table without the resampling. Picture:
+`docs/images/lut-check.png` (delta-E 0 black to 2 white).
 
 New compute effects extend `AaaComputeEffect` (`compute_effect.gd`): list the shaders in `_shaders()`, then `_dispatch()`.
 

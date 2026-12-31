@@ -60,6 +60,7 @@ EXPECTED = {
     "make_crack_texture",
     "playtest",
     "explore",
+    "check_lut",
     "compare_images",
     "view_image",
     "run_start",
