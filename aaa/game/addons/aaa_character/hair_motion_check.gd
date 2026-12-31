@@ -143,7 +143,9 @@ func _changed(args: PackedStringArray, ball: MeshInstance3D) -> Dictionary:
 		await _frames(1 + i % 3)
 	_hair.groom = args[1]
 	var tries := 0
-	while not (_hair.material_override as ShaderMaterial).get_shader_parameter("guided") and tries < 600:
+	var there := func() -> bool:  # the hair from before stays, and moves, until then
+		return _hair.drawn == args[1] and not _hair.is_building() and (_hair.material_override as ShaderMaterial).get_shader_parameter("guided") == true
+	while not there.call() and tries < 600:
 		await _frames(1)
 		tries += 1
 	await _frames(3)
