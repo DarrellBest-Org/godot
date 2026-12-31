@@ -2438,7 +2438,8 @@ Use this loader rather than building the Texture3D yourself: Godot reads a table
 To check the whole trip: run `aaa lut-check look.cube`, grade its `chart.png` with the look in Resolve, export an 8-bit
 still at 1920x1080, and run it again with `--graded still.png`. `file_against_still` in the report then says whether the
 .cube itself matches the still. `cost` is the GPU time a look, `AaaGrade` with every control in use and both add at
-2560x1440; a software renderer gives "unavailable".
+2560x1440; a software renderer gives "unavailable". `ok` covers
+the colours only: read `cost.within_budget` for the budget.
 
 `tests/data/grade/look_v1.cube` (made by `tests/grade_look.py`, not in Resolve), llvmpipe, stock 4.7.2, 2026-12-31, worst patch in
 delta-E: 0.84 on screen, 0.57 with `use_hdr_2d`, 2.4 for the same table without the resampling. Picture:

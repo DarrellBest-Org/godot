@@ -74,7 +74,24 @@ def test_a_curve_and_input_ranges_are_applied(tmp_path: Path) -> None:
     assert np.allclose(colour_chart.apply_cube(colour_chart.read_cube(path), colours), colours[:, ::-1])
 
 
-@pytest.mark.parametrize("text", ["", "LUT_3D_SIZE 2\n0 0 0\n", "LUT_3D_SIZE 2\n" + "0 0 nan\n" * 8, "hello there"])
+ROWS_OF_8 = "0 0 0\n" * 8
+MALFORMED = {
+    "empty": "",
+    "not a look": "hello there",
+    "too few rows": "LUT_3D_SIZE 2\n0 0 0\n",
+    "nan row": "LUT_3D_SIZE 2\n" + "0 0 nan\n" * 8,
+    "infinite row": "LUT_3D_SIZE 2\n" + "0 0 inf\n" * 8,
+    "size not whole": "LUT_3D_SIZE 2.9\n" + ROWS_OF_8,
+    "size twice": "LUT_3D_SIZE 3\nLUT_3D_SIZE 2\n" + ROWS_OF_8,
+    "range twice": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0 2\nLUT_3D_INPUT_RANGE 0 1\n" + ROWS_OF_8,
+    "range backwards": "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 1 0\n" + ROWS_OF_8,
+    "domain nan": "LUT_3D_SIZE 2\nDOMAIN_MAX 1 nan 1\n" + ROWS_OF_8,
+    "header after rows": "LUT_3D_SIZE 2\n" + ROWS_OF_8 + "LUT_3D_INPUT_RANGE 0 1\n",
+    "unknown header": "LUT_3D_SIZE 2\nLUT_4D_SIZE 2\n" + ROWS_OF_8,
+}
+
+
+@pytest.mark.parametrize("text", MALFORMED.values(), ids=MALFORMED.keys())
 def test_a_broken_file_is_refused(text: str, tmp_path: Path, settings: Settings) -> None:
     path = tmp_path / "broken.cube"
     path.write_text(text)
@@ -122,11 +139,39 @@ def test_a_graded_still_replaces_the_calculated_reference(tmp_path: Path) -> Non
     assert caught.value.code == "size_mismatch"
 
 
+def test_a_picture_that_is_not_finite_or_cut_short_is_refused(tmp_path: Path) -> None:
+    right = grade_look.look(colour_chart.patches() / 255.0)
+    run = _pictures(tmp_path, right, right + GREEN_OFF)
+    whole = np.fromfile(tmp_path / "look.f32", np.float32)
+    broken = whole.copy()
+    broken[0] = np.nan  # one pixel, at a patch's edge, outside what is averaged
+    for bad in (broken, np.full_like(whole, np.nan), np.full_like(whole, np.inf), whole[:-3]):
+        bad.tofile(tmp_path / "look.f32")
+        with pytest.raises(AaaError) as caught:
+            colour_chart.measure(run, tmp_path)
+        assert caught.value.code == "lut_check_failed"
+    with pytest.raises(AaaError):
+        colour_chart.difference(np.full((240, 3), np.nan), right)
+
+
+def test_the_limit_is_held_before_rounding(tmp_path: Path) -> None:
+    right = grade_look.look(colour_chart.patches() / 255.0)
+    run = _pictures(tmp_path, right, right + GREEN_OFF)
+    worst = max(result["max"] for result in colour_chart.measure(run, tmp_path)["delta_e"].values())
+    assert not any("screen" in failure for failure in colour_chart.measure(run, tmp_path, limit=worst)["failures"])
+    assert any("screen" in failure for failure in colour_chart.measure(run, tmp_path, limit=worst - 1e-6)["failures"])
+
+
 def test_cost_is_reported_only_from_a_gpu() -> None:
     assert colour_chart.cost({})["available"] is False
     assert colour_chart.cost({"plain": 0.0, "look": 0.0, "grade": 0.0, "both": 0.0})["available"] is False
+    for bad in (float("nan"), float("inf"), -1.0):
+        assert colour_chart.cost({"plain": 0.5, "look": 0.52, "grade": bad, "both": 0.75})["available"] is False
     real = colour_chart.cost({"plain": 0.5, "look": 0.52, "grade": 0.65, "both": 0.75})
-    assert real["added_ms"] == {"look": 0.02, "grade": 0.15, "both": 0.25} and real["within_budget"] is False
+    assert (
+        real["added_ms"] == pytest.approx({"look": 0.02, "grade": 0.15, "both": 0.25})
+        and real["within_budget"] is False
+    )
 
 
 @pytest.mark.anyio
@@ -169,3 +214,15 @@ def test_a_shaper_and_ranges_are_read_in_godot_as_here(settings: Settings, tmp_p
     )
     report = Platform(settings).lut_check(str(look), out=str(tmp_path / "check"))
     assert report["ok"], report["failures"]
+
+
+@pytest.mark.godot
+def test_the_loader_refuses_what_the_reference_refuses(settings: Settings, tmp_path: Path) -> None:
+    for name, text in MALFORMED.items():
+        (tmp_path / f"{name}.cube").write_text(text)
+    (tmp_path / "sound.cube").write_text("LUT_3D_SIZE 2\n" + ROWS_OF_8)
+    lines = Platform(settings).build("res://addons/aaa_render/lut_parse_check.gd", [str(tmp_path)])["lines"]
+    found = next(line for line in lines if line.startswith("BUILD LUTPARSE "))
+    errors = json.loads(found.removeprefix("BUILD LUTPARSE "))
+    assert errors.pop("sound") == ""
+    assert set(errors) == set(MALFORMED) and all(errors.values()), errors

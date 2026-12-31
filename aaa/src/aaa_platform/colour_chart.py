@@ -29,6 +29,15 @@ LIMIT = 1.0  # delta-E, P3's acceptance
 SEED = 0.01  # the seeded error, of green's full range
 BUDGET_MS = 0.2  # P3's acceptance, on the reference GPU
 WORST = 5
+MAX_TABLE, MAX_CURVE = 256, 65536  # entries a side, as cube_lut.gd
+HEADERS = {  # and how many numbers follow each
+    "LUT_1D_SIZE": 1,
+    "LUT_3D_SIZE": 1,
+    "LUT_1D_INPUT_RANGE": 2,
+    "LUT_3D_INPUT_RANGE": 2,
+    "DOMAIN_MIN": 3,
+    "DOMAIN_MAX": 3,
+}
 
 
 def patches() -> NDArray[np.uint8]:
@@ -64,8 +73,10 @@ def read_picture(path: Path) -> Array:
 
 def read_linear(path: Path) -> Array:
     """The patches of lut_check.gd's raw linear light, as sRGB."""
-    light = np.fromfile(path, np.float32).reshape(ROWS * PATCH[1], COLUMNS * PATCH[0], 3)
-    linear = np.clip(read_patches(light), 0.0, 1.0)
+    light = np.fromfile(path, np.float32)
+    if light.size != patches().size * PATCH[0] * PATCH[1] or not np.isfinite(light).all():
+        raise AaaError("lut_check_failed", f"{path.name} is cut short or holds values that are not finite.")
+    linear = np.clip(read_patches(light.reshape(ROWS * PATCH[1], COLUMNS * PATCH[0], 3)), 0.0, 1.0)
     return np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
 
 
@@ -88,36 +99,66 @@ class Cube:
     table_range: tuple[Array, Array] = field(default_factory=lambda: (np.zeros(3), np.ones(3)))
 
 
-def read_cube(path: Path) -> Cube:
-    settings: dict[str, list[float]] = {}
+def _parse_cube(text: str) -> tuple[dict[str, list[float]], list[list[float]]]:
+    """A .cube file's headers and rows of colour. Anything odd is refused: a look read two ways is two looks."""
+    headers: dict[str, list[float]] = {}
     rows: list[list[float]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        words = line.split()
+        if not words or words[0].startswith("#") or words[0] == "TITLE":
+            continue
+        keyword = words[0] if words[0] in HEADERS else None
+        values = [float(word) for word in (words[1:] if keyword else words)]
+        if len(values) != (HEADERS[keyword] if keyword else 3) or not np.isfinite(values).all():
+            raise ValueError(f"line {number}: wrong numbers")
+        if keyword is None:
+            rows.append(values)
+        elif keyword in headers:
+            raise ValueError(f"line {number}: a second {keyword}")
+        elif rows:
+            raise ValueError(f"line {number}: {keyword} after the first row of colour")
+        else:
+            headers[keyword] = values
+    return headers, rows
+
+
+def _table_size(headers: dict[str, list[float]], keyword: str, most: int) -> int:
+    if keyword not in headers:
+        return 0
+    size = headers[keyword][0]
+    if not size.is_integer() or not 2 <= size <= most:
+        raise ValueError(f"{keyword} is a whole number from 2 to {most}")
+    return int(size)
+
+
+def read_cube(path: Path) -> Cube:
     try:
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            words = line.split()
-            if not words or words[0].startswith("#") or words[0] == "TITLE":
-                continue
-            if words[0][0].isalpha():
-                settings[words[0]] = [float(word) for word in words[1:]]
-            else:
-                rows.append([float(word) for word in words])
-        curve_size, size = (int(settings.get(key, [0])[0]) for key in ("LUT_1D_SIZE", "LUT_3D_SIZE"))
-        numbers = np.array(rows, dtype=np.float64).reshape(curve_size + size**3, 3)
-        if not (curve_size or size) or not np.isfinite(numbers).all():
-            raise ValueError("no table, or numbers that are not finite")
-        domain = (np.array(settings.get("DOMAIN_MIN", [0.0] * 3)), np.array(settings.get("DOMAIN_MAX", [1.0] * 3)))
+        headers, rows = _parse_cube(path.read_text(encoding="utf-8-sig"))
+        curve_size = _table_size(headers, "LUT_1D_SIZE", MAX_CURVE)
+        size = _table_size(headers, "LUT_3D_SIZE", MAX_TABLE)
+        if not (curve_size or size) or len(rows) != curve_size + size**3:
+            raise ValueError(f"{len(rows)} rows of colour where {curve_size + size**3} belong")
+        numbers = np.array(rows, dtype=np.float64)
 
-        def span(key: str, fallback: tuple[Array, Array]) -> tuple[Array, Array]:
-            low, high = settings.get(key, (None, None))
-            return fallback if low is None or high is None else (np.full(3, low), np.full(3, high))
+        def span(keyword: str, first: bool) -> tuple[Array, Array]:
+            # Adobe's domain is the file's input, so it belongs to whichever table comes first.
+            low, high = np.zeros(3), np.ones(3)
+            if keyword in headers:
+                low, high = (np.full(3, value) for value in headers[keyword])
+            elif first:
+                low = np.array(headers.get("DOMAIN_MIN", low))
+                high = np.array(headers.get("DOMAIN_MAX", high))
+            if not (low < high).all():
+                raise ValueError("an input range that ends before it starts")
+            return low, high
 
-        unit = (np.zeros(3), np.ones(3))
         return Cube(
             numbers[:curve_size] if curve_size else None,
             numbers[curve_size:].reshape(size, size, size, 3) if size else None,
-            span("LUT_1D_INPUT_RANGE", domain),
-            span("LUT_3D_INPUT_RANGE", unit if curve_size else domain),
+            span("LUT_1D_INPUT_RANGE", True),
+            span("LUT_3D_INPUT_RANGE", not curve_size),
         )
-    except (ValueError, IndexError) as error:
+    except ValueError as error:
         raise AaaError("bad_request", f"{path.name} is not a .cube look: {error}") from error
 
 
@@ -155,11 +196,13 @@ def write_seeded_error(cube: Cube, path: Path) -> None:
 
 
 def difference(ours: Array, reference: Array) -> dict[str, Any]:
-    """Every patch's delta-E summed up, with the worst patches as 8-bit colours."""
+    """Every patch's delta-E summed up (``max`` unrounded, for the verdict), with the worst patches as 8-bit colours."""
     apart = delta_e(ours, reference)
+    if not np.isfinite(apart).all():  # a NaN is never over a limit, so it would pass
+        raise AaaError("lut_check_failed", "A delta-E is not finite: the pictures or the look are broken.")
     worst = np.argsort(-apart)[:WORST]
     return {
-        "max": round(float(np.max(apart)), 3),
+        "max": float(np.max(apart)),
         "mean": round(float(apart.mean()), 3),
         "worst": [
             {
@@ -177,9 +220,9 @@ def cost(timed: dict[str, float]) -> dict[str, Any]:
     """Milliseconds each part of the grade adds, or why there are none. Never a number from a software renderer."""
     if not timed:
         return {"available": False, "reason": "software renderer: its times say nothing about a GPU"}
-    if min(timed.values()) <= 0.0:
-        return {"available": False, "reason": "the driver returned no GPU times"}
-    added = {name: round(timed[name] - timed["plain"], 4) for name in ("look", "grade", "both")}
+    if not all(np.isfinite(value) and value > 0.0 for value in timed.values()):
+        return {"available": False, "reason": "the driver returned no usable GPU times"}
+    added = {name: timed[name] - timed["plain"] for name in ("look", "grade", "both")}
     return {"available": True, "added_ms": added, "budget_ms": BUDGET_MS, "within_budget": added["both"] <= BUDGET_MS}
 
 
@@ -199,14 +242,15 @@ def measure(run: dict[str, Any], folder: Path, graded: Path | None = None, limit
     )
     seeded = difference(read_picture(folder / "seeded_error.png"), reference)["max"]
     failures = [
-        f"{name}: delta-E {result['max']} over {limit}" for name, result in drawn.items() if result["max"] > limit
+        f"{name}: delta-E {result['max']:.4f} over {limit}" for name, result in drawn.items() if result["max"] > limit
     ]
     if chart_error > limit / 2:
-        failures.append(f"the chart without a look is already off by delta-E {chart_error}")
+        failures.append(f"the chart without a look is already off by delta-E {chart_error:.4f}")
     if seeded <= limit:
-        failures.append(f"the seeded error passed (delta-E {seeded}): this check cannot see errors")
+        failures.append(f"the seeded error passed (delta-E {seeded:.4f}): this check cannot see errors")
     report = {
         "ok": not failures,
+        "ok_covers": "colour only: the grade's GPU time has its own verdict, cost.within_budget",
         "failures": failures,
         "limit": limit,
         "reference": str(graded) if graded else "calculated from the .cube file",

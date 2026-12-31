@@ -1,6 +1,6 @@
 # P3 Tonemapping and grading
 
-**Rating: 69 / 100.** Goal: 100. Turning the HDR frame into a picture, and grading it.
+**Rating: 66 / 100.** Goal: 100. Turning the HDR frame into a picture, and grading it.
 
 **Rating basis:** Stock credit: AgX, ACES, Filmic and 3D LUTs are good. `AaaGrade` adds grading on the HDR frame (white
 balance, contrast, and exposure, tint and saturation for shadows, midtones and highlights) and edge-following local
@@ -8,7 +8,7 @@ exposure, each control tested. The pool's contrast now comes
 from the grade alone, which no longer cuts dark tones to black (near black in seven views 6 to 16 % before, 1.5 to 6.5 %
 after; score unchanged). `AaaCubeLut` loads .cube looks and `aaa lut-check` holds them to delta-E 1 on a colour chart
 (worst patch 0.84, against 2.4 for the same table handed to Godot as it is). The look checked in is in Resolve's format but was
-not made in Resolve. No curve controls, grade volumes or GPU timing yet.
+not made in Resolve, so the rating waits for one that was. No curve controls, grade volumes or GPU timing yet.
 
 ## What 100 looks like
 

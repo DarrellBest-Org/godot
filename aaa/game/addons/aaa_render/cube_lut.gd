@@ -18,6 +18,7 @@ extends ResourceFormatLoader
 
 const SIZE := 64  ## Texels a side: 1 MB, and at most half a step of 64 off beside black and white.
 const MAX_TABLE := 256
+const MAX_CURVE := 65536
 
 
 func _get_recognized_extensions() -> PackedStringArray:
@@ -70,14 +71,20 @@ static func parse(text: String) -> Dictionary:
 		var wanted := 1 if sizes.has(keyword) else 2 if keyword.ends_with("_INPUT_RANGE") else 3
 		if not keyword.is_empty() and not sizes.has(keyword) and not ranges.has(keyword):
 			return {"error": "line %d: unknown keyword %s" % [number, keyword]}
+		if not keyword.is_empty() and given.has(keyword):
+			return {"error": "line %d: a second %s" % [number, keyword]}
+		if not keyword.is_empty() and not rows.is_empty():
+			return {"error": "line %d: %s after the first row of colour" % [number, keyword]}
 		if values.size() != wanted:
 			return {"error": "line %d: %d numbers where %d belong" % [number, values.size(), wanted]}
 		if keyword.is_empty():
 			rows.append(Vector3(values[0], values[1], values[2]))
 		elif sizes.has(keyword):
+			var most := MAX_TABLE if keyword == "LUT_3D_SIZE" else MAX_CURVE
+			if values[0] != floorf(values[0]) or values[0] < 2 or values[0] > most:
+				return {"error": "line %d: %s is a whole number from 2 to %d" % [number, keyword, most]}
 			sizes[keyword] = int(values[0])
-			if sizes[keyword] < 2 or (keyword == "LUT_3D_SIZE" and sizes[keyword] > MAX_TABLE):
-				return {"error": "line %d: %s %d is out of range" % [number, keyword, sizes[keyword]]}
+			given[keyword] = true
 		else:
 			ranges[keyword] = Vector2(values[0], values[1]) if wanted == 2 else Vector3(values[0], values[1], values[2])
 			given[keyword] = true
