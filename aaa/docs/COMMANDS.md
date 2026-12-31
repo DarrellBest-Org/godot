@@ -1392,7 +1392,7 @@ that would pass, the panel is `cannot_tell`. A sheet of fewer than ten materials
 | `white_plaster_02` | 0.989 (0.996) | 0.976 (0.980) | 0.988 (0.995) | 0.913 |
 
 All ten pass `shading` since the Poly Haven maps are imported with `compress/high_quality` (BPTC); with Godot's default, seven
-failed (`docs/images/material-sheet-compression.jpg`). `tests/test_assets.py` fails if a downloaded map loses the setting.
+failed (`docs/images/material-import-before-after.jpg`). `tests/test_assets.py` fails if a downloaded map loses the setting.
 Normal maps keep the default, except `brown_mud_dry`'s: see DECISIONS.md, 2026-12-31, for that and for the cost in memory and
 import time. A material whose maps show little in the usual patch can name another (`"region": [u, v]`, its upper left
 corner), as `green_metal_rust` does: its control scored 0.915 in the usual one and now scores 0.884 or less.
