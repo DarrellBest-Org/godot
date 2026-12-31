@@ -69,6 +69,35 @@ def test_how_the_work_is_split_over_threads_changes_nothing(monkeypatch: pytest.
         hlod_bake.in_threads(fail, 50, 10)
 
 
+def test_threads_keep_to_the_cores_and_the_time_allowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    limits = tmp_path / "cpu.max"
+    monkeypatch.setattr(hlod_bake.os, "cpu_count", lambda: 64)
+    monkeypatch.setattr(hlod_bake.os, "sched_getaffinity", lambda _: set(range(6)), raising=False)
+    assert hlod_bake.workers(limits) == 6, "no container"
+    for text, expected in (
+        ("max 100000", 6),
+        ("200000 100000", 2),
+        ("50000 100000", 1),
+        ("900000 100000", 6),
+        ("?", 6),
+    ):
+        limits.write_text(text, encoding="ascii")
+        assert hlod_bake.workers(limits) == expected, text
+    monkeypatch.setattr(hlod_bake.os, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+    assert hlod_bake.workers(tmp_path / "none") == hlod_bake.MAX_WORKERS
+
+
+def test_welding_keeps_places_in_the_same_order_however_large_the_cell() -> None:
+    corners = np.random.default_rng(459).integers(-50, 50, (300, 3, 3)).astype(np.float32)
+    position, index = hlod._weld(corners)
+    assert np.array_equal(position[index], corners) and np.array_equal(
+        position, np.unique(corners.reshape(-1, 3), axis=0)
+    )
+    corners[0, 0] = 40_000.0  # too wide for one number a place
+    position, index = hlod._weld(corners)
+    assert np.allclose(position[index], corners) and len(position) == len(np.unique(corners.reshape(-1, 3), axis=0))
+
+
 def test_a_mipmap_level_is_the_average_of_what_it_covers() -> None:
     checks = (np.indices((8, 8)).sum(axis=0) % 2).astype(np.float32)[..., None]
     levels = hlod_bake.mipmaps(checks)

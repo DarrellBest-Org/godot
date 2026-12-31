@@ -11,6 +11,7 @@ import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
@@ -18,6 +19,7 @@ from scipy.spatial import cKDTree
 
 Floats = npt.NDArray[np.float32]
 Ints = npt.NDArray[np.int64]
+_Column = npt.NDArray[np.float64]
 
 # Source samples each texel averages, and how sharply it tells layers apart: a road marking 1 cm above the road must not
 # mix with it. Layers are told apart only where they lie over each other, within this share of a texel.
@@ -32,19 +34,35 @@ CANDIDATES = (4, 32, 256)
 CHUNK = 262_144
 # Rows one thread works on at a time. Every row is computed by itself, so neither this nor the cores change the result.
 ROWS = 32_768
+MAX_WORKERS = 16
 # A texel this many texels outside a triangle still belongs to it: thin triangles hold no texel centre, and filtering
 # reads past the edge.
 GUTTER = 2.0
 
 
+def workers(limits: Path = Path("/sys/fs/cgroup/cpu.max")) -> int:
+    """How many threads this process may keep busy: the cores it may run on (``taskset``, a job's affinity), within its
+    container's share of time (cgroup v2, "<quota> <period>" or "max <period>"), 16 at most."""
+    allowed = getattr(os, "sched_getaffinity", None)
+    count = len(allowed(0)) if allowed else os.cpu_count() or 1
+    try:
+        quota, period = limits.read_text(encoding="ascii").split()
+        if quota != "max":
+            count = min(count, int(quota) // int(period))
+    except (OSError, ValueError):
+        pass
+    return max(1, min(count, MAX_WORKERS))
+
+
 def in_threads(work: Callable[[slice], None], count: int, rows: int = ROWS) -> None:
-    """Calls ``work`` with each slice of ``rows`` out of ``count`` on all cores (numpy and the tree drop the GIL)."""
+    """Calls ``work`` with each slice of ``rows`` out of ``count``, on the cores allowed (numpy drops the GIL)."""
     slices = [slice(start, min(start + rows, count)) for start in range(0, count, rows)]
-    if len(slices) < 2:
+    threads = min(workers(), len(slices))
+    if threads < 2:
         for some in slices:
             work(some)
         return
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
+    with ThreadPoolExecutor(threads) as pool:
         list(pool.map(work, slices))  # a list, so that an exception in a thread is raised here
 
 
@@ -123,27 +141,47 @@ def _at(corners: Floats, triangle: Ints, weights: Floats) -> Floats:
 
 def closest_weights(points: npt.NDArray[np.float64], triangles: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     """Barycentric weights of the point of ``triangles[i]`` ([n, 3, d], any d) closest to ``points[i]``."""
-    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
-    ab, ac, ap = b - a, c - a, points - a
-    d00, d01, d11 = (np.einsum("ij,ij->i", p, q) for p, q in ((ab, ab), (ab, ac), (ac, ac)))
-    d20, d21 = np.einsum("ij,ij->i", ap, ab), np.einsum("ij,ij->i", ap, ac)
+    axes = range(points.shape[1])  # each axis an array of its own: many times faster than rows of two or three
+    p = [points[:, axis] for axis in axes]
+    corners = [[triangles[:, corner, axis] for axis in axes] for corner in range(3)]
+
+    def less(u: list[_Column], v: list[_Column]) -> list[_Column]:
+        return [one - other for one, other in zip(u, v, strict=True)]
+
+    def dot(u: list[_Column], v: list[_Column]) -> _Column:
+        total = u[0] * v[0]
+        for one, other in zip(u[1:], v[1:], strict=True):
+            total += one * other
+        return total
+
+    ab, ac, ap = less(corners[1], corners[0]), less(corners[2], corners[0]), less(p, corners[0])
+    d00, d01, d11, d20, d21 = dot(ab, ab), dot(ab, ac), dot(ac, ac), dot(ap, ab), dot(ap, ac)
     area = d00 * d11 - d01 * d01
     flat = area <= 1e-12 * np.maximum(d00 * d11, 1e-30)
     safe = np.where(flat, 1.0, area)
     v, w = (d11 * d20 - d01 * d21) / safe, (d00 * d21 - d01 * d20) / safe
     best = np.stack([1.0 - v - w, v, w], axis=1)
-    inside = ~flat & (best >= 0.0).all(axis=1)
-    nearest = np.where(inside, 0.0, np.inf)  # inside: the projection itself; else the best of the three edges
+    # Inside the triangle that is the projection itself; elsewhere the best of the three edges.
+    left = np.flatnonzero(flat | (best[:, 0] < 0.0) | (v < 0.0) | (w < 0.0))
+    p = [column[left] for column in p]
+    corners = [[column[left] for column in corner] for corner in corners]
+    nearest = np.full(len(left), np.inf)
     for i, j in ((0, 1), (1, 2), (2, 0)):
-        start, along = triangles[:, i], triangles[:, j] - triangles[:, i]
-        t = np.einsum("ij,ij->i", points - start, along) / np.maximum(np.einsum("ij,ij->i", along, along), 1e-30)
-        t = np.clip(t, 0.0, 1.0)
-        distance = np.linalg.norm(points - start - along * t[:, None], axis=1)
-        weights = np.zeros_like(best)
-        weights[:, i], weights[:, j] = 1.0 - t, t
+        along, away = less(corners[j], corners[i]), less(p, corners[i])
+        t = np.clip(dot(away, along) / np.maximum(dot(along, along), 1e-30), 0.0, 1.0)
+        off = less(away, [t * column for column in along])
+        distance = dot(off, off)
         better = distance < nearest
-        best[better], nearest[better] = weights[better], distance[better]
+        nearest[better] = distance[better]
+        rows, t = left[better], t[better]
+        best[rows, 3 - i - j] = 0.0
+        best[rows, i], best[rows, j] = 1.0 - t, t
     return best
+
+
+def tree_of(points: Floats) -> cKDTree:
+    """A tree to look the nearest points up in. Balancing it would take longer than it saves here."""
+    return cKDTree(points, balanced_tree=False)
 
 
 class Surface:
@@ -160,7 +198,7 @@ class Surface:
         long = small[sides > self.reach]
         spots = [_at(triangles, owner, weights), triangles[small].mean(axis=1), triangles[long].reshape(-1, 3)]
         self.owners = np.concatenate([owner, small, np.repeat(long, 3)])
-        self.tree = cKDTree(np.concatenate(spots))
+        self.tree = tree_of(np.concatenate(spots))
 
     def distances(self, points: Floats, enough: float = 0.0, thorough: bool = True) -> Floats:
         """How far each point is from the surface. Exact to the triangles tried, those of the nearest sample points, so
@@ -232,37 +270,60 @@ def sample_looks(soup: Soup, looks: Sequence[Look], triangle: Ints, weights: Flo
     edges = (soup.uv[:, 1:] - soup.uv[:, :1]).astype(np.float64)
     uv_area = np.abs(edges[:, 0, 0] * edges[:, 1, 1] - edges[:, 0, 1] * edges[:, 1, 0]) / 2.0
     density = np.sqrt(uv_area / np.maximum(area, 1e-12))  # of the texture's side per metre
-    uv = _at(soup.uv, triangle, weights)
-    for number, look in enumerate(looks):
-        chosen = np.flatnonzero(soup.material[triangle] == number)
-        if len(chosen) == 0:
-            continue
-        spot = uv[chosen]
+    maps = ("albedo", "roughness_map", "metallic_map", "emission_map")
+    levels = [
+        {name: mipmaps(getattr(look, name)) for name in maps if getattr(look, name) is not None} for look in looks
+    ]
 
-        def picture(source: Floats, spot: Floats = spot, chosen: Ints = chosen, look: Look = look) -> Floats:
-            pixels = density[triangle[chosen]] * spacing * float(np.sqrt(source.shape[0] * source.shape[1]))
-            level = np.rint(np.log2(np.maximum(pixels, 1.0))).astype(np.int64)
-            return read(mipmaps(source), spot, level, look.repeat)
+    def paint(rows: slice) -> None:
+        material = soup.material[triangle[rows]]
+        for number in np.unique(material).tolist():
+            chosen = rows.start + np.flatnonzero(material == number)
+            uv = _at(soup.uv, triangle[chosen], weights[chosen])
+            out[chosen] = _paint(
+                soup, looks[number], levels[number], triangle[chosen], weights[chosen], uv, density * spacing
+            )
 
-        some = np.zeros((len(chosen), CHANNELS), np.float32)
-        colour = np.tile(np.array([*look.colour, 1.0], np.float32), (len(chosen), 1))
-        if look.albedo is not None:
-            colour *= picture(look.albedo)
-        if look.vertex_colour:
-            colour[:, :3] *= _at(soup.colour, triangle[chosen], weights[chosen])
-        some[:, :4] = colour
-        some[:, ROUGHNESS] = look.roughness
-        if look.roughness_map is not None:
-            some[:, ROUGHNESS] *= picture(look.roughness_map)[:, 0]
-        some[:, METALLIC] = look.metallic
-        if look.metallic_map is not None:
-            some[:, METALLIC] *= picture(look.metallic_map)[:, 0]
-        some[:, EMISSION] = np.array(look.emission, np.float32)
-        if look.emission_map is not None:
-            glow = picture(look.emission_map)
-            some[:, EMISSION] = some[:, EMISSION] * glow if look.emission_multiply else some[:, EMISSION] + glow
-        out[chosen] = some
+    in_threads(paint, len(triangle))
     return out
+
+
+def _paint(
+    soup: Soup,
+    look: Look,
+    maps: dict[str, list[Floats]],
+    triangle: Ints,
+    weights: Floats,
+    uv: Floats,
+    density: npt.NDArray[np.float64],
+) -> Floats:
+    """The channels of samples of one material. ``density``: how far apart samples are on each triangle, as a share of
+    the texture's side."""
+
+    def picture(name: str) -> Floats:
+        height, width = maps[name][0].shape[:2]
+        pixels = density[triangle] * float(np.sqrt(height * width))
+        level = np.rint(np.log2(np.maximum(pixels, 1.0))).astype(np.int64)
+        return read(maps[name], uv, level, look.repeat)
+
+    some = np.zeros((len(triangle), CHANNELS), np.float32)
+    colour = np.tile(np.array([*look.colour, 1.0], np.float32), (len(triangle), 1))
+    if look.albedo is not None:
+        colour *= picture("albedo")
+    if look.vertex_colour:
+        colour[:, :3] *= _at(soup.colour, triangle, weights)
+    some[:, :4] = colour
+    some[:, ROUGHNESS] = look.roughness
+    if look.roughness_map is not None:
+        some[:, ROUGHNESS] *= picture("roughness_map")[:, 0]
+    some[:, METALLIC] = look.metallic
+    if look.metallic_map is not None:
+        some[:, METALLIC] *= picture("metallic_map")[:, 0]
+    some[:, EMISSION] = np.array(look.emission, np.float32)
+    if look.emission_map is not None:
+        glow = picture("emission_map")
+        some[:, EMISSION] = some[:, EMISSION] * glow if look.emission_multiply else some[:, EMISSION] + glow
+    return some
 
 
 def texels(uv: Floats, width: int, height: int) -> tuple[Ints, Ints, Floats]:
@@ -277,39 +338,36 @@ def texels(uv: Floats, width: int, height: int) -> tuple[Ints, Ints, Floats]:
     owner = np.full(width * height, -1, np.int64)
     weight = np.zeros((width * height, 3), np.float32)
     ends = np.cumsum(counts)
-    first = 0
-    while first < len(uv):
-        base = ends[first - 1] if first else 0
-        last = max(first + 1, int(np.searchsorted(ends, base + 4 * CHUNK, side="right")))
+    total = int(ends[-1]) if len(ends) else 0
+    cuts = np.unique(np.searchsorted(ends, np.arange(0, total, CHUNK), side="right"))
+    ranges = list(zip(cuts.tolist(), [*cuts[1:].tolist(), len(uv)], strict=True))
+    claims: list[tuple[Ints, Ints, npt.NDArray[np.float64], npt.NDArray[np.float64]]] = [None] * len(ranges)  # type: ignore[list-item]
+
+    def claim(some: slice) -> None:
+        """The nearest of a range of triangles to each texel near any of them; of equally near ones the first."""
+        first, last = ranges[some.start]
         triangle = np.repeat(np.arange(first, last), counts[first:last])
-        offset = np.arange(len(triangle)) - np.repeat(ends[first:last] - counts[first:last] - base, counts[first:last])
+        offset = np.arange(len(triangle)) - np.repeat(
+            ends[first:last] - counts[first:last] - (ends[first] - counts[first]), counts[first:last]
+        )
         across = spans[triangle, 0]
         x, y = low[triangle, 0] + offset % across, low[triangle, 1] + offset // across
-        centre = np.stack([x + 0.5, y + 0.5], axis=1)
-        weights, distance = np.empty((len(triangle), 3)), np.empty(len(triangle))
-
-        def measure(
-            rows: slice,
-            triangle: Ints = triangle,
-            centre: npt.NDArray[np.float64] = centre,
-            weights: npt.NDArray[np.float64] = weights,
-            distance: npt.NDArray[np.float64] = distance,
-        ) -> None:
-            mine = corners[triangle[rows]]
-            weights[rows] = closest_weights(centre[rows], mine)
-            distance[rows] = np.linalg.norm(np.einsum("nk,nkc->nc", weights[rows], mine) - centre[rows], axis=1)
-
-        in_threads(measure, len(triangle))
+        centre, mine = np.stack([x + 0.5, y + 0.5], axis=1), corners[triangle]
+        weights = closest_weights(centre, mine)
+        distance = np.linalg.norm(np.einsum("nk,nkc->nc", weights, mine) - centre, axis=1)
         keep = np.flatnonzero(distance <= GUTTER)
         flat = y[keep] * width + x[keep]
         order = np.lexsort((triangle[keep], distance[keep], flat))
         flat, kept = flat[order], keep[order]
         head = np.concatenate([[True], flat[1:] != flat[:-1]]) if len(flat) else np.zeros(0, bool)
         flat, kept = flat[head], kept[head]
-        better = distance[kept] < best[flat]
-        flat, kept = flat[better], kept[better]
-        best[flat], owner[flat], weight[flat] = distance[kept], triangle[kept], weights[kept]
-        first = last
+        claims[some.start] = (flat, triangle[kept], distance[kept], weights[kept])
+
+    in_threads(claim, len(ranges), 1)
+    for flat, triangle, distance, weights in claims:
+        better = distance < best[flat]
+        flat = flat[better]
+        best[flat], owner[flat], weight[flat] = distance[better], triangle[better], weights[better]
     covered = np.flatnonzero(owner >= 0)
     return covered, owner[covered], weight[covered]
 
@@ -356,6 +414,9 @@ def bake(
     source_area, source_normal = areas_and_normals(soup.position)
     for number in np.unique(group):
         mine = np.flatnonzero(group[owner] == number)
+        mine = mine[
+            np.argsort(owner[mine], kind="stable")
+        ]  # by triangle: neighbours find the same samples, still at hand
         members = np.flatnonzero(soup.group == number)
         if len(mine) == 0 or len(members) == 0:
             continue
@@ -365,7 +426,7 @@ def bake(
         triangle = members[chosen]
         look = sample_looks(soup, looks, triangle, at, float(np.sqrt(area / count)))
         spots = _at(soup.position, triangle, at)
-        tree = cKDTree(spots)
+        tree = tree_of(spots)
         nearest = _Nearest(tree, spots, source_normal[triangle], look, texel)
 
         def colour(rows: slice, mine: Ints = mine, nearest: _Nearest = nearest) -> None:

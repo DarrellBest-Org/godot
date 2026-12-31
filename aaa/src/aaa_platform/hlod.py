@@ -25,6 +25,8 @@ import re
 import shutil
 import stat
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -601,7 +603,10 @@ def _coarsest(
 ) -> tuple[list[Ints], float]:
     """The triangles of the coarsest level of each piece at which the cell and the proxy keep within ``max_error`` of
     each other, and how far the proxy gets. A piece that strays takes its next finer level, down to the source."""
-    levels = iter(_levels(godot, work, position, [piece.index for piece in pieces if piece.solid]))
+    with ThreadPoolExecutor(1) as pool:  # Godot simplifies meanwhile
+        waiting = pool.submit(hlod_bake.Surface, position[np.concatenate([piece.index for piece in pieces])])
+        levels = iter(_levels(godot, work, position, [piece.index for piece in pieces if piece.solid]))
+        cell = waiting.result()
     choices = [[piece.index, *(next(levels) if piece.solid else [])] for piece in pieces]
     # A solid piece about a pixel large, a bolt or a door handle, may go altogether where the rest is near enough to
     # stand for it. Not a larger one, however near: a road marking is a colour as well as a shape.
@@ -611,10 +616,10 @@ def _coarsest(
     at = np.array([len(choice) - 1 for choice in choices])
     if not any(len(choice[-1]) for choice in choices):  # a cell of crumbs: something must be there to measure against
         at -= 1
-    cell = hlod_bake.Surface(position[np.concatenate([choice[0] for choice in choices])])
     # Few points find most of what strays, and then only the pieces that just changed are looked at again; all points
     # of all pieces have the last word. A piece at its first level is the cell's own triangles, so it is not measured.
-    step, open_ = ROUGH_STEP, np.ones(len(choices), bool)
+    everything = np.ones(len(choices), bool)
+    step, open_ = ROUGH_STEP, everything
     while True:
         chosen = [choice[level] for choice, level in zip(choices, at, strict=True)]
         index = np.concatenate(chosen)
@@ -632,9 +637,9 @@ def _coarsest(
         strays = (worst > max_error) & (at > 0)
         if strays.any():
             at[strays] -= 1
-            open_ = strays if step > 1 else np.ones(len(choices), bool)
-        elif step > 1:
-            step, open_ = 1, np.ones(len(choices), bool)
+            open_ = strays
+        elif open_ is not everything or step > 1:
+            step, open_ = 1, everything
         else:
             return chosen, float(np.max(gap, initial=0.0))
 
@@ -669,7 +674,14 @@ def _weld(corners: Floats) -> tuple[Floats, Ints]:
     """An indexed mesh of the corners. Those on the same 0.1 mm are one vertex, whatever their normals and materials, so
     that wall panels placed side by side join and the simplifier can flatten across the seam."""
     grid = np.rint(corners.reshape(-1, 3).astype(np.float64) / 1e-4).astype(np.int64)
-    kept, index = np.unique(grid, axis=0, return_inverse=True)
+    low = grid.min(axis=0)
+    spans = (grid.max(axis=0) - low + 1).tolist()
+    if spans[0] * spans[1] * spans[2] < 2**63:  # one number for each place sorts many times faster than three
+        x, y, z = (grid - low).T
+        _, first, index = np.unique((x * spans[1] + y) * spans[2] + z, return_index=True, return_inverse=True)
+        kept = grid[first]
+    else:
+        kept, index = np.unique(grid, axis=0, return_inverse=True)
     return (kept * 1e-4).astype(np.float32), index.reshape(-1, 3)
 
 
@@ -728,12 +740,16 @@ def _write_atlas(target: Path, prefix: str, atlas: hlod_bake.Atlas) -> tuple[dic
     covered = atlas.covered
     properties: dict[str, str] = {}
     images: list[str] = []
+    pictures: list[tuple[Path, Callable[[], np.ndarray]]] = []
     # VRAM compressed as BC7 or ASTC: BC1's 5 and 6 bit colours turn a flat grey roof green.
-    settings = IMPORT.format(mode=2).replace("compress/high_quality=false", "compress/high_quality=true")
+    # Roughness and metal do not show that, and BC7 takes Godot ten seconds for a large picture.
+    plain = IMPORT.format(mode=2)
+    fine = plain.replace("compress/high_quality=false", "compress/high_quality=true")
 
-    def write(kind: str, pixels: np.ndarray) -> None:
+    def write(kind: str, pixels: Callable[[], np.ndarray]) -> None:
         path = target.with_name(f"{target.name}_{kind}.png")
-        Image.fromarray(pixels).save(path)
+        pictures.append((path, pixels))
+        settings = plain if kind == "orm" else fine
         path.with_name(path.name + ".import").write_text(settings, encoding="utf-8", newline="\n")
         images.append(f"{prefix}_{kind}.png")
 
@@ -743,22 +759,28 @@ def _write_atlas(target: Path, prefix: str, atlas: hlod_bake.Atlas) -> tuple[dic
     if holes.any():
         cutoff = hlod_bake.keep_coverage(atlas.alpha[holes])
         alpha = np.rint(np.clip(atlas.alpha, 0.0, 1.0) * 255.0).astype(np.uint8)
-        write("albedo", np.dstack([bleed(albedo, solid), bleed(alpha, covered)]))
+        write("albedo", lambda: np.dstack([bleed(albedo, solid), bleed(alpha, covered)]))
         properties["transparency"] = "2"
         properties["alpha_scissor_threshold"] = f"{cutoff:.4g}"
     else:
-        write("albedo", bleed(albedo, solid))
+        write("albedo", lambda: bleed(albedo, solid))
     surface = np.dstack([np.ones_like(atlas.roughness), atlas.roughness, atlas.metallic])
-    write("orm", bleed(np.rint(np.clip(surface, 0.0, 1.0) * 255.0).astype(np.uint8), covered))
+    write("orm", lambda: bleed(np.rint(np.clip(surface, 0.0, 1.0) * 255.0).astype(np.uint8), covered))
     properties["roughness_texture_channel"] = "1"
     if bool((atlas.metallic[covered] > 0.0).any()):
         properties["metallic"] = "1.0"
         properties["metallic_texture_channel"] = "2"
     peak = float(np.max(atlas.emission))
     if peak > 0.0:
-        write("emission", bleed(_srgb_bytes(atlas.emission / peak), covered))
+        write("emission", lambda: bleed(_srgb_bytes(atlas.emission / peak), covered))
         properties["emission_enabled"] = "true"
         properties["emission_energy_multiplier"] = f"{peak:.6g}"
+
+    def save(some: slice) -> None:
+        for path, pixels in pictures[some]:
+            Image.fromarray(pixels()).save(path)
+
+    hlod_bake.in_threads(save, len(pictures), 1)
     return properties, images
 
 
