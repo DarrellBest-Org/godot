@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -284,9 +285,11 @@ def test_the_command_exits_by_the_verdict(
 def test_parallax_mapping_keeps_the_flat_outline(settings: Settings, tmp_path: Path) -> None:
     """The fixture works (the true mesh is on Cycles' outline, the flat tile is not) and shows today's shortfall:
     parallax mapping has the flat tile's outline. A geometry implementation will change the last three lines."""
-    out = Path(os.environ.get("AAA_SILHOUETTE_OUT") or tmp_path / "silhouette")
+    out = tmp_path / "silhouette"
     cost = silhouette.CostConfig(rounds=1, seconds=0.1)
     report = Platform(settings).silhouette(size=(960, 540), samples=8, cost=cost, out=str(out))
+    if keep := os.environ.get("AAA_SILHOUETTE_OUT"):
+        shutil.copytree(out, keep, dirs_exist_ok=True)
     assert set(report["outline"]["views"]) == {"grazing", "low"}
     for name, view in report["outline"]["views"].items():
         assert view["problems"] == [], name
