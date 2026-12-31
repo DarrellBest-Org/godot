@@ -132,9 +132,11 @@ class _Side:
         facing: np.ndarray | None = None,
         sharp: float = 2.0,
         fade: float = 0.0,
+        fall: float = 0.0,
     ) -> None:
         """Raises (or sinks) the skin by some millimetres within some centimetres of a point or a line of points.
-        ``fade`` is the share of a line over which it rises at its start: a tendon comes out of a muscle."""
+        ``fade`` is the share of a line over which it rises at its start: a tendon comes out of a muscle. ``fall`` is
+        the share over which it sinks at its end."""
         line = self.follow(line)
         size *= 0.01 * self.scale
         low, high = np.min(line, 0) - 2.8 * size, np.max(line, 0) + 2.8 * size
@@ -153,6 +155,8 @@ class _Side:
         amount = np.exp(-((near / size) ** sharp))
         if fade:
             amount *= _smooth(0.0, fade, along)
+        if fall:
+            amount *= _smooth(0.0, fall, 1.0 - along)
         if facing is not None:
             amount *= _smooth(-0.1, 0.5, self.normals[here] @ _unit(facing))
         self.raised[here] += 0.001 * height * self.scale * amount
@@ -256,15 +260,17 @@ def _trunk(s: _Side, who: Build) -> None:
     start = s.on(inside * [0.0, 1.0, 1.0] + 2.0 * cm * out, FRONT + 0.2 * UP)
     way = tip - start
     line = [start, *(start + t * way + by * cm * FRONT for t, by in ((0.3, 1.0), (0.55, 0.0), (0.8, -0.8)))]
-    s.add(6.0 * bone, 0.95, *line, tip, facing=FRONT + UP)
+    # It gets flat outwards and goes over into the roof of the shoulder: a ridge up to there ends in a horn.
+    s.add(6.0 * bone, 0.95, *line, tip, facing=FRONT + UP, fall=0.5)
     s.add(-5.0 * bone, 2.0, *(p + (2.4 * UP - 1.2 * FRONT) * cm for p in line[1:3]), facing=UP + 0.6 * FRONT)
     s.add(-2.0 * bone, 1.7, *(p - 2.6 * cm * UP for p in line[2:]), facing=FRONT)
     s.add(-2.6 * bone, 1.2, start - 2.0 * cm * out + 0.8 * cm * UP, facing=FRONT + UP)  # both halves meet here
-    s.add(2.6 * bone, 1.4, tip, facing=UP + 0.5 * out)
+    s.add(1.6 * bone, 2.0, tip, facing=UP + 0.5 * out)
     # Shoulder blade: its ridge, inner edge and lower tip.
     root = s.on(chest + 7.0 * cm * out + 0.55 * (neck - chest), -FRONT)
     low = s.on(chest + 8.5 * cm * out + 0.0 * (neck - chest), -FRONT)
-    s.add(2.8 * bone, 1.2, root, s.on(shoulder - 3.0 * cm * out, 0.6 * UP - FRONT), facing=-FRONT + 0.4 * UP)
+    s.add(2.8 * bone, 1.2, root, s.on(shoulder - 3.0 * cm * out, 0.6 * UP - FRONT), facing=-FRONT + 0.4 * UP,
+          fall=0.4)  # fmt: skip
     s.add(3.2 * bone, 1.8, root, low, facing=-FRONT)
     s.add(-2.4 * bone, 1.8, root - 2.8 * cm * out, low - 2.6 * cm * out, facing=-FRONT)
     s.add(2.6 * bone, 2.0, low, facing=-FRONT)
@@ -340,6 +346,49 @@ def laid(
     moves = np.interp(high, steps, less) * ahead_of + np.interp(high, steps, more) * (1.0 - ahead_of)
     moves *= np.clip(share, 0.0, 1.0) * ((high > 0.0) & (high < 1.0))
     return -moves[:, None] * ahead
+
+
+RAISED = 0.008  # metres that the shoulders are higher with the arms as this body holds them than with hanging arms
+ROOF = 0.010  # metres that `relief` puts on the skin there
+
+
+def lowered(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    collar: np.ndarray,
+    arm: np.ndarray,
+    joints: tuple[np.ndarray, np.ndarray],
+    height: float,
+    far: float,
+) -> np.ndarray:
+    """How far each vertex moves to put the roof of a shoulder, ``far`` metres from the middle, at a height. MakeHuman's
+    are drawn up by several centimetres, so that the outline runs level from the neck and then falls off a corner. The
+    collarbone turns down around its inner end and takes the arm with it, which keeps its direction. ``collar`` and
+    ``arm`` are how much of each vertex goes with them, and ``joints`` where they begin."""
+    inside, shoulder = joints
+    far *= np.sign(shoulder[0])
+    sides = triangles[((collar + arm)[triangles] > 0.0).any(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+
+    def moved(angle: float) -> np.ndarray:
+        cos, sin = np.cos(angle), np.sin(angle) * np.sign(shoulder[0])
+        turn = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]]) - np.eye(3)
+        return collar[:, None] * ((vertices - inside) @ turn.T) + arm[:, None] * (turn @ (shoulder - inside))
+
+    def over(angle: float) -> float:
+        a, b = ((vertices + moved(angle))[sides[:, i]] for i in range(2))
+        cut = (a[:, 0] < far) != (b[:, 0] < far)
+        a, b = a[cut], b[cut]
+        return float((a[:, 1] + (far - a[:, 0]) / (b[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])).max()) - height
+
+    low, high = 0.0, np.radians(25.0)
+    if over(low) <= 0.0:
+        return np.zeros_like(vertices)
+    for _ in range(4):  # nearly a straight line: a few steps of it are exact to a tenth of a millimetre
+        angle = high - over(high) * (high - low) / (over(high) - over(low))
+        low, high = high, float(np.clip(angle, 0.0, np.radians(25.0)))
+        if abs(high - low) < 1e-5:
+            break
+    return moved(high)
 
 
 def flanked(

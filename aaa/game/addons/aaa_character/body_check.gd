@@ -420,13 +420,13 @@ func _apart(body: AaaBody) -> float:
 	return snappedf(least, 0.0001)
 
 
-## Raises both arms, so many degrees from hanging down, and says how far (degrees) each collarbone went up and back, and
+## Holds both arms so many degrees from hanging down, and says how far (degrees) each collarbone went up and back, and
 ## how far the arm then is from where the pose points it.
 func _collarbones(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
 	var out := {}
 	body.solid_body.active = false
-	for pose: Array in [["side", 60.0], ["side", 90.0], ["side", 120.0], ["side", 150.0], ["front", 90.0], ["front", 150.0], ["little", 120.0], ["own", 120.0]]:
+	for pose: Array in [["side", 10.0], ["side", 60.0], ["side", 90.0], ["side", 120.0], ["side", 150.0], ["front", 90.0], ["front", 150.0], ["little", 120.0], ["own", 120.0]]:
 		for side: String in ["Left", "Right"]:
 			var bone := rig.find_bone(side + "Shoulder")
 			var arm := rig.find_bone(side + "UpperArm")

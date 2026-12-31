@@ -98,3 +98,38 @@ def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
     assert not hidden[height < 0.8 + sew.RIDES - 0.01].any(), "a step lifts the hem"
     assert not hidden[height > 1.4 - sew.EDGE + 0.01].any()
     assert hidden[(height > 0.8 + sew.RIDES + 0.01) & (height < 1.4 - sew.EDGE - 0.01)].all()
+
+
+def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:
+    import bending
+    from scipy.spatial.transform import Rotation
+
+    side = np.linspace(-0.08, 0.08, 33)
+    a, b = (x.ravel() for x in np.meshgrid(side, side))
+    row = np.arange(len(side) - 1)
+    first = (row[:, None] * len(side) + row).ravel()
+    faces = np.concatenate(
+        [np.stack([first, first + 1, first + 34], 1), np.stack([first, first + 34, first + 33], 1)]
+    )  # facing the wearer's left once the arm hangs
+    angle = next(one.angle for one in bending.BENDS if one.name == "arm_down")
+    turn = Rotation.from_rotvec([0.0, 0.0, np.radians(angle)])
+    centre = np.array([0.17, 1.45, 0.0])
+    flat = np.stack([np.full(len(a), 0.05), a, b], 1)  # beside the joint, with the arm down
+    folds = 0.003 * np.sin(a / 0.012 * np.pi)
+
+    def built(points: np.ndarray) -> np.ndarray:
+        return turn.inv().apply(points) + centre
+
+    if np.cross(*(flat[faces[0, 1:]] - flat[faces[0, 0]]))[0] < 0.0:
+        faces = faces[:, ::-1]
+    share, still = np.ones((len(a), 1)), np.zeros_like(flat)
+    rest = np.eye(4)[None].copy()
+    rest[0, :3, 3] = centre
+    skin = sew.Body(built(flat), faces, share, ["LeftUpperArm"], rest, {"left_arm_down": (still, still)}, {}, len(flat))
+    cloth = built(flat + np.stack([0.006 + folds, 0 * a, 0 * a], 1))
+    shapes = {"left_arm_down": (still.copy(), still.copy())}
+    sew.eased(sew.Garment(cloth, still, flat[:, 1:], faces, np.arange(len(a)), len(faces)), share, shapes, skin)
+    hung = turn.apply(cloth + shapes["left_arm_down"][0] - centre)[:, 0] - 0.05
+    inner = np.hypot(a, b) < 0.05
+    assert np.ptp(hung[inner]) < 0.3 * np.ptp(folds[inner]), "the folds are gone"
+    assert hung[inner].mean() == pytest.approx(0.006, abs=0.001), "and the cloth is as far from the skin"

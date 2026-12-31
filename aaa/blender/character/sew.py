@@ -109,6 +109,11 @@ def read(folder: Path, part: str = "body") -> Body:
     )
 
 
+def _of_arm(bone: str) -> bool:
+    """Fingers are named after themselves, not after the hand."""
+    return any(part in bone for part in ("Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"))
+
+
 def measured(body: Body) -> dict[str, float]:
     """The body's measurements, and from its skeleton the width of its shoulders (over the bones' ends)."""
     apart = body.joint("LeftUpperArm")[0] - body.joint("RightUpperArm")[0]
@@ -385,6 +390,48 @@ def clear(garment: Garment, shapes: dict[str, tuple[np.ndarray, np.ndarray]], ou
         shapes[name] = moves[garment.place], turned[garment.place]
 
 
+def eased(garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body) -> None:
+    """Changes the shapes of the hanging arms so that the cloth lies evenly over the shoulders. It is draped with
+    the arms away from the body, and its small folds bunch up on the outside of the shoulder when they come down."""
+    total = garment.place.max() + 1
+    spots, share = np.zeros((total, 3)), np.zeros((total, len(body.names)))
+    spots[garment.place], share[garment.place] = garment.points, weights
+    faces = garment.place[garment.triangles]
+    links = bending.links(spots, faces)
+    plain = build_body.normals(spots, faces)
+    bend = next(one for one in bending.BENDS if one.name == "arm_down")
+    for side, way in (("left", 1.0), ("right", -1.0)):
+        name = f"{side}_{bend.name}"
+        if name not in shapes:
+            continue
+        centre = body.joint(side.capitalize() + bend.bone)
+        arm = [i for i, bone in enumerate(body.names) if bone.startswith(side.capitalize()) and _of_arm(bone)]
+        turn = Rotation.from_rotvec(np.radians(way * bend.angle) * np.array(bend.axis, float))
+
+        def hung(points: np.ndarray, held: np.ndarray, turn: Rotation = turn, at: np.ndarray = centre) -> np.ndarray:
+            return points + held[:, None] * (turn.apply(points - at) + at - points)
+
+        held = share[:, arm].sum(1)
+        moves = np.zeros_like(spots)
+        moves[garment.place] = shapes[name][0]
+        skin = hung(body.points + body.shapes[name][0], body.weights[:, arm].sum(1))
+        cloth = hung(spots + moves, held)
+        facing = build_body.normals(skin, body.triangles)
+        near = cKDTree(skin).query(cloth, k=6)[1]
+        off = ((cloth[:, None] - skin[near]) * facing[near]).sum(2).mean(1)
+        out = facing[near].mean(1)
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+        level = bending.spread(off[:, None], links, spots, 0.03)[:, 0]
+        # On the outside only, and not down at the hem: there the sleeve hangs free.
+        part = _ease(way * out[:, 0] / 0.5) * _ease((0.12 - np.linalg.norm(cloth - centre, axis=1)) / 0.04)
+        lift = (part * (level - off))[:, None] * out
+        mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))  # how the engine turns a point
+        moves += np.linalg.solve(mixed, lift[..., None])[..., 0]
+        turned = build_body.normals(spots + moves, faces) - plain
+        turned[np.abs(turned).max(1) < 1e-2] = 0.0
+        shapes[name] = moves[garment.place], turned[garment.place]
+
+
 def raised(part: Body, turn: float) -> drape.Solid:
     """The trunk and thighs of a body, or of what is worn on it, with both legs raised by ``turn`` degrees."""
     joint = part.joint("LeftUpperLeg")
@@ -558,6 +605,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     weights, shapes = follow(garment, body)
     outer = read(folder, over[-1]) if over else body
     clear(garment, shapes, outer)
+    eased(garment, weights, shapes, body)
     lap(pattern, cloth, garment, weights, shapes, outer)
     vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)

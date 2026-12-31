@@ -162,6 +162,15 @@ class Maker:
         self.links = np.concatenate([sides, sides[:, ::-1]])
         arms = [any(part in name for part in ARM) for name in self.rig.names]
         self.trunk = 1.0 - self.rig.weights[:, arms].sum(1)
+        self.girdles = []  # for each side how much of a vertex goes with the collarbone, and how much with the arm
+        for side in ("Left", "Right"):
+            collar = self.rig.names.index(side + "Shoulder")
+            arm = [i for i in bending.below(self.rig.names, self.rig.parents, side + "Shoulder") if i != collar]
+            share = self.rig.weights[:, arm].sum(1)
+            marks = ((self.rig.heads[arm] > 0.0).any(0) | (self.rig.tails[arm] > 0.0).any(0)) & ~np.isin(
+                np.arange(len(share)), self.skin
+            )  # the points that say where the joints are
+            self.girdles.append((np.where(marks, 0.0, self.rig.weights[:, collar]), np.where(marks, 1.0, share)))
 
     def smooth(self, plain: np.ndarray, fat: float, muscle: float) -> tuple[np.ndarray, np.ndarray, Callable]:
         """The body's vertices and normals before our anatomy is put on them, and what puts it on."""
@@ -212,7 +221,15 @@ class Maker:
         hip, knee = joints["LeftUpperLeg"], joints["LeftLowerLeg"]
         moves += anatomy.flanked(out, self.triangles, self.trunk * shown, hip, knee)
         out = out + moves
-        return out - [0.0, out[self.skin, 1].min(), 0.0]
+        out -= [0.0, out[self.skin, 1].min(), 0.0]
+        joints = dict(zip(self.rig.names, self.rig.heads @ out, strict=True))
+        usual = self.survey.given(stature=float(out[self.skin, 1].max()))
+        lower = np.zeros_like(out)
+        for side, (collar, arm) in zip(("Left", "Right"), self.girdles, strict=True):
+            ends = joints[side + "Shoulder"], joints[side + "UpperArm"]
+            high, far = usual["shoulder_height"] + anatomy.RAISED - anatomy.ROOF, 0.5 * usual["shoulder_breadth"]
+            lower += anatomy.lowered(out, self.triangles, collar, arm, ends, high, far)
+        return out + lower
 
     def fit(self, wanted: dict[str, float], start: np.ndarray | None = None) -> tuple[np.ndarray, dict[str, float]]:
         """The settings of the body that comes closest, and what it measures."""

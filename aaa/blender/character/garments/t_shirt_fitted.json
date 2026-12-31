@@ -1,0 +1,126 @@
+{
+  "name": "t_shirt_fitted",
+  "fabric": {
+    "weight": 0.18,
+    "stretch": 1.0,
+    "bend": 1.0
+  },
+  "sizes": {
+    "half": "chest / 4 + 0.018",
+    "waist_half": "waist / 4 + 0.028",
+    "hip_half": "hips / 4 + 0.008",
+    "neck_half": "neck / 6 + 0.036",
+    "front_drop": "neck / 6 + 0.07",
+    "shoulder_half": "shoulders / 2 + 0.022",
+    "band": 0.016,
+    "snug": 0.95,
+    "slope": "0.36 * (shoulder_half - neck_half)",
+    "scye": "chest / 10 + 0.118",
+    "long": "0.36 * stature",
+    "under": "long - slope - scye",
+    "cap": "0.55 * scye",
+    "sleeve_long": "cap + 0.03 * stature"
+  },
+  "fits": {
+    "bicep": {
+      "between": [0.12, 0.35],
+      "length": "sleeve.cap_front + sleeve.cap_back",
+      "like": "1.02 * (front.armhole + back.armhole)"
+    }
+  },
+  "pieces": {
+    "front": {
+      "mirror": true,
+      "on": "chest",
+      "finish": {
+        "hem": {
+          "hem": 0.022
+        },
+        "neck": {
+          "stitch": [0.004]
+        }
+      },
+      "start": [0, "long - front_drop"],
+      "edges": [
+        ["neck", ["0.85 * neck_half", "long - front_drop"], ["neck_half - 0.1 * front_drop", "long - 0.28 * front_drop"], ["neck_half", "long"]],
+        ["shoulder", ["shoulder_half", "long - slope"]],
+        ["armhole", ["shoulder_half - 0.03", "long - slope - 0.55 * scye"], ["shoulder_half - 0.03", "under + 0.01"], ["half", "under"]],
+        ["side", ["1.3 * waist_half - 0.3 * half", "0.62 * under"], ["1.3 * waist_half - 0.3 * half", "0.4 * under"], ["hip_half", 0]],
+        ["hem", [0, 0]]
+      ]
+    },
+    "back": {
+      "mirror": true,
+      "on": "back",
+      "finish": {
+        "hem": {
+          "hem": 0.022
+        },
+        "neck": {
+          "stitch": [0.004]
+        }
+      },
+      "start": [0, "long - 0.02"],
+      "edges": [
+        ["neck", ["0.6 * neck_half", "long - 0.02"], ["neck_half - 0.0055", "long - 0.015"], ["neck_half", "long"]],
+        ["shoulder", ["shoulder_half", "long - slope"]],
+        ["armhole", ["shoulder_half - 0.015", "long - slope - 0.55 * scye"], ["shoulder_half - 0.015", "under + 0.015"], ["half", "under"]],
+        ["side", ["1.3 * waist_half - 0.3 * half", "0.62 * under"], ["1.3 * waist_half - 0.3 * half", "0.4 * under"], ["hip_half", 0]],
+        ["hem", [0, 0]]
+      ]
+    },
+    "sleeve": {
+      "pair": true,
+      "on": "arm",
+      "finish": {
+        "hem": {
+          "hem": 0.02
+        }
+      },
+      "start": [0, 0],
+      "edges": [
+        ["cap_front", ["0.5 * bicep", 0], ["0.45 * bicep", "0 - cap"], ["bicep", "0 - cap"]],
+        ["under_front", ["0.94 * bicep", "0 - sleeve_long"]],
+        ["hem", ["0 - 0.94 * bicep", "0 - sleeve_long"]],
+        ["under_back", ["0 - bicep", "0 - cap"]],
+        ["cap_back", ["0 - 0.45 * bicep", "0 - cap"], ["0 - 0.5 * bicep", 0], [0, 0]]
+      ]
+    },
+    "band_front": {
+      "mirror": true,
+      "on": "neck_front",
+      "rib": "sewn",
+      "thick": 0.0016,
+      "stiff": 80,
+      "start": [0, "long - snug * front_drop + band"],
+      "edges": [
+        ["top", ["0.85 * (snug * neck_half - band)", "long - snug * front_drop + band"], ["snug * (neck_half - 0.1 * front_drop) - 0.94 * band", "long - 0.28 * snug * front_drop + 0.34 * band"], ["snug * neck_half - 0.94 * band", "long + 0.34 * band"]],
+        ["end", ["snug * neck_half", "long"]],
+        ["sewn", ["snug * (neck_half - 0.1 * front_drop)", "long - 0.28 * snug * front_drop"], ["0.85 * snug * neck_half", "long - snug * front_drop"], [0, "long - snug * front_drop"]]
+      ]
+    },
+    "band_back": {
+      "mirror": true,
+      "on": "neck_back",
+      "rib": "sewn",
+      "thick": 0.0016,
+      "stiff": 80,
+      "start": [0, "long - 0.02 + band"],
+      "edges": [
+        ["top", ["0.6 * (snug * neck_half - 0.94 * band)", "long - 0.02 + band"], ["snug * neck_half - 0.94 * band - 0.003", "long + 0.34 * band - 0.006"], ["snug * neck_half - 0.94 * band", "long + 0.34 * band"]],
+        ["end", ["snug * neck_half", "long"]],
+        ["sewn", ["snug * neck_half - 0.0055", "long - 0.015"], ["0.6 * snug * neck_half", "long - 0.02"], [0, "long - 0.02"]]
+      ]
+    }
+  },
+  "seams": [
+    ["front.shoulder", "back.shoulder"],
+    ["front.side", "back.side"],
+    ["front.armhole", "sleeve.cap_front"],
+    ["back.armhole", "sleeve.cap_back", "turned"],
+    ["sleeve.under_front", "sleeve.under_back", "turned"],
+    ["band_front.sewn", "front.neck", "turned"],
+    ["band_back.sewn", "back.neck", "turned"],
+    ["band_front.end", "band_back.end"]
+  ]
+}

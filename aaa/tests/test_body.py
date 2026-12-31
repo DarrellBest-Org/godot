@@ -339,6 +339,24 @@ def test_the_outside_of_a_hip_runs_on_into_the_thigh(tools: None) -> None:
     assert not arms[points[:, 0] < 0.0].any(), "what belongs to an arm stays"
 
 
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_shoulders_are_as_high_as_in_people(tools: None, sex: str) -> None:
+    import anatomy
+    import build_body
+
+    maker = build_body.Maker(sex)
+    for build in ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7]):  # muscle, weight, height
+        settings = np.concatenate([build, np.zeros(len(build_body.PAIRS))])
+        points = maker.body(settings)
+        points = points - [0.0, points[maker.skin, 1].min(), 0.0]
+        usual = maker.survey.given(stature=float(points[maker.skin, 1].max()))
+        near = points[maker.skin]
+        for way in (1.0, -1.0):
+            at = np.abs(near[:, 0] - way * 0.5 * usual["shoulder_breadth"]) < 0.012
+            top = near[at, 1].max() + anatomy.ROOF - anatomy.RAISED
+            assert top == pytest.approx(usual["shoulder_height"], abs=0.012), f"{sex} {build}"
+
+
 def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:
     import anatomy
 
@@ -448,6 +466,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"little 120 {side}"][0] == pytest.approx(up[2] - 2.9, abs=0.3), "only what the animation leaves"
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
+        assert moved[f"side 10 {side}"][0] == pytest.approx(-2.3, abs=0.3), "hanging arms let the shoulders down"
     assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
     rolls = report["pelvis"]
     assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"

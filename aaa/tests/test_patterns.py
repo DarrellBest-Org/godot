@@ -13,8 +13,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "blender" / "character"))
 import patterns
 
-WOMAN = {"chest": 0.88, "neck": 0.32, "stature": 1.70, "hips": 0.96, "shoulders": 0.316}
-MAN = {"chest": 1.00, "neck": 0.38, "stature": 1.80, "hips": 0.97, "shoulders": 0.36}
+WOMAN = {"chest": 0.88, "neck": 0.32, "stature": 1.70, "waist": 0.72, "hips": 0.96, "shoulders": 0.316}
+MAN = {"chest": 1.00, "neck": 0.38, "stature": 1.80, "waist": 0.85, "hips": 0.97, "shoulders": 0.36}
 
 
 def test_a_length_is_arithmetic_and_nothing_else() -> None:
@@ -26,9 +26,10 @@ def test_a_length_is_arithmetic_and_nothing_else() -> None:
             patterns.value(text, known)
 
 
+@pytest.mark.parametrize("name", ["t_shirt", "t_shirt_fitted"])
 @pytest.mark.parametrize("who", [WOMAN, MAN])
-def test_sewn_edges_are_as_long_as_each_other(who: dict[str, float]) -> None:
-    shirt = patterns.load("t_shirt", who)
+def test_sewn_edges_are_as_long_as_each_other(who: dict[str, float], name: str) -> None:
+    shirt = patterns.load(name, who)
     edges = {(piece, edge): line for piece, outline in shirt.outlines.items() for edge, line in outline}
     for one, other, _ in shirt.seams:
         long = patterns.length(edges[one]) / patterns.length(edges[other])

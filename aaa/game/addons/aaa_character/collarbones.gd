@@ -1,7 +1,8 @@
 class_name AaaCollarbones
 extends SkeletonModifier3D
-## Lifts the collarbones and draws them back as the arms rise, as in people, for poses that only turn the upper arms. The
-## arms keep pointing where the pose points them, and what a pose lifts the collarbones itself counts. Works on Godot's humanoid bone names, before `PoseDriver3D`.
+## Lifts the collarbones and draws them back as the arms rise, and lets them down as the arms hang, as in people, for
+## poses that only turn the upper arms. The arms keep pointing where the pose points them, and what a pose moves the
+## collarbones itself counts. Works on Godot's humanoid bone names, before `PoseDriver3D`.
 ##
 ## The angles are averages measured in people: 6 degrees up and 16 back with the arm at 120 (pins in the bones, Ludewig et
 ## al. 2009, doi:10.2106/JBJS.G.01483), about 10 and 20 over the whole way (McClure et al. 2001, doi:10.1067/mse.2001.112954).
@@ -10,6 +11,8 @@ const TOP := 150.0  # degrees between arm and trunk at which the collarbone has 
 
 @export_range(0.0, 45.0, 0.1, "degrees") var lift := 10.0
 @export_range(0.0, 45.0, 0.1, "degrees") var back := 20.0
+## How far they go down from where the body was built, by when the arms hang straight down.
+@export_range(0.0, 20.0, 0.1, "degrees") var drop := 3.0
 ## Halfway up, an arm raised to the side draws the collarbone back further than one raised to the front: half of the
 ## difference.
 @export_range(0.0, 20.0, 0.1, "degrees") var side_and_front := 7.5
@@ -47,7 +50,8 @@ func _move(rig: Skeleton3D, collarbone: int, arm: int) -> void:
 	var points := level * arm_now * Vector3.UP  # along the arm
 	var from := rad_to_deg(Vector3.DOWN.angle_to(built))
 	var way := clampf((rad_to_deg(Vector3.DOWN.angle_to(points)) - from) / (TOP - from), 0.0, 1.0)
-	if way == 0.0:
+	var fall := clampf(1.0 - rad_to_deg(Vector3.DOWN.angle_to(points)) / maxf(from, 1.0), 0.0, 1.0)
+	if way == 0.0 and fall == 0.0:
 		return
 	var flat := Vector2(points.x, points.z)
 	var forward := clampf(points.z / maxf(flat.length(), 0.001), 0.0, 1.0) * smoothstep(0.0, 0.3, flat.length())
@@ -60,6 +64,7 @@ func _move(rig: Skeleton3D, collarbone: int, arm: int) -> void:
 	var up_by := maxf(deg_to_rad(lift * way) - maxf(own_up, 0.0), 0.0)
 	var back_by := deg_to_rad(back * way + side_and_front * (1.0 - 2.0 * forward) * sin(PI * way))
 	back_by = maxf(back_by - maxf(own_back, 0.0), 0.0)
+	up_by -= maxf(deg_to_rad(drop * fall) - maxf(-own_up, 0.0), 0.0)
 	var turn := Quaternion(Vector3.UP, outward * back_by) * Quaternion(Vector3.BACK, outward * up_by)
 	var moved := level.inverse() * turn * level * now
 	rig.set_bone_pose_rotation(collarbone, moved)
