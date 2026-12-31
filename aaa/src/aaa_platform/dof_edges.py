@@ -17,7 +17,7 @@ import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -298,7 +298,7 @@ def _case_cost(rounds: Sequence[Mapping[str, Any]], limit_ms: float) -> dict[str
     return result | {"status": CANNOT_TELL, "reason": f"The rounds lie on both sides of {limit_ms} ms."}
 
 
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 

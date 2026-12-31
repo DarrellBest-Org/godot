@@ -61,6 +61,7 @@ review), 2 usage error or missing tool.
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
+| `aaa dof-edges [--resolution WxH] [--samples N] [--points N] [--limit-flip F] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Holds `AaaDepthOfField` to P5's bar at four edges between sharp and blurred things: mean FLIP of 0.10 or less against a Blender Cycles render with the same camera, focus and f-stop. `--cost` also times the effect at 1440p HIGH. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 75 s at 1280x720 on llvmpipe. **Fails today** at the two edges blurred in front of the focus, see "Depth of field" |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -152,6 +153,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
 | `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
+| `check_dof_edges` | service and CLI (`tests/test_dof_edges.py`), MCP wrapper against a fake | CLI `aaa dof-edges` too; see "Depth of field" |
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
@@ -2397,6 +2399,34 @@ with a 100 mm f/2 lens's blur and autofocus: the views' own 68 degree lens would
 
 Under MSAA 2x (the project's default and MEDIUM) llvmpipe hands compute shaders an empty depth buffer: the effect then
 leaves the frame sharp, and Godot's own blurs all of it. Use LOW or MSAA 4x there. `--mode msaa2` checks a real GPU.
+
+### Edges against Cycles (`aaa dof-edges`)
+
+Path-traces the `bar` and `near` cases of `slices/dof` in Blender Cycles and compares them with the effect as HIGH draws it.
+Each named edge is judged in a band: every pixel where the lens mixes its two sides. Outwards that is the wider of the
+two blur radii, inwards the object's own. The far case is exposed so that its wall, four times brighter than white, is
+not clipped, which would hide a halo.
+
+Two controls run at every edge. The mean of `--points` sharp pictures from all over the lens must pass, or Godot and
+Cycles do not show the same thing. A seeded halo (a blur that ignores what is in front of what) must fail. If either
+is wrong the edge is `cannot_tell`. The accumulated picture is only that control: its cost says nothing about the effect's.
+
+1280x720, 85 mm at f/1.4, focused at 2 m, llvmpipe, 2026-12-31 (mean FLIP, limit 0.10):
+
+| Edge | `AaaDepthOfField` | Accumulated | Seeded halo |
+|---|---|---|---|
+| `bar_bar`: dark bar in focus, bright wall behind | 0.012 | 0.017 | 0.272 |
+| `bar_card`: card in focus, patterned wall behind | 0.050 | 0.020 | 0.171 |
+| `near_bar`: bar at 1.2 m, wall in focus | **0.120, fail** | 0.036 | 0.408 |
+| `near_card`: card at 1.4 m, wall in focus | **0.124, fail** | 0.035 | 0.249 |
+
+The near edges fail inside the object's outline (0.197 and 0.194; outside it is 0.064 and 0.059). A lens sees through a
+blurred rim to what is behind it, which was never drawn, and the effect puts a smear of the surroundings there.
+
+![Edges against Cycles](images/depth-of-field-edges.jpg)
+
+`--cost` draws both cases at 2560x1440 with the effect and without, in turn, and subtracts. Only a complete recording on
+the GPU named by `--gpu` (RTX 3080) can pass or fail it. Read `cost.status`: the exit code is the worse of the two.
 
 ## Film grade and local exposure (`AaaGrade`)
 
