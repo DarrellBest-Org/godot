@@ -10,6 +10,8 @@
   down), B settlement cracks that cross many tiles, A fine pitting. R, G and A are histogram-equalized, so a
   shader that keeps the values above ``1 - amount`` covers exactly ``amount`` of the surface.
 
+``<prefix>.provenance.json`` records how they were made (provenance.py), for ``aaa validate``.
+
 The layers are ordered by state (``STATES``). A shader picks a state per tile from how hard that place is worn and a
 layer within it at random, so one set covers a whole building and nothing repeats in step. Breakage follows how glazed
 tile fails: cracks run edge to edge and stop at older cracks, pieces between them drop out, the brittle glaze spalls
@@ -26,6 +28,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+from aaa_platform import provenance
 from aaa_platform.errors import AaaError
 
 #: State name -> number of layers, in layer order. tile_surface.gdshaderinc has the same counts.
@@ -82,8 +85,16 @@ detect_3d/compress_to=0
 """
 
 
-def generate(prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
-    """Writes the set to ``<prefix>_{shape,look,grime}.png`` with import settings, and describes it."""
+#: How each image repeats: the arrays are sheets of separate tiles, whose edges never meet.
+TILING = {"shape": "none", "look": "none", "grime": "both"}
+
+
+def generate(
+    prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048, licence: str = "CC0 1.0"
+) -> dict[str, Any]:
+    """Writes the set to ``<prefix>_{shape,look,grime}.png`` with import settings and a provenance record, and
+    describes it."""
+    licence = provenance.validate_licence(licence)
     if tile_pixels not in (64, 128, 256, 512):
         raise AaaError("bad_request", "tile_pixels must be 64, 128, 256 or 512.")
     if grime_pixels not in (256, 512, 1024, 2048, 4096):
@@ -111,7 +122,24 @@ def generate(prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: 
             importer.write_text(settings, encoding="utf-8")
         Image.fromarray(image, "RGBA").save(path)
         written[name] = str(path)
-    return {"ok": True, "seed": seed, "layers": LAYERS, "states": STATES, "tile_pixels": tile_pixels, **written}
+    record = provenance.write_record(
+        prefix,
+        generator="aaa tile-wear",
+        revision=provenance.source_revision(__file__),
+        seed=seed,
+        licence=licence,
+        parameters={"tile_pixels": tile_pixels, "grime_pixels": grime_pixels},
+        files={name: (Path(path), TILING[name]) for name, path in written.items()},
+    )
+    return {
+        "ok": True,
+        "seed": seed,
+        "layers": LAYERS,
+        "states": STATES,
+        "tile_pixels": tile_pixels,
+        **written,
+        "record": str(record),
+    }
 
 
 def tiles(seed: int, pixels: int) -> tuple[np.ndarray, np.ndarray]:

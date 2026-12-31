@@ -13,7 +13,7 @@ from mcp import Client
 from PIL import Image
 from scipy import ndimage
 
-from aaa_platform import cli, mcp_server, scan
+from aaa_platform import cli, mcp_server, provenance, scan
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
@@ -288,7 +288,7 @@ def test_tiling_removes_wrapped_seams_without_blurring_and_shares_one_cut(settin
     ],
 )
 def test_accepted_licences_normalise_cleanly(raw: str, expected: str) -> None:
-    assert scan.validate_licence(raw) == expected
+    assert provenance.validate_licence(raw) == expected
 
 
 @pytest.mark.parametrize(

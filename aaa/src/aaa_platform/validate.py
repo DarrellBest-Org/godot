@@ -9,6 +9,8 @@ file names by exact path or uid (a script may build a path at run time, so this 
 Python also reads the StandardMaterial3D and ORMMaterial3D values in scenes and resources and warns about ones no
 real surface has (material ranges): lit albedo above 1, flat albedo darker than charcoal or brighter than snow,
 part-metal without a texture, flat metal too dark to be metal.
+Generated textures (provenance.py) must have a complete record that matches their bytes, and tile where it says they do
+(texture_seams.py).
 
 Each finding is an issue with a severity: ``error`` fails validation, ``warning`` is reported but passes.
 """
@@ -25,6 +27,7 @@ from typing import Any
 
 from PIL import Image
 
+from aaa_platform import provenance, texture_seams
 from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.godot import Godot, project_files
@@ -116,6 +119,8 @@ class AssetValidator:
         dependencies = self._dependency_issues(roots)
         issues += dependencies["issues"]
         issues += self._unused_issues(project, files, dependencies["used"])
+        generated, generated_issues = self._generated_textures(project, files)
+        issues += generated_issues
         issues.sort(key=lambda issue: (issue.severity != "error", issue.path, issue.kind))
         errors = sum(issue.severity == "error" for issue in issues)
         return {
@@ -124,6 +129,7 @@ class AssetValidator:
             "warnings": len(issues) - errors,
             "issues": [asdict(issue) for issue in issues],
             "scanned": {"files": len(files), "loaded_by_godot": dependencies["scanned"]},
+            "generated": generated,
             "max_texture": max_texture,
             "log": dependencies["log"],
         }
@@ -239,6 +245,44 @@ class AssetValidator:
             )
         return issues
 
+    @staticmethod
+    def _generated_textures(project: Path, files: list[Path]) -> tuple[list[dict[str, Any]], list[Issue]]:
+        """Every generated texture among ``files`` with its seam, and an error for each that has no record, does not
+        match it or does not tile as it says. ``files`` holds whole folders, so a record is there if its images are."""
+
+        def res(path: Path) -> str:
+            return "res://" + path.relative_to(project).as_posix()
+
+        folders, problems = provenance.generated_folders(project)
+        issues = [Issue("error", "bad_provenance", f"res://{provenance.GENERATED_FOLDERS}", text) for text in problems]
+        measured, covered = [], set()
+        for path in files:
+            if not path.name.endswith(provenance.RECORD_SUFFIX):
+                continue
+            textures, problems = provenance.read_record(path)
+            issues += [Issue("error", "bad_provenance", res(path), text) for text in problems]
+            for texture in textures:
+                covered.add(texture.path)
+                seam, found = _check_generated(texture, res(texture.path))
+                issues += found
+                measured.append(
+                    {
+                        "path": res(texture.path),
+                        "record": res(path),
+                        "tiles": texture.tiles,
+                        "seam": {k: round(v, 4) if isinstance(v, float) else v for k, v in asdict(seam).items()}
+                        if seam
+                        else None,
+                    }
+                )
+        for path in files:
+            if path.suffix.lower() not in IMAGE_SUFFIXES or path in covered:
+                continue
+            if any(path.resolve().is_relative_to(folder) for folder in folders):
+                detail = f"generated, but no *{provenance.RECORD_SUFFIX} beside it lists it"
+                issues.append(Issue("error", "missing_provenance", res(path), detail))
+        return measured, issues
+
     def _dependency_issues(self, roots: list[Path]) -> dict[str, Any]:
         project = self.settings.require_project().resolve()
         args = ["res://" + root.relative_to(project).as_posix().removeprefix(".") for root in roots]
@@ -299,6 +343,31 @@ class AssetValidator:
                 continue  # project.godot lists the .translation files Godot makes from it, not the .csv
             issues.append(Issue("warning", "unused", res, "no scene, resource, script or data file uses it"))
         return issues
+
+
+def _check_generated(texture: provenance.GeneratedFile, res: str) -> tuple[texture_seams.Seam | None, list[Issue]]:
+    """A recorded texture's worst seam (None if it does not repeat, or cannot be measured) and what is wrong."""
+    issues = []
+    if provenance.file_sha256(texture.path) != texture.sha256:
+        issues.append(Issue("error", "provenance_mismatch", res, "changed since its record was written"))
+    try:
+        with _any_image_size(), Image.open(texture.path) as image:
+            seam = texture_seams.measure(image, texture.tiles)
+    except (OSError, ValueError, AaaError) as error:
+        if texture.tiles != "none":
+            issues.append(Issue("error", "texture_seam", res, f"its seams cannot be measured: {error}"))
+        return None, issues
+    if seam is not None and seam.ssim < texture_seams.MIN_SEAM_SSIM:
+        issues.append(
+            Issue(
+                "error",
+                "texture_seam",
+                res,
+                f"does not tile: SSIM {seam.ssim:.3f} across the {seam.axis} seam (channel {seam.channel}), "
+                f"needs {texture_seams.MIN_SEAM_SSIM:.2f}",
+            )
+        )
+    return seam, issues
 
 
 def _attribute(pattern: re.Pattern[str], header: str) -> str:

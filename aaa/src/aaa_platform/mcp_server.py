@@ -205,14 +205,14 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 @server.tool()
 async def make_tile_wear(
-    prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048
+    prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048, licence: str = "CC0 1.0"
 ) -> dict[str, Any]:
     """Makes the textures a worn ceramic tile material needs (aaa_render's tile_surface.gdshaderinc): two texture
     arrays of 64 tiles running from sound through chipped, cracked and broken to the bare mortar bed (slope, height,
     glaze; cracks, tone, ceramic, roughness), and a tileable grime map (dirt film, run-off streaks, settlement cracks,
-    pitting). Writes <prefix>_shape.png, _look.png and _grime.png with import settings. Same seed, same bytes; about
-    a minute at the default size."""
-    return await _call(lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels))
+    pitting). Writes <prefix>_shape.png, _look.png and _grime.png with import settings, and <prefix>.provenance.json
+    (generator revision, seed, licence: CC0 or CC BY). Same seed, same bytes; about a minute at the default size."""
+    return await _call(lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels, licence))
 
 
 @server.tool()
@@ -653,7 +653,8 @@ async def measure_loudness(
 async def validate_assets(folders: list[str] | None = None, max_texture: int = 4096) -> dict[str, Any]:
     """Checks the project (or the given res:// folders) for references to files that do not exist, scenes,
     resources and scripts that fail to load (parse errors included), textures with a side over max_texture,
-    VRAM-compressed textures whose sides are not multiples of 4, and .import files whose source is gone. ok is
+    VRAM-compressed textures whose sides are not multiples of 4, .import files whose source is gone, and generated
+    textures without a complete provenance record or with a seam (SSIM under 0.90 where they repeat). ok is
     false when any issue has severity error; warnings are reported but pass. Read-only."""
     return await _call(lambda: platform().validate(folders, max_texture), _project_lock)
 
