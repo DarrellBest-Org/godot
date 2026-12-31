@@ -136,8 +136,11 @@ def _timed(
     return {
         "gpu": gpu,
         "software": software,
-        "adapter_type": "cpu" if software else "discrete",
-        "driver": "1.4.312",
+        "device_type": "cpu" if software else "discrete",
+        "vendor": "AMD" if gpu.startswith("AMD") else "NVIDIA",
+        "api_version": "1.4.312",
+        "driver_info": ["nvidia", "580.95.05"],
+        "engine": "4.7.2-stable (official)",
         "size": [2560, 1440],
         "views": {"grazing": rounds, "low": copy.deepcopy(rounds)},
     }
@@ -159,7 +162,11 @@ def _judged(raw: dict[str, Any], **options: Any) -> dict[str, Any]:
         (_timed([0.5], gpu="llvmpipe", software=True), "cannot_tell"),
         (_timed([0.5], gpu="NVIDIA GeForce RTX 3080 Ti"), "cannot_tell"),
         (_timed([0.5], gpu="NVIDIA GeForce RTX 3080 Laptop GPU"), "cannot_tell"),
-        (_timed([0.5], gpu="NVIDIA GeForce RTX 3080/PCIe/SSE2"), "pass"),
+        (_timed([0.5], gpu="NVIDIA GeForce RTX 3080 bogus"), "cannot_tell"),
+        (_timed([0.5], gpu="NVIDIA GeForce RTX 30800"), "cannot_tell"),
+        (_timed([0.5], gpu="not RTX 3080"), "cannot_tell"),
+        (_timed([0.5], gpu="RTX 3080"), "cannot_tell"),  # no vendor's name for it
+        (_timed([0.5], gpu="NVIDIA RTX 3080"), "pass"),
         (_timed([]), "cannot_tell"),
     ],
 )
@@ -203,14 +210,30 @@ def test_an_incomplete_run_is_never_a_verdict(cost: float) -> None:
         assert silhouette.judge_cost(raw, silhouette.CostConfig(rounds=2))["status"] == "cannot_tell"
 
 
+@pytest.mark.parametrize("cost", [0.5, 1.5])
+@pytest.mark.parametrize("frames", [20.5, 100.0, 19, -100, True, "100", None, float("nan")])
+def test_the_frame_count_is_a_whole_number(cost: float, frames: Any) -> None:
+    raw = _timed([cost, cost])
+    raw["views"]["low"][1]["stock"]["gpu_frames"] = frames
+    assert _judged(raw)["status"] == "cannot_tell"
+
+
 @pytest.mark.parametrize(
     "change",
     [
         {"software": None},
-        {"adapter_type": "virtual"},
-        {"adapter_type": None},
-        {"driver": ""},
-        {"gpu": None},
+        {"software": True},  # contradicts the discrete device
+        {"device_type": "virtual"},
+        {"vendor": "AMD"},  # contradicts the NVIDIA name
+        {"driver_info": None},
+        {"driver_info": []},
+        {"driver_info": ["nvidia"]},
+        {"driver_info": ["nvidia", " "]},
+        *(
+            {key: value}
+            for key in ("gpu", "vendor", "device_type", "api_version", "engine")
+            for value in (None, "", " \t")
+        ),
         {"size": [640, 360]},
         {"size": None},
     ],

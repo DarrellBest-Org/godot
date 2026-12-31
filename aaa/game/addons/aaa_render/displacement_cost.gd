@@ -103,8 +103,9 @@ func _run() -> void:
 	file.store_string(JSON.stringify({
 		"engine": Engine.get_version_info()["string"], "gpu": RenderingServer.get_video_adapter_name(),
 		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
-		"adapter_type": ADAPTERS.get(RenderingServer.get_video_adapter_type(), "other"),
-		"vendor": RenderingServer.get_video_adapter_vendor(), "driver": RenderingServer.get_video_adapter_api_version(), "size": [view.size.x, view.size.y],
+		"device_type": ADAPTERS.get(RenderingServer.get_video_adapter_type(), "other"),
+		"vendor": RenderingServer.get_video_adapter_vendor(), "api_version": RenderingServer.get_video_adapter_api_version(),
+		"driver_info": Array(OS.get_video_adapter_driver_info()), "size": [view.size.x, view.size.y],
 		"material": request["material"], "views": views,
 	}, "\t"))
 	file.close()

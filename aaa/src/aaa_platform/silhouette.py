@@ -12,7 +12,6 @@ wrong, there is no verdict on anything else.
 from __future__ import annotations
 
 import math
-import re
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -38,6 +37,13 @@ STEP_M = 0.002  # the grid of the mesh and of the reference
 DEFAULT_LIMIT_MS = 1.0
 DEFAULT_GPU = "RTX 3080"  # docs/features/README.md, "Reference hardware and frame budget"
 MIN_GPU_FRAMES = 20
+# What each vendor's adapters are called in front of the model, by the vendor names Godot reports. The same rule as
+# the decal gate's (R11): a card is known by its whole name, so nothing may follow the model.
+BRANDS = {
+    "NVIDIA": ("NVIDIA GeForce", "NVIDIA"),
+    "AMD": ("AMD Radeon", "AMD"),
+    "Intel": ("Intel(R) Arc(TM)", "Intel(R)"),
+}
 COST_MATERIAL = "res://materials/cobble_street.tres"  # the deepest relief that ships
 
 
@@ -205,9 +211,14 @@ def judge_cost(raw: Mapping[str, Any], config: CostConfig) -> dict[str, Any]:
 
 
 def _run_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
-    """Why the timings cannot be used at all: no GPU, or not every sample that was asked for."""
-    if raw.get("software") is not False:
-        return f"{raw.get('gpu')} is a software renderer, or the run does not say that it is not: no GPU was timed."
+    """Why the timings cannot be used at all: an unknown source, no GPU, or not every sample that was asked for."""
+    for key in ("gpu", "vendor", "device_type", "api_version", "engine"):
+        if not _text(raw.get(key)):
+            return f"The run does not name its {key}."
+    if raw.get("software") is not (raw["device_type"] == "cpu"):
+        return f"software is {raw.get('software')!r} on a {raw['device_type']} device."
+    if raw["software"]:
+        return f"{raw['gpu']} is a software renderer: no GPU was timed."
     views = raw.get("views") or {}
     if set(views) != set(VIEWS):
         return f"The run must time the views {', '.join(VIEWS)}, got {', '.join(views) or 'none'}."
@@ -220,23 +231,35 @@ def _run_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
                 where = f"{name}, round {number}, {side}"
                 if not _number(sample.get("gpu_total_ms")):
                     return f"{where}: the GPU time is missing, zero or not a number."
-                frames = _number(sample.get("gpu_frames"))
-                if frames is None or frames < MIN_GPU_FRAMES:
-                    return f"{where}: too few frames with GPU timestamps, at least {MIN_GPU_FRAMES} are needed."
+                frames = sample.get("gpu_frames")
+                if not isinstance(frames, int) or isinstance(frames, bool) or frames < MIN_GPU_FRAMES:
+                    return f"{where}: {frames!r} frames with GPU timestamps, at least {MIN_GPU_FRAMES} are needed."
     return None
 
 
 def _device_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
     """Why good timings still say nothing about the bar: another card, or another picture size."""
-    # "RTX 3080" must not match an RTX 3080 Ti or a laptop's RTX 3080, which are other chips.
-    name = re.escape(config.gpu.strip()) + r"(?![0-9])(?!\s*(ti|super|laptop|mobile|max-q|with max-q)\b)"
-    if not re.search(name, str(raw.get("gpu")), re.IGNORECASE):
-        return f"Timed on {raw.get('gpu')}, but the bar is for {config.gpu}."
-    if raw.get("adapter_type") != "discrete" or not raw.get("driver"):
-        return f"The run does not show that {raw.get('gpu')} is a real card: adapter type {raw.get('adapter_type')}."
+    if raw["device_type"] != "discrete" or not _is_model(raw["gpu"], raw["vendor"], config.gpu):
+        return f"Timed on {raw['gpu']} ({raw['vendor']}, {raw['device_type']}), but the bar is for {config.gpu}."
+    driver = raw.get("driver_info")
+    if not isinstance(driver, list) or len(driver) < 2 or not all(_text(part) for part in driver):
+        return f"The GPU driver's name and version are unknown ({driver!r}). On Linux Godot asks lspci and modinfo."
     if list(raw.get("size") or []) != list(DEFAULT_SIZE):
         return f"Timed at {raw.get('size')}, but the bar is for {DEFAULT_SIZE[0]}x{DEFAULT_SIZE[1]}."
     return None
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_model(name: str, vendor: str, model: str) -> bool:
+    """Whether the adapter is this very model from a known vendor, by its whole name: an RTX 3080 Ti or a Laptop GPU
+    is another card. ``model`` may be given with the vendor's brand or without."""
+    brands = BRANDS.get(vendor, ())
+    names = {model, *(f"{brand} {model}" for brand in brands)}
+    known = any(name.startswith(f"{brand} ") for brand in brands)
+    return known and name.lower() in {full.strip().lower() for full in names}
 
 
 def _view_cost(rounds: Sequence[Mapping[str, Any]], limit_ms: float) -> dict[str, Any]:
