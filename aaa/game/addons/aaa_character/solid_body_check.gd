@@ -3,7 +3,7 @@ extends SceneTree
 ## `LimbCollisionSolver3D`: godot --headless --path . -s res://addons/aaa_character/solid_body_check.gd -- <body folder>
 ## Prints "BUILD SOLID <json>": how far apart (mm) their hands and elbows ever are, how deep each got, how deep the pose is,
 ## how far apart what they say of that pose ever is before they work on it, and how far a hand is
-## from a pose that touches nothing, right after `settle()`.
+## from a pose that touches nothing, right after `settle()`. And "BUILD BESIDE <json>": what becomes of upper arms that hang.
 
 const Crowd := preload("res://addons/aaa_character/body_crowd.gd")
 const SEEN: Array[String] = ["LeftLowerArm", "RightLowerArm", "LeftHand", "RightHand", "LeftIndexDistal", "RightIndexDistal"]
@@ -24,6 +24,7 @@ func _run() -> void:
 	for every: int in [1, 2] if report.engine else []:
 		report["every_%d" % every] = await _compare(OS.get_cmdline_user_args()[0], every)
 	print("BUILD SOLID ", JSON.stringify(report))
+	print("BUILD BESIDE ", JSON.stringify(await _beside(OS.get_cmdline_user_args()[0])))
 	quit()
 
 
@@ -109,6 +110,83 @@ func _settled(bodies: Array[AaaBody]) -> float:
 		for i in 2:
 			out = maxf(out, hands[i].distance_to(_at[i]["LeftHand"]))
 	return out
+
+
+## Hanging arms that go to and fro beside the chest. How deep (mm) the lower half of an upper arm is in it as the pose has it
+## and as it is left, how far (degrees) an arm swings out at most and how much that changes with one degree of the pose, and
+## how far the arms of poses that touch nothing are moved. "sleeve": the most swing with room for a sleeve, "off": without
+## any swing, "whole": how deep they are after a frame of everything that works on a skeleton.
+func _beside(folder: String) -> Dictionary:
+	var body := AaaBody.from(folder)
+	root.add_child(body)
+	body.fixed_level = 1
+	body.set_process(false)
+	var rig := body.skeleton
+	var solid := body.solid_body
+	rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_MANUAL
+	solid._find(rig)
+	var out := {"pose_deep": 0.0, "deep": 0.0, "swing": 0.0, "step": 0.0, "sleeve": 0.0, "off": 0.0, "free": 0.0}
+	var last := 0.0
+	for degree in range(-60, 61):
+		_hang(rig, 8.0, degree)
+		out.pose_deep = maxf(out.pose_deep, _beside_deep(body))
+		for way: String in ["swing", "sleeve", "off"]:
+			_hang(rig, 8.0, degree)
+			solid.sleeve = 0.01 if way == "sleeve" else 0.0
+			solid.swing = 0.0 if way == "off" else 1.0
+			var by := _swung(body)
+			out[way] = maxf(out[way], by)
+			if way == "swing":
+				out.step = maxf(out.step, absf(by - last)) if degree > -60 else 0.0
+				last = by
+				out.deep = maxf(out.deep, _beside_deep(body))
+	solid.swing = 1.0
+	solid.sleeve = 0.0
+	for away: float in [30.0, 60.0, 90.0, 150.0]:
+		_hang(rig, away, 0.0)
+		out.free = maxf(out.free, _swung(body))
+	_hang(rig, 8.0, 0.0)
+	rig.skeleton_updated.connect(func() -> void: out.whole = _beside_deep(body))
+	rig.advance(1.0 / 60.0)
+	await process_frame
+	body.free()
+	return out
+
+
+## How far (degrees) the left arm swings out of the chest.
+func _swung(body: AaaBody) -> float:
+	var before := _way(body.skeleton, "Left")
+	body.solid_body._swing(body.skeleton)
+	return rad_to_deg(before.angle_to(_way(body.skeleton, "Left")))
+
+
+## Arms so many degrees away from straight down, and ahead.
+func _hang(rig: Skeleton3D, away: float, ahead: float) -> void:
+	for side: String in ["Left", "Right"]:
+		var arm := rig.find_bone(side + "UpperArm")
+		var rest := rig.get_bone_global_rest(arm)
+		var along := (rig.get_bone_global_rest(rig.find_bone(side + "LowerArm")).origin - rest.origin).normalized()
+		var to := Vector3.DOWN.rotated(Vector3.BACK, deg_to_rad(away if side == "Left" else -away)).rotated(Vector3.LEFT, deg_to_rad(ahead))
+		var above := rig.get_bone_global_pose(rig.get_bone_parent(arm)).basis.get_rotation_quaternion()
+		rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(along, to) * rest.basis.get_rotation_quaternion())
+
+
+func _way(rig: Skeleton3D, side: String) -> Vector3:
+	return rig.get_bone_global_pose(rig.find_bone(side + "LowerArm")).origin - rig.get_bone_global_pose(rig.find_bone(side + "UpperArm")).origin
+
+
+func _beside_deep(body: AaaBody) -> float:
+	var out := 0.0
+	var rig := body.skeleton
+	for solid in body.solid_body._solids:
+		if solid.trunk:
+			var back := rig.get_bone_global_pose(solid.bone).affine_inverse()
+			for side: String in ["Left", "Right"]:
+				var shoulder := rig.get_bone_global_pose(rig.find_bone(side + "UpperArm")).origin
+				for i in 6:
+					var point := shoulder + _way(rig, side) * (0.5 + 0.09 * i)
+					out = maxf(out, body.solid_body._depth(solid, back * point, body.solid_body.forearm[0]))
+	return out * 1000.0
 
 
 func _see(which: int, body: AaaBody) -> void:

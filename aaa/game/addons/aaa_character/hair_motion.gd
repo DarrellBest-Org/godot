@@ -17,6 +17,7 @@ const FROM_COMBED := 128 + 16 + 12  # where in the frame's bytes it says to begi
 const GROWS := 0.3  # seconds in which it begins to move, once it knows what it lies on
 const JUMP := 1.0  # metres in one frame: who goes so far has been put there, and the hair goes along
 const SKIN_BYTES := 64
+const BLOCK := 16  # points for the skin that the shader goes over or leaves out together
 const WIDE := 2048  # strands in a row of the map of their guides, as in hair.gdshader
 
 ## What it slides over. Meshes with a skin go with `skeleton`, others with the node they are on.
@@ -395,11 +396,11 @@ static func _sift(search: Search) -> void:
 				if cells.has(cell) and cells[cell][0].dot(cells[cell][1]) >= place.dot(cells[cell][1]) - 0.002:
 					continue
 				cells[cell] = [place, normal, four, own]
+	var kept := cells.keys().filter(func(cell: Vector3i) -> bool: return not _covered(cells, cell, cells[cell]))
+	var at := PackedVector3Array(kept.map(func(cell: Vector3i) -> Vector3: return cells[cell][0]))
 	var out := StreamPeerBuffer.new()
-	for cell: Vector3i in cells:
-		var one: Array = cells[cell]
-		if _covered(cells, cell, one):
-			continue
+	for i in together(at):
+		var one: Array = cells[kept[i]]
 		_put4(out, one[0], one[3])
 		_put4(out, one[1], 0.0)
 		for k in 4:  # nodes come after the bones
@@ -407,6 +408,37 @@ static func _sift(search: Search) -> void:
 		for k in 4:
 			out.put_float(one[2][k][0])
 	search.skin = out.data_array
+
+
+## Puts points that lie together next to each other, `BLOCK` at a time: the shaders leave out whole blocks that are far away.
+## Halves them across their longest side until that few are left. `at` says where each is; gives their order.
+static func together(at: PackedVector3Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var parts: Array[PackedInt32Array] = [PackedInt32Array(range(at.size()))]
+	while not parts.is_empty():
+		var part: PackedInt32Array = parts.pop_back()
+		if part.size() <= BLOCK:
+			out.append_array(part)
+			continue
+		var room := AABB(at[part[0]], Vector3.ZERO)
+		for i in part:
+			room = room.expand(at[i])
+		var axis := room.get_longest_axis_index()
+		var sorted := []
+		for i in part:
+			sorted.append([at[i][axis], i])
+		sorted.sort()
+		var half := ceili(part.size() / float(2 * BLOCK)) * BLOCK  # only the last block may be smaller
+		var low := PackedInt32Array()
+		var high := PackedInt32Array()
+		for k in sorted.size():
+			if k < half:
+				low.append(sorted[k][1])
+			else:
+				high.append(sorted[k][1])
+		parts.append(high)
+		parts.append(low)
+	return out
 
 
 ## Whether something else is worn just over this, or this is the inside of a hem or a collar.
@@ -586,7 +618,7 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest:
 		first.encode_float(FROM_COMBED, 1.0)
 		_rd.buffer_update(gpu.frame, 0, first.size(), first)
 		_rd.buffer_update(gpu.bones, 0, rest.size(), rest)
-		_dispatch(gpu, [[&"skin", samples], [&"near", _guides * _points], [&"room", _guides * _points], [&"lay", _guides]])
+		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", _guides * _points], [&"room", _guides * _points], [&"lay", _guides]])
 	var after := [[&"clear", _guides * _points], [&"clear", _guides * _points], [&"show", _guides]]
 	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
 	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
@@ -595,9 +627,9 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest:
 		var passes := [[&"place", _guides * _points]]
 		for round in SETTLES:
 			passes.append_array([[&"near", _guides * _points], [&"move", _guides]])
-		_dispatch(gpu, [[&"skin", samples]] + passes + after)
+		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))]] + passes + after)
 	else:
-		_dispatch(gpu, [[&"skin", samples], [&"near", _guides * _points], [&"move", _guides]] + after)
+		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", _guides * _points], [&"move", _guides]] + after)
 
 
 func _build(gpu: Dictionary) -> bool:
@@ -641,7 +673,7 @@ func _build(gpu: Dictionary) -> bool:
 
 ## Buffers for what it slides over, which changes with the clothes.
 func _dress(gpu: Dictionary, skin: PackedByteArray, bones: int, samples: int) -> void:
-	for one: String in ["skin", "bones", "samples"]:
+	for one: String in ["skin", "bones", "samples", "blocks"]:
 		if gpu.has(one):
 			gpu.owned.erase(gpu[one])
 			_rd.free_rid(gpu[one])  # and the sets that use it
@@ -651,7 +683,8 @@ func _dress(gpu: Dictionary, skin: PackedByteArray, bones: int, samples: int) ->
 	gpu.skin = _rd.storage_buffer_create(some.size(), some)
 	gpu.bones = _rd.storage_buffer_create(bones)
 	gpu.samples = _rd.storage_buffer_create(maxi(samples, 1) * 64)
-	for one: String in ["skin", "bones", "samples"]:
+	gpu.blocks = _rd.storage_buffer_create(maxi(ceili(samples / float(BLOCK)), 1) * 16)
+	for one: String in ["skin", "bones", "samples", "blocks"]:
 		gpu.owned.append(gpu[one])
 	gpu.sets = {}
 
@@ -664,11 +697,11 @@ func _dispatch(gpu: Dictionary, passes: Array) -> void:
 		var pipeline: Array = gpu.pipelines[one[0]]
 		if not gpu.sets.has(one[0]):
 			var uniforms: Array[RDUniform] = []
-			for binding in 13:
+			for binding in 14:
 				var uniform := RDUniform.new()
 				uniform.binding = binding
 				uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if binding == 0 else (RenderingDevice.UNIFORM_TYPE_IMAGE if binding in [8, 9] else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER)
-				uniform.add_id(gpu[["frame", "combed", "places", "speeds", "skin", "bones", "samples", "nearest", "turns", "shifts", "friends", "clings", "laid"][binding]])
+				uniform.add_id(gpu[["frame", "combed", "places", "speeds", "skin", "bones", "samples", "nearest", "turns", "shifts", "friends", "clings", "laid", "blocks"][binding]])
 				uniforms.append(uniform)
 			gpu.sets[one[0]] = _rd.uniform_set_create(uniforms, pipeline[0], 0)
 		_rd.compute_list_bind_compute_pipeline(list, pipeline[1])

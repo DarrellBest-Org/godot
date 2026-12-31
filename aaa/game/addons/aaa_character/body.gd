@@ -3,6 +3,7 @@ extends Node3D
 ## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
 
 const CLOTH := 0.008  # metres that arms stay off the body with a sewn garment between them
+const SLEEVE := 0.01  # and how far a loose sleeve hangs from the upper arm
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
@@ -127,6 +128,7 @@ static func from(folder: String, full := false) -> AaaBody:
 	out.skeleton.add_child(out.solid_body)
 	out.wardrobe.taken_off.connect(func(slot: StringName, part: Node3D) -> void:
 		out.cloth_motion.erase(slot)
+		out.solid_body.sleeve = 0.0 if out.cloth_motion.is_empty() else SLEEVE
 		if out._parts.erase(slot):
 			out._worn_meshes.erase(slot)
 			for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
@@ -249,6 +251,7 @@ func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
 	motion.balls = _hands()
 	motion.finest = _show_finest
 	solid_body.gap = maxf(solid_body.gap, CLOTH)
+	solid_body.sleeve = SLEEVE
 	cloth_motion[slot] = motion
 	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
 
@@ -401,6 +404,7 @@ func _process(delta: float) -> void:
 	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
 		_let_work(helper, not last, delta)
 	_let_work(solid_body, not last or not slow, delta)
+	solid_body.swing = move_toward(solid_body.swing, 0.0 if last else 1.0, delta / FADE)
 
 
 ## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.

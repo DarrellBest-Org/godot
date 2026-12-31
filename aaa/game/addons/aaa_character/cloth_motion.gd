@@ -21,7 +21,8 @@ const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
 const ARM: Array[String] = ["Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"]  # in the names of an arm's bones
-const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]
+const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls", "blocks"]
+const BLOCK := 16  # points for the body that the shader goes over or leaves out together
 
 ## The file with its net.
 var net := ""
@@ -324,9 +325,12 @@ static func _sift(search: Search) -> void:
 				cells[cell] = one, room)
 	if search.stop:
 		return
-	for cell: Vector4i in cells:
-		if not _covered(cells, cell, cells[cell]):
-			found.append(cells[cell])
+	var kept := cells.keys().filter(func(cell: Vector4i) -> bool: return not _covered(cells, cell, cells[cell]))
+	for what: int in [TRUNK, LEFT, RIGHT]:  # cloth that does not touch arms has no use for theirs
+		var some := kept.filter(func(cell: Vector4i) -> bool: return cell.w == what)
+		var at := PackedVector3Array(some.map(func(cell: Vector4i) -> Vector3: return cells[cell][0]))
+		for i in AaaHairMotion.together(at):
+			found.append(cells[some[i]])
 	search.samples = found.size() - search.points
 	var used := {}
 	for one: Array in found:
@@ -569,6 +573,7 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amoun
 	if again:
 		passes.append([&"start", points, 0])
 	if samples > 0:
+		passes.append([&"block", ceili(samples / float(BLOCK)), 0])
 		passes.append([&"near", points, 0])
 	for number in range(1, steps + 1):
 		passes.append([&"begin", points, number])
@@ -624,6 +629,11 @@ func _dress(gpu: Dictionary, given: Dictionary, all: int) -> void:
 			_rd.free_rid(gpu[one])  # and the sets that use it
 		gpu[one] = _rd.storage_buffer_create(given[one].size(), given[one]) if given.has(one) else _rd.storage_buffer_create(all * 64)
 		gpu.owned.append(gpu[one])
+	if gpu.has("blocks"):
+		gpu.owned.erase(gpu.blocks)
+		_rd.free_rid(gpu.blocks)
+	gpu.blocks = _rd.storage_buffer_create(maxi(ceili(all / float(BLOCK)), 1) * 16)
+	gpu.owned.append(gpu.blocks)
 	gpu.sets = {}
 
 
