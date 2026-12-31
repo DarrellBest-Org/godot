@@ -12,6 +12,32 @@ included. Record outstanding hardware checks on the relevant issue.
 Status: **done** (built and exercised by a test), **partial**, **open**, **blocked** (with the cause).
 Priorities from the handoff: P0 first slice, P1 production, P2 game-dependent, R research.
 
+## Current implementation and verification priorities (2026-12-31)
+
+This checkpoint supplements the earlier dated snapshots below; it does not replace their evidence.
+The catalogue still has 85 features at an overall rating of 42. GitHub Issues is the live tracker for
+claims, dependencies, acceptance and evidence. Passing a test or improving a screenshot is not the
+same as completing a feature or shipping a game.
+
+| Order | Scope | Current status and next gate |
+|---|---|---|
+| 1 | T7 [#442](https://github.com/DarrellBest-Org/godot/issues/442), custom engine releases | Partial: local custom 4.7.2 .NET builds have been exercised. Pin exact editor/template provenance and verify the supported platform matrix on authorized local machines before any release. Stock Godot is not the substitute; no paid CI. |
+| 2 | G11 [#434](https://github.com/DarrellBest-Org/godot/issues/434), wardrobe | Partial: a T-shirt cut and sewn to the body [#435](https://github.com/DarrellBest-Org/godot/pull/435) merged, with the mesh retention during repeated wardrobe changes fixed and [independently retested](https://github.com/DarrellBest-Org/godot/pull/435#issuecomment-8245148858). A strip of suit at the hem in deep crouches, sharp lap folds when seated and a collar peak remain; cloth motion is tracked in [#432](https://github.com/DarrellBest-Org/godot/issues/432). |
+| 3 | T5 [#443](https://github.com/DarrellBest-Org/godot/issues/443), native performance gate | Partial: feature-specific native measurements exist; the approved reference-hardware baseline, real seeded GPU regression and noisy-run verdict are still owed. Then qualify first-run pipeline hitches (P10) and native scene streaming (G6). |
+| 4 | R14 [#384](https://github.com/DarrellBest-Org/godot/issues/384), terrain | [#309](https://github.com/DarrellBest-Org/godot/pull/309) remains open. The corrected CPU streaming hot paths are measured; matched production-material, steep-terrain, collision and full-game native performance still need proof before approval. |
+| 5 | G11/G12 [#433](https://github.com/DarrellBest-Org/godot/issues/433), digital humans | Body generation, native limb correction, and static hair improvements merged. Hair defaults to quarter density with full strands an explicit close-up choice. Dynamic hair LOD, load latency and a real dressed crowd with hair remain open. |
+| 6 | R4 [#389](https://github.com/DarrellBest-Org/godot/issues/389), probe relighting | Paired test and engine drafts [#359](https://github.com/DarrellBest-Org/godot/pull/359), [#360](https://github.com/DarrellBest-Org/godot/pull/360) have functional evidence; final optimized native street cost is outstanding. |
+| 7 | T1 [#444](https://github.com/DarrellBest-Org/godot/issues/444), agent tooling | Existing headless scene and live gameplay operations are built. A scoped live-editor transaction with undo/redo, authentication, replay receipt and a real Codex acceptance run is open. |
+| 8 | G25 [#382](https://github.com/DarrellBest-Org/godot/issues/382), facial animation | Audio-to-viseme runtime merged with corrected lip closure and targeted native evidence; a distinct rig, independent hand-keyed reference accuracy, capture and cleanup remain open. |
+
+Each priority uses its feature spec's named AAA reference and metric, not a generic quality claim. For
+visual reviews, use the same camera pose/FOV, lighting/exposure, resolution and quality, with licensed
+reference material or a repeatable path-traced comparison where applicable. Inspect actual matched
+in-engine frames and motion, record mismatches and frame-time budgets, and distinguish native GPU from
+software/headless tests. Keep synthetic/reference scene results separate from actual downstream gameplay.
+Feature-specific tests, screenshots, or a faster CPU microbenchmark do not establish a whole-game
+performance improvement. Numerical ratings change only through the normal three-file evidence process.
+
 ## Owner asks added 2026-12-19
 
 - **open, P1** Build the fork's editor and export templates for Linux, Windows and macOS with GitHub
