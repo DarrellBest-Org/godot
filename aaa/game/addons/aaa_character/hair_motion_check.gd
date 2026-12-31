@@ -212,13 +212,16 @@ func _swing(ball: MeshInstance3D) -> Array:
 	for i in rest.size():
 		combed.append(SIZE * Vector3(numbers[4 * i], numbers[4 * i + 1], numbers[4 * i + 2]))
 	var all := PackedVector3Array()
-	var out := {"rest": _furthest(rest, combed), "swing": 0.0, "stretch": 0.0, "inside": 0.0, "touched": 0}
+	var out := {"rest": _furthest(rest, combed), "swing": 0.0, "stretch": 0.0, "inside": 0.0, "touched": 0, "strands_in": [0, 0]}
 	for i in 120:
 		_stand.position.z = 0.1 * sin(TAU * i * STEP)
 		await _frames(1)
 		var now := _places()
 		all.append_array(now)
 		out.swing = maxf(out.swing, _furthest(now, combed))
+		if i % 2 == 0:
+			for with in 2:
+				out.strands_in[with] += _strands_in(with == 1)
 		for p in now.size():
 			var off := (now[p] + _stand.position).distance_to(BALL) - ROUND
 			out.inside = maxf(out.inside, -off * 1000.0)
@@ -325,6 +328,44 @@ func _places() -> PackedVector3Array:
 	var out := PackedVector3Array()
 	for i in numbers.size() / 4:
 		out.append(Vector3(numbers[4 * i], numbers[4 * i + 1], numbers[4 * i + 2]))
+	return out
+
+
+## How many points of the strands that are drawn lie more than half a millimetre in the ball, as hair.gdshader places them:
+## with what their guides say of the skin under them, or without.
+func _strands_in(with_ground: bool) -> int:
+	var gpu: Dictionary = _motion.get("_gpu")
+	var maps := []
+	for map: String in ["turns", "shifts", "grounds"]:
+		maps.append(RenderingServer.get_rendering_device().texture_get_data(gpu[map], 0).to_float32_array())
+	var each := func(map: int, guide: int, at: float) -> Vector4:
+		var i := mini(int(at), int(gpu.points) - 2)
+		var k: int = 4 * (guide * int(gpu.points) + i)
+		var from: PackedFloat32Array = maps[map]
+		return Vector4(from[k], from[k + 1], from[k + 2], from[k + 3]).lerp(Vector4(from[k + 4], from[k + 5], from[k + 6], from[k + 7]), at - i)
+	var shares: Image = (_hair.material_override.get_shader_parameter("guide_shares") as ImageTexture).get_image()
+	var arrays := _hair.mesh.surface_get_arrays(0)
+	var out := 0
+	for v in range(0, arrays[Mesh.ARRAY_VERTEX].size(), 2):
+		var strand := v / (2 * _hair.points)
+		var of := shares.get_pixel(strand % shares.get_width(), strand / shares.get_width())
+		var up := minf(0.001 * floorf(of.a) + 2.0 * fmod(of.a, 1.0) * arrays[Mesh.ARRAY_TEX_UV][v].y, 1.0) * (int(gpu.points) - 1)
+		var place := Vector3.ZERO
+		var ground := Vector4.ZERO
+		var whole := 0.0
+		for share: float in [of.r, of.g, of.b]:
+			var turn: Vector4 = each.call(0, int(share), up)
+			var shift: Vector4 = each.call(1, int(share), up)
+			var much := fmod(share, 1.0)
+			place += much * (Quaternion(turn.x, turn.y, turn.z, turn.w).normalized() * arrays[Mesh.ARRAY_VERTEX][v] + Vector3(shift.x, shift.y, shift.z))
+			ground += much * each.call(2, int(share), up)
+			whole += much
+		place /= whole
+		var way := Vector3(ground.x, ground.y, ground.z)
+		if with_ground and way.length() > 1e-3:
+			var deep := 0.001 + 0.004 * fmod(strand * 0.618034, 1.0) - (way.dot(place) - ground.w) / way.length()
+			place += way.normalized() * maxf(deep, 0.0) * minf(way.length() / whole, 1.0)
+		out += int((_hair.global_transform * place).distance_to(BALL) < ROUND - 0.0005)
 	return out
 
 

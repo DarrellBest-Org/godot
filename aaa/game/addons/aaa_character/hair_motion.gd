@@ -66,6 +66,7 @@ var _all_shares: PackedByteArray  # of every strand in the file, 16 bytes each
 var _shares: ImageTexture  # of those that are built
 var _turns := Texture2DRD.new()
 var _shifts := Texture2DRD.new()
+var _grounds := Texture2DRD.new()
 var _reach: AABB
 var _combed_at: Transform3D  # where the hair was when the skin under it was gone over
 var _size := 1.0  # heads are scaled to fit their bodies; hair moves in metres
@@ -149,6 +150,7 @@ func _let_go() -> void:
 	_gpu = {}
 	_turns = Texture2DRD.new()  # the old ones may still get what is on its way there
 	_shifts = Texture2DRD.new()
+	_grounds = Texture2DRD.new()
 
 
 ## Puts the hair back into its combed shape at the next frame: after a cut in a film, or a jump to somewhere else.
@@ -209,7 +211,7 @@ func _have_read(reading: Guides) -> void:
 	_combed = reading.combed
 	_reach = reading.reach
 	_all_shares = reading.shares
-	_gpu = {"guides": _guides, "points": _points, "at_rest": _combed, "maps": [_turns, _shifts]}
+	_gpu = {"guides": _guides, "points": _points, "at_rest": _combed, "maps": [_turns, _shifts, _grounds]}
 	_deal()
 
 
@@ -318,12 +320,13 @@ func _show(on: bool) -> void:
 		material.set_shader_parameter("guide_shares", _shares)
 		material.set_shader_parameter("guide_turns", _turns)
 		material.set_shader_parameter("guide_shifts", _shifts)
+		material.set_shader_parameter("guide_grounds", _grounds)
 		material.set_shader_parameter("guide_count", _guides)
 		material.set_shader_parameter("guide_points", _points)
 		material.set_shader_parameter("strand_points", _hair.points)
 		_hair.custom_aabb = _hair.mesh.get_aabb().merge(AABB(_hair.mesh.get_aabb().get_center(), Vector3.ZERO).grow(_reach.size.length()))
 	else:
-		for map: String in ["guide_turns", "guide_shifts"]:
+		for map: String in ["guide_turns", "guide_shifts", "guide_grounds"]:
 			material.set_shader_parameter(map, null)
 		_hair.custom_aabb = AABB()
 
@@ -791,17 +794,18 @@ func _build(gpu: Dictionary) -> bool:
 	gpu.speeds = _rd.storage_buffer_create(blank.size(), blank)
 	for one: String in ["nearest", "friends", "clings", "laid"]:
 		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
-	for kind: String in ["turns", "shifts"]:
+	for kind: String in ["turns", "shifts", "grounds"]:
 		var format := RDTextureFormat.new()
 		format.width = gpu.points
 		format.height = gpu.guides
 		format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 		format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 		gpu[kind] = _rd.texture_create(format, RDTextureView.new())
-	for one: String in ["frame", "combed", "places", "speeds", "nearest", "friends", "clings", "laid", "turns", "shifts"]:
+	for one: String in ["frame", "combed", "places", "speeds", "nearest", "friends", "clings", "laid", "turns", "shifts", "grounds"]:
 		gpu.owned.append(gpu[one])
 	gpu.maps[0].texture_rd_rid = gpu.turns
 	gpu.maps[1].texture_rd_rid = gpu.shifts
+	gpu.maps[2].texture_rd_rid = gpu.grounds
 	return true
 
 
@@ -831,11 +835,11 @@ func _dispatch(gpu: Dictionary, passes: Array) -> void:
 		var pipeline: Array = gpu.pipelines[one[0]]
 		if not gpu.sets.has(one[0]):
 			var uniforms: Array[RDUniform] = []
-			for binding in 14:
+			for binding in 15:
 				var uniform := RDUniform.new()
 				uniform.binding = binding
-				uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if binding == 0 else (RenderingDevice.UNIFORM_TYPE_IMAGE if binding in [8, 9] else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER)
-				uniform.add_id(gpu[["frame", "combed", "places", "speeds", "skin", "bones", "samples", "nearest", "turns", "shifts", "friends", "clings", "laid", "blocks"][binding]])
+				uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if binding == 0 else (RenderingDevice.UNIFORM_TYPE_IMAGE if binding in [8, 9, 14] else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER)
+				uniform.add_id(gpu[["frame", "combed", "places", "speeds", "skin", "bones", "samples", "nearest", "turns", "shifts", "friends", "clings", "laid", "blocks", "grounds"][binding]])
 				uniforms.append(uniform)
 			gpu.sets[one[0]] = _rd.uniform_set_create(uniforms, pipeline[0], 0)
 		_rd.compute_list_bind_compute_pipeline(list, pipeline[1])

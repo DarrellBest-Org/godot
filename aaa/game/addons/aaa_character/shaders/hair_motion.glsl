@@ -29,7 +29,8 @@ show = "#define SHOW";
 //         drawn back to that shape, as a whole near the root and bend by bend further out (Han and
 //         Harada, "Real-time Hair Simulation with Efficient Hairstyle Preservation", 2012)
 //   clear takes out what still got into the skin, wherever that is by now
-//   show  how each point has turned and moved from where it was combed: what the other hairs follow
+//   show  how each point has turned and moved from where it was combed: what the other hairs follow; and the skin or cloth
+//         that it is over, which they stay off as well
 
 layout(local_size_x = 64) in;
 
@@ -41,6 +42,7 @@ const float RECOIL = 0.9;
 const float GRAZE = 0.004;  // metres that hair may be combed into the skin: the points that stand for it are no more exact
 const float DEEP = 0.012;  // metres that it may be combed into the head
 const float FAST = 5.0;  // metres a second past the head that hair moves at most
+const float OVER = 0.06;  // metres from skin or cloth at which the hairs around a guide have nothing to do with it any more
 const float CLOSE = 0.02;  // metres over which locks cling to each other
 
 struct Skin {
@@ -82,6 +84,7 @@ layout(set = 0, binding = 12, std430) buffer Laid { vec4 laid[]; };  // the guid
 layout(set = 0, binding = 13, std430) buffer Blocks { vec4 blocks[]; };  // the middle of each and how far it reaches
 layout(set = 0, binding = 8, rgba32f) uniform writeonly image2D turns;
 layout(set = 0, binding = 9, rgba32f) uniform writeonly image2D shifts;
+layout(set = 0, binding = 14, rgba32f) uniform writeonly image2D grounds;  // the way off it; in w how far along that it lies
 
 /** How far a place is off the skin, the way out, and how far the skin goes in this frame.
  * `late` is how much of the frame has gone by. */
@@ -563,6 +566,16 @@ void main() {
 		shown = middle;
 		imageStore(turns, ivec2(i, guide), middle);
 		imageStore(shifts, ivec2(i, guide), vec4((here - turn(middle, rest)) / frame.more.w, 0.0));
+		vec4 ground = vec4(0.0);
+		// Not the head: hair grows out of that, and lies on it as it was combed.
+		if (frame.counts.z > 0 && samples[nearest[from + i][0]].normal.w < 0.5) {
+			vec3 off_way;
+			vec3 goes;
+			float off = off_skin(places[from + i].xyz, nearest[from + i], 1.0, off_way, goes);
+			off_way = turn(back, off_way);
+			ground = vec4(off_way, (dot(off_way, here) - off) / frame.more.w) * (1.0 - smoothstep(0.5 * OVER, OVER, off));
+		}
+		imageStore(grounds, ivec2(i, guide), ground);
 	}
 }
 #endif

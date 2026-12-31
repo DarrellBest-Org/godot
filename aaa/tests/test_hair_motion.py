@@ -132,6 +132,8 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["rest"] < 0.5, "hair that hangs as it was combed stays as it was combed"
     assert report["swing"] > 30.0 and report["stretch"] < 0.1, "it swings and does not stretch"
     assert report["touched"] > 100 and report["inside"] < 2.0, "it lies against the ball, not in it"
+    without, there = report["strands_in"]
+    assert without > 20 and there < 0.1 * without, "nor do the hairs between the guides"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["finest"] == [True, False], "it goes over the finest meshes, once, and gives them back"
     assert report["same"], "the same movement moves it the same way"

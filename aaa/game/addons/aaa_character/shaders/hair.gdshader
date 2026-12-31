@@ -49,11 +49,13 @@ uniform float shadow_lift : hint_range(0.0, 0.1) = 0.012;
 uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
 /** Hair that moves (AaaHairMotion): for each strand the three guides that it goes with and in the fraction their shares, and
- * how each point of a guide has turned (a quaternion) and moved. */
+ * how each point of a guide has turned (a quaternion) and moved, and the skin or cloth under it: the way off that and in w how
+ * far along that way it lies. */
 uniform bool guided = false;
 uniform highp sampler2D guide_shares : filter_nearest, repeat_disable;
 uniform highp sampler2D guide_turns : filter_linear, repeat_disable;
 uniform highp sampler2D guide_shifts : filter_linear, repeat_disable;
+uniform highp sampler2D guide_grounds : filter_linear, repeat_disable;
 uniform float guide_share = 1.0;  // less for hair that is far away: 0 is as it was combed
 uniform int guide_count = 1;
 uniform int guide_points = 1;
@@ -81,6 +83,7 @@ void follow_guides(int number, float up, inout vec3 point, inout vec3 way, inout
 	float at = (up * float(guide_points - 1) + 0.5) / float(guide_points);
 	vec3 place = vec3(0.0);
 	vec4 all = vec4(0.0);
+	vec4 ground = vec4(0.0);
 	float whole = 0.0;
 	for (int k = 0; k < 3; k++) {
 		float share = fract(shares[k]);
@@ -89,12 +92,20 @@ void follow_guides(int number, float up, inout vec3 point, inout vec3 way, inout
 		turn /= max(length(turn), 1e-6);
 		place += share * (turned(turn, point) + textureLod(guide_shifts, uv, 0.0).xyz);
 		all += share * (dot(turn, all) < 0.0 ? -turn : turn);
+		ground += share * textureLod(guide_grounds, uv, 0.0);
 		whole += share;
 	}
 	if (whole <= 0.0) {  // a strand that no guide leads stays as it was combed
 		return;
 	}
-	place = mix(point, place / whole, guide_share);
+	place /= whole;
+	// Its guides stay off skin and clothes, but it may hang deeper than they do. Not all at one height, or a lock lies flat.
+	float over = length(ground.xyz);
+	if (over > 1e-3) {
+		float deep = (0.001 + 0.004 * fract(float(number) * 0.618034)) - (dot(ground.xyz, place) - ground.w) / over;
+		place += ground.xyz / over * max(deep, 0.0) * min(over / whole, 1.0);
+	}
+	place = mix(point, place, guide_share);
 	all = normalize(mix(vec4(0.0, 0.0, 0.0, all.w < 0.0 ? -1.0 : 1.0), all / max(length(all), 1e-6), guide_share));
 	// The light was worked out for hair as it is combed. Hair that has left its place has less over it, on the whole.
 	float gone = smoothstep(0.01, 0.06, distance(place, point));
