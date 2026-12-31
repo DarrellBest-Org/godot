@@ -3,10 +3,10 @@ extends SceneTree
 ##
 ##     godot --path game --script res://addons/aaa_render/material_sheet.gd -- <request.json>
 ##
-## The request: `out` (folder), `panel` (pixels a side), `regions` (name: [u, v, span], from the texture's upper left),
-## `source_region` (the one of them to draw once more from the files as downloaded, before import compresses them),
-## `lights` (name: `direction` towards the sun, `sun`, `sky`) and `materials` (id: `albedo`, `normal`, `arm` as res://
-## paths, and the same as absolute paths under `files`). A panel is one region of the maps on a square facing +Z, seen
+## The request: `out` (folder), `panel` (pixels a side), `lights` (name: `direction` towards the sun, `sun`, `sky`),
+## `materials` (id: `albedo`, `normal`, `arm` as res:// paths, the same as absolute paths under `files`, and `regions`,
+## name: [u, v, span], from the texture's upper left) and `source_region` (the one of the regions to draw once more
+## from the files as downloaded, before import compresses them). A panel is one region of the maps on a square facing +Z, seen
 ## straight on without perspective, so a pixel always covers the same texels. Writes <id>_<light>_<region>.png,
 ## <id>_<light>_source.png and scene.json.
 ## blender_scripts/material_sheet_render.py path-traces the same panels.
@@ -44,10 +44,11 @@ func _run() -> void:
 		_light(stage, request["lights"][light])
 		await _draw(SKY_FRAMES)
 		for id: String in materials:
-			for region: String in request["regions"].keys() + [SOURCE]:
+			var regions: Dictionary = request["materials"][id]["regions"]
+			for region: String in regions.keys() + [SOURCE]:
 				var material: StandardMaterial3D = materials[id][SOURCE if region == SOURCE else ""]
 				(stage["quad"] as MeshInstance3D).material_override = material
-				var at: Array = request["regions"][request["source_region"] if region == SOURCE else region]
+				var at: Array = regions[request["source_region"] if region == SOURCE else region]
 				material.uv1_offset = Vector3(at[0], at[1], 0.0)
 				material.uv1_scale = Vector3(at[2], at[2], 1.0)
 				await _draw(3)

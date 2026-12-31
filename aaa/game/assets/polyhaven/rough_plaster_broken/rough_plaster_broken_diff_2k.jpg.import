@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://by2jcev1wnh5k"
-path.s3tc="res://.godot/imported/rough_plaster_broken_diff_2k.jpg-ba31a6a36cea2ba24e7c98858f10093e.s3tc.ctex"
+path.bptc="res://.godot/imported/rough_plaster_broken_diff_2k.jpg-ba31a6a36cea2ba24e7c98858f10093e.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/rough_plaster_broken/rough_plaster_broken_diff_2k.jpg"
-dest_files=["res://.godot/imported/rough_plaster_broken_diff_2k.jpg-ba31a6a36cea2ba24e7c98858f10093e.s3tc.ctex"]
+dest_files=["res://.godot/imported/rough_plaster_broken_diff_2k.jpg-ba31a6a36cea2ba24e7c98858f10093e.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

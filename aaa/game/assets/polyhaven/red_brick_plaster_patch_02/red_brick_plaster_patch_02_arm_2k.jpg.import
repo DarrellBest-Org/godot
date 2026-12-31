@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ckvku51pgfvif"
-path.s3tc="res://.godot/imported/red_brick_plaster_patch_02_arm_2k.jpg-f9f638f7a26b93f18c4db64634301005.s3tc.ctex"
+path.bptc="res://.godot/imported/red_brick_plaster_patch_02_arm_2k.jpg-f9f638f7a26b93f18c4db64634301005.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/red_brick_plaster_patch_02/red_brick_plaster_patch_02_arm_2k.jpg"
-dest_files=["res://.godot/imported/red_brick_plaster_patch_02_arm_2k.jpg-f9f638f7a26b93f18c4db64634301005.s3tc.ctex"]
+dest_files=["res://.godot/imported/red_brick_plaster_patch_02_arm_2k.jpg-f9f638f7a26b93f18c4db64634301005.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

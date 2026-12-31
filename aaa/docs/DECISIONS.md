@@ -8,6 +8,26 @@ and verification across branches. Link evidence for each revision from the PR. T
 a shared file and preserves the history after a merge. The [migration](https://github.com/DarrellBest-Org/godot/issues/361)
 links the original snapshot and the imported work.
 
+## 2026-12-31: Poly Haven maps are imported in high quality, normal maps are not
+
+Every downloaded map but the normal maps has `compress/high_quality=true` (BPTC, 8 bits a texel) in its tracked `.import`,
+where Godot's default is BC1 (4 bits). With the default, 7 of the 10 materials of `aaa material-sheet` missed SSIM 0.90
+against Cycles with the same maps (#530). The models' maps have it too: they lost as much (34 to 36 dB against their
+files on average, 44 to 49 dB now).
+
+Price, all measured without a GPU: the 129 maps in use take 280 instead of 140 MiB; the pool refers to 123 MiB more, 3 % of
+the 4 GB a scene may take (G5). Importing the 129 maps takes 514 instead of 19 s on 4 cores, once per clone: Godot 4.7 encodes
+BPTC on the CPU only.
+
+Normal maps keep BC5, which already takes 8 bits a texel. High quality made 9 of 10 materials worse in both sunlit
+panels (mean SSIM 0.984 to 0.981 and 0.976 to 0.969) and gained 0.001 under the even sky. The exception is
+`brown_mud_dry`: its overcast panel scores 0.897 with BC5 and 0.908 in high quality, so it alone has it, at 0.006 to 0.007 less
+in the sun. Two steps of the import cost that panel, not BC5 itself: Godot renormalises the mipmaps of normal maps (0.931
+to 0.911), and a headless import encodes with a fast CPU encoder (0.911 to 0.897). Without those, it needs no exception.
+
+Rejected: high quality as the project's default for textures (it would reach every normal map and 2D picture), and
+uncompressed maps (32 bits a texel).
+
 ## 2026-12-19: stock Godot 4.7.2 for milestone 1, platform code under `aaa/`
 The fork's master is 4.9-dev and CONA ships on 4.7.2 .NET. Milestone 1 changes no engine code, so it runs on the
 official 4.7.2 build and lives in `aaa/` beside the engine tree. Engine changes come later, one at a time, each

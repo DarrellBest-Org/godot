@@ -52,7 +52,9 @@ LIGHTS: dict[str, dict[str, Any]] = {
     "overcast": {"direction": [0.0, 0.0, 1.0], "sun": 0.0, "sky": 0.8},
 }
 SHEET, CONTROL, SOURCE, CYCLES = "sheet", "control", "source", "cycles"
-REGIONS = {SHEET: [0.25, 0.25, 0.25], CONTROL: [0.5, 0.5, 0.25]}  # u, v of the upper left corner, and the span
+# u, v of the upper left corner. A material whose sheet region shows too little names its own (``region``).
+REGIONS = {SHEET: (0.25, 0.25), CONTROL: (0.5, 0.5)}
+SPAN = 0.25  # of the maps' width and height, for every region: the texels a pixel stay the same
 PHOTO_LICENSES = ("CC0 1.0", "CC BY 2.0", "CC BY 3.0", "CC BY 4.0")
 
 DEFAULT_LIMIT_MS = 0.5
@@ -108,7 +110,13 @@ class Material:
     maps: dict[str, Path]
     source: str
     license: str
+    region: tuple[float, float] = REGIONS[SHEET]
     photo: Photo | None = None
+
+    @property
+    def regions(self) -> dict[str, list[float]]:
+        """What the renderers draw of the maps: u, v and span."""
+        return {name: [*corner, SPAN] for name, corner in (REGIONS | {SHEET: self.region}).items()}
 
 
 def check_request(panel: int, samples: int, limit: float) -> None:
@@ -121,8 +129,9 @@ def check_request(panel: int, samples: int, limit: float) -> None:
 
 
 def read_sheet(path: Path, project: Path) -> list[Material]:
-    """The sheet's materials: ``{"materials": [{"id": ..., "photo": {...}}]}``, each a Poly Haven material the project
-    has fetched. A photo names its ``file`` (relative to the sheet), ``light``, ``license``, ``author``, ``source``."""
+    """The sheet's materials: ``{"materials": [{"id": ..., "region": [u, v], "photo": {...}}]}``, each a Poly Haven
+    material the project has fetched; ``region`` and ``photo`` are optional. A photo names its ``file`` (relative to
+    the sheet), ``light``, ``license``, ``author`` and ``source``."""
     try:
         entries = json.loads(path.read_text(encoding="utf-8"))["materials"]
         materials = [_material(entry, path.parent, project) for entry in entries]
@@ -151,8 +160,18 @@ def _material(entry: Mapping[str, Any], folder: Path, project: Path) -> Material
         maps={ours: by_kind[theirs] for ours, theirs in MAPS.items()},
         source=str(info["source"]),
         license=str(info["license"]),
+        region=_region(name, entry["region"]) if "region" in entry else REGIONS[SHEET],
         photo=_photo(name, entry["photo"], folder) if "photo" in entry else None,
     )
+
+
+def _region(name: str, corner: Sequence[Any]) -> tuple[float, float]:
+    u, v = (float(value) for value in corner)
+    if not all(0.0 <= value <= 1.0 - SPAN for value in (u, v)):
+        raise AaaError("bad_sheet", f"The region of {name} must lie on its maps: u and v from 0 to {1.0 - SPAN}.")
+    if all(abs(ours - theirs) < SPAN for ours, theirs in zip((u, v), REGIONS[CONTROL], strict=True)):
+        raise AaaError("bad_sheet", f"The region of {name} overlaps its control at {REGIONS[CONTROL]}.")
+    return u, v
 
 
 def _photo(name: str, entry: Mapping[str, Any], folder: Path) -> Photo:
@@ -176,12 +195,12 @@ def request(materials: Sequence[Material], project: Path, panel: int) -> dict[st
     """What both renderers draw."""
     return {
         "panel": panel,
-        "regions": REGIONS,
         "source_region": SHEET,
         "lights": LIGHTS,
         "materials": {
             material.id: {
                 **{map_: "res://" + path.relative_to(project).as_posix() for map_, path in material.maps.items()},
+                "regions": material.regions,
                 "files": {map_: str(path) for map_, path in material.maps.items()},
             }
             for material in materials
@@ -239,6 +258,7 @@ def measure(folder: Path, materials: Sequence[Material], limit: float) -> dict[s
             "photo": _photo_score(folder, material, limit),
             "source": material.source,
             "license": material.license,
+            "regions": material.regions,
             "maps": {map_: {"file": path.name, "sha256": _sha256(path)} for map_, path in material.maps.items()},
         }
     _sheet(folder, results)

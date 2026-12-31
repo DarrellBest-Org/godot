@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/concrete_moss_disp_2k.jpg-a9b6c110c3450fee6d1
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

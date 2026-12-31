@@ -401,3 +401,5 @@ the pool. Pictures with ray tracing off must stay identical when only ray tracin
 
 - Owed on the RTX 3080: `aaa material-sheet --cost` (five material layers at 1440p, 0.5 ms or less).
 - Owed: a CC0 or CC BY photo of the same patch of each of the ten surfaces under one of the sheet's lights.
+- Owed on the RTX 3080, from the high quality import (#530): `aaa baseline check` and `aaa playtest --route --perf` on the pool, which
+  now holds 123 MiB more of texture; the approved frames were taken with the default compression.

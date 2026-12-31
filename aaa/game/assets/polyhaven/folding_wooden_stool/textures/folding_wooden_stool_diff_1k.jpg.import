@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://tvfauvcgahgf"
-path.s3tc="res://.godot/imported/folding_wooden_stool_diff_1k.jpg-261bd8d50b9b6f6f3eb4f2b013f8aa07.s3tc.ctex"
+path.bptc="res://.godot/imported/folding_wooden_stool_diff_1k.jpg-261bd8d50b9b6f6f3eb4f2b013f8aa07.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/folding_wooden_stool/textures/folding_wooden_stool_diff_1k.jpg"
-dest_files=["res://.godot/imported/folding_wooden_stool_diff_1k.jpg-261bd8d50b9b6f6f3eb4f2b013f8aa07.s3tc.ctex"]
+dest_files=["res://.godot/imported/folding_wooden_stool_diff_1k.jpg-261bd8d50b9b6f6f3eb4f2b013f8aa07.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://br77qku8o6oww"
-path.s3tc="res://.godot/imported/rough_wood_arm_1k.jpg-a7c92483eb713302c01c7cf357247dfe.s3tc.ctex"
+path.bptc="res://.godot/imported/rough_wood_arm_1k.jpg-a7c92483eb713302c01c7cf357247dfe.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/rough_wood/rough_wood_arm_1k.jpg"
-dest_files=["res://.godot/imported/rough_wood_arm_1k.jpg-a7c92483eb713302c01c7cf357247dfe.s3tc.ctex"]
+dest_files=["res://.godot/imported/rough_wood_arm_1k.jpg-a7c92483eb713302c01c7cf357247dfe.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

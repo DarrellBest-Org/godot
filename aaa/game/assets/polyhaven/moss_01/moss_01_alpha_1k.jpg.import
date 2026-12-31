@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/moss_01_alpha_1k.jpg-23768aa93b54565d2a4e493a
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

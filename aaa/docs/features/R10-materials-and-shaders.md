@@ -37,7 +37,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - **Stock Godot 4.7.2:** StandardMaterial3D, ORMMaterial3D, visual shaders, stencil, bent normals; improved clearcoat in 4.7.
 - **Ours:** Procedural PBR templates, Poly Haven materials, anti-tiling projection, geometry-driven wear volume (`aaa wear`, `AaaWearVolume`, `wear.gdshaderinc`), worn ceramic tile (`aaa tile-wear`, `tile_surface.gdshaderinc`).
-- **Measured (`aaa material-sheet`, software renderer):** against photos, 0 of 10 can be judged: no licensed photo of the same surfaces is known. Against Cycles with the same maps, 3 of 10 reach 0.9 as imported and 10 of 10 with uncompressed maps, so texture compression is the loss (all 30 panels reach 0.9 with `compress/high_quality`). The cost of five layers is not measured on a GPU yet.
+- **Measured (`aaa material-sheet`, software renderer):** against photos, 0 of 10 can be judged: no licensed photo of the same surfaces is known. Against Cycles with the same maps, 10 of 10 reach 0.9 since the Poly Haven maps are imported in high quality (lowest panel 0.908); 3 of 10 did with Godot's default compression. The cost of five layers is not measured on a GPU yet.
 - **Gap to 100:** Layering, per-asset wear masks, photo-matched SSIM, cost on a GPU.
 
 ## How it gets built

@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bqjwy5wfa3lef"
-path.s3tc="res://.godot/imported/wooden_broom_arm_1k.jpg-38fef0ddd2d78c429d93213c5e8f6ef2.s3tc.ctex"
+path.bptc="res://.godot/imported/wooden_broom_arm_1k.jpg-38fef0ddd2d78c429d93213c5e8f6ef2.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/wooden_broom/textures/wooden_broom_arm_1k.jpg"
-dest_files=["res://.godot/imported/wooden_broom_arm_1k.jpg-38fef0ddd2d78c429d93213c5e8f6ef2.s3tc.ctex"]
+dest_files=["res://.godot/imported/wooden_broom_arm_1k.jpg-38fef0ddd2d78c429d93213c5e8f6ef2.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
