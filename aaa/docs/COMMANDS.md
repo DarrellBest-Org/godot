@@ -3041,7 +3041,9 @@ channels, between the two hole pictures in their middle 32 x 32 px; the test wan
 Whole frames, GPU time and engine-counted video memory: `tests/terrain_matched/run.sh paced <out_dir>` compares the
 terrain with City of No Angels' on the same heights, at 1440p and about 36 m/s. It needs the custom Mono engine, City's
 compiled assembly and its terrain tiles. Setup, results and limits are in
-[its README](../tests/terrain_matched/README.md). There is no whole-frame measurement of the 40 m/s drive yet.
+[its README](../tests/terrain_matched/README.md). Whole frames at a steady 40 m/s, held at 60 frames a second, are in
+[the comparison of 31 December](../tests/terrain_matched/city-2026-12-31/README.md#at-a-steady-40-ms), which needs City's private
+project to repeat.
 
 ## Perception (`addons/aaa_perception`)
 
