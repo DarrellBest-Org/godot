@@ -157,6 +157,8 @@ var _initialized := false
 var _page_image: Image
 var _page_texture: ImageTexture
 var _pool_layers := 0
+var _pool_task := -1
+var _pool_made: Array = []
 var _height_array: Texture2DArray
 var _normal_hole_array: Texture2DArray
 var _weight_a_array: Texture2DArray
@@ -300,7 +302,8 @@ func import_height_image(
 
 
 ## Takes heights in metres, row by row from the west-north corner. With `wait` false the map of the whole terrain is worked out on
-## a worker thread, and the ground shows once it is there (`is_ready()`): for a game that loads terrain while it runs.
+## a worker thread, and the ground shows once it is there (`is_ready()`): for a game that loads terrain while it runs. Call it before
+## the terrain enters the tree then, or it is first set up without heights.
 func import_heights(heights: PackedFloat32Array, width: int, depth: int, cell_size_m: float = 1.0, wait: bool = true) -> void:
 	_wait_all_pending_tasks()
 	_imported_w = width
@@ -1098,6 +1101,11 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	var cam_local := camera_world - global_position
 	var cam_xz := Vector2(cam_local.x, cam_local.z)
 	var cam_moved := is_nan(_last_cam_xz.x) or cam_xz != _last_cam_xz
+	if cam_moved and not is_nan(_last_cam_xz.x):
+		# Seen from outside, the rings over the terrain are wide, and a small step changes nothing in them: a fiftieth of a morph is
+		# left out at most.
+		var away := cam_xz - cam_xz.clamp(terrain_origin, terrain_origin + terrain_size_m())
+		cam_moved = cam_xz.distance_squared_to(_last_cam_xz) > away.length_squared() * 0.000016
 	var bodies_moved := _check_collision_bodies_moved()
 
 	if (
@@ -1111,7 +1119,8 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	):
 		return false
 
-	_last_cam_xz = cam_xz
+	if cam_moved:
+		_last_cam_xz = cam_xz
 	_last_step_clipmap = false
 	_last_step_loads = 0
 	_last_step_unloads = 0
@@ -1191,17 +1200,56 @@ func _allocate_gpu_pool() -> void:
 ## The tiles' texture arrays, with this many layers: slot 0 is "not resident". The full pool is only made when the first tile comes
 ## near, so a terrain that is only seen from afar holds its overview and nothing else.
 func _make_pool(layers: int) -> void:
-	var s := tile_cells + 1
+	_take_pool(_new_pool(tile_cells + 1, layers, ground_material == null), layers)
+
+
+static func _new_pool(s: int, layers: int, weights: bool) -> Array:
+	var pool := [
+		_make_empty_array(s, layers, Image.FORMAT_RF, Color(0.0, 0.0, 0.0, 1.0)),
+		_make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.5, 0.5, 0.0, 0.0)), null, null,
+	]
+	if weights:
+		pool[2] = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(1.0, 0.0, 0.0, 0.0))
+		pool[3] = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.0, 0.0, 0.0, 0.0))
+	return pool
+
+
+func _take_pool(pool: Array, layers: int) -> void:
 	_pool_layers = layers
-	_height_array = _make_empty_array(s, layers, Image.FORMAT_RF, Color(0.0, 0.0, 0.0, 1.0))
-	_normal_hole_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.5, 0.5, 0.0, 0.0))
-	_weight_a_array = null
-	_weight_b_array = null
-	if ground_material == null:
-		_weight_a_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(1.0, 0.0, 0.0, 0.0))
-		_weight_b_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.0, 0.0, 0.0, 0.0))
+	_height_array = pool[0]
+	_normal_hole_array = pool[1]
+	_weight_a_array = pool[2]
+	_weight_b_array = pool[3]
 	if _material != null:
 		_bind_pool()
+
+
+## The full pool, made on a worker thread while the first tiles are read: 10 MB and more took a frame 17 ms.
+func _ask_for_pool() -> void:
+	if _pool_layers > max_gpu_slots or _pool_task >= 0:
+		return
+	var s := tile_cells + 1
+	var layers := max_gpu_slots + 1
+	var weights := ground_material == null
+	_pool_made = []
+	var made := _pool_made
+	_pool_task = WorkerThreadPool.add_task(func() -> void: made.append(_new_pool(s, layers, weights)))
+
+
+## Whether tiles can go into the pool. Takes the one a worker made; with `wait` it is there afterwards.
+func _pool_ready(wait: bool) -> bool:
+	if _pool_task >= 0:
+		if not wait and not WorkerThreadPool.is_task_completed(_pool_task):
+			return false
+		WorkerThreadPool.wait_for_task_completion(_pool_task)
+		_pool_task = -1
+		_take_pool(_pool_made[0], max_gpu_slots + 1)
+		_pool_made = []
+	if _pool_layers <= max_gpu_slots:
+		if not wait:
+			return false
+		_make_pool(max_gpu_slots + 1)
+	return true
 
 
 func _bind_pool() -> void:
@@ -1297,7 +1345,10 @@ func _step_streaming(cam_xz: Vector2, vx: float, vz: float) -> Vector2i:
 
 	# 2. Consume completed WorkerThreadPool tile tasks (up to remaining load budget).
 	_scratch_done.clear()
+	var into_pool := not _pending_tasks.is_empty() and _pool_ready(false)
 	for coord: Vector2i in _pending_tasks:
+		if not into_pool:
+			break
 		var entry: Dictionary = _pending_tasks[coord]
 		if bool(entry["done"]) or WorkerThreadPool.is_task_completed(int(entry["task_id"])):
 			_scratch_done.append(coord)
@@ -1490,6 +1541,7 @@ func _has_edited_neighbor(coord: Vector2i) -> bool:
 
 
 func _launch_tile_task(coord: Vector2i) -> void:
+	_ask_for_pool()
 	var tile := _acquire_tile(coord)
 	var t_cells := tile_cells
 	var c_size := cell_size
@@ -1507,6 +1559,10 @@ func _launch_tile_task(coord: Vector2i) -> void:
 
 
 func _wait_all_pending_tasks() -> void:
+	if _pool_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_pool_task)
+		_pool_task = -1
+		_pool_made = []
 	if _overview_task >= 0:
 		_wait_overview()
 		if _initialized:
@@ -1723,8 +1779,7 @@ static func _eval_source(
 
 
 func _upload_tile(tile: Tile, slot: int) -> void:
-	if _pool_layers <= max_gpu_slots:
-		_make_pool(max_gpu_slots + 1)
+	_pool_ready(true)
 	var s := tile.samples
 	if tile.height_bytes.size() != s * s * 4:
 		tile.height_bytes = tile.heights.to_byte_array()
