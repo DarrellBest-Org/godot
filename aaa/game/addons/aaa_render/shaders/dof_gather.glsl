@@ -8,7 +8,8 @@
 // Behind the focus: a pixel collects no wider than its own blur (what is farther only shows where the pixel's own
 // surface ends) and only from what is also behind the focus, so an object in focus never bleeds into it.
 // In front: the collected coverage is an opacity, 0.5 at a blurred object's edge, laid over the rest. What such an
-// object hides near its edge shows through in a real lens, but was never drawn: its surroundings stand in ("fill").
+// object hides near its edge shows through in a real lens, but was never drawn: dof_flood and dof_fill stand in for
+// it, starting from the cells marked here as visible.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -23,7 +24,7 @@ layout(std430, set = 0, binding = 5) restrict readonly buffer Kernel {
 } kernel;
 layout(rgba16f, set = 0, binding = 6) uniform restrict writeonly image2D far_blur; // colour, 1 where valid
 layout(rgba16f, set = 0, binding = 7) uniform restrict writeonly image2D near_blur; // premultiplied, opacity
-layout(rgba16f, set = 0, binding = 8) uniform restrict writeonly image2D near_fill; // colour, 1 where valid
+layout(rgba16f, set = 0, binding = 8) uniform restrict writeonly image2D flood; // dof_flood's starting point
 
 layout(push_constant, std430) uniform Params {
 	vec2 half_size;
@@ -36,6 +37,9 @@ layout(push_constant, std430) uniform Params {
 
 const int MAX_RINGS = 8;
 const float SHARP = 0.25; // half-resolution pixels: a smaller blur is not in the layers
+// The least share of a cell that must show what is behind the near layer for its colour to stand in elsewhere. Below
+// this a cell can consist of resolved edge pixels alone, which hold some of the near object's colour.
+const float VISIBLE = 0.499;
 
 vec2 squeeze; // half the distance between the two rims that clip the aperture here
 float before[MAX_RINGS + 2]; // weight of all rings inside ring i
@@ -107,14 +111,12 @@ vec4 gather_far(vec2 uv, float own) {
 	return sum.a > 0.0 ? vec4(sum.rgb / sum.a, 1.0) : vec4(0.0);
 }
 
-void gather_near(vec2 uv, float own, float widest, out vec4 near, out vec4 fill) {
+vec4 gather_near(vec2 uv, float own, float widest) {
 	int rings = clamp(int(ceil(widest)), 1, params.rings);
 	float spacing = widest / float(rings);
 	float level = level_of(spacing);
 	measure_rings(rings);
-	near = vec4(0.0);
-	vec4 around = vec4(0.0);
-	float open = 0.0;
+	vec4 near = vec4(0.0);
 	for (int i = 0; i < taps_of(rings); i++) {
 		vec4 tap = kernel.taps[i];
 		float a = aperture(tap);
@@ -128,23 +130,11 @@ void gather_near(vec2 uv, float own, float widest, out vec4 near, out vec4 fill)
 			float reach = radius.y / max(radius.w, 1e-7) / spacing;
 			near += front * (a * a * covers(reach, tap.z) / spread_over(reach, rings));
 		}
-		if (own > 0.0) {
-			vec4 rest = textureLod(focus_layer, at, detail) + textureLod(far_layer, at, detail);
-			float closeness = 1.0 / (1.0 + tap.z * tap.z);
-			around += rest * (a * a * closeness);
-			open += rest.a * a * a;
-		}
 	}
 	if (near.a > 1.0) {
 		near /= near.a;
 	}
-	fill = vec4(0.0);
-	if (own > 0.0) {
-		// Deep inside a near object nothing else is in reach, and whatever its opacity lacks is itself.
-		vec3 itself = near.rgb / max(near.a, 1e-4);
-		float known = clamp(4.0 * open / before[rings + 1], 0.0, 1.0);
-		fill = vec4(mix(itself, around.rgb / max(around.a, 1e-4), around.a > 1e-4 ? known : 0.0), 1.0);
-	}
+	return near;
 }
 
 void main() {
@@ -164,12 +154,12 @@ void main() {
 		far = gather_far(uv, max(radius.x / max(radius.z, 1e-7), SHARP));
 	}
 	vec4 near = vec4(0.0);
-	vec4 fill = vec4(0.0);
 	float widest = texelFetch(tiles, cell / params.tile, 0).x;
 	if (widest > 0.0) {
-		gather_near(uv, front > 0.0 ? max(radius.y / max(radius.w, 1e-7), SHARP) : 0.0, max(widest, SHARP), near, fill);
+		near = gather_near(uv, front > 0.0 ? max(radius.y / max(radius.w, 1e-7), SHARP) : 0.0, max(widest, SHARP));
 	}
 	imageStore(far_blur, cell, far);
 	imageStore(near_blur, cell, near);
-	imageStore(near_fill, cell, fill);
+	float visible = behind + texelFetch(focus_layer, cell, 0).a;
+	imageStore(flood, cell, vec4(0.0, 0.0, visible >= VISIBLE ? 1.0 : 0.0, 0.0));
 }

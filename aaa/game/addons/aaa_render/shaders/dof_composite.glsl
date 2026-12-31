@@ -6,7 +6,7 @@ msaa = "#define MSAA";
 #[compute]
 #version 450
 #VERSION_DEFINES
-// Depth of field, pass 8: the half-resolution blur laid back into the full frame, by each pixel's own blur. A pixel in
+// Depth of field, pass 10: the half-resolution blur laid back into the full frame, by each pixel's own blur. A pixel in
 // focus with nothing blurred in front of it is not written at all.
 
 #include "dof.glslinc"

@@ -299,10 +299,9 @@ def test_the_command_exits_by_the_verdict(
 @pytest.mark.godot
 @pytest.mark.render
 @pytest.mark.blender
-def test_edges_in_focus_match_cycles_and_near_ones_do_not_yet(settings: Settings, tmp_path: Path) -> None:
-    """The fixture works at every edge, and shows today's shortfall: what a near object hides was never drawn, and the
-    smear that stands in for it inside the object's outline is not what a lens shows. A better fill will change the
-    last two lines."""
+def test_every_edge_matches_cycles(settings: Settings, tmp_path: Path) -> None:
+    """The fixture works at every edge and the effect passes there. With a smear of the surroundings for what a near
+    object hides, instead of the nearest visible background, the inside of the near edges is at 0.19 and fails."""
     out = Path(os.environ.get("AAA_DOF_EDGES_OUT") or tmp_path / "dof_edges")
     cost = dof_edges.CostConfig(rounds=1, seconds=0.1)
     report = Platform(settings).dof_edges(size=(640, 360), samples=64, points=64, cost=cost, out=str(out))
@@ -311,11 +310,8 @@ def test_edges_in_focus_match_cycles_and_near_ones_do_not_yet(settings: Settings
     for name, region in regions.items():
         assert region["problems"] == [], name
         assert region["flip"]["accumulation"] <= 0.06, name
+        assert region["status"] == "pass", (name, region["flip"])
+    for name in ("near_bar", "near_card"):
+        assert regions[name]["ours_inside"] <= 0.14, name
     if report["cost"]["software"]:
         assert report["cost"]["status"] == "cannot_tell"
-    for name in ("bar_bar", "bar_card"):
-        assert regions[name]["status"] == "pass", name
-    for name in ("near_bar", "near_card"):
-        assert (
-            regions[name]["status"] == "fail" and regions[name]["ours_outside"] <= LIMIT < regions[name]["ours_inside"]
-        )

@@ -61,7 +61,7 @@ review), 2 usage error or missing tool.
 | `aaa ghost-trail [--speed PX] [--mode off\|taa\|fxaa\|smaa ...] [--alpha] [--out DIR]` | GHOST in pixels on the anti-aliasing test scene: a 4 px bar slides over a board of 3 px stripes at `--speed` pixels a frame (0-16, default 8; it always ends 30 % right of centre), once per mode (default all); each mode's last moving frame is compared with the same pose after 60 still frames. `trail_px`: how far behind the bar the difference reaches (its farthest column, columns averaged over the bar's height, smoothed over 6 px, above 0.02), `trail_frames` = that over the speed, `trail_mean_difference`. `--alpha`: a transparent bar (Godot draws no motion vectors for it). Needs a renderer |
 | `aaa motion-blur [--case object\|cross\|pan\|foreground\|still\|cut\|camera_off\|object_off ...] [--mode off\|msaa\|taa\|fsr2 ...] [--speed PX] [--shutter DEG] [--samples N] [--out DIR]` | `AaaMotionBlur` against the truth: test scenes moving at `--speed` pixels a frame (0-64, default 32), drawn in the same frame with and without the effect, next to the mean in linear light of 32 poses over the open shutter. Per case and mode: `error` and `error_without` (mean linear difference and FLIP from the truth), their `error_ratio` (below 1: the blur helps), `ghost` (pixels past the true smear's end, median and 5th/95th percentile over rows and both sides; negative: cut short) with `ghost_without`, `plate_max_change` (a plate fixed to a panning camera, 8-bit steps), `halo` and `halo_without` (linear difference from the truth in the 16 px beside that plate) and `max_change` for `still`, `cut`, `camera_off` and `object_off` (0 wanted). Needs a renderer |
 | `aaa dof [--case ramp\|lamps\|bar\|near\|ground ...] [--mode off\|msaa2\|msaa\|taa ...] [--f-stop N] [--points N] [--out DIR]` | `AaaDepthOfField` against the truth: the scene in `slices/dof` drawn sharp, with the effect, with Godot's own depth of field (high quality, circle, same blur at infinity) and as the mean in linear light of `--points` (256) sharp pictures from all over the lens. Per case and mode: `error` (mean linear difference clipped at white, and FLIP), `discs` (diameter, light and evenness of eight lamps, next to the thin-lens `formula` and the truth's), `halo` (light beside a dark bar in focus, as a share of the truth's), `focus_max_change`. `extras`: off at f-stop 0 and strength 0, autofocus, blades, cat's eyes, clamp. Writes PNGs, a `*_sheet.png` per case and mode (sharp, Godot's; ours, truth) and `report.json`. Needs a renderer; about 2.5 minutes on llvmpipe |
-| `aaa dof-edges [--resolution WxH] [--samples N] [--points N] [--limit-flip F] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Holds `AaaDepthOfField` to P5's bar at four edges between sharp and blurred things: mean FLIP of 0.10 or less against a Blender Cycles render with the same camera, focus and f-stop. `--cost` also times the effect at 1440p HIGH. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 75 s at 1280x720 on llvmpipe. **Fails today** at the two edges blurred in front of the focus, see "Depth of field" |
+| `aaa dof-edges [--resolution WxH] [--samples N] [--points N] [--limit-flip F] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Holds `AaaDepthOfField` to P5's bar at four edges between sharp and blurred things: mean FLIP of 0.10 or less against a Blender Cycles render with the same camera, focus and f-stop. `--cost` also times the effect at 1440p HIGH. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 75 s at 1280x720 on llvmpipe. See "Depth of field" |
 | `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
@@ -2366,19 +2366,20 @@ before AaaMotionBlur and AaaLens. Forward+ only; an orthographic camera is left 
   `max_blur` (largest radius, share of the frame's height). `debug_view` shows near, far and in focus.
 
 Passes: focus (1 pixel) -> setup (half resolution, split into behind, in front and in focus, each premultiplied) ->
-shrink -> near blur per tile, spread across then down -> gather -> composite. A pixel behind the focus collects only from
+shrink -> near blur per tile, spread across then down -> gather -> flood (the nearest visible cell to each one a near
+object hides, by jump flooding) -> fill -> composite. A pixel behind the focus collects only from
 what is also behind it, so an object in focus leaves no halo. What is in front of the focus is collected with an opacity
 and laid over the rest. Taps read the shrunken layer that covers the gap between them, so there is no noise. Transparent
 surfaces have no depth and blur as what is behind them.
 
-`aaa dof` at 85 mm, f/1.4, focused at 2 m, 640x360, MSAA 4x, llvmpipe, 2026-12-22. Mean linear error against 256 points on
+`aaa dof` at 85 mm, f/1.4, focused at 2 m, 640x360, MSAA 4x, llvmpipe, 2026-12-31. Mean linear error against 256 points on
 the lens (FLIP in brackets):
 
 | Case | No blur | Godot's own | `AaaDepthOfField` |
 |---|---|---|---|
-| cards from 1.2 to 12 m | 0.0836 (0.397) | 0.0133 (0.125) | 0.0082 (0.086) |
+| cards from 1.2 to 12 m | 0.0836 (0.397) | 0.0133 (0.125) | 0.0081 (0.085) |
 | dark bar in focus, bright wall behind | 0.0689 (0.249) | 0.0058 (0.044) | 0.0034 (0.028) |
-| blurred bar in front of a card in focus | 0.0144 (0.081) | 0.0092 (0.048) | 0.0020 (0.021) |
+| blurred bar in front of a card in focus | 0.0144 (0.081) | 0.0092 (0.048) | 0.0015 (0.017) |
 | floor through the focus | 0.0501 (0.217) | 0.0092 (0.080) | 0.0059 (0.054) |
 | small bright lamps | 0.0172 (0.025) | 0.0105 (0.027) | 0.0069 (0.020) |
 
@@ -2392,8 +2393,8 @@ the lens (FLIP in brackets):
   half-resolution pixel at this quality with the lens-like curve (from its source: radius 32, step 0.5), against at most
   91 here with 2 to 4 reads each. No GPU time has been measured for either.
 
-What a near object hides was never drawn: its surroundings are smeared in, which is the largest error left in the third
-case. Pictures: `docs/images/depth-of-field-vs-truth.jpg`; `depth-of-field-pool.jpg` (pool views 2 and 5 on LOW, without and
+What a near object hides was never drawn. The nearest background that is visible stands in for it: right for anything
+that goes on behind the object, wrong where something starts or ends there. Pictures: `docs/images/depth-of-field-vs-truth.jpg`; `depth-of-field-pool.jpg` (pool views 2 and 5 on LOW, without and
 with a 100 mm f/2 lens's blur and autofocus: the views' own 68 degree lens would show almost none). The scene opens as
 `slices/dof/dof.tscn`.
 
@@ -2417,11 +2418,12 @@ is wrong the edge is `cannot_tell`. The accumulated picture is only that control
 |---|---|---|---|
 | `bar_bar`: dark bar in focus, bright wall behind | 0.012 | 0.017 | 0.272 |
 | `bar_card`: card in focus, patterned wall behind | 0.050 | 0.020 | 0.171 |
-| `near_bar`: bar at 1.2 m, wall in focus | **0.120, fail** | 0.036 | 0.408 |
-| `near_card`: card at 1.4 m, wall in focus | **0.124, fail** | 0.035 | 0.249 |
+| `near_bar`: bar at 1.2 m, wall in focus | 0.078 | 0.036 | 0.408 |
+| `near_card`: card at 1.4 m, wall in focus | 0.075 | 0.035 | 0.249 |
 
-The near edges fail inside the object's outline (0.197 and 0.194; outside it is 0.064 and 0.059). A lens sees through a
-blurred rim to what is behind it, which was never drawn, and the effect puts a smear of the surroundings there.
+At 2560x1440 the near edges are at 0.076 and 0.069. Most of what is left lies inside the object's outline (0.108 and 0.102
+at 720p; outside it is 0.057 and 0.050): a lens sees through a blurred rim to what is behind it, which was never drawn.
+The nearest visible background stands in. A smear of the surroundings, used before, gave 0.120 and 0.124.
 
 ![Edges against Cycles](images/depth-of-field-edges.jpg)
 
