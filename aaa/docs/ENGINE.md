@@ -8,8 +8,8 @@ GitHub Actions (`.github/workflows/aaa_engine.yml`) and a local machine run the 
 ## Why a pinned ref
 
 The fork's master is upstream's 4.9-dev. CONA ships on 4.7.2 .NET, so the editor is built from the
-`4.7.2-stable` tag until a move is tested on CONA. Engine patches (milestone 5) will go on a branch cut from
-that tag; the workflow takes any ref.
+`4.7.2-stable` tag until a move is tested on CONA. Engine patches are on `aaa/4.7`, a branch
+cut from that tag; the workflow takes any ref.
 
 ## Current build status (2026-12-31)
 

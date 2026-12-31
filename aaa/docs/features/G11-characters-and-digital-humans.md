@@ -59,5 +59,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 Next steps, in order:
 
 1. Motion vectors for the moving face, GPU time
-2. Bodies; hair closer to the path tracer
+2. Hair closer to the path tracer; dressed-crowd budget ([#433](https://github.com/DarrellBest-Org/godot/issues/433))
 3. Evaluate OpenRigLogic in Godot
