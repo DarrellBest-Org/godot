@@ -9,13 +9,18 @@ leaks, over-bright ambient, wrong sun-to-sky balance.
 matching their median brightness, so a global exposure difference does not count, only where light is
 distributed differently. Both frames are tonemapped (AgX in both engines), so the stops are display stops,
 which is close to scene stops in the mid-tones and compresses highlights.
+
+Matching the medians also hides a frame that is too dark or too bright everywhere. When both exposures are
+known, the report therefore adds the same grid at equal exposure, and ``acceptance`` holds that grid against
+the 0.5 stop limit of baked light (docs/features/R2-baked-global-illumination.md).
 """
 
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -30,6 +35,10 @@ BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "referenc
 DEFAULT_GRID = (6, 8)  # rows, columns
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 FLOOR = 1e-3  # linear luminance below which a pixel counts as black (keeps log2 finite)
+WHITE = 0.995  # linear luminance above which a pixel counts as clipped (sRGB 255)
+REGION_LIMIT_STOPS = 0.5  # R2: every region within this of Cycles at equal exposure
+MAX_OUT_OF_RANGE = 0.5  # a region with a larger share of black or clipped pixels than this cannot be measured
+Exposures = tuple[float | None, float | None]
 
 
 def to_linear(image: Image.Image, size: tuple[int, int]) -> np.ndarray:
@@ -38,13 +47,92 @@ def to_linear(image: Image.Image, size: tuple[int, int]) -> np.ndarray:
     return np.where(pixels <= 0.04045, pixels / 12.92, ((pixels + 0.055) / 1.055) ** 2.4)
 
 
+def _region_means(stops: np.ndarray, grid: tuple[int, int]) -> np.ndarray:
+    """Mean of each grid cell, as a rows by columns array."""
+    rows, cols = grid
+    height, width = stops.shape
+    return np.array(
+        [
+            [
+                stops[
+                    row * height // rows : (row + 1) * height // rows, col * width // cols : (col + 1) * width // cols
+                ].mean()
+                for col in range(cols)
+            ]
+            for row in range(rows)
+        ],
+        dtype=np.float64,
+    )
+
+
+def _calibration(exposures: Exposures | None) -> tuple[tuple[float, float] | None, str]:
+    """The (game, reference) exposures when both are usable multipliers, else None and what is wrong with them."""
+    if exposures is None:
+        return None, "The exposures of the two frames were not given."
+    usable: list[float] = []
+    for name, value in zip(("game", "reference"), exposures, strict=True):
+        if isinstance(value, bool) or not isinstance(value, int | float) or not (math.isfinite(value) and value > 0):
+            return None, f"The {name} exposure must be a finite number above 0, got {value!r}."
+        usable.append(float(value))
+    return (usable[0], usable[1]), ""
+
+
+class RegionStops(NamedTuple):
+    """Rows by columns arrays, one value per region, with both frames at the same exposure."""
+
+    signed: np.ndarray  # mean stops, positive where the game is brighter
+    absolute: np.ndarray  # mean of the stops' size: errors in both directions add up instead of cancelling
+    unreadable: np.ndarray  # share of pixels black or clipped in either frame, where no difference can be read
+
+
+def _equal_exposure(
+    game_luma: np.ndarray, reference_luma: np.ndarray, exposures: tuple[float, float], grid: tuple[int, int]
+) -> RegionStops:
+    """The lighting difference of each region, apart from how each frame was exposed."""
+    game, reference = game_luma.astype(np.float64), reference_luma.astype(np.float64)
+    stops = np.log2(np.maximum(game, FLOOR)) - np.log2(np.maximum(reference, FLOOR))
+    stops -= math.log2(exposures[0]) - math.log2(exposures[1])
+    unreadable = (np.minimum(game, reference) < FLOOR) | (np.maximum(game, reference) > WHITE)
+    return RegionStops(
+        _region_means(stops, grid),
+        _region_means(np.abs(stops), grid),
+        _region_means(unreadable.astype(np.float64), grid),
+    )
+
+
+def _acceptance(regions: RegionStops | None, problem: str, framing: dict[str, Any]) -> dict[str, Any]:
+    """Whether every region is within the limit. Anything that makes the numbers unusable gives ``unavailable``,
+    never ``pass``. The limit is on the unrounded signed means, so 0.504 does not pass as 0.5."""
+    status, reasons = "pass", []
+    if regions is None:
+        status, reasons = "unavailable", [problem]
+    if not framing["aligned"]:
+        status = "unavailable"
+        reasons.append("The two frames do not show the same view (framing.aligned is false).")
+    if regions is not None and status == "pass":
+        readable = regions.unreadable <= MAX_OUT_OF_RANGE
+        over = readable & (np.abs(regions.signed) > REGION_LIMIT_STOPS + 1e-6)  # the limit itself passes
+        if over.any():
+            status, reasons = "fail", [f"{int(over.sum())} of {over.size} regions are over the limit."]
+        elif not readable.all():
+            status = "unavailable"
+            where = ", ".join(f"({row}, {col})" for row, col in np.argwhere(~readable))
+            reasons = [f"Mostly black or clipped pixels in region (row, col) {where}: no difference can be read there."]
+    return {
+        "metric": "equal_exposure_cells",
+        "limit_stops": REGION_LIMIT_STOPS,
+        "status": status,
+        "reasons": reasons,
+    }
+
+
 def lighting_gap(
     game: Path,
     reference: Path,
     out: Path | None = None,
     grid: tuple[int, int] = DEFAULT_GRID,
     caption: str = "",
-    exposures: tuple[float, float] | None = None,
+    exposures: Exposures | None = None,
 ) -> dict[str, Any]:
     """Region-by-region brightness difference of the game's frame against the reference, in stops.
 
@@ -53,7 +141,12 @@ def lighting_gap(
     and ``gap.json`` into ``out`` when given.
 
     ``exposures`` (game, reference), as linear multipliers, turns the overall ratio into stops at equal
-    exposure: what the lighting itself does, apart from how each frame was exposed. The report's ``framing``
+    exposure: what the lighting itself does, apart from how each frame was exposed. It also adds the grid at equal
+    exposure: ``equal_exposure_cells``, its largest region in ``equal_exposure_worst``, the mean size of the
+    difference in each region in ``equal_exposure_abs_cells``, and ``equal_exposure_gap.png``. ``acceptance``
+    says whether every signed region is within ``REGION_LIMIT_STOPS``: ``pass``, ``fail``, or ``unavailable`` with
+    the reasons when an exposure is missing or invalid, the framing differs or a region is mostly black or
+    clipped. The report's ``framing``
     says whether the two frames show the same view (see ``framing_offset``); a gap measured on misaligned
     frames is partly misalignment.
     """
@@ -65,6 +158,8 @@ def lighting_gap(
         raise AaaError("bad_grid", f"The grid needs at least one row and column, got {rows}x{cols}.")
     with Image.open(reference) as image:
         size = image.size
+        if rows > size[1] or cols > size[0]:
+            raise AaaError("bad_grid", f"A {rows}x{cols} grid has empty regions in a {size[0]}x{size[1]} frame.")
         reference_rgb = to_linear(image, size)
     with Image.open(game) as image:
         game_rgb = to_linear(image, size)
@@ -77,16 +172,7 @@ def lighting_gap(
     scale = reference_median / game_median
     stops = np.log2((game_luma * scale + FLOOR) / (reference_luma + FLOOR))
 
-    height, width = stops.shape
-    cells: list[list[float]] = []
-    for row in range(rows):
-        y0, y1 = row * height // rows, (row + 1) * height // rows
-        cells.append(
-            [
-                round(float(stops[y0:y1, col * width // cols : (col + 1) * width // cols].mean()), 2)
-                for col in range(cols)
-            ]
-        )
+    cells: list[list[float]] = [[round(float(value), 2) for value in line] for line in _region_means(stops, grid)]
     flat = sorted(
         ((value, row, col) for row, line in enumerate(cells) for col, value in enumerate(line)),
         key=lambda item: -abs(item[0]),
@@ -114,17 +200,35 @@ def lighting_gap(
         "tint": {"game": tint(game_rgb), "reference": tint(reference_rgb)},
         "framing": framing_offset(game, reference, size),
     }
-    if exposures is not None:
-        game_exposure, reference_exposure = exposures
+    calibration, problem = _calibration(exposures)
+    regions: RegionStops | None = None
+    if calibration is not None:
+        game_exposure, reference_exposure = calibration
         report["exposures"] = {"game": game_exposure, "reference": reference_exposure}
         # Overall stops with both frames at the same exposure: negative means the game's lighting is darker.
         report["equal_exposure_stops"] = round(
             float(np.log2(game_median / reference_median) - np.log2(game_exposure / reference_exposure)), 2
         )
+        regions = _equal_exposure(game_luma, reference_luma, calibration, grid)
+        report["equal_exposure_cells"] = [[round(float(value), 3) for value in line] for line in regions.signed]
+        report["equal_exposure_abs_cells"] = [[round(float(value), 3) for value in line] for line in regions.absolute]
+        row, col = (int(index) for index in np.unravel_index(np.abs(regions.signed).argmax(), regions.signed.shape))
+        value = report["equal_exposure_cells"][row][col]
+        report["equal_exposure_worst"] = {
+            "row": row,
+            "col": col,
+            "stops": value,
+            "game": "brighter" if value > 0 else "darker" if value < 0 else "equal",
+        }
+    report["acceptance"] = _acceptance(regions, problem, report["framing"])
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         report["side_by_side"] = str(_side_by_side(game, reference, size, out / "side_by_side.png"))
         report["heatmap"] = str(_heatmap(game, size, cells, out / "gap.png"))
+        if regions is not None:
+            report["equal_exposure_heatmap"] = str(
+                _heatmap(game, size, report["equal_exposure_cells"], out / "equal_exposure_gap.png")
+            )
         report["evidence"] = str(_evidence(game, reference, size, report, caption, out / "evidence.png"))
         (out / "gap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
@@ -235,7 +339,7 @@ def _evidence(
 ) -> Path:
     """One sheet that reads on its own: both frames labelled, an edge overlay proving the camera matches, the gap
     per region in stops, and the summary numbers."""
-    footer = 64
+    footer = 92
     canvas = Image.new("RGB", (size[0] * 2, size[1] * 2 + footer), "black")
     with Image.open(game) as left, Image.open(reference) as right:
         canvas.paste(left.convert("RGB").resize(size), (0, 0))
@@ -246,7 +350,7 @@ def _evidence(
     _label(canvas, "Game (clay)", (0, 0))
     _label(canvas, "Path-traced reference (Blender Cycles)", (size[0], 0))
     _label(canvas, "Framing: game edges red, reference cyan, white where they match", (0, size[1]))
-    _label(canvas, "Gap per region in stops (+ game brighter, - darker)", (size[0], size[1]))
+    _label(canvas, "Gap per region in stops, brightness matched (+ game brighter, - darker)", (size[0], size[1]))
     ratio = report["exposure_ratio"]
     overall = abs(float(np.log2(ratio)))
     direction = "brighter" if ratio > 1 else "darker"
@@ -270,8 +374,18 @@ def _evidence(
     draw.text(
         (10, size[1] * 2 + 36), framing_line + (" " + caption if caption else ""), fill=(200, 200, 200), font=_font(16)
     )
+    draw.text((10, size[1] * 2 + 62), _acceptance_line(report), fill="white", font=_font(16))
     canvas.save(target)
     return target
+
+
+def _acceptance_line(report: dict[str, Any]) -> str:
+    acceptance = report["acceptance"]
+    line = f"Every region within {acceptance['limit_stops']:g} stops at equal exposure: {acceptance['status'].upper()}."
+    worst = report.get("equal_exposure_worst")
+    if worst is not None:
+        line += f" Worst {worst['stops']:+.2f} at row {worst['row']}, col {worst['col']}."
+    return " ".join([line, *acceptance["reasons"]])
 
 
 def _heatmap(game: Path, size: tuple[int, int], cells: list[list[float]], target: Path) -> Path:
@@ -368,7 +482,7 @@ class LightingReference:
         )
         caption = f"{scene}, {view}. Game: {renderer}, {lightmap}. Cycles: {samples} samples."
         # The clay frame and the Cycles frame both use the scene's own tonemap exposure.
-        exposure = float(export.get("exposure", 1.0))
+        exposure = export.get("exposure")
         gap = lighting_gap(game_png, reference_png, out, grid, caption, (exposure, exposure))
         return {
             **gap,

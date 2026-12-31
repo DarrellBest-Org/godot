@@ -90,6 +90,159 @@ def test_exposures_turn_the_overall_ratio_into_stops_at_equal_exposure(tmp_path:
     assert "equal_exposure_stops" not in lighting_gap(tmp_path / "game.png", tmp_path / "reference.png")
 
 
+LIGHT = (0.08, 0.3)  # linear light of the lit scene's darkest and brightest patches
+
+
+def _lit(path: Path, stops: np.ndarray | float = 0.0, size: tuple[int, int] = (640, 360)) -> None:
+    """A frame of grey patches at irregular places (seeded, so its framing can be checked) whose light is moved by
+    ``stops``: one number for the whole frame, or one per region. Written as the nearest 8-bit sRGB."""
+    rng = np.random.default_rng(7)
+    light = np.full((size[1], size[0]), 0.15)
+    for _ in range(60):
+        x, y = int(rng.integers(0, size[0] - 60)), int(rng.integers(0, size[1] - 40))
+        light[y : y + int(rng.integers(10, 40)), x : x + int(rng.integers(10, 60))] = rng.uniform(*LIGHT)
+    change = np.atleast_2d(np.asarray(stops, dtype=np.float64))
+    rows, cols = change.shape
+    light *= 2.0 ** np.kron(change, np.ones((size[1] // rows, size[0] // cols)))
+    srgb = np.where(light <= 0.0031308, light * 12.92, 1.055 * np.clip(light, 0, None) ** (1 / 2.4) - 0.055)
+    grey = np.clip(np.round(srgb * 255), 0, 255).astype(np.uint8)
+    Image.fromarray(np.repeat(grey[..., None], 3, axis=-1)).save(path)
+
+
+def _gap(tmp_path: Path, exposures: Any = (1.0, 1.0), **kwargs: Any) -> dict[str, Any]:
+    return lighting_gap(tmp_path / "game.png", tmp_path / "reference.png", grid=(2, 2), exposures=exposures, **kwargs)
+
+
+@pytest.mark.parametrize("game_exposure", [0.5, 2.0, 3.0])
+def test_the_same_light_at_another_camera_exposure_passes(tmp_path: Path, game_exposure: float) -> None:
+    _lit(tmp_path / "game.png", np.log2(game_exposure))
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path, (game_exposure, 1.0))
+    assert np.abs(report["equal_exposure_cells"]).max() < 0.02  # 8-bit rounding
+    assert report["acceptance"] == {
+        "metric": "equal_exposure_cells",
+        "limit_stops": 0.5,
+        "status": "pass",
+        "reasons": [],
+    }
+
+
+@pytest.mark.parametrize("change", [1.0, -1.0])
+def test_one_region_lit_differently_fails_and_is_named(tmp_path: Path, change: float) -> None:
+    _lit(tmp_path / "game.png", np.array([[0.0, 0.0], [change, 0.0]]))
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path)
+    assert report["equal_exposure_cells"][1][0] == pytest.approx(change, abs=0.02)
+    assert np.abs(np.delete(np.ravel(report["equal_exposure_cells"]), 2)).max() == 0.0
+    worst = report["equal_exposure_worst"]
+    assert (worst["row"], worst["col"]) == (1, 0)
+    assert worst["game"] == ("brighter" if change > 0 else "darker")
+    assert report["acceptance"]["status"] == "fail"
+    assert report["acceptance"]["reasons"] == ["1 of 4 regions are over the limit."]
+
+
+def test_a_global_shift_fails_though_the_matched_grid_is_clean(tmp_path: Path) -> None:
+    _lit(tmp_path / "game.png", -1.0)
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path)
+    assert np.abs(report["cells"]).max() <= 0.02, "matching the medians hides the shift"
+    assert np.ravel(report["equal_exposure_cells"]) == pytest.approx([-1.0] * 4, abs=0.02)
+    assert report["acceptance"]["status"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("stops", "status"),
+    [(0.5, "pass"), (-0.5, "pass"), (0.5004, "fail"), (-0.5004, "fail"), (0.49, "pass"), (-0.51, "fail")],
+)
+def test_the_limit_is_half_a_stop_either_way_and_is_not_rounded(tmp_path: Path, stops: float, status: str) -> None:
+    # The same picture, said to be exposed differently: the light differs by exactly that much.
+    _lit(tmp_path / "game.png")
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path, (1.0, 2.0**stops))
+    assert np.ravel(report["equal_exposure_cells"]) == pytest.approx([stops] * 4, abs=0.001)
+    assert report["acceptance"]["status"] == status
+
+
+@pytest.mark.parametrize(
+    "exposures",
+    [
+        None,
+        (None, 1.0),
+        (1.0, None),
+        (0.0, 1.0),
+        (1.0, -1.0),
+        (float("nan"), 1.0),
+        (1.0, float("inf")),
+        (True, 1.0),
+        ("1.0", 1.0),
+    ],
+)
+def test_without_usable_exposures_acceptance_is_unavailable(tmp_path: Path, exposures: Any) -> None:
+    _lit(tmp_path / "game.png")
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path, exposures, out=tmp_path / "out")
+    assert report["acceptance"]["status"] == "unavailable"
+    assert "exposure" in report["acceptance"]["reasons"][0]
+    assert not {"exposures", "equal_exposure_stops", "equal_exposure_cells", "equal_exposure_worst"} & set(report)
+    assert report["cells"] == [[0.0, 0.0], [0.0, 0.0]], "the matched grid needs no exposures"
+    assert not (tmp_path / "out" / "equal_exposure_gap.png").exists()
+
+
+@pytest.mark.parametrize("change", [0.0, 2.0])
+def test_frames_of_different_views_are_unavailable_not_judged(tmp_path: Path, change: float) -> None:
+    _lit(tmp_path / "reference.png")
+    _lit(tmp_path / "game.png", change)
+    with Image.open(tmp_path / "game.png") as image:
+        Image.fromarray(np.roll(np.asarray(image), 8, axis=1)).save(tmp_path / "game.png")
+    report = _gap(tmp_path)
+    assert not report["framing"]["aligned"]
+    assert report["acceptance"]["status"] == "unavailable"
+    assert "same view" in report["acceptance"]["reasons"][0]
+
+
+@pytest.mark.parametrize("value", [0, 255])
+def test_a_region_black_or_clipped_in_both_frames_does_not_pass(tmp_path: Path, value: int) -> None:
+    for name in ("game.png", "reference.png"):
+        _lit(tmp_path / name)
+        with Image.open(tmp_path / name) as image:
+            pixels = np.array(image)
+        pixels[:180, 320:] = value  # the top right region: equal, but it says nothing about the light there
+        Image.fromarray(pixels).save(tmp_path / name)
+    report = _gap(tmp_path)
+    assert report["equal_exposure_cells"] == [[0.0, 0.0], [0.0, 0.0]]
+    assert report["acceptance"]["status"] == "unavailable"
+    assert "(0, 1)" in report["acceptance"]["reasons"][0]
+
+
+def test_errors_that_cancel_inside_a_region_show_in_the_absolute_grid(tmp_path: Path) -> None:
+    # The top left region is half a stop and more too bright on its left and as much too dark on its right.
+    _lit(tmp_path / "game.png", np.array([[0.8, -0.8, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]))
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path)
+    assert report["equal_exposure_cells"][0][0] == pytest.approx(0.0, abs=0.02)
+    assert report["equal_exposure_abs_cells"][0][0] == pytest.approx(0.8, abs=0.02)
+    assert report["equal_exposure_abs_cells"][1] == [0.0, 0.0]
+    assert report["acceptance"]["status"] == "pass", "the limit is on the signed mean"
+
+
+def test_the_receipt_and_the_sheet_carry_the_equal_exposure_grid(tmp_path: Path) -> None:
+    _lit(tmp_path / "game.png", np.array([[0.0, 1.0], [0.0, 0.0]]))
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path, out=tmp_path / "out")
+    saved = json.loads((tmp_path / "out" / "gap.json").read_text(encoding="utf-8"))
+    for key in ("equal_exposure_cells", "equal_exposure_worst", "acceptance"):
+        assert saved[key] == report[key]
+    assert Path(report["equal_exposure_heatmap"]).name == "equal_exposure_gap.png"
+    assert Path(report["equal_exposure_heatmap"]).is_file()
+
+
+def test_a_grid_finer_than_the_frame_is_refused(tmp_path: Path) -> None:
+    _frame(tmp_path / "a.png", 120, (4, 4))
+    with pytest.raises(AaaError) as error:
+        lighting_gap(tmp_path / "a.png", tmp_path / "a.png", grid=(5, 2))
+    assert error.value.code == "bad_grid"
+
+
 def test_a_black_frame_is_refused(tmp_path: Path) -> None:
     _frame(tmp_path / "black.png", 0)
     _frame(tmp_path / "grey.png", 120)
@@ -116,11 +269,13 @@ class FakeGodot:
         self.clay_args: list[str] = []
         self.calls: list[str] = []
         self.lightmaps = 1
+        self.exposure: Any = 2.0
         self.bake_error: AaaError | None = None
 
     def run_tool(self, name: str, args: list[str]) -> dict[str, Any]:
         if name == "scene_export":
-            payload = {"ok": True, "views": self.views, "exposure": 2.0}
+            payload = {"ok": True, "views": self.views}
+            payload |= {} if self.exposure is None else {"exposure": self.exposure}
             return {"lines": ["BUILD EXPORT " + json.dumps(payload)], "errors": []}
         assert name == "clay_scene"
         self.clay_args = args
@@ -164,6 +319,16 @@ def test_the_pipeline_compares_the_clay_shot_with_the_reference_and_removes_the_
     assert report["exposures"] == {"game": 2.0, "reference": 2.0}
     assert godot.clay_existed_during_playtest
     assert not (tmp_path / "level_clay.tscn").exists()
+
+
+@pytest.mark.parametrize("exposure", [None, 0, "high"])
+def test_an_export_without_a_usable_exposure_is_never_accepted(tmp_path: Path, exposure: Any) -> None:
+    godot = FakeGodot(tmp_path, ["hero"])
+    godot.exposure = exposure
+    runner = LightingReference(godot, FakeBlender(), tmp_path)  # type: ignore[arg-type]
+    report = runner.run("res://level.tscn", "hero", tmp_path / "out", size=(64, 36), samples=1)
+    assert report["acceptance"]["status"] == "unavailable"
+    assert "exposure" in report["acceptance"]["reasons"][0]
 
 
 def test_the_clay_variant_is_baked_before_its_frame_and_the_bake_is_removed(tmp_path: Path) -> None:
