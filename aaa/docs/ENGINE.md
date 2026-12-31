@@ -95,3 +95,9 @@ upstream merge must not undo it.
   energy now scales the sky in linear light, as [110911](https://github.com/godotengine/godot/pull/110911) does upstream.
   Guard: `tests/test_sky_energy.py`. A game that must look the same on both engines keeps the multiplier at 1 and dims
   or brightens the sky in its material.
+- **A plain-colour sky lights with the colour it shows.** Stock 4.7.2 gives SDFGI the environment's background colour
+  (`BG_COLOR`) as if the sRGB value were linear light, though the visible sky, the ambient light and the clear colour are
+  all converted. A mid grey-blue sky then lights a room about 1 stop too brightly and with the wrong tint
+  ([#511](https://github.com/DarrellBest-Org/godot/issues/511)). Our engine converts it, for `ProbeGIVolume` and the final
+  gather too, so an SDFGI scene with a plain-colour sky is darker than in stock. Sky materials and the clear colour are
+  not affected. Guard: `tests/test_plain_sky.py`. A game that wants the old light raises the background energy.
