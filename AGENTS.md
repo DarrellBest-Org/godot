@@ -330,7 +330,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | G4 | [Occlusion culling](aaa/docs/features/G4-occlusion-culling.md) | 40 | Engine C++ |
 | G5 | [Texture streaming](aaa/docs/features/G5-texture-streaming.md) | 62 | Engine C++ |
 | G6 | [Large worlds and streaming](aaa/docs/features/G6-large-worlds-and-streaming.md) | 40 | Add-on first; engine C++ for loading priorities |
-| G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 62 | Add-on and tools |
+| G7 | [Procedural assets (Blender kits)](aaa/docs/features/G7-procedural-assets-blender-kits.md) | 64 | Add-on and tools |
 | G8 | [Rubble and debris](aaa/docs/features/G8-rubble-and-debris.md) | 74 | Add-on |
 | G9 | [Vegetation and foliage](aaa/docs/features/G9-vegetation-and-foliage.md) | 59 | Add-on |
 | G10 | [Animation](aaa/docs/features/G10-animation.md) | 54 | Engine C++ for motion matching; add-on for tests |

@@ -14,6 +14,7 @@ review), 2 usage error or missing tool.
 |---|---|
 | `aaa doctor` | Godot, Blender, project, display: found or missing |
 | `aaa kit export SCRIPT OUT [--seed N] [--blend FILE]` | Runs a Blender kit script headless, lists the .glb files |
+| `aaa kit gate [--manifest FILE] [--only NAME ...] [--runs N] [--jobs N] [--out DIR]` | Exports every kit in `blender/kits.json` three times: same sha256 each time, sound models, clean under `aaa validate`; exit 1 on any issue. See "Kit gate" |
 | `aaa kit run SCRIPT [-- ARGS]` | Runs any Blender script headless |
 | `aaa import` | Imports new and changed assets; fails on import errors |
 | `aaa build res://SCRIPT.gd [-- ARGS]` | Runs a headless SceneTree script (scene builders) |
@@ -101,6 +102,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 |---|---|---|
 | `doctor` | yes | |
 | `kit_export` | yes | |
+| `kit_gate` | service and CLI (`tests/test_kit_gate.py`) | see "Kit gate" |
 | `blender_script` | yes (failure path) | |
 | `import_assets` | CLI `aaa import` | same service call |
 | `build_scene` | CLI `aaa build` | same service call |
@@ -722,6 +724,29 @@ is the sample peak, not an oversampled true peak, so a true-peak meter can read 
 
 Folders Godot ignores (hidden, `.gdignore`) are skipped. The Godot half is `aaa_platform/gdscripts/dependency_check.gd`,
 which ships with the platform rather than the game, so it runs on any project. Errors come first in `issues`.
+
+## Kit gate
+
+`aaa kit gate` (MCP `kit_gate`, `src/aaa_platform/kit_gate.py`) checks the Blender kits listed in `blender/kits.json`, or
+in your own `--manifest`: `{"kits": [{"name", "script", "seed", "models"}]}`, scripts relative to the manifest, `models`
+the number of `.glb` files each writes. A new kit script needs an entry there. Each kit is exported `--runs` times
+(default 3) by the same Blender. One copy is then imported into a new, empty project and validated, so the game's
+project is not touched, and its import settings and `kit_post_import.gd` are not part of the check.
+
+| Issue | Means |
+|---|---|
+| `export_failed` | the script failed or wrote no `.glb`; the log is named |
+| `model_count` | another number of models than the manifest says |
+| `not_repeatable` | a file (model or texture) whose sha256 differs between runs, or that one run did not write |
+| `bad_model` | a `.glb` that is cut short, or has no mesh, a mesh without triangles, or vertex data that is not finite. Godot 4.7.2 imports the last three without an error |
+| `import_failed` | Godot could not import the model |
+| any error of `aaa validate` | see "Asset validation"; its warnings are listed under `validation`, except `unused` |
+
+`report.json` in the output folder (default `artifacts/kit_gate/<run>`) has every sha256, the seconds of each export and
+the versions; repeated exports are deleted when they equal the first. The rubble sets download their Poly Haven scans
+on the first run. That round runs one kit at a time, because kits share the scan cache; `--jobs` applies to the later
+rounds. All 11 kits took 18 minutes with `--jobs 3` on four cloud cores, 2026-12-31; the pool and the hall alone
+(`--only pool hall_shell hall_gallery hall_props`) take about half a minute.
 
 ## Asset audit
 
