@@ -299,6 +299,8 @@ def render_text(report: dict[str, Any]) -> str:
     out = [f"SOAK: {WORDS[report['status']]}", ""]
     if report["aborted"]:
         out.append(f"ABORTED   {report['aborted']['message']}")
+        out += [f"          {error}" for error in report["aborted"].get("errors", [])[:5]]
+        out += [f"log       {report['aborted']['log']}"] if report["aborted"].get("log") else []
     out += [f"NOTE      {gap}" for gap in report["gaps"]]
     out += [
         f"machine   {machine['gpu'] or 'no GPU (headless)'}; {machine['cpu']}; {machine['os']}",

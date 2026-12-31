@@ -132,9 +132,11 @@ def test_a_counter_that_did_not_count_is_no_pass() -> None:
 
 
 def test_an_aborted_soak_fails_with_what_it_measured() -> None:
-    report = soak.analyse(_rows(ended=False), soak.SoakConfig(), aborted={"code": "stalled", "message": "hung"})
+    aborted = {"code": "script_failed", "message": "hung", "errors": ["ERROR: seeded"], "log": "godot.log"}
+    report = soak.analyse(_rows(ended=False), soak.SoakConfig(), aborted=aborted)
     assert report["status"] == "fail" and _failed(report) == [] and report["checkpoints_measured"] == 62
-    assert "ABORTED   hung" in soak.render_text(report)
+    text = soak.render_text(report)
+    assert "ABORTED   hung" in text and "ERROR: seeded" in text and "godot.log" in text
     assert soak.analyse(_rows(ended=False), soak.SoakConfig())["aborted"]["code"] == "soak_failed"
     with pytest.raises(AaaError) as nothing:
         soak.analyse([], soak.SoakConfig())
