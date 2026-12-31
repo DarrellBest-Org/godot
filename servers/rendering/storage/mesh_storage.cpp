@@ -327,6 +327,18 @@ void RendererMeshStorage::multimesh_set_indirect_draw_count(RID p_multimesh, int
 	_multimesh_set_indirect_draw_count(p_multimesh, p_count);
 }
 
+void RendererMeshStorage::multimesh_set_gpu_culling(RID p_multimesh, bool p_enable) {
+	_multimesh_set_gpu_culling(p_multimesh, p_enable);
+}
+
+RID RendererMeshStorage::multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const {
+	return _multimesh_get_culled_buffer_rd_rid(p_multimesh);
+}
+
+RID RendererMeshStorage::multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const {
+	return _multimesh_get_culled_command_buffer_rd_rid(p_multimesh);
+}
+
 RID RendererMeshStorage::multimesh_get_buffer_rd_rid(RID p_multimesh) const {
 	return _multimesh_get_buffer_rd_rid(p_multimesh);
 }

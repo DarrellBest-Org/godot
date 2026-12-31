@@ -317,6 +317,10 @@ private:
 		}
 	};
 
+	uint64_t instance_culling_views = 0; // Views that multimeshes were culled for so far.
+	// Culls the multimeshes in the filled lists that ask for it. Returns the number of the view, or 0 if there are none.
+	uint64_t _cull_multimesh_instances(const RenderDataRD *p_render_data);
+
 	// Whether the feedback pass of texture streaming covers the current view.
 	bool using_streaming_feedback = false;
 	RendererRD::StreamingFeedbackDepth *streaming_feedback_depth = nullptr;

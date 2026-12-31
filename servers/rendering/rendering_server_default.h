@@ -512,6 +512,9 @@ public:
 	FUNC2(multimesh_set_buffer, RID, const Vector<float> &)
 	FUNC1RC(RID, multimesh_get_command_buffer_rd_rid, RID)
 	FUNC2(multimesh_set_indirect_draw_count, RID, int)
+	FUNC2(multimesh_set_gpu_culling, RID, bool)
+	FUNC1RC(RID, multimesh_get_culled_buffer_rd_rid, RID)
+	FUNC1RC(RID, multimesh_get_culled_command_buffer_rd_rid, RID)
 	FUNC1RC(RID, multimesh_get_buffer_rd_rid, RID)
 	FUNC1RC(Vector<float>, multimesh_get_buffer, RID)
 

@@ -286,6 +286,9 @@ public:
 	virtual void multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) = 0;
 	virtual RID multimesh_get_command_buffer_rd_rid(RID p_multimesh) const = 0;
 	virtual void multimesh_set_indirect_draw_count(RID p_multimesh, int p_count) = 0;
+	virtual void multimesh_set_gpu_culling(RID p_multimesh, bool p_enable) = 0;
+	virtual RID multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const = 0;
+	virtual RID multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const = 0;
 	virtual RID multimesh_get_buffer_rd_rid(RID p_multimesh) const = 0;
 	virtual Vector<float> multimesh_get_buffer(RID p_multimesh) const = 0;
 

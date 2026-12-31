@@ -2826,6 +2826,20 @@
 				[/codeblock]
 			</description>
 		</method>
+		<method name="multimesh_get_culled_buffer_rd_rid" qualifiers="const">
+			<return type="RID" />
+			<param index="0" name="multimesh" type="RID" />
+			<description>
+				Returns the [RenderingDevice] [RID] handle of the buffer with the instances that [method multimesh_set_gpu_culling] kept for the view drawn last, in the layout of [method multimesh_set_buffer] and in their original order. How many there are is in the buffer of [method multimesh_get_culled_command_buffer_rd_rid]; what comes after them is undefined. The [RID] is empty if the multimesh was not culled yet, and changes when the buffer has to grow.
+			</description>
+		</method>
+		<method name="multimesh_get_culled_command_buffer_rd_rid" qualifiers="const">
+			<return type="RID" />
+			<param index="0" name="multimesh" type="RID" />
+			<description>
+				Returns the [RenderingDevice] [RID] handle of the draw commands that [method multimesh_set_gpu_culling] filled for the view drawn last. There is one for each level of detail of the first surface, starting with the full mesh, then those of the second surface, and so on, each laid out as in [method multimesh_get_command_buffer_rd_rid]. All have the same [code]instanceCount[/code]. The [RID] is empty if the multimesh was not culled yet.
+			</description>
+		</method>
 		<method name="multimesh_get_custom_aabb" qualifiers="const">
 			<return type="AABB" />
 			<param index="0" name="multimesh" type="RID" />
@@ -2979,6 +2993,14 @@
 			<param index="1" name="aabb" type="AABB" />
 			<description>
 				Sets the custom AABB for this MultiMesh resource.
+			</description>
+		</method>
+		<method name="multimesh_set_gpu_culling">
+			<return type="void" />
+			<param index="0" name="multimesh" type="RID" />
+			<param index="1" name="enable" type="bool" />
+			<description>
+				Sets whether the instances outside the camera's view are left out on the GPU. Equivalent to [member MultiMesh.gpu_culling]. Has no effect on a multimesh that was allocated with [code]use_indirect[/code].
 			</description>
 		</method>
 		<method name="multimesh_set_indirect_draw_count">

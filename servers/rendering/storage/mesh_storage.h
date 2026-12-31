@@ -161,6 +161,9 @@ public:
 	virtual void multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer);
 	virtual RID multimesh_get_command_buffer_rd_rid(RID p_multimesh) const;
 	virtual void multimesh_set_indirect_draw_count(RID p_multimesh, int p_count);
+	virtual void multimesh_set_gpu_culling(RID p_multimesh, bool p_enable);
+	virtual RID multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const;
+	virtual RID multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const;
 	virtual RID multimesh_get_buffer_rd_rid(RID p_multimesh) const;
 	virtual Vector<float> multimesh_get_buffer(RID p_multimesh) const;
 
@@ -202,6 +205,10 @@ public:
 	virtual void _multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) = 0;
 	virtual RID _multimesh_get_command_buffer_rd_rid(RID p_multimesh) const = 0;
 	virtual void _multimesh_set_indirect_draw_count(RID p_multimesh, int p_count) = 0;
+	// Only renderers that can cull instances on the GPU do something with it.
+	virtual void _multimesh_set_gpu_culling(RID p_multimesh, bool p_enable) {}
+	virtual RID _multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const { return RID(); }
+	virtual RID _multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const { return RID(); }
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const = 0;
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const = 0;
 

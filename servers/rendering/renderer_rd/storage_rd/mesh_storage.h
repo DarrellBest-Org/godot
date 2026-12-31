@@ -35,6 +35,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/renderer_rd/effects/multimesh_culler.h"
 #include "servers/rendering/renderer_rd/shaders/skeleton.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/blend_shape_packer.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -110,10 +111,13 @@ public:
 		RID render_target;
 		IndirectPass pass = INDIRECT_PASS_VISIBLE;
 		bool late_done = false; // cull_late() has run for this view in this frame.
+		uint64_t instance_culling = 0; // The number given to multimesh_cull_instances() for this view, or 0.
 	};
 
 private:
 	IndirectViewCuller *indirect_view_culler = nullptr;
+	MultiMeshCuller *multimesh_culler = nullptr; // Created when a multimesh first needs it.
+	uint32_t gpu_culled_multimeshes = 0;
 
 	RID default_rd_storage_buffer;
 
@@ -345,6 +349,17 @@ private:
 		RID uniform_set_3d;
 		RID uniform_set_2d;
 		RID command_buffer; //used if indirect setting is used
+
+		// See multimesh_cull_instances().
+		bool gpu_culling = false;
+		struct {
+			MultiMeshCuller::Buffers buffers;
+			uint64_t view = 0; // What the buffers were last filled for:
+			const void *owner = nullptr; // the view, and the thing with this multimesh.
+			uint32_t previous_offset = 0; // Of the previous transforms among those that stay, in instances.
+			LocalVector<uint32_t> first_commands; // Of each surface, which has one for each level of detail.
+			LocalVector<uint32_t> commands;
+		} culling;
 
 		bool dirty = false;
 		MultiMesh *dirty_list = nullptr;
@@ -880,6 +895,29 @@ public:
 		return IndirectRange{ base + count, count * 2 };
 	}
 	void _multimesh_create_command_buffer(MultiMesh *multimesh);
+
+	virtual void _multimesh_set_gpu_culling(RID p_multimesh, bool p_enable) override;
+	virtual RID _multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const override;
+	virtual RID _multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const override;
+
+	_FORCE_INLINE_ bool has_gpu_culled_multimeshes() const { return gpu_culled_multimeshes > 0; }
+
+	// For a multimesh with multimesh_set_gpu_culling(): finds the instances that reach into the frustum, which draws of
+	// the same view can then ask for with multimesh_get_culled_draw(). p_view is a new number for each view drawn, and
+	// p_owner the thing that has the multimesh. A multimesh that more than one thing has is culled for the first of them.
+	// Render thread only, outside of any draw or compute list.
+	void multimesh_cull_instances(RID p_multimesh, uint64_t p_view, const void *p_owner, const Transform3D &p_transform, const Plane *p_planes);
+
+	struct CulledDraw {
+		RID uniform_set;
+		RID command_buffer;
+		uint32_t command_offset = 0; // In bytes.
+		uint32_t previous_offset = 0; // Of the previous transforms, in instances. The current ones start at 0.
+	};
+	// False if everything has to be drawn. p_surface is what will be drawn, which can be the surface of the shadow mesh.
+	static uint32_t _mesh_surface_get_lod_draw_count(const Mesh::Surface *p_surface, uint32_t p_lod);
+	bool multimesh_get_culled_draw(RID p_multimesh, uint64_t p_view, const void *p_owner, uint32_t p_surface_index, const void *p_surface, uint32_t p_lod, RID p_shader, uint32_t p_set, CulledDraw &r_draw) const;
+
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const override;
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const override;
 

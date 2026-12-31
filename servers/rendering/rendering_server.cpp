@@ -2495,6 +2495,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("multimesh_set_buffer", "multimesh", "buffer"), &RenderingServer::multimesh_set_buffer);
 	ClassDB::bind_method(D_METHOD("multimesh_get_command_buffer_rd_rid", "multimesh"), &RenderingServer::multimesh_get_command_buffer_rd_rid);
 	ClassDB::bind_method(D_METHOD("multimesh_set_indirect_draw_count", "multimesh", "count"), &RenderingServer::multimesh_set_indirect_draw_count);
+	ClassDB::bind_method(D_METHOD("multimesh_set_gpu_culling", "multimesh", "enable"), &RenderingServer::multimesh_set_gpu_culling);
+	ClassDB::bind_method(D_METHOD("multimesh_get_culled_buffer_rd_rid", "multimesh"), &RenderingServer::multimesh_get_culled_buffer_rd_rid);
+	ClassDB::bind_method(D_METHOD("multimesh_get_culled_command_buffer_rd_rid", "multimesh"), &RenderingServer::multimesh_get_culled_command_buffer_rd_rid);
 	ClassDB::bind_method(D_METHOD("multimesh_get_buffer_rd_rid", "multimesh"), &RenderingServer::multimesh_get_buffer_rd_rid);
 	ClassDB::bind_method(D_METHOD("multimesh_get_buffer", "multimesh"), &RenderingServer::multimesh_get_buffer);
 
