@@ -267,7 +267,8 @@ def build_parser() -> argparse.ArgumentParser:
     tile_wear.add_argument("--seed", type=int, default=0)
     tile_wear.add_argument("--tile-pixels", type=int, default=256, help="pixels per tile: 64, 128, 256 or 512")
     tile_wear.add_argument("--grime-pixels", type=int, default=2048, help="side of the grime map, 256 to 4096")
-    tile_wear.add_argument("--licence", default="CC0 1.0", help="licence for the provenance record: CC0 or CC BY")
+    tile_wear.add_argument("--author", required=True, help="who holds the rights to the result")
+    tile_wear.add_argument("--licence", required=True, help="the licence they chose: CC0 or CC BY")
 
     scan_mat = commands.add_parser(
         "scan-material",
@@ -758,7 +759,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "ies": lambda: platform.ies(args.source, args.kind, args.out, args.spot_angle, args.size),
         "ghost-trail": lambda: platform.ghost_trail(args.speed, args.mode, args.alpha, args.out),
         "tile-wear": lambda: platform.tile_wear(
-            args.prefix, args.seed, args.tile_pixels, args.grime_pixels, args.licence
+            args.prefix, args.seed, args.tile_pixels, args.grime_pixels, author=args.author, licence=args.licence
         ),
         "scan-material": lambda: platform.scan_material(
             args.albedo,

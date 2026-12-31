@@ -205,14 +205,17 @@ async def make_leaf_texture(seed: int = 0, out: str | None = None, size: int = 2
 
 @server.tool()
 async def make_tile_wear(
-    prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048, licence: str = "CC0 1.0"
+    prefix: str, author: str, licence: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048
 ) -> dict[str, Any]:
     """Makes the textures a worn ceramic tile material needs (aaa_render's tile_surface.gdshaderinc): two texture
     arrays of 64 tiles running from sound through chipped, cracked and broken to the bare mortar bed (slope, height,
     glaze; cracks, tone, ceramic, roughness), and a tileable grime map (dirt film, run-off streaks, settlement cracks,
     pitting). Writes <prefix>_shape.png, _look.png and _grime.png with import settings, and <prefix>.provenance.json
-    (generator revision, seed, licence: CC0 or CC BY). Same seed, same bytes; about a minute at the default size."""
-    return await _call(lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels, licence))
+    (generator revision, seed, author, licence). author holds the rights and chose the licence, CC0 or CC BY: ask, do
+    not guess. Same seed, same bytes; about a minute at the default size."""
+    return await _call(
+        lambda: platform().tile_wear(prefix, seed, tile_pixels, grime_pixels, author=author, licence=licence)
+    )
 
 
 @server.tool()

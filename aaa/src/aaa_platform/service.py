@@ -456,7 +456,9 @@ class Platform:
         seed: int = 0,
         tile_pixels: int = 256,
         grime_pixels: int = 2048,
-        licence: str = "CC0 1.0",
+        *,
+        author: str,
+        licence: str,
     ) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
         ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone), ``<prefix>_grime.png`` and their
@@ -464,7 +466,7 @@ class Platform:
         # The files land beside the prefix, so it is their folder and names that must be in scope, not only the prefix.
         path = self._path(prefix, write=True)
         self.settings.writable(path.with_name(path.name + "_shape.png"))
-        return tilewear.generate(path, seed, tile_pixels, grime_pixels, licence)
+        return tilewear.generate(path, seed, tile_pixels, grime_pixels, author=author, licence=licence)
 
     def scan_material(
         self,

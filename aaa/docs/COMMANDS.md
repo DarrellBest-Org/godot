@@ -36,7 +36,7 @@ review), 2 usage error or missing tool.
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
 | `aaa physics-bench [--scene S ...] [--count N ...] [--seed N] [--warmup-steps N] [--steps N] [--limit-ms MS] [--limit-bodies N] [--rendered] [--record FPS [--keep-frames]] [--out DIR]` | 60 Hz 3D physics benchmark (G13) across `falling_boxes`, `stacked_wall`, `ragdolls`, `characters` and `ray_casts`: median/p95/max `step_ms`, active body counts, memory, engine, processor, thread count, Markdown table and honest pass/fail against the 5,000-body 4 ms/step bar; `--record` captures `clip.mp4` and `sheet.png` of the debug view. See "Physics benchmark" |
 | `aaa anim-audit TARGET [--fps HZ] [--ground-y M] [--foot-sole-offset M] [--plant-height-cm CM] [--max-slide-cm CM] [--max-penetration-cm CM] [--max-loop-pos-cm CM] [--max-loop-deg DEG] [--pop-pos-cm CM] [--pop-deg DEG] [--foot-bone NAME ...] [--stride-velocity VX VY VZ] [--limits JSON] [--no-default-limits] [--no-root-motion] [--no-plot] [--out DIR]` | Audits every `Skeleton3D` animation clip in a `res://` scene/model or folder (headless): foot slide while planted, feet through the ground, loops that do not close, joints past their limits, pops and non-finite keyframes, plus foot height and speed PNG plots; exit 1 on any fault. See "Animation audit" |
-| `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P] [--licence L]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`, with their provenance record. See "Worn tile" |
+| `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P] --author A --licence L` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`, with their provenance record. See "Worn tile" |
 | `aaa scan-material ALBEDO OUT --source S --author A --licence L [--normal N] [--height H] [--roughness R] [--max-clamp F] [--no-tile]` | De-lights, range-checks and seamlessly tiles a photo-scanned material (with one shared minimum-error cut across all provided maps) and writes `<out>.json` provenance (CC0 or CC BY only). See "Scanned materials" |
 | `aaa wear res://SCENE [--out res://PREFIX] [--voxel M]` | Geometry-driven wear volume of a scene: crevices and edges, water run-off from openings, rust run-off below metal, sky exposure, as a lossless Texture3D for its shaders (headless, seconds). See "Wear volumes" |
 | `aaa wetness res://SCENE [--out res://PREFIX]` | Standing water: solves where rain collects on each `AaaWetnessMap` floor of a scene (puddles in its real low spots, damp edges, soak, silt), one lossless RGBA8 map per node (headless, seconds). See "Wetness maps" |
@@ -735,17 +735,21 @@ A generated texture needs a record beside it, `<name>.provenance.json` (`src/aaa
 ```json
 {
   "id": "worn",
-  "generator": {"name": "aaa tile-wear", "revision": "0.1.0+d09c2ba126b9"},
+  "generator": {"name": "aaa tile-wear", "source": "aaa_platform.tilewear", "revision": "sha256:3f2a..."},
   "seed": 7,
   "parameters": {"tile_pixels": 256, "grime_pixels": 2048},
-  "licence": "CC0 1.0",
+  "author": "Who holds the rights",
+  "licence": "CC BY 4.0",
   "files": {"worn_grime.png": {"map": "grime", "tiles": "both", "sha256": "fea5..."}}
 }
 ```
 
-- `generator.revision` pins what made it: a version, commit or model snapshot. Our own generators use the platform's
-  version and a hash of their source.
-- `licence` is CC0 or CC BY. `id`, `parameters` and `map` are for the reader and are not checked.
+- `generator.source` is where the generator comes from. `generator.revision` must be one that cannot move:
+  `git:<40 hex digits>`, `sha256:<64 hex digits>` (our own generators hash their source) or, for a hosted model,
+  `snapshot:<name>-YYYY-MM-DD`. A tag, a branch, "latest" or "unknown" fails.
+- `author` holds the rights and chose `licence`, CC0 or CC BY. Neither has a default. `aaa validate` refuses
+  placeholders, but it cannot prove that the author agreed or that a model's terms allow the licence: a person must.
+- `id`, `parameters` and `map` are for the reader and are not checked.
 - `tiles` is `both`, `horizontal`, `vertical` or `none`, and decides which seams are measured.
 
 List the folders that hold generated textures in `aaa_generated.json` at the project's root,
@@ -1356,7 +1360,7 @@ quality low or high: 2x MSAA there leaves the depth texture empty.
 
 ## Worn tile
 
-`aaa tile-wear res://materials/tiles/worn --seed 7` (MCP `make_tile_wear`) makes what a worn ceramic tile material
+`aaa tile-wear res://materials/tiles/worn --seed 7 --author "..." --licence "CC BY 4.0"` (MCP `make_tile_wear`) makes what a worn ceramic tile material
 needs. Any spatial shader can use it: include `res://addons/aaa_render/shaders/tile_surface.gdshaderinc`, set the
 three textures, and call `tile_surface(world_pos, world_normal, to_eye)`. It returns a dry surface: albedo,
 roughness, world normal, `relief` (meters below the tile face) and `porosity` (0 glaze, 1 mortar), the last two for
@@ -1368,8 +1372,7 @@ whatever wets it. The pool's `surface_tile.gdshader` is the example.
 | `<prefix>_look.png`, 64-layer array | R cracks and crazing, G glaze tone, B ceramic (0 = bed), A roughness |
 | `<prefix>_grime.png`, tileable, about 4 m | R flaking dirt film, G run-off streaks, B settlement cracks, A pitting |
 
-`<prefix>.provenance.json` records the generator's revision, seed, licence (`--licence`, CC0 unless you say otherwise)
-and file hashes; see "Generated textures".
+`<prefix>.provenance.json` records the generator's revision, seed, author, licence and file hashes; see "Generated textures".
 
 Layers 0-19 are sound tiles, 20-31 chipped, 32-43 cracked, 44-55 broken, 56-63 the mortar bed. The shader picks a
 state per tile from a wear level that is smooth over several tiles, so holes are patches ringed by broken tiles. The

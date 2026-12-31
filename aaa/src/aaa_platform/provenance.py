@@ -4,15 +4,19 @@ A generated texture is as traceable as a downloaded one when it has a record bes
 
     {
       "id": "worn",
-      "generator": {"name": "aaa tile-wear", "revision": "0.1.0+3f2a9c1d04be"},
+      "generator": {"name": "aaa tile-wear", "source": "aaa_platform.tilewear", "revision": "sha256:3f2a..."},
       "seed": 7,
       "parameters": {"tile_pixels": 256},
-      "licence": "CC0 1.0",
+      "author": "Who holds the rights",
+      "licence": "CC BY 4.0",
       "files": {"worn_grime.png": {"map": "grime", "tiles": "both", "sha256": "..."}}
     }
 
-``generator`` is a program or an image model; its ``revision`` is a version, commit or model snapshot, whichever
-pins it. ``tiles`` says how the texture is meant to repeat (``texture_seams.TILING``) and so where its seams are
+``generator`` is a program or an image model and ``source`` is where it comes from. Its ``revision`` must be one that
+cannot move: ``git:<40 hex digits>``, ``sha256:<64 hex digits>`` or, for a hosted model that offers nothing better, a
+dated ``snapshot:<name>-YYYY-MM-DD``. ``author`` is whoever holds the rights and chose ``licence``; no generator picks
+either for them, and no check here can prove that they agreed. Placeholders such as "unknown" are refused.
+``tiles`` says how the texture is meant to repeat (``texture_seams.TILING``) and so where its seams are
 checked. The hash ties the record to the bytes: a texture edited afterwards no longer matches.
 
 A project lists the folders that hold generated textures in ``aaa_generated.json``, ``{"folders": ["res://..."]}``.
@@ -28,7 +32,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__
 from aaa_platform.errors import AaaError
 from aaa_platform.texture_seams import TILING
 
@@ -37,6 +40,11 @@ GENERATED_FOLDERS = "aaa_generated.json"  # in the project's root
 _LICENCE_RE = re.compile(
     r"^(?:cc0(?:[\s-]+1\.0(?:\s+universal)?)?|cc[\s-]+by(?:[\s-]+(1\.0|2\.0|2\.5|3\.0|4\.0))?)$",
     re.IGNORECASE,
+)
+_PINNED_RE = re.compile(r"^(?:git:[0-9a-f]{40}|sha256:[0-9a-f]{64}|snapshot:\S+-20\d\d-?[01]\d-?[0-3]\d)$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_PLACEHOLDERS = frozenset(
+    {"unknown", "none", "null", "n/a", "na", "tbd", "todo", "unspecified", "undefined", "anonymous", "placeholder"}
 )
 
 
@@ -83,18 +91,31 @@ def file_sha256(path: Path) -> str:
 
 
 def source_revision(module_file: str) -> str:
-    """The revision of a generator that is one of our modules: the platform's version and a hash of its source. The
-    version alone would not change with the generator, and an installed package has no commit to name."""
+    """The revision of a generator that is one of our modules: a hash of its source, as an installed package has no
+    commit to name."""
     source = Path(module_file).read_bytes().replace(b"\r\n", b"\n")  # the same on a Windows checkout
-    return f"{__version__}+{hashlib.sha256(source).hexdigest()[:12]}"
+    return f"sha256:{hashlib.sha256(source).hexdigest()}"
+
+
+def is_named(value: object) -> bool:
+    """Whether ``value`` is text that says something, not blank or a placeholder."""
+    return isinstance(value, str) and value.strip(" \t\r\n.?-<>()[]").lower() not in {"", *_PLACEHOLDERS}
+
+
+def validate_author(author: str) -> str:
+    if not is_named(author):
+        raise AaaError("bad_request", f"author must name who holds the rights, not {author!r}.")
+    return author.strip()
 
 
 def write_record(
     prefix: Path,
     *,
     generator: str,
+    source: str,
     revision: str,
     seed: int,
+    author: str,
     licence: str,
     parameters: dict[str, Any],
     files: dict[str, tuple[Path, str]],
@@ -102,9 +123,10 @@ def write_record(
     """Writes ``<prefix>.provenance.json`` for ``files`` (map name -> path beside it, tiling)."""
     record = {
         "id": prefix.name,
-        "generator": {"name": generator, "revision": revision},
+        "generator": {"name": generator, "source": source, "revision": revision},
         "seed": seed,
         "parameters": parameters,
+        "author": validate_author(author),
         "licence": validate_licence(licence),
         "files": {
             path.name: {"map": name, "tiles": tiles, "sha256": file_sha256(path)}
@@ -126,10 +148,16 @@ def read_record(path: Path) -> tuple[list[GeneratedFile], list[str]]:
         return [], ["is not a JSON object"]
     problems = []
     generator = record.get("generator")
-    for key in ("name", "revision"):
-        value = generator.get(key) if isinstance(generator, dict) else None
-        if not isinstance(value, str) or not value.strip():
-            problems.append(f"generator.{key} is missing")
+    if not isinstance(generator, dict):
+        generator = {}
+    problems += [
+        f"generator.{key} is missing or a placeholder" for key in ("name", "source") if not is_named(generator.get(key))
+    ]
+    revision = generator.get("revision")
+    if not isinstance(revision, str) or not _PINNED_RE.match(revision):
+        problems.append("generator.revision must be git:<commit>, sha256:<hash> or snapshot:<name>-YYYY-MM-DD, in full")
+    if not is_named(record.get("author")):
+        problems.append("author is missing or a placeholder: name who holds the rights")
     seed = record.get("seed")
     if not isinstance(seed, int) or isinstance(seed, bool):
         problems.append("seed is missing or not an integer")
@@ -152,12 +180,12 @@ def read_record(path: Path) -> tuple[list[GeneratedFile], list[str]]:
             problems.append(f"{name!r} is not a file name: a record covers files beside it")
         elif not isinstance(tiles, str) or tiles not in TILING:
             problems.append(f"{name}: tiles must be one of {', '.join(TILING)}")
-        elif not isinstance(digest, str) or not digest:
-            problems.append(f"{name}: sha256 is missing")
+        elif not isinstance(digest, str) or not _SHA256_RE.match(digest):
+            problems.append(f"{name}: sha256 is missing or malformed")
         elif not (path.parent / name).is_file():
             problems.append(f"{name} does not exist")
         else:
-            files.append(GeneratedFile(path.parent / name, tiles, digest.lower()))
+            files.append(GeneratedFile(path.parent / name, tiles, digest))
     return files, problems
 
 

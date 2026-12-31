@@ -90,11 +90,17 @@ TILING = {"shape": "none", "look": "none", "grime": "both"}
 
 
 def generate(
-    prefix: Path, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048, licence: str = "CC0 1.0"
+    prefix: Path,
+    seed: int = 0,
+    tile_pixels: int = 256,
+    grime_pixels: int = 2048,
+    *,
+    author: str,
+    licence: str,
 ) -> dict[str, Any]:
     """Writes the set to ``<prefix>_{shape,look,grime}.png`` with import settings and a provenance record, and
-    describes it."""
-    licence = provenance.validate_licence(licence)
+    describes it. ``author`` holds the rights to the result and chose ``licence``: neither has a default."""
+    author, licence = provenance.validate_author(author), provenance.validate_licence(licence)
     if tile_pixels not in (64, 128, 256, 512):
         raise AaaError("bad_request", "tile_pixels must be 64, 128, 256 or 512.")
     if grime_pixels not in (256, 512, 1024, 2048, 4096):
@@ -125,8 +131,10 @@ def generate(
     record = provenance.write_record(
         prefix,
         generator="aaa tile-wear",
+        source="aaa_platform.tilewear",
         revision=provenance.source_revision(__file__),
         seed=seed,
+        author=author,
         licence=licence,
         parameters={"tile_pixels": tile_pixels, "grime_pixels": grime_pixels},
         files={name: (Path(path), TILING[name]) for name, path in written.items()},

@@ -15,6 +15,7 @@ from aaa_platform.config import Settings
 from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
+RIGHTS = {"author": "Test Studio", "licence": "CC BY 4.0"}
 SHADER = Path(__file__).resolve().parents[1] / "game/addons/aaa_render/shaders/tile_surface.gdshaderinc"
 
 
@@ -94,8 +95,8 @@ def test_the_grime_map_repeats_and_covers_what_it_is_asked_to() -> None:
 
 
 def test_the_same_seed_writes_the_same_files(settings: Settings, tmp_path: Path) -> None:
-    results = [Platform(settings).tile_wear(str(tmp_path / name), 9, 64, 256) for name in ("a", "b")]
-    other = Platform(settings).tile_wear(str(tmp_path / "c"), 10, 64, 256)
+    results = [Platform(settings).tile_wear(str(tmp_path / name), 9, 64, 256, **RIGHTS) for name in ("a", "b")]
+    other = Platform(settings).tile_wear(str(tmp_path / "c"), 10, 64, 256, **RIGHTS)
     for kind in ("shape", "look", "grime"):
         first, second = (Path(result[kind]).read_bytes() for result in results)
         assert first == second
@@ -108,13 +109,13 @@ def test_the_same_seed_writes_the_same_files(settings: Settings, tmp_path: Path)
 def test_bad_requests_are_refused(settings: Settings, tmp_path: Path) -> None:
     for prefix in ("res://", "res://.", str(settings.artifacts)):  # the files would land beside the allowed folder
         with pytest.raises(AaaError):
-            Platform(settings).tile_wear(prefix, 0, 64, 256)
+            Platform(settings).tile_wear(prefix, 0, 64, 256, **RIGHTS)
     with pytest.raises(AaaError):
-        Platform(settings).tile_wear(str(tmp_path / "x"), -1, 64, 256)
+        Platform(settings).tile_wear(str(tmp_path / "x"), -1, 64, 256, **RIGHTS)
     with pytest.raises(AaaError):
-        Platform(settings).tile_wear(str(tmp_path / "x"), 0, 100)
+        Platform(settings).tile_wear(str(tmp_path / "x"), 0, 100, **RIGHTS)
     with pytest.raises(AaaError):
-        Platform(settings).tile_wear(str(tmp_path / "x"), 0, 64, 300)
+        Platform(settings).tile_wear(str(tmp_path / "x"), 0, 64, 300, **RIGHTS)
 
 
 @pytest.fixture(scope="module")

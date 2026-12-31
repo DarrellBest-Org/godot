@@ -23,6 +23,8 @@ from aaa_platform.validate import AssetValidator, Issue
 
 FOLDER = "res://textures/generated"
 SEEDS = (1, 2)
+# Revisions that name nothing, or that can point somewhere else tomorrow.
+UNPINNED = ("", "unknown", "latest", "1.0", "git:main", "git:238c9c95", "sha256:0", "snapshot:image-model", None)
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +36,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="t14"\n', encoding="utf-8")
     (project / provenance.GENERATED_FOLDERS).write_text(json.dumps({"folders": [FOLDER]}), encoding="utf-8")
     for seed in SEEDS:
-        tilewear.generate(folder / f"worn_{seed}", seed, 64, 256)
+        tilewear.generate(folder / f"worn_{seed}", seed, 64, 256, author="Test Studio", licence="CC BY 4.0")
     return project
 
 
@@ -93,9 +95,10 @@ def test_a_record_says_what_made_the_texture(made: Path) -> None:
     record = json.loads((made / f"textures/generated/worn_2{provenance.RECORD_SUFFIX}").read_text(encoding="utf-8"))
     assert record["generator"] == {
         "name": "aaa tile-wear",
+        "source": "aaa_platform.tilewear",
         "revision": provenance.source_revision(tilewear.__file__),
     }
-    assert record["seed"] == 2 and record["licence"] == "CC0 1.0"
+    assert record["seed"] == 2 and (record["author"], record["licence"]) == ("Test Studio", "CC BY 4.0")
     assert record["parameters"] == {"tile_pixels": 64, "grime_pixels": 256}
     assert {name: entry["tiles"] for name, entry in record["files"].items()} == {
         "worn_2_shape.png": "none",
@@ -104,9 +107,15 @@ def test_a_record_says_what_made_the_texture(made: Path) -> None:
     }
 
 
-def test_a_licence_we_cannot_ship_writes_nothing(settings: Settings, tmp_path: Path) -> None:
-    with pytest.raises(AaaError, match="only CC0 and CC BY"):
-        Platform(settings).tile_wear(str(tmp_path / "set/x"), 0, 64, 256, "CC BY-NC 4.0")
+@pytest.mark.parametrize(
+    ("author", "licence", "error"),
+    [("Test Studio", "CC BY-NC 4.0", "only CC0 and CC BY"), ("unknown", "CC0", "who holds the rights")],
+)
+def test_rights_we_cannot_ship_write_nothing(
+    settings: Settings, tmp_path: Path, author: str, licence: str, error: str
+) -> None:
+    with pytest.raises(AaaError, match=error):
+        Platform(settings).tile_wear(str(tmp_path / "set/x"), 0, 64, 256, author=author, licence=licence)
     assert not (tmp_path / "set").exists()
 
 
@@ -114,7 +123,11 @@ def test_a_licence_we_cannot_ship_writes_nothing(settings: Settings, tmp_path: P
     ("change", "detail"),
     [
         (lambda r: r["generator"].pop("name"), "generator.name is missing"),
-        (lambda r: r["generator"].update(revision=" "), "generator.revision is missing"),
+        (lambda r: r["generator"].update(name="Unknown"), "generator.name is missing"),
+        (lambda r: r["generator"].update(source="n/a"), "generator.source is missing"),
+        (lambda r: r.pop("author"), "author is missing"),
+        (lambda r: r.update(author="<unknown>"), "author is missing"),
+        *((lambda r, v=v: r["generator"].update(revision=v), "generator.revision must be") for v in UNPINNED),
         (lambda r: r.pop("seed"), "seed is missing"),
         (lambda r: r.update(seed=True), "seed is missing"),
         (lambda r: r.pop("licence"), "licence is missing"),
@@ -122,8 +135,9 @@ def test_a_licence_we_cannot_ship_writes_nothing(settings: Settings, tmp_path: P
         (lambda r: r["files"]["worn_1_look.png"].update(tiles="sideways"), "tiles must be one of"),
         (lambda r: r["files"]["worn_1_look.png"].update(tiles=["both"]), "tiles must be one of"),
         (lambda r: r["files"]["worn_1_look.png"].pop("sha256"), "sha256 is missing"),
-        (lambda r: r["files"].update({"../x.png": {"tiles": "none", "sha256": "0"}}), "is not a file name"),
-        (lambda r: r["files"].update({"gone.png": {"tiles": "none", "sha256": "0"}}), "does not exist"),
+        (lambda r: r["files"]["worn_1_look.png"].update(sha256="0"), "sha256 is missing"),
+        (lambda r: r["files"].update({"../x.png": {"tiles": "none", "sha256": "0" * 64}}), "is not a file name"),
+        (lambda r: r["files"].update({"gone.png": {"tiles": "none", "sha256": "0" * 64}}), "does not exist"),
         (lambda r: r.update(files={}), "files is missing or empty"),
     ],
 )
@@ -159,14 +173,12 @@ def test_only_declared_folders_need_records(project: Path) -> None:
         assert [(i.kind, i.path) for i in _check(project)[1]] == [("bad_provenance", "res://aaa_generated.json")], bad
 
 
-def test_the_shipped_tile_set_is_recorded(settings: Settings) -> None:
-    game = settings.require_project()
-    folder = game / "materials/tiles"
-    measured, issues = AssetValidator._generated_textures(game, list(project_files(folder)))
-    assert issues == []
-    assert {entry["path"] for entry in measured} == {
-        f"res://materials/tiles/worn_{name}.png" for name in ("shape", "look", "grime")
-    }
+@pytest.mark.parametrize("revision", ["git:" + "a" * 40, "snapshot:image-model-2026-10-01"])
+def test_other_pinned_revisions_pass(project: Path, revision: str) -> None:
+    _edit_record(
+        project, lambda r: r["generator"].update(name="image-model", source="https://x.test", revision=revision)
+    )
+    assert _check(project)[1] == []
 
 
 # --- the measure ------------------------------------------------------------------------------------------------

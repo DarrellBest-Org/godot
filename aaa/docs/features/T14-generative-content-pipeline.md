@@ -31,8 +31,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa decal`, `aaa leaf` procedural generators. Provenance records and the seam gate in `aaa validate`; `aaa tile-wear` and the shipped worn tile set pass it.
-- **Gap to 100:** Image and 3D models; records from the other generators (`decal`, `leaf`, `leaf-atlas`, `glass`, `stain`, `crack`); a human review step.
+- **Ours:** `aaa decal`, `aaa leaf` procedural generators. Provenance records and the seam gate in `aaa validate`; `aaa tile-wear` output passes it.
+- **Gap to 100:** Image and 3D models; records from the other generators (`decal`, `leaf`, `leaf-atlas`, `glass`, `stain`, `crack`); a human review step; a record for the shipped worn tile set, once its owner chooses a licence.
 
 ## How it gets built
 
