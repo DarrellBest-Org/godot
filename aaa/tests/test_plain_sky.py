@@ -25,6 +25,8 @@ SCENE = """[gd_scene load_steps=2 format=3]
 [node name="Main" type="Node3D"]
 script = ExtResource("1")
 """
+SOURCES = ["color", "clear_color"]
+SKY = [0.1706, 0.2633, 0.4480]  # plain_sky.gd's SKY, Color(0.45, 0.55, 0.7), in linear light.
 ALBEDO = 0.5
 TOLERANCE = {"probes": 0.08, "sdfgi": 0.2}  # SDFGI is about 14% too bright here whatever the sky's colour space.
 
@@ -45,8 +47,13 @@ def _measure(settings: Settings, folder: Path, method: str) -> dict[str, dict[st
         timeout=300,
         check=False,
     )
+    log = run.stdout + run.stderr
+    assert run.returncode == 0, log
     cases = [json.loads(line[5:]) for line in run.stdout.splitlines() if line.startswith("CASE ")]
-    assert len(cases) == 2, run.stdout + run.stderr
+    assert [case["source"] for case in cases] == SOURCES, log
+    for case in cases:
+        assert case["sky"] == pytest.approx(SKY, rel=0.02), f"the scene did not draw its sky: {case}\n{log}"
+        assert min(case["ball"]) > 0.01, f"the ball is black: {case}\n{log}"
     return {case["source"]: case for case in cases}
 
 

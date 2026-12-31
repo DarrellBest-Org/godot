@@ -100,4 +100,5 @@ upstream merge must not undo it.
   all converted. A mid grey-blue sky then lights a room about 1 stop too brightly and with the wrong tint
   ([#511](https://github.com/DarrellBest-Org/godot/issues/511)). Our engine converts it, for `ProbeGIVolume` and the final
   gather too, so an SDFGI scene with a plain-colour sky is darker than in stock. Sky materials and the clear colour are
-  not affected. Guard: `tests/test_plain_sky.py`. A game that wants the old light raises the background energy.
+  not affected. Guard: `tests/test_plain_sky.py`. Picture: `docs/images/plain-sky.jpg`. A game that wants the old light
+  raises the background energy.
