@@ -23,7 +23,7 @@ if [[ "$MODE" != headless ]]; then
   python3 - "$WORK/addons/aaa_terrain/shaders/terrain.gdshader" <<'PY'
 import sys
 from pathlib import Path
-p=Path(sys.argv[1]);s=p.read_text().replace("render_mode blend_mix, depth_draw_opaque, cull_back;","render_mode unshaded, depth_draw_opaque, cull_back;")
+p=Path(sys.argv[1]);s=p.read_text().replace("render_mode blend_mix, depth_draw_opaque, cull_back, world_vertex_coords;","render_mode unshaded, depth_draw_opaque, cull_back, world_vertex_coords;")
 s=s[:s.index("void fragment() {")]+"""void fragment() {
     float v = clamp(v_local_pos.y / 150.0, 0.0, 1.0);
     float stripe = smoothstep(0.05, 0.15, abs(fract(v_local_pos.y / 5.0) - 0.5));

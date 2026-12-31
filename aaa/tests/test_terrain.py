@@ -155,6 +155,7 @@ def test_addon_wiring_and_no_autoload() -> None:
     """Verifies shader uniforms match terrain.gd parameters, example scene exists, and no autoload was added."""
     shader = (ADDON_DIR / "shaders" / "terrain.gdshader").read_text(encoding="utf-8")
     terrain_gd = (ADDON_DIR / "terrain.gd").read_text(encoding="utf-8")
+    shader += (ADDON_DIR / "shaders" / "terrain_ground.gdshaderinc").read_text(encoding="utf-8")
     uniforms = set(re.findall(r"uniform\s+\w+\s+(\w+)", shader))
     pushed = set(re.findall(r'set_shader_parameter\(&"(\w+)"', terrain_gd))
     assert pushed <= uniforms, f"pushed unknown uniforms: {pushed - uniforms}"
@@ -208,6 +209,30 @@ def test_clipmap_zero_cracks_snapping_and_counts(report: dict[str, Any]) -> None
     assert not c["tiny_move_updated"] and c["big_move_updated"]
     assert c["max_seam_crack_m"] == pytest.approx(0.0, abs=1e-6)
     assert c["min_outer_alpha"] == pytest.approx(1.0) and c["max_inner_alpha"] == pytest.approx(0.0)
+
+
+@pytest.mark.godot
+def test_patch_bounds_hold_the_ground_and_cover_it_once(report: dict[str, Any]) -> None:
+    """A patch whose bounds miss its ground would vanish while in sight."""
+    p = report["patches"]
+    assert p["looked"] > 5000 and p["outside"] == 0
+    assert p["covered_wrong"] == 0
+    assert p["moved_within_a_snap"] <= 1
+
+
+@pytest.mark.godot
+def test_neighbouring_terrains_share_their_edge(report: dict[str, Any]) -> None:
+    n = report["neighbours"]
+    assert n["seen"] > 500 and n["worst_m"] == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.godot
+def test_import_while_running_own_material_and_memory_near_the_camera(report: dict[str, Any]) -> None:
+    r = report["while_running"]
+    assert not r["ready_at_once"] and r["ready"]
+    assert r["worst_m"] < 1e-3 and r["overview_error_m"] < 1e-3
+    assert r["own_material"] and not r["weights_kept"]
+    assert r["far_mb"] < 2.0 < r["near_mb"]
 
 
 @pytest.mark.godot

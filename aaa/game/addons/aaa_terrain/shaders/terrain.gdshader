@@ -1,7 +1,7 @@
 // Geometry clipmap height-field terrain shader (`AaaTerrain`).
 //
-// Vertex stage:
-//   - Draws nested rings of one shared patch mesh (`MultiMeshInstance3D`, `INSTANCE_CUSTOM = (px, pz, step, morph)`).
+// Vertex stage (`terrain_ground.gdshaderinc`):
+//   - Draws nested rings of one shared patch mesh, an instance a patch; its scale holds the level's vertex spacing.
 //   - Snapped to each level's coarse grid so vertices never swim; XZ-morphed over `[3.1 * P_l, 3.9 * P_l]` so ring
 //     seams collapse onto the exact coarser triangles with zero cracks and zero popping.
 //   - Samples tile heights from a pooled `Texture2DArray` via `page_table` (manual 4-tap bilinear on `FORMAT_RF` for
@@ -13,29 +13,9 @@
 //   - Blends up to 8 material layers with height-aware blending, triplanar projection on steep ground, and dual-scale
 //     rotated anti-tiling + macro variation in the distance.
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back;
+render_mode blend_mix, depth_draw_opaque, cull_back, world_vertex_coords;
 
-group_uniforms terrain;
-uniform vec2 terrain_origin = vec2(0.0, 0.0);
-uniform vec2 terrain_size = vec2(4096.0, 4096.0);
-uniform ivec2 grid_size = ivec2(32, 32);
-uniform int tile_cells = 128;
-uniform int patch_cells = 8;
-uniform float cell_size = 1.0;
-uniform vec2 camera_local_xz = vec2(0.0, 0.0);
-
-group_uniforms maps;
-uniform sampler2D page_table : filter_nearest, repeat_disable;
-uniform sampler2DArray height_array : filter_nearest, repeat_disable;
-uniform sampler2DArray normal_hole_array : filter_linear, repeat_disable;
-uniform sampler2DArray weight_a_array : filter_linear, repeat_disable;
-uniform sampler2DArray weight_b_array : filter_linear, repeat_disable;
-
-uniform sampler2D overview_height : filter_nearest, repeat_disable;
-uniform sampler2D overview_normal_hole : filter_linear, repeat_disable;
-uniform sampler2D overview_weight_a : filter_linear, repeat_disable;
-uniform sampler2D overview_weight_b : filter_linear, repeat_disable;
-uniform int overview_cells = 256;
+#include "res://addons/aaa_terrain/shaders/terrain_ground.gdshaderinc"
 
 group_uniforms materials;
 uniform sampler2DArray layer_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -61,44 +41,6 @@ uniform float macro_variation : hint_range(0.0, 0.35) = 0.12;
 
 varying vec3 v_local_pos;
 varying float v_cam_dist;
-
-float bilerp_layer(int layer, vec2 cell_pos, int cells) {
-	vec2 p = clamp(cell_pos, vec2(0.0), vec2(float(cells)));
-	ivec2 p0 = min(ivec2(floor(p)), ivec2(cells - 1));
-	ivec2 p1 = p0 + ivec2(1);
-	vec2 f = p - vec2(p0);
-	float h00 = texelFetch(height_array, ivec3(p0.x, p0.y, layer), 0).r;
-	float h10 = texelFetch(height_array, ivec3(p1.x, p0.y, layer), 0).r;
-	float h01 = texelFetch(height_array, ivec3(p0.x, p1.y, layer), 0).r;
-	float h11 = texelFetch(height_array, ivec3(p1.x, p1.y, layer), 0).r;
-	return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
-}
-
-float bilerp_overview(vec2 world_rel) {
-	vec2 p = clamp(world_rel * float(overview_cells), vec2(0.0), vec2(float(overview_cells)));
-	ivec2 p0 = min(ivec2(floor(p)), ivec2(overview_cells - 1));
-	ivec2 p1 = p0 + ivec2(1);
-	vec2 f = p - vec2(p0);
-	float h00 = texelFetch(overview_height, ivec2(p0.x, p0.y), 0).r;
-	float h10 = texelFetch(overview_height, ivec2(p1.x, p0.y), 0).r;
-	float h01 = texelFetch(overview_height, ivec2(p0.x, p1.y), 0).r;
-	float h11 = texelFetch(overview_height, ivec2(p1.x, p1.y), 0).r;
-	return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
-}
-
-float sample_terrain_height(vec2 xz) {
-	float tile_world = float(tile_cells) * cell_size;
-	vec2 rel = (xz - terrain_origin) / tile_world;
-	vec2 tile_f = clamp(floor(rel), vec2(0.0), vec2(grid_size - ivec2(1)));
-	ivec2 tile_ij = ivec2(tile_f);
-	int slot = int(round(texelFetch(page_table, tile_ij, 0).r));
-	if (slot > 0) {
-		vec2 cell_pos = (rel - tile_f) * float(tile_cells);
-		return bilerp_layer(slot, cell_pos, tile_cells);
-	}
-	vec2 world_rel = clamp((xz - terrain_origin) / terrain_size, vec2(0.0), vec2(1.0));
-	return bilerp_overview(world_rel);
-}
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -159,21 +101,10 @@ void sample_layer_surface(int layer, vec3 pos, vec3 nrm, float uv_scale, float f
 }
 
 void vertex() {
-	float step_m = INSTANCE_CUSTOM.z;
-	vec2 local_xz = INSTANCE_CUSTOM.xy + VERTEX.xz * step_m;
-	vec2 grid_idx = round((local_xz - terrain_origin) / step_m);
-	vec2 parity = grid_idx - 2.0 * floor(grid_idx * 0.5);
-	float patch_world = step_m * float(patch_cells);
-	vec2 d_vec = abs(local_xz - camera_local_xz);
-	float cheb = max(d_vec.x, d_vec.y);
-	float m_start = 3.1 * patch_world;
-	float m_end = 3.9 * patch_world;
-	float alpha = clamp((cheb - m_start) / (m_end - m_start), 0.0, 1.0) * INSTANCE_CUSTOM.w;
-	vec2 morphed_xz = clamp(local_xz - alpha * parity * step_m, terrain_origin, terrain_origin + terrain_size);
-	float h = sample_terrain_height(morphed_xz);
-	VERTEX = vec3(morphed_xz.x, h, morphed_xz.y);
-	v_local_pos = VERTEX;
-	v_cam_dist = length(morphed_xz - camera_local_xz);
+	vec2 local_xz;
+	VERTEX = terrain_vertex(VERTEX, MODEL_MATRIX, local_xz);
+	v_local_pos = VERTEX - node_origin;
+	v_cam_dist = length(local_xz - camera_local_xz);
 }
 
 void fragment() {
@@ -208,7 +139,7 @@ void fragment() {
 	vec2 nxz = nh.rg * 2.0 - 1.0;
 	float ny = sqrt(max(1.0 - dot(nxz, nxz), 0.001));
 	vec3 world_nrm = normalize(vec3(nxz.x, ny, nxz.y));
-	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(world_nrm, 0.0)).xyz);
+	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
 
 	float w[8];
 	w[0] = wa.r; w[1] = wa.g; w[2] = wa.b; w[3] = wa.a;
