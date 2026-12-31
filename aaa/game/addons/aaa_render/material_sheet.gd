@@ -51,7 +51,9 @@ func _run() -> void:
 				material.uv1_offset = Vector3(at[0], at[1], 0.0)
 				material.uv1_scale = Vector3(at[2], at[2], 1.0)
 				await _draw(3)
-				view.get_texture().get_image().save_png(out.path_join("%s_%s_%s.png" % [id, light, region]))
+				if not save(view, out.path_join("%s_%s_%s.png" % [id, light, region])):
+					quit(1)
+					return
 				drawn += 1
 	var file := FileAccess.open(out.path_join("scene.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({
@@ -61,6 +63,14 @@ func _run() -> void:
 	file.close()
 	print("BUILD MATERIAL_SHEET %d panels" % drawn)
 	quit(0)
+
+
+## Writes the viewport's picture. False, with an error, if the file could not be written.
+static func save(view: SubViewport, path: String) -> bool:
+	var error := view.get_texture().get_image().save_png(path)
+	if error != OK:
+		push_error("cannot write %s: %s" % [path, error_string(error)])
+	return error == OK
 
 
 ## A viewport with one square that fills its height (`quad`), a sun without shadows (`sun`) and an even sky (`sky`).

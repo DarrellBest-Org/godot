@@ -64,7 +64,9 @@ func _run() -> void:
 	for side: String in sides:
 		quad.material_override = materials[side]
 		await _draw(4)
-		view.get_texture().get_image().save_png(out.path_join("%s.png" % side))
+		if not MaterialSheet.save(view, out.path_join("%s.png" % side)):
+			quit(1)
+			return
 
 	var rounds := []
 	for number in int(request["rounds"]):

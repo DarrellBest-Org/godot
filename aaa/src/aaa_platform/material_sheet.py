@@ -37,6 +37,7 @@ from aaa_platform.compare import FloatImage, load, luminance
 from aaa_platform.errors import AaaError
 
 BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "material_sheet_render.py"
+REPORT = "material_sheet.json"
 PASS, FAIL, CANNOT_TELL, NOT_CHECKED = "pass", "fail", "cannot_tell", "not_checked"
 DEFAULT_SHEET = "res://materials/reference_sheet.json"
 DEFAULT_LIMIT = 0.90
@@ -62,6 +63,7 @@ MIN_GPU_FRAMES = 20
 MIN_LAYER_CHANGE = 0.5 / 255.0  # mean change a layer must make to the picture to count as drawn
 LAYERS = ("detail", "clearcoat", "rim", "anisotropy", "subsurface")  # what the script must have timed, all five
 SIDES = ("base", "layered")
+COST_FILES = tuple(f"{name}.png" for name in (*SIDES, *LAYERS))
 # What each vendor's adapters are called in front of the model, by the vendor names Godot reports. A card is known by
 # its whole name: "RTX 3080 Ti", "RTX 3080 Laptop GPU" and "not RTX 3080" are other cards.
 BRANDS = {
@@ -187,6 +189,19 @@ def request(materials: Sequence[Material], project: Path, panel: int) -> dict[st
             for material in materials
         },
     }
+
+
+def panel_files(materials: Sequence[Material]) -> list[str]:
+    """The pictures and the report a run writes to its folder, by name."""
+    kinds = (SHEET, CONTROL, SOURCE, CYCLES)
+    panels = [f"{material.id}_{light}_{kind}.png" for material in materials for light in LIGHTS for kind in kinds]
+    return [*panels, "sheet.png", REPORT]
+
+
+def clear(folder: Path, names: Sequence[str]) -> None:
+    """Removes an earlier run's files, which must not pass for this one's, and nothing else in the folder."""
+    for name in names:
+        (folder / name).unlink(missing_ok=True)
 
 
 def ssim(reference: FloatImage, candidate: FloatImage) -> float:
@@ -330,7 +345,7 @@ def judge_cost(raw: Mapping[str, Any], changes: Mapping[str, float], config: Cos
 
 def _run_problem(raw: Mapping[str, Any], changes: Mapping[str, float], config: CostConfig) -> str | None:
     """Why the timings cannot be used at all: not every layer, round or sample, or a number that is none."""
-    if tuple(raw.get("layers") or ()) != LAYERS:
+    if raw.get("layers") != list(LAYERS):
         return f"The run must time the layers {', '.join(LAYERS)}, got {raw.get('layers')!r}."
     for layer in LAYERS:
         change = _positive(changes.get(layer))
@@ -341,7 +356,9 @@ def _run_problem(raw: Mapping[str, Any], changes: Mapping[str, float], config: C
         return f"The run does not have the {config.rounds} rounds asked for."
     for number, sides in enumerate(rounds, 1):
         for side in SIDES:
-            sample = sides.get(side) or {}
+            sample = sides.get(side) if isinstance(sides, dict) else None
+            if not isinstance(sample, dict):
+                return f"Round {number}, {side}: there is no sample."
             if _positive(sample.get("gpu_total_ms")) is None:
                 return f"Round {number}, {side}: the GPU time is missing, zero or not a number."
             frames = sample.get("gpu_frames")
@@ -360,7 +377,7 @@ def _device_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
     driver = raw.get("driver_info")
     if not isinstance(driver, list) or len(driver) < 2 or not all(_known(part) for part in driver):
         return f"The GPU driver's name and version are unknown ({driver!r}). On Linux Godot asks lspci and modinfo."
-    if list(raw.get("size") or []) != list(COST_SIZE):
+    if raw.get("size") != list(COST_SIZE):
         return f"Timed at {raw.get('size')}, but the bar is for {COST_SIZE[0]}x{COST_SIZE[1]}."
     return None
 
