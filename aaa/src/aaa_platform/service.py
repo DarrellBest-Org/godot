@@ -66,6 +66,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.live_edit import LiveEditor
 from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
@@ -129,6 +130,7 @@ class Platform:
         self.godot = Godot(self.settings)
         self.blender = Blender(self.settings)
         self.runs = RunManager(self.settings)
+        self.editor = LiveEditor(self.settings)
         self.baselines = BaselineStore(self.settings)
         self.gate = PerfGate(self.settings)
         self.exporter = Exporter(self.settings, self.godot)
@@ -408,6 +410,18 @@ class Platform:
         finally:
             stopped = self.runs.stop(run_id)
         return {"ok": ok, "run_id": run_id, "replies": replies, "stopped": stopped}
+
+    # --- live edit (one editor, undoable transactions: live_edit.py) ------------------------------------------
+
+    def live_edit(
+        self, scene: str, requests: list[dict[str, Any]], *, headless: bool = False, keep_going: bool = False
+    ) -> dict[str, Any]:
+        """Opens an editor on ``scene``, sends ``requests`` in order, closes it; unsaved edits are discarded."""
+        return self.editor.run_requests(scene, requests, headless=headless, keep_going=keep_going)
+
+    def live_edit_replay(self, receipt: str, *, scene: str | None = None, headless: bool = False) -> dict[str, Any]:
+        """Runs a live-edit receipt again and checks every outcome against it; never saves the scene."""
+        return self.editor.replay(self._path(receipt), scene=scene, headless=headless)
 
     # --- images ---------------------------------------------------------------------------------------------
 

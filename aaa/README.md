@@ -15,6 +15,7 @@ aaa/
     addons/aaa_harness/   runtime harness: views, routes, perf, smoke, control port
     addons/aaa_bridge/    headless scene tool
     addons/aaa_bake/      command-line lightmap bake through the editor
+    addons/aaa_live_edit/ undoable edits in an open editor, over an authenticated loopback port
     addons/aaa_assets/    import hook: material slots by name
     addons/aaa_render/    quality presets, sun shafts, planar reflections, clay mode for lighting checks
     addons/aaa_character/ people: skin scattering, eyes, strand hair, cloth (slice: slices/portrait/)

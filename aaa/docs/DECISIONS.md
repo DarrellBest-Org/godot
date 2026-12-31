@@ -1,5 +1,24 @@
 # Decisions
 
+## 2026-12-31 · Live edit applies first, then enters the undo history
+
+`addons/aaa_live_edit` changes the scene, compares what it would now save with what it would have saved before, and
+only then commits the action, without executing it again. The usual order (commit executes, undo on failure) would
+leave the failed edit in the redo history and drop the redo steps a person had. The price is two digests of the scene
+per edit.
+
+A script can react after the edit, so the check comes five frames later, and the session refuses to go on when the
+scene differs from the last one it verified while the undo history stands still. Refusing every scene that has a tool
+script was the alternative; it would shut out most real scenes, the pool included, for scripts that do nothing on an
+edit. Waiting longer would only move the gap; the refusal covers any delay.
+
+Undo and redo press the editor's own menu item, found by its shortcut. `EditorUndoRedoManager.undo()` is not exposed to
+scripts, and `UndoRedo.undo()` on the scene's history bypasses the manager's stacks, so the unsaved mark goes wrong.
+Exposing it in `aaa/4.7` would be cleaner but would tie the add-on to our engine build.
+
+The operations are a fixed list with typed fields, not `scene_edit`'s general `set` and `attach_script`: those can load
+scripts into a running editor. Each new operation has to say how it is undone.
+
 ## 2026-12-26 · GitHub Issues for ownership, history and evidence
 
 Issues are enabled. The [workflow](../../AGENTS.md#github-issues-workflow) supersedes the file-based tracking

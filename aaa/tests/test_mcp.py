@@ -86,6 +86,15 @@ EXPECTED = {
     "run_place",
     "run_set",
     "run_stop",
+    "editor_start",
+    "editor_state",
+    "editor_create",
+    "editor_move",
+    "editor_undo",
+    "editor_redo",
+    "editor_save",
+    "editor_replay",
+    "editor_stop",
 }
 
 

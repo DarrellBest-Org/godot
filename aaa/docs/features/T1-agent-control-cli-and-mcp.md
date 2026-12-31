@@ -2,7 +2,7 @@
 
 **Rating: 68 / 100.** Goal: 100. Agents build, play, inspect and fix a project end to end.
 
-**Rating basis:** No stock agent tooling. Our CLI and MCP (merged) are the strongest part of the platform. They lose points for no live editor bridge, no saved traces and no Codex check.
+**Rating basis:** No stock agent tooling. Our CLI and MCP (merged) are the strongest part of the platform. The first slice of the live editor bridge (issue #444: two transactions on one 3D node with undo, and receipts that replay) does not change the rating before its Codex acceptance run. They lose points because almost all editor operations are still out of its reach, live games save no traces, and no Codex agent has been recorded using it.
 
 ## What 100 looks like
 
@@ -33,8 +33,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** None.
-- **Ours:** `aaa` CLI and MCP server, routes, real input, live runs, scene ops, 70+ tests from a fresh clone (merged).
-- **Gap to 100:** Live editor bridge, traces, Codex check.
+- **Ours:** `aaa` CLI and MCP server, routes, real input, live runs, scene ops, 70+ tests from a fresh clone (merged). Live edit (`aaa live-edit`, `editor_*`): read the selection, create or move one 3D node in an open editor as one undoable transaction, with a redacted receipt that replays.
+- **Gap to 100:** The rest of the editor (other nodes, properties, resources, attaching to an editor someone already has open), traces of live games, Codex check.
 
 ## How it gets built
 
@@ -43,5 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Live editor bridge
-2. Saved traces
+1. A recorded Codex run of the acceptance loop (issue #444)
+2. More live editor operations
+3. Saved traces of live games

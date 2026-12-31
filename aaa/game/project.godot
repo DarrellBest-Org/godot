@@ -39,7 +39,7 @@ window/vsync/vsync_mode=0
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/aaa_bake/plugin.cfg")
+enabled=PackedStringArray("res://addons/aaa_bake/plugin.cfg", "res://addons/aaa_live_edit/plugin.cfg")
 
 [importer_defaults]
 

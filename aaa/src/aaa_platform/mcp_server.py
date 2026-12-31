@@ -79,6 +79,7 @@ async def _lifespan(_server: MCPServer) -> AsyncIterator[None]:
     finally:
         if _platform is not None:
             _platform.runs.stop_all()
+            _platform.editor.stop_all()
 
 
 server = MCPServer("aaa-platform", instructions=INSTRUCTIONS, lifespan=_lifespan)
@@ -1153,12 +1154,114 @@ async def run_stop(run_id: str) -> dict[str, Any]:
     return await _call(lambda: platform().runs.stop(run_id))
 
 
+# --- live edit -------------------------------------------------------------------------------------------------------
+
+Vector = list[float] | None
+
+
+@server.tool()
+async def editor_start(scene: str, headless: bool = False) -> dict[str, Any]:
+    """Opens a scene (res:// path) in a Godot editor for the editor_* tools and returns its session id and state.
+    One editor per project; stop it with editor_stop. Edits are in the editor's own undo history and reach the scene
+    file only with editor_save. A receipt of every action is kept in the session's artifacts."""
+    return await _call(lambda: platform().editor.start(scene, headless=headless), _project_lock)
+
+
+@server.tool()
+async def editor_state(session: str, node: str | None = None) -> dict[str, Any]:
+    """The open scene: revision, unsaved or not, the nodes selected in the editor, the node types editor_create takes,
+    and `node` (a path from the scene root, "." the root) with its children when given."""
+    return await _call(lambda: platform().editor.request(session, {"op": "state", "node": node}))
+
+
+@server.tool()
+async def editor_create(
+    session: str,
+    parent: str,
+    type: str,
+    name: str,
+    position: Vector = None,
+    rotation_degrees: Vector = None,
+    scale: Vector = None,
+    revision: str | None = None,
+) -> dict[str, Any]:
+    """Creates one 3D node under `parent` as one undoable transaction; returns its state and the transaction id. Pass
+    the `revision` you last read to have the edit refused if the scene changed since. If anything but the new node
+    changed, the edit is taken back and fails."""
+    request = {
+        "op": "create",
+        "parent": parent,
+        "type": type,
+        "name": name,
+        "position": position,
+        "rotation_degrees": rotation_degrees,
+        "scale": scale,
+        "revision": revision,
+    }
+    return await _call(lambda: platform().editor.request(session, request))
+
+
+@server.tool()
+async def editor_move(
+    session: str,
+    node: str,
+    position: Vector = None,
+    rotation_degrees: Vector = None,
+    scale: Vector = None,
+    revision: str | None = None,
+) -> dict[str, Any]:
+    """Moves, turns or scales one 3D node (values relative to its parent) as one undoable transaction; returns its
+    state before and after and the transaction id. `revision` and failures as in editor_create."""
+    request = {
+        "op": "move",
+        "node": node,
+        "position": position,
+        "rotation_degrees": rotation_degrees,
+        "scale": scale,
+        "revision": revision,
+    }
+    return await _call(lambda: platform().editor.request(session, request))
+
+
+@server.tool()
+async def editor_undo(session: str, transaction: str | None = None) -> dict[str, Any]:
+    """Undoes the newest transaction, through the editor's own undo. Refused when the newest action in the scene is
+    someone else's, or not `transaction` when given."""
+    return await _call(lambda: platform().editor.request(session, {"op": "undo", "transaction": transaction}))
+
+
+@server.tool()
+async def editor_redo(session: str, transaction: str | None = None) -> dict[str, Any]:
+    """Redoes the transaction undone last, on the same terms as editor_undo."""
+    return await _call(lambda: platform().editor.request(session, {"op": "redo", "transaction": transaction}))
+
+
+@server.tool()
+async def editor_save(session: str) -> dict[str, Any]:
+    """Saves the open scene to its file, with everything unsaved in it, a person's edits included."""
+    return await _call(lambda: platform().editor.request(session, {"op": "save"}), _project_lock)
+
+
+@server.tool()
+async def editor_replay(receipt: str, scene: str | None = None, headless: bool = False) -> dict[str, Any]:
+    """Runs a session's receipt.json again in a new editor and compares each outcome and scene revision with it. The
+    scene must be as it was when that session began; it is never saved."""
+    return await _call(lambda: platform().live_edit_replay(receipt, scene=scene, headless=headless), _project_lock)
+
+
+@server.tool()
+async def editor_stop(session: str, discard: bool = False) -> dict[str, Any]:
+    """Closes the editor. Refused while there are unsaved edits, unless discard is true."""
+    return await _call(lambda: platform().editor.stop(session, discard=discard))
+
+
 def _terminated(signum: int, _frame: object) -> None:
     """A client that quits closes stdin, waits about 2 s and terminates the server, which may still be waiting for a
     playtest or a bake: end every game it started, at once (a polite stop takes longer than the client waits)."""
     process.stop_running()
     if _platform is not None:
         _platform.runs.kill_all()
+        _platform.editor.kill_all()
     os._exit(128 + signum)
 
 
