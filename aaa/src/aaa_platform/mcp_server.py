@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import physics_bench, process
+from aaa_platform import physics_bench, process, soak
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -466,6 +466,26 @@ async def measure_world_stream(
         naive=naive,
     )
     return await _call(lambda: platform().world_stream(flight, manifest, rendered=rendered, out=out), _project_lock)
+
+
+@server.tool()
+async def measure_soak(
+    minutes: float = soak.FULL_MINUTES,
+    warmup_minutes: float = 5.0,
+    sample_seconds: float = 5.0,
+    width: int = 1920,
+    height: int = 1080,
+    headless: bool = False,
+    budget: str | None = None,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Whether memory stays bounded over an hour (T13): laps through a streamed synthetic city, with the world freed and
+    rebuilt every fourth lap. status is fail when RAM, video memory or a resident count at the end of a lap grew by more
+    than 1 % after the warm-up, or the soak crashed or hung (aborted); pass only for 60 minutes on a real GPU; else
+    cannot_tell, with the reasons in gaps. budget is a scene budget file whose memory limits the peaks must keep. Blocks
+    for the whole soak: nothing else may use the GPU meanwhile. Writes a report, graph and samples."""
+    config = soak.SoakConfig(minutes, warmup_minutes, sample_seconds, (width, height), headless)
+    return await _call(lambda: platform().soak(config, budget=budget, out=out), _project_lock)
 
 
 @server.tool()

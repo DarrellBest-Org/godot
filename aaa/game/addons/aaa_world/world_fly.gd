@@ -52,39 +52,18 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	_request = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
-	var source := AaaWorldSource.from_manifest(_request["manifest"])
-	if source.error != "":
-		push_error(source.error)
+	var source := _open()
+	if source == null:
 		quit(1)
 		return
-	if _headless:
-		root.size = Vector2i(1280, 720)  # the camera's frustum: the headless window is a small square
-	else:
+	if not _headless:
 		DisplayServer.window_set_size(Vector2i(320, 180))  # the pixels are not what is measured
-	root.add_child(_tail)
-	_world = Node3D.new()
-	root.add_child(_world)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	_world.add_child(sun)
-	_camera = Camera3D.new()
-	_camera.far = _request["view_distance"]
-	_world.add_child(_camera)
-	_streamer = AaaWorldStreamer.new()
-	_streamer.cell_size = source.cell_size
-	for property: String in _request["streamer"]:
-		_streamer.set(property, _request["streamer"][property])
+	_build_world(source)
 	_streamer.tile_loaded.connect(_on_tile.bind(1))
 	_streamer.tile_unloaded.connect(func(cell: Vector2i) -> void: _on_tile(cell, null, 0))
-	_world.add_child(_streamer)
-	if _request["origin_threshold"] > 0:
-		_origin = AaaFloatingOrigin.new()
-		_origin.threshold = _request["origin_threshold"]
-		_origin.focus = _camera
+	if _origin != null:
 		_origin.shifted.connect(func(_shift: Vector3, _offset: PackedFloat64Array) -> void:
 			_shift_ms += _origin.last_shift_ms)
-		_world.add_child(_origin)
 		if _request["shift_every"] > 0:
 			_origin.shift_by(Vector3(-0.5 * _origin.threshold, 0, 0))  # so that the shifts stay within the threshold
 			physics_frame.connect(_shift_on_time)
@@ -127,6 +106,41 @@ func _run() -> void:
 	quit(0)
 
 
+## Reads the request. Null, with the error logged, when the manifest is no good.
+func _open() -> AaaWorldSource:
+	_request = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
+	var source := AaaWorldSource.from_manifest(_request["manifest"])
+	if source.error != "":
+		push_error(source.error)
+		return null
+	if _headless:
+		root.size = Vector2i(1280, 720)  # the camera's frustum: the headless window is a small square
+	root.add_child(_tail)
+	return source
+
+
+## The world, with a streamer that has no source yet. Freeing `_world` takes all of it away again.
+func _build_world(source: AaaWorldSource) -> void:
+	_world = Node3D.new()
+	root.add_child(_world)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, 30, 0)
+	_world.add_child(sun)
+	_camera = Camera3D.new()
+	_camera.far = _request["view_distance"]
+	_world.add_child(_camera)
+	_streamer = AaaWorldStreamer.new()
+	_streamer.cell_size = source.cell_size
+	for property: String in _request["streamer"]:
+		_streamer.set(property, _request["streamer"][property])
+	_world.add_child(_streamer)
+	if _request["origin_threshold"] > 0:
+		_origin = AaaFloatingOrigin.new()
+		_origin.threshold = _request["origin_threshold"]
+		_origin.focus = _camera
+		_world.add_child(_origin)
+
+
 ## One frame, then the wait for the next; the wait is not counted.
 func _frame() -> float:
 	await _tail.reached
@@ -135,6 +149,18 @@ func _frame() -> float:
 		# that tile would seem to cost 10 ms. Freeing one here does it every frame, as drawing would.
 		RenderingServer.free_rid(RenderingServer.instance_create())
 	var done := Time.get_ticks_usec()
+	_record(done)
+	var spare := int(_request["frame_ms"] * 1000.0) - (done - _resumed)
+	if spare > 0:
+		OS.delay_usec(spare)
+	var now := Time.get_ticks_usec()
+	var delta := (now - _resumed) / 1.0e6
+	_resumed = now
+	return delta
+
+
+## Writes down the frame that ended at `done` (microseconds).
+func _record(done: int) -> void:
 	var stats := _streamer.stats()
 	var clear := _streamer.clear_distance()
 	_rows.append_array(PackedFloat64Array([
@@ -144,13 +170,6 @@ func _frame() -> float:
 		_shift_ms, _lap, stats.get("late", 0), stats.get("moved_at_once", 0) if _shift_ms > 0.0 else 0,
 	]))
 	_shift_ms = 0.0
-	var spare := int(_request["frame_ms"] * 1000.0) - (done - _resumed)
-	if spare > 0:
-		OS.delay_usec(spare)
-	var now := Time.get_ticks_usec()
-	var delta := (now - _resumed) / 1.0e6
-	_resumed = now
-	return delta
 
 
 func _shift_on_time() -> void:

@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, physics_bench, process
+from aaa_platform import __version__, physics_bench, process, soak
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
@@ -380,6 +380,19 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--naive", action="store_true", help="the control: whole tiles on the main thread, no budget")
     world.add_argument("--rendered", action="store_true", help="draw it too (default: headless)")
     world.add_argument("--out", help="folder for the report, frames and plot (default: artifacts/world_stream)")
+
+    long_run = commands.add_parser(
+        "soak", help="does memory stay bounded over an hour of streaming and reloading? 1 %% growth at most (T13)"
+    )
+    long_run.add_argument(
+        "--minutes", type=float, default=soak.FULL_MINUTES, help="after the warm-up; under 60: no pass"
+    )
+    long_run.add_argument("--warmup-minutes", type=float, default=5.0, help="left out of the growth")
+    long_run.add_argument("--sample-seconds", type=float, default=5.0, help="between the graph's samples")
+    long_run.add_argument("--resolution", type=_resolution, default=(1920, 1080), metavar="WxH")
+    long_run.add_argument("--headless", action="store_true", help="draw nothing: RAM and counts only, never a pass")
+    long_run.add_argument("--budget", metavar="FILE", help="scene budget whose memory limits the peaks must keep")
+    long_run.add_argument("--out", help="folder for the report, samples and graph (default: artifacts/soak/<run>)")
 
     phys = commands.add_parser(
         "physics-bench",
@@ -977,6 +990,17 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             **setup,
         )
         print("\n".join(report["report"]), file=sys.stderr)  # for a person; stdout stays one JSON object
+        return report
+    if args.command == "soak":
+        config = soak.SoakConfig(
+            minutes=args.minutes,
+            warmup_minutes=args.warmup_minutes,
+            sample_seconds=args.sample_seconds,
+            resolution=args.resolution,
+            headless=args.headless,
+        )
+        report = platform.soak(config, budget=args.budget, out=args.out)
+        print("\n".join(report["report"]), file=sys.stderr)
         return report
     if args.command == "fit-camera":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]

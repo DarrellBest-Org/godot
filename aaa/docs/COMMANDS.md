@@ -34,6 +34,7 @@ review), 2 usage error or missing tool.
 | `aaa lod-gate res://PATH ... [--max-drop D] [--threshold PX]` | The LOD gate: `lod-pop` for every model under the folders or models given that is imported with automatic LODs (`meshes/generate_lods=true`), worst `worst_switch_drop` first; exit 1 when any is over `--max-drop` (G1's POP budget, 0.02) or a run failed. On an RTX 3080 about 27 s for the first model and 7 s a model after (the pool's kit and Poly Haven folders, 62 models: 7 min 20 s) |
 | `aaa body-bench BODY ... [--counts N ...] [--seconds S] [--size W H] [--no-jumps] [--out DIR]` | How many people from `build_body.py` (their folders) fit into a frame: crowds of 1, 10, 25 and 50 walk in rows from 1.6 m on, each measured four ways: the full body for everybody (Godot's own levels of detail thin its triangles out), level 1 for everybody, each its own level, and the same with the joint helpers on for all. Frame and render CPU times, `poses_ms` (a frame without drawing: poses, helpers, scripts), `gpu_ms` and `frame_ms_no_helpers` with the joint helpers off (else the graphics card waits for the scripts, slows its clock and looks slower than it is), triangles with shadows, vertices that follow the bones, video memory. `jumps` gives the SSIM lost at each change of level, as `lod-pop` does, for the picture and for the part that the person fills. `software: true` means that no graphics card drew it and its times say nothing. Bodies outside the project need `AAA_ALLOW_PATHS`. Needs a renderer |
 | `aaa world-stream [--manifest JSON] [--speed M/S] [--distance M] [--laps N] [--view M] [--load-radius M] [--unload-radius M] [--budget-ms MS] [--origin-threshold M] [--shift-every S] [--shift-near M] [--naive] [--rendered] [--out DIR]` | A camera flown through a streamed world, by default a synthetic city of 40x40 tiles: frame times, the streamer's share, the frames with an origin shift, pop-in distance, thrash, tiles and memory, as JSON and a plot; `passed` has a verdict per gate. See "World streaming" |
+| `aaa soak [--minutes N] [--warmup-minutes N] [--sample-seconds S] [--resolution WxH] [--headless] [--budget FILE] [--out DIR]` | Whether memory stays bounded for an hour (T13): laps through a streamed synthetic city, the world freed and rebuilt every fourth. RAM, video memory and resident counts at the end of each lap may grow by 1 % at most after the warm-up. Writes `report.txt`, `soak.json`, `soak.png` and `samples.jsonl`. Exit 0 pass, 1 fail, 3 cannot tell. See "Memory soak" |
 | `aaa physics-bench [--scene S ...] [--count N ...] [--seed N] [--warmup-steps N] [--steps N] [--limit-ms MS] [--limit-bodies N] [--rendered] [--record FPS [--keep-frames]] [--out DIR]` | 60 Hz 3D physics benchmark (G13) across `falling_boxes`, `stacked_wall`, `ragdolls`, `characters` and `ray_casts`: median/p95/max `step_ms`, active body counts, memory, engine, processor, thread count, Markdown table and honest pass/fail against the 5,000-body 4 ms/step bar; `--record` captures `clip.mp4` and `sheet.png` of the debug view. See "Physics benchmark" |
 | `aaa anim-audit TARGET [--fps HZ] [--ground-y M] [--foot-sole-offset M] [--plant-height-cm CM] [--max-slide-cm CM] [--max-penetration-cm CM] [--max-loop-pos-cm CM] [--max-loop-deg DEG] [--pop-pos-cm CM] [--pop-deg DEG] [--foot-bone NAME ...] [--stride-velocity VX VY VZ] [--limits JSON] [--no-default-limits] [--no-root-motion] [--no-plot] [--out DIR]` | Audits every `Skeleton3D` animation clip in a `res://` scene/model or folder (headless): foot slide while planted, feet through the ground, loops that do not close, joints past their limits, pops and non-finite keyframes, plus foot height and speed PNG plots; exit 1 on any fault. See "Animation audit" |
 | `aaa tile-wear PREFIX [--seed N] [--tile-pixels P] [--grime-pixels P]` | Worn ceramic tile textures: 64 tiles from sound to gone as two texture arrays, and a tileable grime map, for `tile_surface.gdshaderinc`. See "Worn tile" |
@@ -151,6 +152,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
+| `measure_soak` | service and CLI (`tests/test_soak.py`), MCP wrapper against a fake | CLI `aaa soak` too; blocks for the whole soak; see "Memory soak" |
 | `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
@@ -443,6 +445,39 @@ GPU comparisons; the rest is. Headless runs draw nothing, so only the main threa
 A budget for a named GPU holds less there: its CPU time limits are `not checked`, and its memory and load limits are
 `cannot_tell`. So the pool's budget, which limits the load time on an RTX 3080, never passes on another machine. If
 nothing could be checked the gate cannot tell.
+
+## Memory soak (`aaa soak`)
+
+T13 asks for no leak over an hour: RAM growth of 1 % or less. The soak flies one fixed lap (2.4 km at 60 m/s) through a
+synthetic city of 16x16 tiles, each with meshes, bodies and a texture of its own, again and again, and frees and rebuilds
+the whole world before every fourth lap. The city is written once into the artifacts and holds no game's data.
+
+```bash
+aaa soak                                   # 5 minutes of warm-up, then 60 measured, on this machine's GPU at 1920x1080
+aaa soak --budget perf/budgets/city.toml   # also holds the peaks to that budget's memory limits for this GPU
+aaa soak --headless --minutes 5            # a quick look at RAM and counts; can fail, cannot pass
+```
+
+Close other games and run no other GPU measurement meanwhile.
+
+- **What is compared.** Memory moves by a tenth and more along a lap. So each lap ends with a checkpoint at the same place,
+  when exactly the tiles within the load radius are left, and only checkpoints after the warm-up are compared. The samples
+  in between (every 5 s) are for the graph; peaks are of the whole run, warm-up included, and of every frame for the counters
+  that Godot keeps itself.
+- **Growth** is the median of the last five checkpoints against that of the first five. **Trend** is the Theil-Sen slope
+  through all of them over the time measured. Both must be 1 % or less. The limit is not an option: over it, find the
+  leak and file it.
+- **Quantities**, all held to it: Godot's own allocations (0 in release builds: cannot tell), the whole process (its own
+  memory from `/proc`, swapped out or not; Linux only, elsewhere "not checked"), video and texture memory, resident tiles,
+  objects, nodes, resources and orphan nodes. If the process grows and Godot's allocations do not, look at the driver, a
+  library or fragmentation.
+- **Cannot tell** (exit 3): level, but under 60 minutes, headless, on a software renderer, drawn at another size than asked
+  for, or with a budget that is not for this GPU. The report names each reason.
+- **Fail** (exit 1): anything over the limit or the budget, and a soak that crashed, logged an engine error, printed nothing
+  for 7 minutes or was interrupted. Samples are written as they are taken, so an aborted soak still has its report, with
+  the error and the log.
+- **Budget.** `ram_mb`, `video_memory_mb` and `texture_memory_mb` of a scene budget (see "Performance gate"), with its
+  platforms. One soak is enough here: its peak is that of an hour, not of a ten-second run.
 
 ## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
 

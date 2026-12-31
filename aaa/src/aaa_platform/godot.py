@@ -391,14 +391,17 @@ class Godot:
         *,
         rendered: bool = False,
         godot_args: list[str] | None = None,
+        quiet_timeout: float | None = None,
+        screen: tuple[int, int] = (1920, 1080),
     ) -> dict[str, Any]:
         """Runs a project SceneTree script (res:// path), e.g. a scene build script: headless, or with a renderer
-        (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw."""
+        (``rendered``, a window kept hidden with ``AAA_OFFSCREEN=1``) for checks that draw. ``quiet_timeout`` stops a
+        long one that prints nothing for so many seconds. ``screen`` is the size of a virtual display."""
         self.settings.inside_project(script)
         self.ensure_imported()
         log = self.settings.artifacts / "logs" / f"{new_run_id('script')}.log"
         command = [
-            *(process.display_prefix(self.settings.display) if rendered else []),
+            *(process.display_prefix(self.settings.display, screen) if rendered else []),
             str(self.settings.require_godot()),
             *(["--audio-driver", "Dummy"] if rendered else ["--headless"]),
             "--path",
@@ -409,7 +412,13 @@ class Godot:
         ]
         if args:
             command += ["--", *args]
-        result = process.run(command, timeout=timeout, log=log, offscreen=self.settings.offscreen and rendered)
+        result = process.run(
+            command,
+            timeout=timeout,
+            log=log,
+            offscreen=self.settings.offscreen and rendered,
+            quiet_timeout=quiet_timeout,
+        )
         errors = engine_errors(result.output)
         if result.returncode != 0 or errors:
             raise AaaError(
