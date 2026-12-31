@@ -1273,6 +1273,12 @@ func _warm_up(frames: int) -> void:
 		if Time.get_ticks_msec() - reported >= 1000:
 			reported = Time.get_ticks_msec()
 			_print_starting("warm-up frame %d of %d" % [i + 1, frames])
+	# What the scene still makes on other threads (hair, say) belongs in the pictures. One piece may lead to the next.
+	var quiet := 0
+	var began := Time.get_ticks_msec()
+	while Engine.has_meta(&"aaa_going") and quiet < SETTLE_FRAMES and Time.get_ticks_msec() - began < 20000:
+		await get_tree().process_frame
+		quiet = quiet + 1 if Engine.get_meta(&"aaa_going") == 0 else 0
 
 
 ## A sign of life for the readiness watchdog (ReadyWatch in process.py), which stops a game that goes silent before

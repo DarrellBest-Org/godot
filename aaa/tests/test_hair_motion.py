@@ -249,6 +249,7 @@ def test_hair_is_made_beside_the_game_and_bad_guides_leave_it_still(settings: Se
     assert 0.0 < redressed["then"] < 1.5 * redressed["else"], "other clothes do not make hair that swings start anew"
     often = report["often"]
     assert often["bare"] == 0 and often["ends_right"] >= 0 and often["drawn"], "what was asked for last is there"
+    assert often["counted"], "the harness waits for what is still being made"
     assert often["going_when_freed"] > 0, "nobody waits for a thread, also when it goes away"
     assert often["most"] < 90 and 0 <= often["gone_after"] < 600 and often["left"] == 0
 

@@ -15,6 +15,9 @@ var made: Variant
 
 var _task := -1
 
+## How many go on is also in this meta of `Engine`, once there have been any: the harness takes no picture until it is 0.
+const COUNT := &"aaa_going"
+
 static var _going: Array[AaaAside] = []
 static var _root: Window
 
@@ -23,6 +26,7 @@ static var _root: Window
 static func begin(work: Callable) -> AaaAside:
 	var out := AaaAside.new()
 	_going.append(out)
+	Engine.set_meta(COUNT, _going.size())
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.root != _root:  # before the engine takes itself apart, all has to have ended
 		_root = tree.root
@@ -55,5 +59,6 @@ static func _end(one: AaaAside) -> void:
 	WorkerThreadPool.wait_for_task_completion(one._task)  # it has nothing left to do
 	one._task = -1
 	_going.erase(one)
+	Engine.set_meta(COUNT, _going.size())
 	one.done = true
 	one.ended.emit()

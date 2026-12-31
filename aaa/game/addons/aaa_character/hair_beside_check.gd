@@ -116,13 +116,14 @@ func _tips() -> Vector3:
 ## Asked for something else again and again, and gone in the middle of it: how many threads' work there ever is, that nothing waits
 ## for it to end, and that nothing of it is left.
 func _often(one: String, other: String) -> Dictionary:
-	var out := {"most": 0, "going_when_freed": 0, "bare": 0}
+	var out := {"most": 0, "going_when_freed": 0, "bare": 0, "counted": true}
 	_add(one)
 	await _until(_moves)
 	for i in 60:
 		_hair.density = 0.2 + 0.01 * i  # each is another mesh
 		_hair.groom = [other, one][i % 2]
 		out.most = maxi(out.most, AaaAside.going())
+		out.counted = out.counted and Engine.get_meta(&"aaa_going") == AaaAside.going()
 		if i % 3 == 0:
 			await process_frame
 		out.bare += int(_hair.mesh == null)
