@@ -40,6 +40,8 @@ var _texture_ids := {}
 var _instances: Array[Dictionary] = []
 var _skipped: Array[Dictionary] = []
 var _warnings: Array[String] = []
+## Shader includes the materials use, also those of shaders inside a scene. Godot does not report them as dependencies.
+var _includes := {}
 
 
 func _initialize() -> void:
@@ -75,10 +77,19 @@ func _collect(path: String) -> int:
 	await process_frame  # generated dressing builds in _ready
 	var to_cell := cell.global_transform.affine_inverse()
 	var nodes: Array[Node] = [cell]
-	nodes.append_array(cell.find_children("*", "GeometryInstance3D", true, false))
-	for node: Node in nodes:
-		if node is GeometryInstance3D and (node as Node3D).is_visible_in_tree():
+	nodes.append_array(cell.find_children("*", "Node3D", true, false))
+	for node: Node3D in nodes:
+		if not node.is_visible_in_tree():
+			continue
+		if node is GeometryInstance3D:
 			_collect_node(cell, node as GeometryInstance3D, to_cell)
+		elif node.is_class("GridMap") or node is Decal:  # they draw, but not as a GeometryInstance3D
+			_skipped.append({
+				"part": String(cell.get_path_to(node)),
+				"reason": "in the group %s" % LEFT_OUT if _left_out(node) else "%s is not baked" % node.get_class(),
+			})
+		elif node is LightmapGI and (node as LightmapGI).light_data != null:
+			_warnings.append("%s: its lightmap is not baked" % cell.get_path_to(node))
 	var at := cell.transform
 	var report := {
 		"cell": path,
@@ -115,6 +126,8 @@ func _collect_node(cell: Node, node: GeometryInstance3D, to_cell: Transform3D) -
 			mesh = many.mesh
 			for local in _placements(many, part):
 				placed.append(to_cell * node.global_transform * local)
+			if many.use_colors:
+				_warnings.append("%s: the colours of its MultiMesh's copies are not baked" % part)
 	else:
 		reason = "%s is not a mesh" % node.get_class()
 	if reason.is_empty() and (mesh == null or placed.is_empty()):
@@ -255,6 +268,8 @@ func _read_base(base: BaseMaterial3D, read: Dictionary) -> void:
 		read["emission_energy"] = base.emission_energy_multiplier
 		read["emission_texture"] = _texture_id(base.emission_texture, read["name"])
 		read["emission_multiply"] = base.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY
+	if base.normal_enabled and base.normal_texture != null:
+		_warnings.append("%s: its normal map is not baked" % read["name"])
 	if base.detail_enabled:
 		_warnings.append("%s: its detail layer is not baked" % read["name"])
 
@@ -267,6 +282,8 @@ func _read_shader(source: ShaderMaterial, read: Dictionary) -> void:
 		read["colour"] = _colour(colour)
 	read["albedo"] = _texture_id(texture, read["name"])
 	if source.shader != null:
+		for file: String in MaterialReader.includes(source.shader):
+			_includes[file] = true
 		read["double_sided"] = source.shader.code.contains("cull_disabled")
 	if MaterialReader.cuts_out(source.shader) and (cutoff != null or texture != null):
 		read["alpha"] = "cut"
@@ -317,8 +334,14 @@ func _texture_id(texture: Texture2D, user: String) -> int:
 func _dependencies(path: String) -> Array:
 	var found := {path: true}
 	var queue: Array[String] = [path]
+	for file: String in _includes:
+		found[file] = true
 	while not queue.is_empty():
-		for dependency in ResourceLoader.get_dependencies(queue.pop_back()):
+		var file: String = queue.pop_back()
+		if file.get_extension() == "gdshader":
+			for include: String in MaterialReader.includes(load(file) as Shader):
+				found[include] = true
+		for dependency in ResourceLoader.get_dependencies(file):
 			var target: String = ResourcePaths.of_dependency(dependency)
 			if not target.is_empty() and not found.has(target):
 				found[target] = true

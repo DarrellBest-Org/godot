@@ -47,12 +47,20 @@ TOOL = "hlod_tool"
 TOOL_SECONDS = 600
 # Points of the source surface held against the proxy, and of the proxy against the source.
 CHECK_POINTS = 600_000
+# Each part of the cell (a node, or a copy in a MultiMesh) and each connected piece gets at least this many points, or
+# all its corners if it has fewer. A heavy cell has tens of thousands of pieces: 16 for each cost some 30 s.
+PART_POINTS = 16
+PIECE_POINTS = 4
 # While choosing levels of detail, every so many points are measured first.
 ROUGH_STEP = 12
 # Degrees between two faces past which their edge is sharp.
 CREASE = 40.0
 # The distance is measured in float32 on coordinates up to a few hundred metres.
 ROUNDING_M = 0.002
+
+# What a build writes after the prefix; the pictures get a .import file each as well.
+MANIFEST = ".json"
+OUTPUTS = (".res", ".tscn", "_albedo.png", "_orm.png", "_emission.png")
 
 # Surfaces that are simplified, unwrapped and baked together. The tag is (number, drawn from behind too).
 SOLID, SOLID_BOTH_SIDES, CUT_OUT, CUT_OUT_BOTH_SIDES = range(4)
@@ -106,10 +114,10 @@ def build(
     settings = godot.settings
     if not settings.inside_project(cell).is_file():
         raise AaaError("not_found", f"No cell at {cell}.")
-    prefix = out or default_prefix(cell)
-    target = settings.writable(settings.inside_project(prefix))
-    if target.with_name(target.name + ".tscn") == settings.writable(settings.inside_project(cell)):
-        raise AaaError("bad_path", f"The proxy at {prefix} would overwrite the cell.")
+    prefix = default_prefix(cell) if out is None else out
+    target = _target(settings, prefix)
+    _refuse_sources(settings, target, [cell])
+    _refuse_strangers(settings, target, prefix, cell)
     started = time.monotonic()
     if not force:
         state = check(settings, prefix)
@@ -126,12 +134,13 @@ def build(
 def check(settings: Settings, out: str) -> dict[str, Any]:
     """Whether the proxy at ``out`` (its res:// prefix) still stands for its cell: ``ok``, and every ``reasons`` why not
     (a source changed or gone, an output edited or missing, an older builder)."""
-    target = settings.inside_project(out)
-    path = target.with_name(target.name + ".json")
+    path = _beside(_target(settings, out, write=False), MANIFEST)
     if not path.is_file():
-        return {"ok": False, "proxy": out, "reasons": ["there is no manifest: not built, or a build did not finish"]}
+        return {"ok": False, "proxy": out, "reasons": ["there is no manifest: not built"]}
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = _json(path)
+        if manifest.get("unfinished"):
+            return {"ok": False, "proxy": out, "reasons": ["the last build did not finish"]}
         reasons = [] if manifest["builder"] == BUILDER else [f"made by builder {manifest['builder']}, now {BUILDER}"]
         for kind in ("sources", "outputs"):
             for entry in manifest[kind]:
@@ -145,9 +154,75 @@ def check(settings: Settings, out: str) -> dict[str, Any]:
                 other["path"] == settings_path for other in manifest["sources"]
             ):
                 reasons.append(f"source added: {settings_path}")
-    except (ValueError, KeyError, TypeError) as error:
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
         return {"ok": False, "proxy": out, "reasons": [f"the manifest cannot be read: {error!r}"]}
     return {"ok": not reasons, "proxy": out, "reasons": reasons, "manifest": manifest}
+
+
+def _beside(target: Path, ending: str) -> Path:
+    return target.with_name(target.name + ending)
+
+
+def _target(settings: Settings, prefix: str, write: bool = True) -> Path:
+    """The prefix as a file path without its ending. Refuses one that names no file, and one whose files would lie
+    outside the project or the folders this process may write to."""
+    name = prefix.removeprefix("res://").rpartition("/")[2]
+    if name in ("", ".", "..") or re.search(r'["\\\x00-\x1f]', prefix):
+        raise AaaError("bad_path", f"Expected a prefix for the proxy's files, such as res://hlod/cell, got {prefix!r}.")
+    target = settings.inside_project(prefix)
+    for ending in (MANIFEST, *OUTPUTS):
+        path = settings.inside_project(prefix + ending)
+        if write:
+            settings.writable(path)
+    return target
+
+
+def _refuse_sources(settings: Settings, target: Path, sources: list[str]) -> None:
+    """A proxy must not replace what it is made from. Without regard to case: some file systems have none."""
+
+    def key(path: Path) -> str:
+        return str(path.resolve()).casefold()
+
+    written = {key(_beside(target, ending)) for ending in (MANIFEST, *OUTPUTS)}
+    for source in sources:
+        if key(settings.inside_project(source)) in written:
+            raise AaaError("bad_path", f"The proxy would overwrite {source}, which the cell is made from.")
+
+
+def _refuse_strangers(settings: Settings, target: Path, prefix: str, cell: str) -> None:
+    """Only files that an earlier build for the same cell lists in its manifest may be replaced."""
+    path = _beside(target, MANIFEST)
+    ours: set[Path] = set()
+    if path.is_file():
+        try:
+            manifest = _json(path)
+            other = manifest["cell"]
+            ours = {settings.inside_project(entry["path"]).resolve() for entry in manifest["outputs"]}
+        except (ValueError, KeyError, TypeError) as error:
+            raise AaaError("bad_path", f"{prefix}{MANIFEST} is there and is no HLOD manifest: {error!r}") from None
+        if other != cell:
+            raise AaaError("bad_path", f"{prefix} is the proxy of {other}. Give this one another prefix (--out).")
+    for ending in OUTPUTS:
+        if _beside(target, ending).exists() and _beside(target, ending).resolve() not in ours:
+            raise AaaError(
+                "bad_path", f"{prefix}{ending} is there and no HLOD build lists it. Move it, or give another prefix."
+            )
+
+
+def _begin(target: Path, prefix: str, cell: str) -> None:
+    """Clears the last build away, so that nothing of it passes for this one's if this one stops half way. A manifest
+    marked unfinished stays until the end: it claims the files for the next build."""
+    outputs = [{"path": prefix + ending} for ending in OUTPUTS]
+    _write_json(_beside(target, MANIFEST), {"builder": BUILDER, "cell": cell, "unfinished": True, "outputs": outputs})
+    for ending in OUTPUTS:
+        _beside(target, ending).unlink(missing_ok=True)
+        if ending.endswith(".png"):
+            _beside(target, ending + ".import").unlink(missing_ok=True)
+
+
+def _write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def _digest(path: Path) -> str | None:
@@ -199,14 +274,16 @@ def _build(godot: Godot, cell: str, prefix: str, target: Path, options: Options,
     if not dump["instances"]:
         raise AaaError("empty_cell", f"{cell} has no static mesh to build a proxy from.", skipped=dump["skipped"][:20])
     sources = _sources(godot.settings, dump["dependencies"])
+    _refuse_sources(godot.settings, target, [entry["path"] for entry in sources])
     looks, kinds = _looks(work, dump)
     soup, normals, parts = _soup(work, dump, kinds)
+    flat = [name for name in dict.fromkeys(entry["part"] for entry in dump["instances"]) if name not in set(parts)]
+    skipped = [*dump["skipped"], *({"part": name, "reason": "its triangles have no area"} for name in flat)]
+    if not parts:
+        raise AaaError("empty_cell", f"{cell} has no surface to build a proxy from.", skipped=skipped[:20])
 
-    # Nothing of the last build may pass for this one's if it stops half way.
-    for old in ("json", "res", "tscn"):
-        target.with_name(f"{target.name}.{old}").unlink(missing_ok=True)
-    points = _points(soup.position)
-    proxy, added = _simplify(godot, work, soup, normals, points, options.max_error)
+    _begin(target, prefix, cell)
+    proxy, added, points = _simplify(godot, work, soup, normals, options.max_error)
     area = float(hlod_bake.areas_and_normals(proxy)[0].sum())
     # The packing fills some two thirds at best: start near a texel that fits; the pack step coarsens it if need be.
     texel = max(options.texel, (area / (0.66 * options.max_atlas**2)) ** 0.5)
@@ -220,8 +297,7 @@ def _build(godot: Godot, cell: str, prefix: str, target: Path, options: Options,
     fit = _fit(soup, points, corners, parts, options.max_error)
     atlas = hlod_bake.bake(soup, looks, corners, uv, group, packed["width"], packed["height"], packed["texel"])
     material, images = _write_atlas(target, prefix, atlas)
-    scene = target.with_name(target.name + ".tscn")
-    scene.write_text(_scene(prefix, dump, material), encoding="utf-8", newline="\n")
+    _beside(target, ".tscn").write_text(_scene(prefix, dump, material), encoding="utf-8", newline="\n")
 
     # Not the pictures' .import files: Godot fills those in when it imports.
     names = [f"{prefix}.res", f"{prefix}.tscn", *images]
@@ -239,7 +315,7 @@ def _build(godot: Godot, cell: str, prefix: str, target: Path, options: Options,
         "source_sha256": hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest(),
         "sources": sources,
         "parts": len(parts),
-        "skipped": dump["skipped"],
+        "skipped": skipped,
         "warnings": dump["warnings"],
         "materials": [
             {"name": source["name"], "group": GROUPS[kinds[i]], "source_triangles": int(used[i])}
@@ -266,9 +342,8 @@ def _build(godot: Godot, cell: str, prefix: str, target: Path, options: Options,
         },
         "outputs": outputs,
     }
-    # Last: a build that stops half way leaves no manifest, and so is never taken for a good one.
-    text = json.dumps(manifest, indent=2) + "\n"
-    target.with_name(target.name + ".json").write_text(text, encoding="utf-8", newline="\n")
+    # Last: until now the manifest says that the build is unfinished.
+    _write_json(_beside(target, MANIFEST), manifest)
     return manifest
 
 
@@ -343,7 +418,8 @@ def _looks(work: Path, dump: dict[str, Any]) -> tuple[list[Look], list[int]]:
 
 
 def _soup(work: Path, dump: dict[str, Any], kinds: list[int]) -> tuple[Soup, Floats, list[str]]:
-    """Every instance's triangles in the cell's space, their corner normals, and the parts' names."""
+    """Every instance's triangles in the cell's space, their corner normals, and the names of the parts that
+    have any triangle with an area (``Soup.part`` counts through them)."""
     surfaces: dict[int, dict[str, np.ndarray]] = {}
 
     def surface(number: int) -> dict[str, np.ndarray]:
@@ -392,7 +468,10 @@ def _soup(work: Path, dump: dict[str, Any], kinds: list[int]) -> tuple[Soup, Flo
     whole = {key: np.concatenate(value) for key, value in blocks.items()}
     normals = whole.pop("normal")
     solid = hlod_bake.areas_and_normals(whole["position"])[0] > 1e-10
-    return Soup(**{key: value[solid] for key, value in whole.items()}), normals[solid], list(parts)
+    kept = {key: value[solid] for key, value in whole.items()}
+    present, kept["part"] = np.unique(kept["part"], return_inverse=True)
+    names = list(parts)
+    return Soup(**kept), normals[solid], [names[i] for i in present]
 
 
 def _uv(source: dict[str, Any], local: dict[str, np.ndarray], placed: np.ndarray) -> np.ndarray:
@@ -413,12 +492,10 @@ def _uv(source: dict[str, Any], local: dict[str, np.ndarray], placed: np.ndarray
 # --- the proxy ----------------------------------------------------------------------------------------------------
 
 
-def _simplify(
-    godot: Godot, work: Path, soup: Soup, normals: Floats, points: Points, max_error: float
-) -> tuple[Floats, float]:
-    """Writes the simplified proxy for the pack step (proxy_*.bin); returns its triangles and how far they get from the
-    cell. Cut-out cards keep their triangles and normals: a leaf card has nothing to simplify, and its normal may be
-    bent on purpose."""
+def _simplify(godot: Godot, work: Path, soup: Soup, normals: Floats, max_error: float) -> tuple[Floats, float, Points]:
+    """Writes the simplified proxy for the pack step (proxy_*.bin); returns its triangles, how far they get from the
+    cell, and the points of the cell to measure from, some on every part and every piece. Cut-out cards keep their
+    triangles and normals: a leaf card has nothing to simplify, and its normal may be bent on purpose."""
     corners: list[Floats] = []
     pieces: list[Piece] = []
     groups: list[int] = []
@@ -438,6 +515,7 @@ def _simplify(
         corners.append(position)
         base += len(position)
     position = np.concatenate(corners)
+    points = _points(soup.position, (soup.part, PART_POINTS), (piece_of, PIECE_POINTS))
     chosen, added = _coarsest(godot, work, position, pieces, points, piece_of[points.triangle], max_error)
 
     triangles = position[np.concatenate(chosen)]
@@ -453,7 +531,7 @@ def _simplify(
     vertices[:, 3:6].astype("<f4").tofile(work / "proxy_normal.bin")
     vertices[:, 6:8].astype("<f4").tofile(work / "proxy_tag.bin")
     index.astype("<i4").tofile(work / "proxy_index.bin")
-    return triangles, added
+    return triangles, added, points
 
 
 def _creased(index: Ints, position: Floats) -> Floats:
@@ -511,20 +589,20 @@ def _coarsest(
         at -= 1
     cell = hlod_bake.Surface(position[np.concatenate([choice[0] for choice in choices])])
     # Few points find most of what strays, and then only the pieces that just changed are looked at again; all points
-    # of all pieces have the last word.
+    # of all pieces have the last word. A piece at its first level is the cell's own triangles, so it is not measured.
     step, open_ = ROUGH_STEP, np.ones(len(choices), bool)
     while True:
         chosen = [choice[level] for choice, level in zip(choices, at, strict=True)]
         index = np.concatenate(chosen)
         piece = np.repeat(np.arange(len(chosen)), [len(triangles) for triangles in chosen])
-        proxy = _points(position[index])
+        proxy = _points(position[index], (piece, PIECE_POINTS))
         proxy_piece = piece[proxy.triangle]
         worst = np.zeros(len(choices), np.float32)
         for surface, spots, owner in (
             (hlod_bake.Surface(position[index]), points.where, point_piece),
             (cell, proxy.where, proxy_piece),
         ):
-            some = np.flatnonzero(open_[owner[::step]]) * step
+            some = np.flatnonzero((open_ & (at > 0))[owner[::step]]) * step
             gap = surface.distances(spots[some], max_error, thorough=step == 1)
             np.maximum.at(worst, owner[some], gap)
         strays = (worst > max_error) & (at > 0)
@@ -534,7 +612,7 @@ def _coarsest(
         elif step > 1:
             step, open_ = 1, np.ones(len(choices), bool)
         else:
-            return chosen, float(np.max(gap))
+            return chosen, float(np.max(gap, initial=0.0))
 
 
 def _levels(godot: Godot, work: Path, position: Floats, pieces: list[Ints]) -> list[list[Ints]]:
@@ -571,18 +649,35 @@ def _weld(corners: Floats) -> tuple[Floats, Ints]:
     return (kept * 1e-4).astype(np.float32), index.reshape(-1, 3)
 
 
-def _points(triangles: Floats) -> Points:
-    """Corners and evenly spread points of the triangles."""
+def _points(triangles: Floats, *owners: tuple[Ints, int]) -> Points:
+    """Corners and evenly spread points of the triangles. ``owners`` number what each triangle belongs to, with the
+    points such a thing needs: one too small among many to have got them gets as many of its corners."""
     owner, weights = hlod_bake.spread(triangles, CHECK_POINTS // 2)
     corners = triangles.reshape(-1, 3)
     chosen = np.arange(0, len(corners), max(1, len(corners) // (CHECK_POINTS // 2)))
     inner = np.einsum("nk,nkc->nc", weights, triangles[owner]).astype(np.float32)
-    return Points(np.concatenate([corners[chosen], inner]), np.concatenate([chosen // 3, owner]))
+    more = [chosen]
+    for whose, least in owners:
+        got = np.bincount(whose[np.concatenate([chosen // 3, owner])], minlength=int(np.max(whose, initial=0)) + 1)
+        lacking = np.flatnonzero(np.repeat(got[whose] < least, 3))
+        lacking = lacking[np.argsort(whose[lacking // 3], kind="stable")]
+        _, start, count = np.unique(whose[lacking // 3], return_index=True, return_counts=True)
+        rank = np.arange(len(lacking)) - np.repeat(start, count)
+        more.append(lacking[rank % np.repeat(-(-count // least), count) == 0])
+    extra = np.concatenate(more)
+    return Points(np.concatenate([corners[extra], inner]), np.concatenate([extra // 3, owner]))
 
 
 def _fit(soup: Soup, points: Points, proxy: Floats, parts: list[str], max_error: float) -> dict[str, Any]:
     """How far the cell is from the saved proxy, which the unwrap may have taken slivers from. Refuses a proxy with a
-    part of the cell missing."""
+    part of the cell missing, and to vouch for a part it has no point of."""
+    unseen = np.flatnonzero(np.bincount(soup.part[points.triangle], minlength=len(parts)) == 0)
+    if len(unseen):
+        raise AaaError(
+            "hlod_unmeasured",
+            f"{len(unseen)} parts of the cell have no point to measure from.",
+            parts=[parts[i] for i in unseen[:20]],
+        )
     missing = hlod_bake.Surface(proxy).distances(points.where, max_error)
     worst = np.zeros(len(parts), np.float32)
     np.maximum.at(worst, soup.part[points.triangle], missing)

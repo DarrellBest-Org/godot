@@ -113,6 +113,89 @@ def test_an_import_file_counts_by_its_settings_only(tmp_path: Path) -> None:
     assert digests[0] == digests[1] != digests[2]
 
 
+def signs_among(dense: int) -> tuple[hlod_bake.Soup, list[str]]:
+    """A dense mesh, a ground and 100 signs of two triangles: by area and by corner count the signs hardly show."""
+    noise = np.random.default_rng(459)
+    crumbs = noise.random((dense, 1, 3)) * 4.0 + noise.random((dense, 3, 3)) * 0.02 + [20.0, 0.0, 20.0]
+    ground = square(-9.0, 200.0)
+    signs = np.concatenate([square(3.0, 0.1) + np.array([6 * (i % 10), 6 * (i // 10), 0]) for i in range(100)])
+    position = np.concatenate([crumbs, ground, signs]).astype(np.float32)
+    part = np.concatenate([np.zeros(dense, np.int64), [1, 1], 2 + np.arange(200) // 2])
+    zeros = np.zeros(len(position), np.int64)
+    return hlod_bake.Soup(position, position[..., :2], position, zeros, zeros, part), [str(i) for i in range(102)]
+
+
+def test_every_part_is_measured_however_small() -> None:
+    soup, parts = signs_among(400_000)
+    points = hlod._points(soup.position, (soup.part, 16))
+    counts = np.bincount(soup.part[points.triangle], minlength=len(parts))
+    assert counts.min() >= 6, "all corners of a sign"
+    assert hlod._fit(soup, points, soup.position, parts, 0.25)["parts_checked"] == len(parts)
+    with pytest.raises(AaaError) as raised:
+        hlod._fit(soup, points, soup.position[soup.part != 57], parts, 0.25)
+    assert [entry["part"] for entry in raised.value.details["parts"]] == ["57"]
+
+
+def test_a_part_with_no_point_is_an_error_not_a_pass() -> None:
+    soup, parts = signs_among(1000)
+    points = hlod._points(soup.position, (soup.part, 16))
+    seen = soup.part[points.triangle] != 57
+    with pytest.raises(AaaError) as raised:
+        hlod._fit(soup, hlod.Points(points.where[seen], points.triangle[seen]), soup.position, parts, 0.25)
+    assert raised.value.code == "hlod_unmeasured" and raised.value.details["parts"] == ["57"]
+
+
+# --- where a proxy may go -----------------------------------------------------------------------------------------
+
+
+def empty_project(folder: Path) -> Settings:
+    project = folder / "project"
+    project.mkdir()
+    (project / "project.godot").write_text(PROJECT, encoding="utf-8")
+    return replace(Settings.load(), project=project, artifacts=folder / "artifacts")
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "res://", "res://hlod/", "res://.", "res://a/..", "res://../x", "/tmp/x", 'res://a"b', "res://a\nb"]
+)
+def test_a_prefix_that_names_no_file_in_the_project_is_refused(tmp_path: Path, prefix: str) -> None:
+    settings = empty_project(tmp_path)
+    (settings.project / "a.tscn").write_text("[gd_scene format=3]\n", encoding="utf-8")
+    before = sorted(tmp_path.rglob("*"))
+    with pytest.raises(AaaError) as raised:
+        Platform(settings).hlod("res://a.tscn", prefix)
+    assert raised.value.code == "bad_path"
+    with pytest.raises(AaaError):
+        Platform(settings).hlod_check(prefix)
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_only_the_files_of_the_same_cells_proxy_are_replaced(tmp_path: Path) -> None:
+    settings = empty_project(tmp_path)
+    target = settings.project / "far"
+
+    def refused() -> bool:
+        try:
+            hlod._refuse_strangers(settings, target, "res://far", "res://a.tscn")
+        except AaaError as error:
+            assert error.code == "bad_path"
+            return True
+        return False
+
+    assert not refused()
+    (settings.project / "far_orm.png").write_bytes(b"mine")
+    assert refused(), "a picture no build made"
+    (settings.project / "far_orm.png").unlink()
+    (settings.project / "far.json").write_text('{"mine": 1}', encoding="utf-8")
+    assert refused(), "some other json"
+    hlod._begin(target, "res://far", "res://a.tscn")
+    (settings.project / "far.res").write_bytes(b"half")
+    assert not refused(), "a build that stopped half way can be run again"
+    assert hlod.check(settings, "res://far")["reasons"] == ["the last build did not finish"]
+    hlod._begin(target, "res://far", "res://b/a.tscn")
+    assert refused(), "another cell of the same name"
+
+
 # --- a whole cell -------------------------------------------------------------------------------------------------
 
 
@@ -250,9 +333,116 @@ def test_a_proxy_with_a_part_missing_is_refused(built: tuple[Settings, dict[str,
     soup, _, parts = hlod._soup(work, dump, kinds)
     hydrant = soup.part == parts.index("Hydrant")
     with pytest.raises(AaaError) as raised:
-        hlod._fit(soup, hlod._points(soup.position), soup.position[~hydrant], parts, 0.25)
+        hlod._fit(soup, hlod._points(soup.position, (soup.part, 16)), soup.position[~hydrant], parts, 0.25)
     assert raised.value.code == "hlod_incomplete"
     assert [entry["part"] for entry in raised.value.details["parts"]] == ["Hydrant"]
+
+
+BOX = """[sub_resource type="BoxMesh" id="box"]
+size = Vector3(4, 4, 4)
+
+"""
+
+
+def small_cell(settings: Settings, name: str, resources: str, nodes: str) -> str:
+    text = f'[gd_scene format=3]\n\n{resources}{BOX}[node name="Cell" type="Node3D"]\n{nodes}'
+    (settings.project / f"{name}.tscn").write_text(text, encoding="utf-8")
+    return f"res://{name}.tscn"
+
+
+@pytest.mark.godot
+def test_a_build_never_overwrites_what_the_cell_is_made_from(tmp_path: Path) -> None:
+    settings = empty_project(tmp_path)
+    platform = Platform(settings)
+    small_cell(settings, "panel", "", '[node name="Box" type="MeshInstance3D" parent="."]\nmesh = SubResource("box")\n')
+    panel = settings.project / "panel.tscn"
+    before = panel.read_bytes()
+    cell = small_cell(
+        settings,
+        "uses",
+        '[ext_resource type="PackedScene" path="res://panel.tscn" id="1"]\n',
+        '[node name="Panel" parent="." instance=ExtResource("1")]\n',
+    )
+    for prefix in ("res://panel", "res://uses", "res://./panel"):
+        with pytest.raises(AaaError) as raised:
+            platform.hlod(cell, prefix, force=True)
+        assert raised.value.code == "bad_path"
+    with pytest.raises(AaaError):  # the check on every source, not only the one on files of unknown origin
+        hlod._refuse_sources(settings, settings.project / "PANEL", ["res://panel.tscn"])
+    assert panel.read_bytes() == before
+    assert platform.hlod(cell)["built"]
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("inside", [False, True], ids=["shader file", "shader in the scene"])
+def test_a_changed_shader_include_makes_the_proxy_stale(tmp_path: Path, inside: bool) -> None:
+    settings = empty_project(tmp_path)
+    platform = Platform(settings)
+    code = (
+        'shader_type spatial;\n#include "one.gdshaderinc"\nuniform sampler2D albedo_texture;\n'
+        "void fragment() { vec4 t = texture(albedo_texture, UV); ALBEDO = t.rgb; cut(t.a); }\n"
+    )
+    (settings.project / "one.gdshaderinc").write_text('#include "res://two.gdshaderinc"\n', encoding="utf-8")
+    two = settings.project / "two.gdshaderinc"
+    two.write_text("void cut(float a) { }\n", encoding="utf-8")
+    picture = Image.new("RGBA", (8, 8), (255, 255, 255, 255))
+    picture.paste((255, 255, 255, 0), (0, 0, 4, 8))
+    picture.save(settings.project / "leaf.png")
+    (settings.project / "leaf.gdshader").write_text(code, encoding="utf-8")
+    shader = "SubResource" if inside else "ExtResource"
+    quoted = code.replace('"', '\\"')
+    cell = small_cell(
+        settings,
+        "cell",
+        ("" if inside else '[ext_resource type="Shader" path="res://leaf.gdshader" id="shader"]\n')
+        + '[ext_resource type="Texture2D" path="res://leaf.png" id="leaf"]\n'
+        + (f'[sub_resource type="Shader" id="shader"]\ncode = "{quoted}"\n' if inside else "")
+        + f'[sub_resource type="ShaderMaterial" id="look"]\nshader = {shader}("shader")\n'
+        + 'shader_parameter/albedo_texture = ExtResource("leaf")\n',
+        '[node name="Box" type="MeshInstance3D" parent="."]\nmesh = SubResource("box")\n'
+        'material_override = SubResource("look")\n',
+    )
+    platform.import_assets()
+    report = platform.hlod(cell)
+    assert {"res://one.gdshaderinc", "res://two.gdshaderinc"} <= {entry["path"] for entry in report["sources"]}
+    assert list(report["groups"]) == ["solid"] and platform.hlod_check("res://hlod/cell")["ok"]
+    two.write_text("void cut(float a) { if (a < 0.5) discard; }\n", encoding="utf-8")
+    assert platform.hlod_check("res://hlod/cell")["reasons"] == ["source changed: res://two.gdshaderinc"]
+    again = platform.hlod(cell)
+    assert again["built"] and list(again["groups"]) == ["cut_out"]
+
+
+@pytest.mark.godot
+def test_what_is_not_baked_is_named(tmp_path: Path) -> None:
+    settings = empty_project(tmp_path)
+    copies = "1, 0, 0, 9, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1"
+    cell = small_cell(
+        settings,
+        "cell",
+        '[sub_resource type="Gradient" id="g"]\n[sub_resource type="GradientTexture2D" id="bumps"]\n'
+        'gradient = SubResource("g")\n[sub_resource type="StandardMaterial3D" id="rough"]\n'
+        'normal_enabled = true\nnormal_texture = SubResource("bumps")\n[sub_resource type="BoxMesh" id="tile"]\n'
+        '[sub_resource type="MultiMesh" id="many"]\ntransform_format = 1\nuse_colors = true\ninstance_count = 1\n'
+        f'mesh = SubResource("tile")\nbuffer = PackedFloat32Array({copies})\n'
+        '[sub_resource type="MeshLibrary" id="tiles"]\nitem/0/mesh = SubResource("tile")\n',
+        '[node name="Box" type="MeshInstance3D" parent="."]\nmesh = SubResource("box")\n'
+        'material_override = SubResource("rough")\n'
+        '[node name="Flat" type="MeshInstance3D" parent="."]\ntransform = Transform3D(0,0,0,0,0,0,0,0,0,0,0,0)\n'
+        'mesh = SubResource("box")\n'
+        '[node name="Many" type="MultiMeshInstance3D" parent="."]\nmultimesh = SubResource("many")\n'
+        '[node name="Tiles" type="GridMap" parent="."]\nmesh_library = SubResource("tiles")\n'
+        '[node name="Stain" type="Decal" parent="."]\n',
+    )
+    report = Platform(settings).hlod(cell)
+    assert {entry["part"]: entry["reason"] for entry in report["skipped"]} == {
+        "Tiles": "GridMap is not baked",
+        "Stain": "Decal is not baked",
+        "Flat": "its triangles have no area",
+    }
+    assert report["parts"] == report["fit"]["parts_checked"] == 2
+    assert len(report["warnings"]) == 2
+    assert any("normal map is not baked" in line for line in report["warnings"])
+    assert any("Many" in line and "colours" in line for line in report["warnings"])
 
 
 @pytest.mark.godot

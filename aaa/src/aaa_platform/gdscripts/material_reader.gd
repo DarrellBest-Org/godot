@@ -2,6 +2,8 @@ extends RefCounted
 ## What a ShaderMaterial says about its surface, read from its parameters by their usual names: it has no BaseMaterial3D
 ## fields. Shared by the bakers that turn materials into textures (impostor_bake.gd, hlod_tool.gd).
 
+const ResourcePaths := preload("resource_paths.gd")
+
 const ALBEDO_TEXTURES := ["albedo_texture", "texture_albedo", "albedo_tex", "albedo", "base_color_texture", "main_texture"]
 const NORMAL_TEXTURES := ["normal_texture", "texture_normal", "normal_tex", "normal_map", "normalmap"]
 const COLOURS := ["albedo_color", "albedo", "base_color", "color", "tint"]
@@ -40,12 +42,21 @@ static func cuts_out(shader: Shader) -> bool:
 	return cut.search(_shader_code(shader.code, shader.resource_path, [])) != null
 
 
+## Every file a shader's code includes, to the end, as res:// paths.
+static func includes(shader: Shader) -> Array:
+	var seen := []
+	if shader != null:
+		_shader_code(shader.code, shader.resource_path, seen)
+	return seen
+
+
 static func _shader_code(code: String, path: String, seen: Array) -> String:
 	var plain := RegEx.create_from_string("(?s)/\\*.*?\\*/|//[^\\n]*").sub(_hide_paths(code), "", true)
 	for found in RegEx.create_from_string("#include\\s+\"([^\"]+)\"").search_all(plain):
 		var file := found.get_string(1).replace("\u0001", "//")
 		if file.is_relative_path():
 			file = path.get_base_dir().path_join(file)
+		file = ResourcePaths.of_dependency(file).simplify_path()
 		if file in seen or not ResourceLoader.exists(file):
 			continue
 		seen.append(file)

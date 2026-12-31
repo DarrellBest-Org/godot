@@ -48,7 +48,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - HLOD proxy of one cell (2026-12-31, `aaa hlod`, llvmpipe and a 4-core cloud machine): a generic 128 m cell goes from 85,650
   triangles and 123 to 219 draws to 2,904 and 1, in about 15 s; no point of either is over 0.25 m from the other; from 500 m the
   silhouettes overlap by 0.998 or more and the light is within 0.1 stops. `aaa hlod-check` tells when a source changed. A cell of 1.88 million
-  triangles took 83 to 85 s, over the 60 s target.
+  triangles took 83 to 107 s, over the 60 s target.
 - **Gap to 100:** the switch from cell to proxy and its POP, rebuilding on change by itself, GPU cost, normal maps in the proxy, city scale, the backlit stand-ins' brightness.
 
 ## How it gets built
