@@ -25,6 +25,7 @@ from aaa_platform import (
     foliage,
     glass,
     impostors,
+    material_sheet,
     motion_blur,
     posefit,
     recording,
@@ -620,6 +621,87 @@ class Platform:
                 "settled": run["settled"],
             }
         return report
+
+    def material_sheet(
+        self,
+        sheet: str = material_sheet.DEFAULT_SHEET,
+        *,
+        panel: int = material_sheet.DEFAULT_PANEL,
+        samples: int = material_sheet.DEFAULT_SAMPLES,
+        limit: float = material_sheet.DEFAULT_LIMIT,
+        cost: material_sheet.CostConfig | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """R10's materials under fixed lights, each scored by SSIM against ``limit``: ``photo`` against a licensed
+        photo of the same surface, ``shading`` against Cycles with the same maps (material_sheet.py). ``cost`` also
+        times five layers on the GPU. The status covers all of them: without photos it cannot be a pass."""
+        material_sheet.check_request(panel, samples, limit)
+        if cost is not None:
+            cost.check()
+        self.settings.require_blender()  # before drawing anything
+        project = self.settings.require_project().resolve()
+        materials = material_sheet.read_sheet(self._path(sheet).resolve(), project)
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "material_sheet"
+        request = material_sheet.request(materials, project, panel)
+        for old in folder.glob("*.png"):  # an earlier run's panels must not pass for this one's
+            old.unlink()
+        scene = self._material_script("material_sheet", folder, request, "scene.json")
+        rendered = self.blender.run_script(
+            material_sheet.BLENDER_SCRIPT, [str((folder / "request.json").resolve()), str(samples)]
+        )["lines"]
+        line = next(line for line in rendered if line.startswith("REFERENCE "))
+        results = material_sheet.measure(folder, materials, limit)
+        verdicts = {name: material_sheet.verdict(results, name) for name in ("photo", "shading")}
+        report: dict[str, Any] = {
+            "limit_ssim": limit,
+            **verdicts,
+            "cost": {"status": material_sheet.NOT_CHECKED},
+            "materials": results,
+            "lights": material_sheet.LIGHTS,
+            "regions": material_sheet.REGIONS,
+            "scene": scene,
+            "reference": json.loads(line[len("REFERENCE ") :]),
+        }
+        statuses = [each["status"] for each in verdicts.values()]
+        if cost is not None:
+            maps = list(request["materials"].values())
+            request = {
+                "width": material_sheet.COST_SIZE[0],
+                "height": material_sheet.COST_SIZE[1],
+                "rounds": cost.rounds,
+                "seconds": cost.seconds,
+                "maps": maps[0],
+                "detail": maps[-1],
+            }
+            # The timestamps come from --gpu-profile; vsync would leave the GPU idling at a lower clock.
+            timed = self._material_script(
+                "material_layers_cost", folder / "cost", request, "cost.json", ["--gpu-profile", "--disable-vsync"]
+            )
+            changes = material_sheet.layer_changes(folder / "cost")
+            report["cost"] = material_sheet.judge_cost(timed, changes, cost)
+            statuses.append(report["cost"]["status"])
+        report = {"ok": True, "status": material_sheet.worst_status(statuses), **report, "folder": str(folder)}
+        (folder / "material_sheet.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def _material_script(
+        self, name: str, folder: Path, request: dict[str, Any], writes: str, godot_args: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Runs one of addons/aaa_render's R10 scripts and reads the JSON it wrote."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / writes).unlink(missing_ok=True)
+        request_file = (folder / "request.json").resolve()
+        request_file.write_text(json.dumps(request | {"out": str(request_file.parent)}, indent=2), encoding="utf-8")
+        result = self.godot.run_script(
+            f"res://addons/aaa_render/{name}.gd",
+            [str(request_file)],
+            timeout=900,
+            rendered=True,
+            godot_args=godot_args,
+        )
+        if not (folder / writes).is_file():
+            raise AaaError("material_sheet_failed", f"{name}.gd wrote no {writes}.", log=result["log"])
+        return dict(json.loads((folder / writes).read_text(encoding="utf-8")))
 
     def motion_blur(
         self,
