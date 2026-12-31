@@ -78,10 +78,13 @@ This fork is public. Never post private game details, support logs, credentials 
    self-assign in addition only when the worker has a distinct, assignable GitHub identity. Do not impersonate or
    assign another contributor. Choose one highest-impact unblocked, independently testable child issue, never an
    entire roadmap umbrella. Record prerequisite issue IDs and concrete acceptance/evidence; split oversized work
-   before claiming. Follow the [branch-only checkout workflow](#branch-only-checkout-workflow) below. Select the least expensive
-   capable model/reasoning level (Sol Medium for routine work, Sol High for difficult debugging, Astra High for
-   architecture/independent review, Astra Max only for exceptional difficulty or explicit owner direction). Stay within
-   approved budgets and the local-machine testing policy; no paid CI without owner authorization.
+   before claiming. Follow the [branch-only checkout workflow](#branch-only-checkout-workflow) below. Use Astra Max
+   by default for visual and 3D game production, including models, images, worlds, art, presentation and visual
+   iteration. Downgrade for that work only with explicit owner direction. For nonvisual work, select the least
+   expensive capable model and reasoning level: Sol Medium for routine implementation, Sol High for difficult
+   implementation or debugging, and Astra Max only for exceptional difficulty or explicit owner direction. Use
+   Astra High for architecture and independent review. Stay within approved budgets and the local-machine
+   testing policy; no paid CI without owner authorization.
 3. **Keep a timeline.** Append a new comment for each meaningful change of scope, owner or status
    (claimed, in progress, blocked, handoff, in review, merged, verified or reopened). Keep earlier entries,
    including failed attempts. Name the blocker or decision, the relevant commit and the next step.
