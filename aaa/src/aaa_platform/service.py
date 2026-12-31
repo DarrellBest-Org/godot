@@ -657,7 +657,6 @@ class Platform:
             "cost": {"status": material_sheet.NOT_CHECKED},
             "materials": results,
             "lights": material_sheet.LIGHTS,
-            "regions": material_sheet.REGIONS,
             "scene": scene,
             "reference": json.loads(line[len("REFERENCE ") :]),
         }

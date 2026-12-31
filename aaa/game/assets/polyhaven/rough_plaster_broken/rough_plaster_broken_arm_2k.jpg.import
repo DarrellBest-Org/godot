@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dabq03gcbqoio"
-path.s3tc="res://.godot/imported/rough_plaster_broken_arm_2k.jpg-6f14ebd1b151e224f5057fc1acc26cb2.s3tc.ctex"
+path.bptc="res://.godot/imported/rough_plaster_broken_arm_2k.jpg-6f14ebd1b151e224f5057fc1acc26cb2.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/rough_plaster_broken/rough_plaster_broken_arm_2k.jpg"
-dest_files=["res://.godot/imported/rough_plaster_broken_arm_2k.jpg-6f14ebd1b151e224f5057fc1acc26cb2.s3tc.ctex"]
+dest_files=["res://.godot/imported/rough_plaster_broken_arm_2k.jpg-6f14ebd1b151e224f5057fc1acc26cb2.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

@@ -232,6 +232,14 @@ def test_the_downloads_import_settings_are_in_git() -> None:
         assert "mipmaps/generate=true" in textures[name], name
         if "_nor_gl_" in name:
             assert "compress/normal_map=1" in textures[name], name
+    # Godot's default (BC1) costs these maps their match to Cycles (#530). Maps not used in 3D yet have it too, so
+    # they keep it when the editor turns them to 3D. Normal maps stay BC5, which holds two channels better at the same
+    # size, except where only high quality passes `aaa material-sheet` (docs/DECISIONS.md, 2026-12-31; #532).
+    for name, text in textures.items():
+        wanted = "_nor_gl_" not in name or name.endswith("/brown_mud_dry_nor_gl_2k.jpg.import")
+        assert ("compress/high_quality=true" in text) == wanted, (
+            f"{name}: set High Quality on every downloaded map but the normal maps, reimport and commit its .import"
+        )
 
 
 def test_aaa_import_fetches_missing_downloads_first(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:

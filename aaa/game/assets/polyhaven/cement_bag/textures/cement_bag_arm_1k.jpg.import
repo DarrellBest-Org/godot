@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cv50k8sum4bsl"
-path.s3tc="res://.godot/imported/cement_bag_arm_1k.jpg-2e848d7aef3b2b3898df897208f2dc43.s3tc.ctex"
+path.bptc="res://.godot/imported/cement_bag_arm_1k.jpg-2e848d7aef3b2b3898df897208f2dc43.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/cement_bag/textures/cement_bag_arm_1k.jpg"
-dest_files=["res://.godot/imported/cement_bag_arm_1k.jpg-2e848d7aef3b2b3898df897208f2dc43.s3tc.ctex"]
+dest_files=["res://.godot/imported/cement_bag_arm_1k.jpg-2e848d7aef3b2b3898df897208f2dc43.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

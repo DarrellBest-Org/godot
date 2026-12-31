@@ -86,6 +86,9 @@ HELP_AT_QUIT = re.compile(r'^ERROR: Parameter "singleton" is null\.[^\n]*\n\s+at
 # silence in a normal import of the pool was 3.4 s, so 300 s of silence is a hang there. Windows only, where the hang
 # was seen: elsewhere one slow file (a big model, 4k textures on llvmpipe) may legitimately stay silent that long.
 IMPORT_QUIET_SECONDS = 300 if process.WINDOWS else None
+# A first import of the pool project takes about 13 minutes on 4 cores, 8 of them for the high quality (BPTC) maps,
+# which Godot 4.7 encodes on the CPU only (2026-12-31).
+IMPORT_SECONDS = 2400
 # Lines Godot prints on every machine without sound or with leak checks: not the project's fault. "Plugin is not
 # attached to debugger" is the 4.7.2 editor's game view polling debugger sessions in a headless import (stock binary
 # too, seen 2026-12-21).
@@ -283,7 +286,7 @@ class Godot:
         result = process.run([str(self.settings.require_godot()), "--version"], timeout=30)
         return result.output.strip().splitlines()[-1] if result.output.strip() else "unknown"
 
-    def import_assets(self, timeout: float = 900) -> dict[str, Any]:
+    def import_assets(self, timeout: float = IMPORT_SECONDS) -> dict[str, Any]:
         """Imports new and changed assets. Fails if Godot reported errors while importing."""
         project = self.settings.require_project()
         require_lfs_files(project)

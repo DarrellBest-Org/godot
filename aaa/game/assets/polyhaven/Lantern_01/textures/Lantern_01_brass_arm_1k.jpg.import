@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dvad7gv8q53w1"
-path.s3tc="res://.godot/imported/Lantern_01_brass_arm_1k.jpg-c3a469ca227176513ed8ba9d259bf5d4.s3tc.ctex"
+path.bptc="res://.godot/imported/Lantern_01_brass_arm_1k.jpg-c3a469ca227176513ed8ba9d259bf5d4.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/Lantern_01/textures/Lantern_01_brass_arm_1k.jpg"
-dest_files=["res://.godot/imported/Lantern_01_brass_arm_1k.jpg-c3a469ca227176513ed8ba9d259bf5d4.s3tc.ctex"]
+dest_files=["res://.godot/imported/Lantern_01_brass_arm_1k.jpg-c3a469ca227176513ed8ba9d259bf5d4.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

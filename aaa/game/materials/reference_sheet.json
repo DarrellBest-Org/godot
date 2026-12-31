@@ -4,7 +4,7 @@
     {"id": "cobblestone_floor_08"},
     {"id": "concrete_floor_worn_001"},
     {"id": "concrete_wall_007"},
-    {"id": "green_metal_rust"},
+    {"id": "green_metal_rust", "region": [0.25, 0.4375]},
     {"id": "painted_plaster_wall"},
     {"id": "red_brick_03"},
     {"id": "rough_wood"},

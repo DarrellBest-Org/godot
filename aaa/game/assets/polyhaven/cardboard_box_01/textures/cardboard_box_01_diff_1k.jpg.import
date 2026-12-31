@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://1px1m0bq2pfd"
-path.s3tc="res://.godot/imported/cardboard_box_01_diff_1k.jpg-fbd000adb2456b3630513603c9b79ec4.s3tc.ctex"
+path.bptc="res://.godot/imported/cardboard_box_01_diff_1k.jpg-fbd000adb2456b3630513603c9b79ec4.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/cardboard_box_01/textures/cardboard_box_01_diff_1k.jpg"
-dest_files=["res://.godot/imported/cardboard_box_01_diff_1k.jpg-fbd000adb2456b3630513603c9b79ec4.s3tc.ctex"]
+dest_files=["res://.godot/imported/cardboard_box_01_diff_1k.jpg-fbd000adb2456b3630513603c9b79ec4.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

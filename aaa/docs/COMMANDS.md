@@ -71,7 +71,7 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
-| `aaa material-sheet [SHEET.json] [--panel PX] [--samples N] [--limit SSIM] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Scores ten materials under three fixed lights by SSIM (R10, 0.90): against photos, and against Blender Cycles. `--cost` also times five material layers on the GPU. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 100 s on llvmpipe. **Fails today**, see "Material sheet" |
+| `aaa material-sheet [SHEET.json] [--panel PX] [--samples N] [--limit SSIM] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Scores ten materials under three fixed lights by SSIM (R10, 0.90): against photos, and against Blender Cycles. `--cost` also times five material layers on the GPU. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 100 s on llvmpipe. `cannot_tell` until there are photos; `shading` passes. See "Material sheet" |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 | `aaa patch make OLD NEW OUT --key PRIV.pem [--from-version V] [--to-version V]` | Signed, checksummed binary delta patch (`*.aaapatch`) between two build directories using content-defined chunking (T18). See "Patches and add-on packs" |
 | `aaa patch apply PATCH BUILD --key PUB.pem [--dry-run]` | Verifies RSA-2048 signature, payload/chunk SHA-256 and source build digest, then crash-safely updates `BUILD` byte for byte |
@@ -1369,7 +1369,7 @@ texels a pixel under three fixed lights: `oblique` (sun 45 degrees above the sur
 - **`photo`**, R10's bar. It needs a photograph of the *same patch of the same surface* under one of the lights. Poly
   Haven publishes the maps and no such photograph, so all ten are `cannot_tell`. A photo of a similar surface is no use:
   another region of the same material scores 0.01 to 0.85 here. To add one, crop and square it to the panel's region
-  (`regions.sheet` in the report), put it beside the sheet and add it to the material's entry. Only CC0 and CC BY are
+  (the material's `regions.sheet` in the report), put it beside the sheet and add it to the material's entry. Only CC0 and CC BY are
   taken. Its exposure is matched to the render, its colours are not.
 
   `"photo": {"file": "brick.jpg", "light": "raking", "license": "CC BY 4.0", "author": "...", "source": "https://..."}`
@@ -1378,29 +1378,30 @@ texels a pixel under three fixed lights: `oblique` (sun 45 degrees above the sur
 `uncompressed_ssim` is the shading score with the maps as downloaded. `control_ssim` is another region of the material: if
 that would pass, the panel is `cannot_tell`. A sheet of fewer than ten materials can fail but not pass.
 
-| SSIM against Cycles: imported (uncompressed) | oblique | raking | overcast | |
+| SSIM against Cycles: imported (uncompressed) | oblique | raking | overcast | lowest with Godot's default import |
 |---|---|---|---|---|
-| `brown_mud_dry` | 0.953 (0.960) | 0.946 (0.959) | **0.856** (0.936) | fail |
-| `cobblestone_floor_08` | 0.938 (0.990) | 0.936 (0.978) | **0.879** (0.966) | fail |
-| `concrete_floor_worn_001` | 0.903 (0.994) | **0.894** (0.995) | **0.8998** (0.987) | fail |
-| `concrete_wall_007` | 0.919 (0.997) | 0.909 (0.994) | **0.884** (0.992) | fail |
-| `green_metal_rust` | **0.8998** (0.996) | **0.885** (0.996) | 0.916 (0.987) | fail |
-| `painted_plaster_wall` | 0.928 (0.997) | 0.940 (0.985) | **0.879** (0.991) | fail |
-| `red_brick_03` | 0.950 (0.989) | 0.950 (0.986) | **0.893** (0.973) | fail |
-| `rough_wood` | 0.946 (0.983) | 0.951 (0.976) | 0.913 (0.966) | pass |
-| `rust_coarse_01` | 0.938 (0.996) | 0.930 (0.994) | 0.927 (0.994) | pass |
-| `white_plaster_02` | 0.927 (0.996) | 0.934 (0.980) | 0.913 (0.995) | pass |
+| `brown_mud_dry` | 0.963 (0.960) | 0.947 (0.959) | 0.908 (0.936) | 0.856 |
+| `cobblestone_floor_08` | 0.982 (0.990) | 0.963 (0.978) | 0.957 (0.966) | 0.879 |
+| `concrete_floor_worn_001` | 0.987 (0.994) | 0.986 (0.995) | 0.982 (0.987) | 0.894 |
+| `concrete_wall_007` | 0.989 (0.997) | 0.982 (0.994) | 0.984 (0.992) | 0.884 |
+| `green_metal_rust` | 0.989 (0.997) | 0.987 (0.996) | 0.983 (0.987) | 0.885 |
+| `painted_plaster_wall` | 0.989 (0.997) | 0.980 (0.985) | 0.983 (0.991) | 0.879 |
+| `red_brick_03` | 0.982 (0.989) | 0.977 (0.986) | 0.951 (0.973) | 0.893 |
+| `rough_wood` | 0.980 (0.983) | 0.972 (0.976) | 0.961 (0.966) | 0.913 |
+| `rust_coarse_01` | 0.987 (0.996) | 0.984 (0.994) | 0.984 (0.994) | 0.927 |
+| `white_plaster_02` | 0.989 (0.996) | 0.976 (0.980) | 0.988 (0.995) | 0.913 |
 
-So the shading is right and the import is not good enough: every panel passes with uncompressed maps, and the default VRAM
-compression takes seven materials below the bar (`docs/images/material-sheet-compression.jpg`). Imported once with
-`compress/high_quality` (BPTC, twice the memory for the colour and `arm` maps), all 30 panels scored 0.908 or more. The
-control of `green_metal_rust` then rises to 0.915, so that smooth surface will need a region with more in it.
+All ten pass `shading` since the Poly Haven maps are imported with `compress/high_quality` (BPTC); with Godot's default, seven
+failed (`docs/images/material-import-before-after.jpg`). `tests/test_assets.py` fails if a downloaded map loses the setting.
+Normal maps keep the default, except `brown_mud_dry`'s: see DECISIONS.md, 2026-12-31, for that and for the cost in memory and
+import time. A material whose maps show little in the usual patch can name another (`"region": [u, v]`, its upper left
+corner), as `green_metal_rust` does: its control scored 0.915 in the usual one and now scores 0.884 or less.
 
 `--cost` times one full 2560x1440 surface with its maps alone and with the five layers `StandardMaterial3D` has for this
 (detail, clearcoat, rim, anisotropy, subsurface; Godot has no thin film, and `rim` stands in for sheen). It has its own
 status under `cost`. Only a complete run on an RTX 3080 (`--gpu`, not its Ti or laptop versions) in which every layer shows
 in the picture can pass or fail 0.5 ms. On Linux Godot reads the driver's name and version with `lspci` and `modinfo`,
-and without them there is no verdict. Read `cost.status`, not the exit code, while the sheet fails.
+and without them there is no verdict. Read `cost.status`, not the exit code, while there are no photos.
 
 ## Displacement (`pom.gdshaderinc`)
 

@@ -46,9 +46,10 @@ def main(argv: list[str]) -> None:
     scene.view_settings.view_transform = "Standard"
     scene.render.resolution_x = scene.render.resolution_y = int(request["panel"])
     scene.render.resolution_percentage = 100
-    square = _square(request["regions"][REGION])
+    square = _square()
     sun, background = _stage()
     for name, maps in request["materials"].items():
+        _show(square, maps["regions"][REGION])
         for light, setup in request["lights"].items():
             square.data.materials.clear()
             # Occlusion maps darken the light of the sky only, as in the engine.
@@ -67,18 +68,24 @@ def main(argv: list[str]) -> None:
     print("REFERENCE " + json.dumps(report))
 
 
-def _square(region: list[float]) -> bpy.types.Object:
-    """One metre a side in the XY plane, facing +Z like Godot's QuadMesh, showing ``region`` of the maps."""
-    u, v, span = region
+def _square() -> bpy.types.Object:
+    """One metre a side in the XY plane, facing +Z like Godot's QuadMesh."""
     mesh = bpy.data.meshes.new("Panel")
     mesh.from_pydata([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], [], [(0, 1, 2, 3)])
-    layer = mesh.uv_layers.new(name="UVMap")
-    top, bottom = 1.0 - v, 1.0 - v - span  # Blender counts v from the bottom of the image
-    for loop, uv in zip(layer.data, [(u, bottom), (u + span, bottom), (u + span, top), (u, top)], strict=True):
-        loop.uv = uv
+    mesh.uv_layers.new(name="UVMap")
     square = bpy.data.objects.new("Panel", mesh)
     bpy.context.scene.collection.objects.link(square)
     return square
+
+
+def _show(square: bpy.types.Object, region: list[float]) -> None:
+    """Lays ``region`` of the maps on the square."""
+    u, v, span = region
+    top, bottom = 1.0 - v, 1.0 - v - span  # Blender counts v from the bottom of the image
+    corners = [(u, bottom), (u + span, bottom), (u + span, top), (u, top)]
+    for loop, uv in zip(square.data.uv_layers["UVMap"].data, corners, strict=True):
+        loop.uv = uv
+    square.data.update()
 
 
 def _stage() -> tuple[bpy.types.Object, bpy.types.Node]:

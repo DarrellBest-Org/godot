@@ -16,7 +16,7 @@ dest_files=["res://.godot/imported/red_brick_03_disp_2k.jpg-f6cc4c3bda486c53268f
 [params]
 
 compress/mode=0
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

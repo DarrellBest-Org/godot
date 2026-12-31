@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://digelj7axognh"
-path.s3tc="res://.godot/imported/fern_02_arm_1k.jpg-1702d08d468b6f734779723a51f7f89f.s3tc.ctex"
+path.bptc="res://.godot/imported/fern_02_arm_1k.jpg-1702d08d468b6f734779723a51f7f89f.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/fern_02/textures/fern_02_arm_1k.jpg"
-dest_files=["res://.godot/imported/fern_02_arm_1k.jpg-1702d08d468b6f734779723a51f7f89f.s3tc.ctex"]
+dest_files=["res://.godot/imported/fern_02_arm_1k.jpg-1702d08d468b6f734779723a51f7f89f.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

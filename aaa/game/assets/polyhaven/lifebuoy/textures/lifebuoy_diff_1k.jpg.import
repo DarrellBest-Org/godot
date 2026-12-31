@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cdvw0wr03hmdl"
-path.s3tc="res://.godot/imported/lifebuoy_diff_1k.jpg-a428c8731f495403af08d168895480f0.s3tc.ctex"
+path.bptc="res://.godot/imported/lifebuoy_diff_1k.jpg-a428c8731f495403af08d168895480f0.bptc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
@@ -12,12 +12,12 @@ metadata={
 [deps]
 
 source_file="res://assets/polyhaven/lifebuoy/textures/lifebuoy_diff_1k.jpg"
-dest_files=["res://.godot/imported/lifebuoy_diff_1k.jpg-a428c8731f495403af08d168895480f0.s3tc.ctex"]
+dest_files=["res://.godot/imported/lifebuoy_diff_1k.jpg-a428c8731f495403af08d168895480f0.bptc.ctex"]
 
 [params]
 
 compress/mode=2
-compress/high_quality=false
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0

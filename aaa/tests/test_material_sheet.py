@@ -99,6 +99,11 @@ def _photo(**changed: str) -> dict[str, Any]:
         ([_photo(light="noon")], "bad_sheet"),
         ([_photo(file="gone.png")], "bad_sheet"),
         ([_photo(file="../outside.png")], "bad_sheet"),
+        ([{"id": "a", "region": [0.8, 0.0]}], "bad_sheet"),  # runs off the maps
+        ([{"id": "a", "region": [-0.1, 0.0]}], "bad_sheet"),
+        ([{"id": "a", "region": [float("nan"), 0.0]}], "bad_sheet"),
+        ([{"id": "a", "region": [0.5]}], "bad_sheet"),
+        ([{"id": "a", "region": [0.3, 0.4]}], "bad_sheet"),  # shares texels with the control
     ],
 )
 def test_a_wrong_sheet_is_refused(tmp_path: Path, entries: list[dict[str, Any]], code: str) -> None:
@@ -108,6 +113,14 @@ def test_a_wrong_sheet_is_refused(tmp_path: Path, entries: list[dict[str, Any]],
     with pytest.raises(AaaError) as error:
         material_sheet.read_sheet(_sheet(project, entries), project)
     assert error.value.code == code
+
+
+def test_a_material_can_name_its_own_region(tmp_path: Path) -> None:
+    project = _project(tmp_path, ["a", "b"])
+    materials = material_sheet.read_sheet(_sheet(project, [{"id": "a", "region": [0.5, 0.0]}, {"id": "b"}]), project)
+    drawn = material_sheet.request(materials, project, 256)["materials"]
+    assert drawn["a"]["regions"] == {"sheet": [0.5, 0.0, 0.25], "control": [0.5, 0.5, 0.25]}
+    assert drawn["b"]["regions"] == {"sheet": [0.25, 0.25, 0.25], "control": [0.5, 0.5, 0.25]}
 
 
 def _draw(folder: Path, name: str, noise: float = 0.0) -> None:
@@ -314,12 +327,11 @@ def test_the_sheet_in_godot_and_cycles(settings: Settings, tmp_path: Path) -> No
     assert len(panels) == 30
     assert all(panel["uncompressed_ssim"] >= LIMIT for panel in panels), "the engine shades the maps as Cycles does"
     assert all(panel["control_ssim"] < LIMIT for panel in panels)
-    # The fast texture compression of the default import costs seven of the ten their pass. When the maps are
-    # imported in high quality, this line and the last must change.
-    assert (report["shading"]["status"], report["shading"]["fail"]) == ("fail", 7), report["shading"]
+    # Needs compress/high_quality on the colour and arm maps: Godot's default compression fails seven of the ten.
+    assert report["shading"] == {"status": "pass", "pass": 10, "fail": 0, "cannot_tell": 0}
     # No licensed photo of any of these surfaces is known. When one is added, this line must change.
     assert report["photo"] == {"status": "cannot_tell", "pass": 0, "fail": 0, "cannot_tell": 10}
-    assert report["status"] == "fail"
+    assert report["status"] == "cannot_tell"
 
 
 @pytest.mark.godot
