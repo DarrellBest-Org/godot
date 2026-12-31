@@ -91,6 +91,9 @@ void follow_guides(int number, float up, inout vec3 point, inout vec3 way, inout
 		all += share * (dot(turn, all) < 0.0 ? -turn : turn);
 		whole += share;
 	}
+	if (whole <= 0.0) {  // a strand that no guide leads stays as it was combed
+		return;
+	}
 	place = mix(point, place / whole, guide_share);
 	all = normalize(mix(vec4(0.0, 0.0, 0.0, all.w < 0.0 ? -1.0 : 1.0), all / max(length(all), 1e-6), guide_share));
 	// The light was worked out for hair as it is combed. Hair that has left its place has less over it, on the whole.

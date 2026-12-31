@@ -1,10 +1,10 @@
 extends SceneTree
 ## Moves a small curtain of hair in front of a ball for tests/test_hair_motion.py to measure:
 ##
-##     godot --path game --script res://addons/aaa_character/hair_motion_check.gd -- <groom>
+##     godot --path game --script res://addons/aaa_character/hair_motion_check.gd -- <groom> [<another> <one without guides> <one with the guides of another>]
 ##
 ## The groom hangs from y = 0 with its guides beside it, on a head a tenth larger than it was combed for. Prints "BUILD HAIR MOTION {json}": millimetres unless it says
-## something else. The time between frames is given, not measured, so a run can be compared with the next.
+## something else. With other grooms it says how it fares when the hair gets those one after the other. The time between frames is given, not measured, so a run can be compared with the next.
 
 const STEP := 1.0 / 60.0
 const BALL := Vector3(0.0, -0.15, 0.08)
@@ -23,7 +23,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1:
+	if args.size() not in [1, 4]:
 		push_error("usage: hair_motion_check.gd -- <groom>")
 		quit(1)
 		return
@@ -45,6 +45,10 @@ func _run() -> void:
 	_stand.add_child(_hair)
 	if RenderingServer.get_rendering_device() == null:
 		await _without_device()
+		return
+	if args.size() == 4:
+		print("BUILD HAIR MOTION ", JSON.stringify(await _changed(args, ball)))
+		quit(0)
 		return
 	var report := {}
 	var first := await _swing(ball)
@@ -90,6 +94,87 @@ func _run() -> void:
 	report["gone"] = [material.get_shader_parameter("guided")]
 	print("BUILD HAIR MOTION ", JSON.stringify(report))
 	quit(0)
+
+
+## The hair gets other grooms while it moves: for each how many guides move it, how many strands are built and how many of
+## those no guide leads, and whether it moves. Then how it looks beside one that had that groom from the start.
+func _changed(args: PackedStringArray, ball: MeshInstance3D) -> Dictionary:
+	var out := {"steps": [], "looks": []}
+	root.get_camera_3d().position.z = 0.4
+	var add := func() -> void:
+		_motion = AaaHairMotion.new()
+		_motion.body = [ball]
+		_motion.at_once = true
+		_hair.add_child(_motion)
+		_motion.set_process(false)
+	add.call()
+	await _frames(3)
+	for step: Array in [[0, 0.25], [0, 1.0], [0, 0.25], [1, 0.25], [2, 0.25], [0, 0.25], [3, 0.25], [1, 0.25], [1, 1.0]]:
+		if _hair.groom != args[step[0]]:
+			_hair.groom = args[step[0]]
+		if _hair.density != step[1]:
+			_hair.density = step[1]
+		await _frames(3)
+		out.steps.append(_leads())
+		if step == [1, 0.25]:
+			_motion.settle()
+			await _frames(3)
+			out.looks.append(root.get_texture().get_image())
+	_hair.density = 0.25
+	_hair.groom = args[0]
+	_motion.free()
+	_hair.groom = args[1]
+	add.call()
+	await _frames(6)
+	var fresh := root.get_texture().get_image()
+	_hair.visible = false
+	await _frames(2)
+	var none := root.get_texture().get_image()
+	out.looks = out.looks.map(func(one: Image) -> float: return _apart(one, fresh))
+	out["seen"] = _apart(none, fresh)
+	# Back and forth faster than it is known what each lies on, and gone in the middle of that.
+	_hair.visible = true
+	_motion.at_once = false
+	_motion.set_process(true)
+	for i in 24:
+		_hair.groom = args[[0, 1, 2][i % 3]]
+		await _frames(1 + i % 3)
+	_hair.groom = args[1]
+	var tries := 0
+	while not (_hair.material_override as ShaderMaterial).get_shader_parameter("guided") and tries < 600:
+		await _frames(1)
+		tries += 1
+	await _frames(3)
+	out["fast"] = _leads()
+	var ending: Variant = _motion.get("_ending")
+	out["ending"] = -1 if ending == null else ending.size()
+	_hair.groom = args[0]
+	await _frames(1)
+	_motion.free()
+	await _frames(2)
+	return out
+
+
+func _leads() -> Array:
+	var guided: bool = (_hair.material_override as ShaderMaterial).get_shader_parameter("guided") == true
+	var strands: int = _hair.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() / (2 * _hair.points)
+	if not guided:
+		return [0, strands, 0, false]
+	var shares: Image = (_hair.material_override.get_shader_parameter("guide_shares") as ImageTexture).get_image()
+	var without := 0
+	for i in strands:
+		var of := shares.get_pixel(i % shares.get_width(), i / shares.get_width())
+		without += int(fmod(of.r, 1.0) + fmod(of.g, 1.0) + fmod(of.b, 1.0) < 0.5)
+	return [_places().size() / int(_motion.get("_points")), strands, without, true]
+
+
+## The share of pixels in which two pictures differ.
+static func _apart(a: Image, b: Image) -> float:
+	var out := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			out += int(absf(a.get_pixel(x, y).get_luminance() - b.get_pixel(x, y).get_luminance()) > 0.02)
+	return out / float(a.get_width() * a.get_height())
 
 
 ## As in the Compatibility renderer: it hangs as it was combed, whatever is asked of it.

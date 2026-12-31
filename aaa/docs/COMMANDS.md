@@ -1870,7 +1870,8 @@ The parts also work alone, on any mesh:
   calls it). Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
   stays as it was combed. What it lies on is worked out on another thread, some tenths of a second in which the hair hangs as
   combed; then it goes over into motion. For films and tests set `at_once`: the frame waits, and the same frames give the same
-  motion. Check: `tests/test_hair_motion.py`.
+  motion. Another `groom` brings its own guides; one without them, or with those of another, hangs as combed. Check:
+  `tests/test_hair_motion.py`.
 - `cloth.gdshader`: weave by position (no UVs needed), fuzz at grazing angles. With `use_uv` and `stitches` it draws the
   hems, seams and ribs that `sew.py` puts in a map.
 

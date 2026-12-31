@@ -56,6 +56,8 @@ var finest := Callable()
 @export var at_once := false
 
 var _hair: AaaHair
+var _loaded := ""  # the groom that the guides are of
+var _dealt := 0.0  # and the density they were dealt out for
 var _guides := 0
 var _points := 0
 var _combed: PackedByteArray
@@ -81,6 +83,7 @@ var _again := true
 var _stale := true
 var _shown := false
 var _search: Search  # going on
+var _ending: Array[int] = []  # tasks of searches that nobody waits for any more
 var _found := false
 var _grown := 1.0  # it goes over from its combed shape into motion
 var _changed := 0
@@ -92,15 +95,15 @@ var _gpu := {}
 
 func _ready() -> void:
 	_hair = get_parent() as AaaHair
-	if _hair == null or _hair.groom == "":
-		push_error("AaaHairMotion: its parent must be an AaaHair with a groom")
+	if _hair == null:
+		push_error("AaaHairMotion: its parent must be an AaaHair")
 		return
 	_gravity = ProjectSettings.get_setting("physics/3d/default_gravity_vector") * ProjectSettings.get_setting("physics/3d/default_gravity")
-	if not _read(_hair.groom.get_basename() + ".guides"):
-		return
 	_rd = RenderingServer.get_rendering_device()
 	if _rd == null:  # the Compatibility renderer, or no picture at all: the hair stays as it was combed
 		return
+	_load()
+	_hair.rebuilt.connect(_dealt_again)
 	if skeleton != null:
 		_drawn = AaaDrawnPoses.new(skeleton)
 	RenderingServer.frame_pre_draw.connect(_send)
@@ -109,24 +112,39 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(_send):
 		RenderingServer.frame_pre_draw.disconnect(_send)
-	if _search != null and _search.task != -1:
-		_search.stop = true
-		while not WorkerThreadPool.is_task_completed(_search.task):
+	_let_go()
+	for task in _ending:
+		while not WorkerThreadPool.is_task_completed(task):
 			RenderingServer.force_sync()  # it may be waiting for a mesh, which this thread has to hand over
-		WorkerThreadPool.wait_for_task_completion(_search.task)
-	_search = null
-	_found = false
-	_stale = true
-	_show(false)
-	_turns.texture_rd_rid = RID()
-	_shifts.texture_rd_rid = RID()
-	if _rd != null:
-		RenderingServer.call_on_render_thread(_free.bind(_rd, _gpu))
-		_gpu = {}
+		WorkerThreadPool.wait_for_task_completion(task)
+	_ending.clear()
 
 
 func _process(delta: float) -> void:
 	_delta += delta
+	for i in range(_ending.size() - 1, -1, -1):
+		if WorkerThreadPool.is_task_completed(_ending[i]):
+			WorkerThreadPool.wait_for_task_completion(_ending[i])
+			_ending.remove_at(i)
+
+
+## Hangs as it is combed from now on, and keeps nothing of what it knew about the skin or on the graphics card. A search
+## that is going on ends by itself: no frame waits for it.
+func _let_go() -> void:
+	if _search != null and _search.task != -1:
+		_search.stop = true
+		_ending.append(_search.task)
+	_search = null
+	_found = false
+	_stale = true
+	_changed = 0
+	_again = true
+	_show(false)
+	if _rd != null:
+		RenderingServer.call_on_render_thread(_free.bind(_rd, _gpu))
+	_gpu = {}
+	_turns = Texture2DRD.new()  # the old ones may still get what is on its way there
+	_shifts = Texture2DRD.new()
 
 
 ## Puts the hair back into its combed shape at the next frame: after a cut in a film, or a jump to somewhere else.
@@ -158,18 +176,33 @@ func _ready_to_move() -> bool:
 	return _guides > 0 and _rd != null and is_inside_tree()
 
 
+## The guides of the groom that the hair has now, or none.
+func _load() -> void:
+	_guides = 0
+	_loaded = _hair.groom
+	_dealt = _hair.density
+	if _hair.mesh != null and _read(_hair.groom.get_basename() + ".guides"):
+		_gpu = {"guides": _guides, "points": _points, "at_rest": _combed, "maps": [_turns, _shifts]}
+		_deal()
+
+
 func _read(path: String) -> bool:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return false
-	if file.get_buffer(4).get_string_from_ascii() != MAGIC:
+	if file.get_length() < 16 or file.get_buffer(4).get_string_from_ascii() != MAGIC:
 		push_error("AaaHairMotion: %s holds no guides" % path)
 		return false
 	var guides := file.get_32()
 	_points = file.get_32()
 	var strands := file.get_32()
-	if file.get_length() != 16 + guides * _points * 16 + strands * 16 or _points > 32:
+	if guides < 1 or _points < 2 or _points > 32 or file.get_length() != 16 + guides * _points * 16 + strands * 16:
 		push_error("AaaHairMotion: %s is damaged" % path)
+		return false
+	var groom := FileAccess.open(_hair.groom, FileAccess.READ)
+	groom.seek(4)
+	if groom.get_32() != strands:
+		push_error("AaaHairMotion: %s belongs to another groom: guides.py makes it anew" % path)
 		return false
 	_combed = file.get_buffer(guides * _points * 16)
 	var numbers := _combed.to_float32_array()
@@ -178,8 +211,6 @@ func _read(path: String) -> bool:
 		_reach = _reach.expand(Vector3(numbers[i * 4], numbers[i * 4 + 1], numbers[i * 4 + 2]))
 	_all_shares = file.get_buffer(strands * 16)
 	_guides = guides
-	_deal()
-	_hair.rebuilt.connect(_dealt_again)
 	return true
 
 
@@ -195,8 +226,14 @@ func _deal() -> void:
 	_shares = ImageTexture.create_from_image(Image.create_from_data(WIDE, shares.size() / (WIDE * 4), false, Image.FORMAT_RGBAF, shares.to_byte_array()))
 
 
+## Another share of the same strands goes with the guides that are there. Anything else is other hair.
 func _dealt_again() -> void:
-	if _hair.mesh == null:
+	if _hair.mesh == null or _hair.groom != _loaded or _hair.density == _dealt:
+		_let_go()
+		_load()
+		return
+	_dealt = _hair.density
+	if _guides == 0:
 		return
 	_deal()
 	if _shown:
@@ -601,35 +638,37 @@ static func _put4(out: StreamPeerBuffer, three: Vector3, last: float) -> void:
 # From here on the render thread.
 
 func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, rest: PackedByteArray, upright: Basis, skin: PackedByteArray, samples: int, again: bool, size: float) -> void:
+	var guides: int = gpu.guides  # of the hair it was asked for, which may be other hair by now
+	var all: int = guides * gpu.points
 	if not gpu.has("pipelines") and not _build(gpu):
 		_give_up.call_deferred()
 		return
 	if not skin.is_empty() or not gpu.has("sets"):
 		_dress(gpu, skin, bones.size(), samples)
 	if again:
-		var combed := _combed.to_float32_array()
+		var combed: PackedFloat32Array = (gpu.at_rest as PackedByteArray).to_float32_array()
 		for i in combed.size():
 			if i % 4 < 3:
 				combed[i] *= size
-		_rd.buffer_update(gpu.combed, 0, _combed.size(), combed.to_byte_array())
+		_rd.buffer_update(gpu.combed, 0, combed.size() * 4, combed.to_byte_array())
 		var standing := StreamPeerBuffer.new()
 		_put(standing, Transform3D(upright, Vector3.ZERO))
 		var first := standing.data_array + frame.slice(64)
 		first.encode_float(FROM_COMBED, 1.0)
 		_rd.buffer_update(gpu.frame, 0, first.size(), first)
 		_rd.buffer_update(gpu.bones, 0, rest.size(), rest)
-		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", _guides * _points], [&"room", _guides * _points], [&"lay", _guides]])
-	var after := [[&"clear", _guides * _points], [&"clear", _guides * _points], [&"show", _guides]]
+		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", all], [&"room", all], [&"lay", guides]])
+	var after := [[&"clear", all], [&"clear", all], [&"show", guides]]
 	_rd.buffer_update(gpu.frame, 0, frame.size(), frame)
 	_rd.buffer_update(gpu.bones, 0, bones.size(), bones)
 	if again:
 		# It has hung there for a while already when it is first seen.
-		var passes := [[&"place", _guides * _points]]
+		var passes := [[&"place", all]]
 		for round in SETTLES:
-			passes.append_array([[&"near", _guides * _points], [&"move", _guides]])
+			passes.append_array([[&"near", all], [&"move", guides]])
 		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))]] + passes + after)
 	else:
-		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", _guides * _points], [&"move", _guides]] + after)
+		_dispatch(gpu, [[&"skin", samples], [&"block", ceili(samples / float(BLOCK))], [&"near", all], [&"move", guides]] + after)
 
 
 func _build(gpu: Dictionary) -> bool:
@@ -650,24 +689,24 @@ func _build(gpu: Dictionary) -> bool:
 		pipelines[version] = [shader, _rd.compute_pipeline_create(shader)]
 	gpu.pipelines = pipelines
 	var blank := PackedByteArray()
-	blank.resize(_guides * _points * 16)
+	blank.resize(gpu.guides * gpu.points * 16)
 	gpu.frame = _rd.uniform_buffer_create(272)
-	gpu.combed = _rd.storage_buffer_create(_combed.size(), _combed)
+	gpu.combed = _rd.storage_buffer_create(gpu.at_rest.size(), gpu.at_rest)
 	gpu.places = _rd.storage_buffer_create(blank.size(), blank)
 	gpu.speeds = _rd.storage_buffer_create(blank.size(), blank)
 	for one: String in ["nearest", "friends", "clings", "laid"]:
 		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
 	for kind: String in ["turns", "shifts"]:
 		var format := RDTextureFormat.new()
-		format.width = _points
-		format.height = _guides
+		format.width = gpu.points
+		format.height = gpu.guides
 		format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 		format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 		gpu[kind] = _rd.texture_create(format, RDTextureView.new())
 	for one: String in ["frame", "combed", "places", "speeds", "nearest", "friends", "clings", "laid", "turns", "shifts"]:
 		gpu.owned.append(gpu[one])
-	_turns.texture_rd_rid = gpu.turns
-	_shifts.texture_rd_rid = gpu.shifts
+	gpu.maps[0].texture_rd_rid = gpu.turns
+	gpu.maps[1].texture_rd_rid = gpu.shifts
 	return true
 
 
@@ -712,6 +751,8 @@ func _dispatch(gpu: Dictionary, passes: Array) -> void:
 
 
 static func _free(rd: RenderingDevice, gpu: Dictionary) -> void:
+	for map: Texture2DRD in gpu.get("maps", []):
+		map.texture_rd_rid = RID()
 	for rid: RID in gpu.get("owned", []):
 		if rid.is_valid():
 			rd.free_rid(rid)

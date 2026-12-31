@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,16 +101,20 @@ def test_the_file_says_it_all_and_the_same_each_time(tmp_path: Path) -> None:
     assert len(data) == 16 + count * points * 16 + strands * 16
 
 
+def _hanging(path: Path, count: int, points: int = 12) -> None:
+    rng = np.random.default_rng(1)
+    root = np.column_stack([rng.uniform(-5.0, 5.0, count), np.zeros(count), rng.uniform(-0.8, 0.8, count)])
+    lines = root[:, None] + np.linspace(0.0, 1.0, points)[None, :, None] * np.array([0.0, -25.0, 0.0])
+    normals = np.tile([0.0, 1.0, 0.0], (count, 1))
+    groom.write(path, groom.Strands(lines, normals, np.full((count, 3), 0.1)), np.zeros(count, int))
+
+
 def _curtain(settings: Settings, tmp_path: Path) -> Platform:
     """A project with 2000 hairs that hang from a rod, and their guides."""
-    rng = np.random.default_rng(1)
-    root = np.column_stack([rng.uniform(-5.0, 5.0, 2000), np.zeros(2000), rng.uniform(-0.8, 0.8, 2000)])
-    points = root[:, None] + np.linspace(0.0, 1.0, 12)[None, :, None] * np.array([0.0, -25.0, 0.0])
-    normals = np.tile([0.0, 1.0, 0.0], (2000, 1))
     project = tmp_path / "project"
     shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
     (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="hair"\n')
-    groom.write(project / "scalp.hair", groom.Strands(points, normals, np.full((2000, 3), 0.1)), np.zeros(2000, int))
+    _hanging(project / "scalp.hair", 2000)
     guides.make(project / "scalp.hair")
     here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
     here.import_assets()
@@ -138,6 +143,48 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert beside["still"] and beside["same"], "no frame waits until it is known what it lies on, and that is the same"
     assert beside["first"] < 0.2 and beside["last"] == 1.0, "it goes over into motion bit by bit"
     assert report["far"] == [False] and report["back"] == [True] and report["gone"] == [False]
+
+
+@pytest.mark.parametrize("count", [1, 2, 4, 7, 8, 60])
+def test_a_few_strands_have_guides_too(count: int, tmp_path: Path) -> None:
+    _hanging(tmp_path / "few.hair", count)
+    made = guides.make(tmp_path / "few.hair")
+    assert 1 <= len(made.points) <= count and np.isfinite(made.points).all() and np.isfinite(made.held).all()
+    which, share = np.floor(made.shares), made.shares % 1.0
+    assert which.min() >= 0 and which.max() < len(made.points) and np.allclose(share.sum(1), 1.0, atol=0.01)
+
+
+def test_no_strand_has_no_guides() -> None:
+    with pytest.raises(ValueError, match="without a strand"):
+        guides.pick(np.zeros((0, 12, 3)), np.zeros((0, 3)))
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_other_hair_goes_by_its_own_guides(settings: Settings, tmp_path: Path) -> None:
+    here = _curtain(settings, tmp_path)
+    project = tmp_path / "project"
+    _hanging(project / "more.hair", 6000, 10)
+    assert len(guides.make(project / "more.hair").points) == guides.GUIDES
+    _hanging(project / "still.hair", 1200, 8)
+    _hanging(project / "wrong.hair", 1000)
+    shutil.copy2(project / "scalp.guides", project / "wrong.guides")
+    _hanging(project / "scalp.hair", 100)
+    count = len(guides.make(project / "scalp.hair").points)
+    given = [f"res://{name}.hair" for name in ("scalp", "more", "still", "wrong")]
+    with pytest.raises(AaaError) as refused:  # it says so, and goes on
+        here.build("res://addons/aaa_character/hair_motion_check.gd", given, rendered=True)
+    error = refused.value.to_dict()["error"]
+    assert len(error["errors"]) == 1 and "belongs to another groom" in error["errors"][0]
+    lines = Path(error["log"]).read_text(errors="replace").splitlines()
+    report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
+    few, many = [count, 25, 0, True], [guides.GUIDES, 1500, 0, True]
+    still, wrong = [0, 300, 0, False], [0, 250, 0, False]
+    all_ = [[count, 100, 0, True], [guides.GUIDES, 6000, 0, True]]
+    assert report["steps"] == [few, all_[0], few, many, still, few, wrong, many, all_[1]]
+    print(report)
+    assert report["seen"] > 0.01 and max(report["looks"]) < 0.02 * report["seen"], "as if it had always been that hair"
+    assert report["fast"] == many and report["ending"] == 0
 
 
 @pytest.mark.godot

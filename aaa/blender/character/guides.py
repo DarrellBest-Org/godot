@@ -81,7 +81,7 @@ def _held(
     """1 as far as a guide lies on the scalp or runs to a tie, then less, to 0. Plaits are held as far as they lie."""
     long = np.linalg.norm(np.diff(guides, axis=1), axis=2).sum(1)
     along = long[:, None] * np.linspace(0.0, 1.0, guides.shape[1])
-    near = cKDTree(roots).query(guides.reshape(-1, 3), k=8)[1]
+    near = cKDTree(roots).query(guides.reshape(-1, 3), k=range(1, min(len(roots), 8) + 1))[1]
     off = ((guides.reshape(-1, 1, 3) - roots[near]) * normals[near]).sum(2).mean(1).reshape(along.shape)
     aside = np.linalg.norm(guides.reshape(-1, 1, 3) - roots[near], axis=2).min(1).reshape(along.shape)
     lies = (off < ON_SCALP) & (aside < 2.0 * ON_SCALP)
@@ -124,6 +124,8 @@ def pick(
 ) -> Guides:
     """``points`` (strands, k, 3) in metres and the normals of the skin at their roots. ``tied`` says where the hair is
     tied; without it that is looked for, which finds a tail and no bun."""
+    if not len(points):
+        raise ValueError("hair without a strand has no guides")
     rng = np.random.default_rng(seed)
     count = min(count, len(points))
     some = np.sort(rng.choice(len(points), min(SAMPLE, len(points)), replace=False))
