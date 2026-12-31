@@ -2,6 +2,8 @@ class_name AaaBody
 extends Node3D
 ## A whole body made by `blender/character/build_body.py`, ready to be dressed and shaped.
 
+const CLOTH := 0.008  # metres that arms stay off the body with a sewn garment between them
+const SLEEVE := 0.01  # and how far a loose sleeve hangs from the upper arm
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
@@ -29,6 +31,8 @@ var info := {}
 var head: AaaHead
 ## Makes the head's hair swing. Null for hair too short for it, and for grooms without guides.
 var hair_motion: AaaHairMotion
+## Makes the clothes that sew.py made swing, by slot.
+var cloth_motion := {}
 ## Which of its versions the body shows: 1 is the finest, 0 the full one that they were made from.
 var level: int:
 	get:
@@ -50,6 +54,8 @@ var _own := {}  # how strong each of them was set to be, by others, before it le
 var _faded := {}  # and what this made of it last
 var _worn_meshes := {}  # for each slot of its own clothes: the mesh for each level
 var _parts := {}  # what it wears of its own clothes, by slot
+var _whole := {}  # the meshes of those that are partly hidden, as they came
+var _cut := {}  # and for each of these meshes: which vertices were hidden last, and what is left of it
 var _folder := ""
 
 
@@ -120,12 +126,20 @@ static func from(folder: String, full := false) -> AaaBody:
 	out.solid_body.forearm = PackedFloat32Array(about.get("forearm", out.solid_body.forearm))
 	out.solid_body.hands = about.get("hands", [[], []])
 	out.skeleton.add_child(out.solid_body)
-	out.wardrobe.taken_off.connect(func(slot: StringName, _part: Node3D) -> void:
+	out.wardrobe.taken_off.connect(func(slot: StringName, part: Node3D) -> void:
+		out.cloth_motion.erase(slot)
+		out.solid_body.sleeve = 0.0 if out.cloth_motion.is_empty() else SLEEVE
 		if out._parts.erase(slot):
 			out._worn_meshes.erase(slot)
-			out.solid_body.worn = out._parts.values())
+			for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
+				out._show_all(mesh)
+			out._hide_under()
+			out._forget()
+			out.solid_body.worn = out._parts.values()
+			out._lay_cloth_on())
 	out.sliders.changed.connect(func() -> void:
 		out.solid_body.strengths = out.sliders.strengths()
+		out._lay_cloth_on()
 		out._lay_hair_on())
 	out.wardrobe.put_on.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
 	out.wardrobe.taken_off.connect(func(_slot: StringName, _part: Node3D) -> void: out._lay_hair_on())
@@ -170,7 +184,8 @@ func _drive() -> void:
 			finest[mesh] = _worn_meshes[slot][0]
 	var shapes := {}
 	for mesh: MeshInstance3D in skeleton.find_children("*", "MeshInstance3D", true, false):
-		var full := finest.get(mesh.mesh, mesh.mesh) as ArrayMesh
+		var whole: Mesh = _whole.get(mesh, mesh.mesh)
+		var full := finest.get(whole, whole) as ArrayMesh
 		if full != null and not mesh.is_queued_for_deletion():
 			shapes[mesh] = range(full.get_blend_shape_count()).map(func(i: int) -> StringName: return full.get_blend_shape_name(i))
 	for driver in joints:
@@ -203,20 +218,137 @@ func wear(part: String, slot := &"suit") -> bool:
 			_worn_meshes[slot] = meshes
 			_drive()
 		solid_body.worn = _parts.values()
+		_hide_under()
+		if info.get("sewn", {}).has(part):
+			_sewn(model, part)
+			_move_cloth(model, part, slot)
+		_lay_cloth_on()
 		return true
 	model.free()
 	return false
 
 
+## The cloth of a part that sew.py made. Its colour is `albedo_tint` of the material on the part's mesh.
+func _sewn(model: Node3D, part: String) -> void:
+	var cloth := ShaderMaterial.new()
+	cloth.shader = load("res://addons/aaa_character/shaders/cloth.gdshader")
+	var given := {
+		"use_uv": true, "weave_normal": load("res://addons/aaa_character/textures/knit_normal.png"),
+		"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
+		"stitches": _map(_folder.path_join(part + "_stitches.png")), "stitches_size": info.sewn[part],
+	}
+	for key: String in given:
+		cloth.set_shader_parameter(key, given[key])
+	for mesh: MeshInstance3D in AaaWardrobe.all_in(model, "MeshInstance3D"):
+		for i in mesh.mesh.get_surface_count():
+			mesh.set_surface_override_material(i, cloth)
+
+
+func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
+	var motion := AaaClothMotion.new()
+	motion.name = "Motion"
+	motion.net = _folder.path_join(part + ".net")
+	motion.skeleton = skeleton
+	motion.balls = _hands()
+	motion.finest = _show_finest
+	solid_body.gap = maxf(solid_body.gap, CLOTH)
+	solid_body.sleeve = SLEEVE
+	cloth_motion[slot] = motion
+	AaaWardrobe.all_in(model, "MeshInstance3D")[0].add_child(motion)
+
+
+## Balls that fill hands and arms, for clothes to give way to.
+func _hands() -> Array:
+	var out := []
+	for k in 2:
+		for ball: Array in solid_body.hands[k]:
+			if skeleton.find_bone(ball[0]) >= 0:
+				out.append([skeleton.find_bone(ball[0]), Vector3(ball[1], ball[2], ball[3]), float(ball[4])])
+		var side: String = ["Left", "Right"][k]
+		var lower := skeleton.find_bone(side + "LowerArm")
+		var hand := skeleton.find_bone(side + "Hand")
+		if lower < 0 or hand < 0:
+			continue
+		var wrist := (skeleton.get_bone_global_rest(lower).affine_inverse() * skeleton.get_bone_global_rest(hand)).origin
+		var wide := solid_body.forearm
+		for i in 9:
+			var at := i / 8.0 * (wide.size() - 1.0)
+			var low := mini(int(at), wide.size() - 2)
+			out.append([lower, wrist * (i / 8.0), lerpf(wide[low], wide[low + 1], at - low)])
+		var upper := skeleton.find_bone(side + "UpperArm")
+		if upper >= 0:  # not its top, which is part of the shoulder
+			var elbow := (skeleton.get_bone_global_rest(upper).affine_inverse() * skeleton.get_bone_global_rest(lower)).origin
+			for i in 6:
+				out.append([upper, elbow * (0.4 + 0.1 * i), wide[0]])
+	return out
+
+
+## What each of the moving clothes lies on: the skin and what was put on before it.
+func _lay_cloth_on() -> void:
+	for slot: StringName in cloth_motion:
+		var under: Array[MeshInstance3D] = [skin]
+		for other: StringName in _parts:
+			if other == slot:
+				break
+			for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(other), "MeshInstance3D"):
+				under.append(mesh)
+		cloth_motion[slot].body = under
+		cloth_motion[slot].refresh()
+
+
 ## Which vertices of the skin (not of the head) a part covers: 1 for each that it does.
 func covered_by(part: String) -> PackedByteArray:
+	return _picked(_levels[_level - 1].numbers, info.covered.get(part, []))
+
+
+static func _picked(numbers: PackedVector2Array, wanted: Array) -> PackedByteArray:
 	var listed := {}
-	for number: float in info.covered.get(part, []):
+	for number: float in wanted:
 		listed[int(number)] = true
 	var out := PackedByteArray()
-	for number: Vector2 in _levels[_level - 1].numbers:
+	for number in numbers:
 		out.append(1 if listed.has(roundi(number.x * 256.0) + roundi(number.y * 256.0) * 256) else 0)
 	return out
+
+
+## Leaves out of each of its clothes what others worn over it cover, or a shirt under a shirt shows where an arm presses
+## them together.
+func _hide_under() -> void:
+	for slot: StringName in _parts:
+		var wanted := []
+		for over: String in _parts.values():
+			wanted.append_array(info.get("covered_parts", {}).get(over, {}).get(_parts[slot], []))
+		for mesh: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			_show_all(mesh)
+			if wanted.is_empty() or mesh.mesh.get_surface_count() != 1:
+				continue
+			var numbers: Variant = mesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV2]
+			if numbers != null:
+				var known: Array = _cut.get(mesh.mesh, [])
+				if known.is_empty() or known[0] != wanted:  # a level that comes and goes must not cost this each time
+					known = [wanted, AaaWardrobe.trim(mesh.mesh, [_picked(numbers, wanted)])]
+					_cut[mesh.mesh] = known
+				_whole[mesh] = mesh.mesh
+				mesh.mesh = known[1]
+
+
+## Lets go of what is left of meshes that it no longer wears: put on again from a file, a part comes with new ones.
+func _forget() -> void:
+	var worn := {}
+	for slot: StringName in _parts:
+		for mesh: Mesh in _worn_meshes.get(slot, []):
+			worn[mesh] = true
+		for shown: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			worn[_whole.get(shown, shown.mesh)] = true
+	for mesh: Mesh in _cut.keys():
+		if not worn.has(mesh):
+			_cut.erase(mesh)
+
+
+func _show_all(mesh: MeshInstance3D) -> void:
+	if _whole.has(mesh):
+		mesh.mesh = _whole[mesh]
+		_whole.erase(mesh)
 
 
 ## Puts a head on that build_head.py made with this body's `neck.json`, from its folder in the project. Returns whether it
@@ -286,6 +418,7 @@ func _process(delta: float) -> void:
 	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
 		_let_work(helper, not last, delta)
 	_let_work(solid_body, not last or not slow, delta)
+	solid_body.swing = move_toward(solid_body.swing, 0.0 if last else 1.0, delta / FADE)
 
 
 ## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.
@@ -348,7 +481,7 @@ func show_level(number: int) -> void:
 		driver.active = true
 
 
-## What goes over the body's meshes for hair to slide on needs the finest ones, from however far away it does so: up close
+## What goes over the body's meshes for hair or cloth to slide on needs the finest ones, from however far away it does so: up close
 ## it would lie on corners. For that moment only, so the joints' shapes stay as they are.
 func _show_finest(on: bool) -> void:
 	var shown := _level
@@ -372,7 +505,9 @@ func _swap_meshes() -> void:
 		var part := wardrobe.worn(slot)
 		if part != null:
 			var worn: MeshInstance3D = AaaWardrobe.all_in(part, "MeshInstance3D")[0]
+			_whole.erase(worn)
 			_keep_shapes(worn, func() -> void: worn.mesh = _worn_meshes[slot][_level - 1])
+	_hide_under()
 
 
 ## A mesh instance knows how strong its shapes are by their numbers, which differ from mesh to mesh.

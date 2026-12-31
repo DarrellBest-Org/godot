@@ -362,7 +362,8 @@ func _led(body: AaaBody) -> Dictionary:
 
 
 ## The arms are somewhere else from one frame to the next, as when an animation starts: how far (metres) a hand that is clear
-## of the body gets from where the animation has it in the frames after that.
+## of the body gets from where the animation has it in the frames after that. The upper arm hangs in the chest there and swings
+## out: with that, how far the hand gets from where it comes to rest.
 func _cut(body: AaaBody) -> float:
 	var rig := body.skeleton
 	var hand := rig.find_bone("LeftHand")
@@ -376,14 +377,22 @@ func _cut(body: AaaBody) -> float:
 	var look := func() -> void: seen.hand = rig.get_bone_global_pose(hand).origin
 	rig.skeleton_updated.connect(look)
 	var most := 0.0
-	for frame in 14:
-		rig.reset_bone_poses()
-		if frame > 3:
-			rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(Vector3.BACK, deg_to_rad(-28.0)) * rig.get_bone_global_rest(arm).basis.get_rotation_quaternion())
-		var wanted := rig.get_bone_global_pose(hand).origin
-		rig.advance(1.0 / 30.0)
-		await process_frame
-		most = maxf(most, wanted.distance_to(seen.hand))
+	for swing: float in [0.0, 1.0]:
+		body.solid_body.swing = swing
+		body.solid_body.settle()
+		var hands: Array[Vector3] = []
+		for frame in 14:
+			rig.reset_bone_poses()
+			if frame > 3:
+				rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(Vector3.BACK, deg_to_rad(-28.0)) * rig.get_bone_global_rest(arm).basis.get_rotation_quaternion())
+			var wanted := rig.get_bone_global_pose(hand).origin
+			rig.advance(1.0 / 30.0)
+			await process_frame
+			hands.append(seen.hand)
+			if swing == 0.0:
+				most = maxf(most, wanted.distance_to(seen.hand))
+		for frame in range(4, 14):
+			most = maxf(most, hands[frame].distance_to(hands[13]))
 	rig.skeleton_updated.disconnect(look)
 	rig.reset_bone_poses()
 	rig.modifier_callback_mode_process = mode

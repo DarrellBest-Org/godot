@@ -180,7 +180,7 @@ is part of the first feature that needs it.
 | G9 | [Vegetation and foliage](G9-vegetation-and-foliage.md) | 59 | Add-on |
 | G10 | [Animation](G10-animation.md) | 54 | Engine C++ for motion matching; add-on for tests |
 | G11 | [Characters and digital humans](G11-characters-and-digital-humans.md) | 43 | Engine C++ and add-ons; RigLogic is MIT |
-| G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 24 | Engine C++ or GDExtension |
+| G12 | [Cloth and hair simulation](G12-cloth-and-hair-simulation.md) | 36 | Engine C++ or GDExtension |
 | G13 | [Physics](G13-physics.md) | 65 | Add-on |
 | G14 | [Destruction](G14-destruction.md) | 32 | Add-on first, engine if needed |
 | G15 | [Navigation and AI](G15-navigation-and-ai.md) | 49 | Add-on |
