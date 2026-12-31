@@ -30,6 +30,7 @@
 
 #include "mesh_storage.h"
 
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -191,6 +192,10 @@ MeshStorage::~MeshStorage() {
 	//def buffers
 	for (int i = 0; i < DEFAULT_RD_BUFFER_MAX; i++) {
 		RD::get_singleton()->free_rid(mesh_default_rd_buffers[i]);
+	}
+
+	if (multimesh_culler != nullptr) {
+		memdelete(multimesh_culler);
 	}
 
 	skeleton_shader.shader.version_free(skeleton_shader.version);
@@ -2122,6 +2127,7 @@ void MeshStorage::_multimesh_free(RID p_rid) {
 	_interpolation_data.notify_free_multimesh(p_rid);
 	_update_dirty_multimeshes();
 	multimesh_allocate_data(p_rid, 0, RSE::MULTIMESH_TRANSFORM_2D);
+	_multimesh_set_gpu_culling(p_rid, false);
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_rid);
 	multimesh->dependency.deleted_notify(p_rid);
 	multimesh_owner.free(p_rid);
@@ -2141,6 +2147,9 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 		multimesh->uniform_set_2d = RID(); //cleared by dependency
 		multimesh->uniform_set_3d = RID(); //cleared by dependency
 	}
+
+	multimesh->culling.buffers.free();
+	multimesh->culling = {};
 
 	if (multimesh->data_cache_dirty_regions) {
 		memdelete_arr(multimesh->data_cache_dirty_regions);
@@ -2794,6 +2803,121 @@ RID MeshStorage::_multimesh_get_command_buffer_rd_rid(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, RID());
 	return multimesh->command_buffer;
+}
+
+void MeshStorage::_multimesh_set_gpu_culling(RID p_multimesh, bool p_enable) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	if (multimesh->gpu_culling == p_enable) {
+		return;
+	}
+	multimesh->gpu_culling = p_enable;
+	if (p_enable) {
+		gpu_culled_multimeshes++;
+	} else {
+		gpu_culled_multimeshes--;
+		multimesh->culling.buffers.free();
+		multimesh->culling = {};
+	}
+}
+
+RID MeshStorage::_multimesh_get_culled_buffer_rd_rid(RID p_multimesh) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, RID());
+	return multimesh->culling.buffers.culled;
+}
+
+RID MeshStorage::_multimesh_get_culled_command_buffer_rd_rid(RID p_multimesh) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, RID());
+	return multimesh->culling.buffers.commands;
+}
+
+void MeshStorage::multimesh_cull_instances(RID p_multimesh, uint64_t p_view, const void *p_owner, const Transform3D &p_transform, const Plane *p_planes) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	if (!multimesh->gpu_culling || multimesh->culling.view == p_view) {
+		return;
+	}
+	// The owner of the commands counts the instances of an indirect one, and a pose can move the vertices out of the mesh's box.
+	if (multimesh->indirect || multimesh->skin_buffer.is_valid() || multimesh->xform_format != RSE::MULTIMESH_TRANSFORM_3D || multimesh->buffer.is_null()) {
+		return;
+	}
+	const uint32_t instance_count = multimesh->visible_instances >= 0 ? multimesh->visible_instances : multimesh->instances;
+	const Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);
+	if (mesh == nullptr || mesh->surface_count == 0 || instance_count == 0 || instance_count > MultiMeshCuller::MAX_INSTANCES) {
+		return;
+	}
+
+	LocalVector<uint32_t> &commands = multimesh->culling.commands;
+	LocalVector<uint32_t> &first_commands = multimesh->culling.first_commands;
+	commands.clear();
+	first_commands.clear();
+	for (uint32_t i = 0; i < mesh->surface_count; i++) {
+		first_commands.push_back(commands.size() / MultiMeshCuller::COMMAND_STRIDE);
+		for (uint32_t lod = 0; lod <= mesh->surfaces[i]->lod_count; lod++) {
+			commands.push_back(_mesh_surface_get_lod_draw_count(mesh->surfaces[i], lod));
+			commands.resize_initialized(commands.size() + MultiMeshCuller::COMMAND_STRIDE - 1);
+		}
+	}
+
+	MultiMeshCuller::Settings settings;
+	// A plane n of the world is one of the instances with the normal transposed(basis) * n. The distance is taken with
+	// doubles, and out by what the floats of the transforms can be off, as both terms are large far from the origin.
+	for (int i = 0; i < 6; i++) {
+		const Vector3 &normal = p_planes[i].normal;
+		const Vector3 &origin = p_transform.origin;
+		const double along = double(normal.x) * origin.x + double(normal.y) * origin.y + double(normal.z) * origin.z;
+		const double slack = 1e-6 * (Math::abs(double(normal.x) * origin.x) + Math::abs(double(normal.y) * origin.y) + Math::abs(double(normal.z) * origin.z) + Math::abs(double(p_planes[i].d)));
+		settings.planes[i] = Plane(p_transform.basis.xform_inv(normal), real_t(double(p_planes[i].d) - along + slack));
+	}
+	settings.mesh_aabb = mesh_get_aabb(multimesh->mesh);
+	settings.instances = multimesh->buffer;
+	settings.instance_count = instance_count;
+	settings.stride = multimesh->stride_cache;
+	_multimesh_get_motion_vectors_offsets(p_multimesh, settings.current_offset, settings.previous_offset);
+	settings.commands = commands.ptr();
+	settings.command_count = commands.size() / MultiMeshCuller::COMMAND_STRIDE;
+
+	if (multimesh_culler == nullptr) {
+		multimesh_culler = memnew(MultiMeshCuller);
+	}
+	multimesh_culler->cull(multimesh->culling.buffers, settings);
+
+	multimesh->culling.view = p_view;
+	multimesh->culling.owner = p_owner;
+	multimesh->culling.previous_offset = settings.current_offset != settings.previous_offset ? instance_count : 0;
+}
+
+uint32_t MeshStorage::_mesh_surface_get_lod_draw_count(const Mesh::Surface *p_surface, uint32_t p_lod) {
+	if (p_lod > 0) {
+		return p_surface->lods[p_lod - 1].index_count;
+	}
+	if (p_surface->index_count == 0) {
+		return p_surface->vertex_count;
+	}
+	return p_surface->index_draw_count ? p_surface->index_draw_count : p_surface->index_count;
+}
+
+bool MeshStorage::multimesh_get_culled_draw(RID p_multimesh, uint64_t p_view, const void *p_owner, uint32_t p_surface_index, const void *p_surface, uint32_t p_lod, RID p_shader, uint32_t p_set, CulledDraw &r_draw) const {
+	const MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	if (multimesh == nullptr || !multimesh->gpu_culling || multimesh->culling.view != p_view || multimesh->culling.owner != p_owner) {
+		return false;
+	}
+	const Mesh::Surface *surface = reinterpret_cast<const Mesh::Surface *>(p_surface);
+	if (p_surface_index >= multimesh->culling.first_commands.size() || p_lod > surface->lod_count) {
+		return false;
+	}
+	const uint32_t command = multimesh->culling.first_commands[p_surface_index] + p_lod;
+	if (command * MultiMeshCuller::COMMAND_STRIDE >= multimesh->culling.commands.size() || multimesh->culling.commands[command * MultiMeshCuller::COMMAND_STRIDE] != _mesh_surface_get_lod_draw_count(surface, p_lod)) {
+		return false;
+	}
+
+	r_draw.uniform_set = UniformSetCacheRD::get_singleton()->get_cache(p_shader, p_set, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, multimesh->culling.buffers.culled), get_multimesh_skin_uniform());
+	r_draw.command_buffer = multimesh->culling.buffers.commands;
+	r_draw.command_offset = command * MultiMeshCuller::COMMAND_STRIDE * sizeof(uint32_t);
+	r_draw.previous_offset = multimesh->culling.previous_offset;
+	return true;
 }
 
 void MeshStorage::_multimesh_set_indirect_draw_count(RID p_multimesh, int p_count) {

@@ -54,6 +54,18 @@ Textures and buffers that are freed soon after their upload, from the main threa
 
 It prints OK when the validation layer finds no fault. `KIND=array` (or `texture`, `volume`, `cubemap`, `buffer`) uploads one kind only.
 
+A MultiMesh with `gpu_culling` keeps the instances in view and no others, and looks the same:
+
+    godot --path tests/checks/rendering res://multimesh_culling.tscn
+
+It compares the instances kept with those that a calculation on the processor finds in view, and each picture with that of the same MultiMesh without culling. It prints OK when the instances are the same, in the same order, and no pixel differs. It moves the camera, the node and the instances, puts boxes right on the edges of the view and just beyond, resizes the MultiMesh, shares it between nodes and cameras, and uses materials that must not be culled. `SHOTS=<folder>` keeps the pictures. Add `--gpu-validation` to look for faults in the use of Vulkan. Forward+ only.
+
+What that costs and saves with 10,000, 100,000 and 1,000,000 instances:
+
+    godot --path tests/checks/rendering --gpu-profile --resolution 2560x1440 res://multimesh_culling_cost.tscn
+
+It prints the times of both ways as JSON. Only numbers from a real graphics card mean anything.
+
 A MultiMesh with a custom AABB changes its mesh, as levels of detail do, without its instances being read back from the GPU:
 
     godot --path tests/checks/rendering res://multimesh_box.tscn

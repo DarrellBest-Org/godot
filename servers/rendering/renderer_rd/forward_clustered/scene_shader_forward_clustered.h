@@ -284,6 +284,7 @@ public:
 		bool uses_world_coordinates = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_z_clip_scale = false;
+		bool uses_instance_id = false;
 		RSE::CullMode cull_mode = RSE::CULL_MODE_DISABLED;
 
 		bool stencil_enabled = false;
@@ -314,6 +315,11 @@ public:
 		// front of it: then nothing can be left out because the mesh itself can't be seen.
 		_FORCE_INLINE_ bool can_cull_by_mesh() const {
 			return depth_test == DEPTH_TEST_ENABLED && !writes_modelview_or_projection && !uses_vertex && !uses_position && !uses_z_clip_scale;
+		}
+
+		// Whether the instances of a multimesh that are out of view can be left out. That gives the others new numbers.
+		_FORCE_INLINE_ bool can_cull_instances() const {
+			return can_cull_by_mesh() && !uses_instance_id && !uses_point_size;
 		}
 
 		// Whether the shadow can be the mesh's own, as INSTANCE_FLAG_PLAIN_SHADOW asks.

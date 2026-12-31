@@ -559,6 +559,14 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		RID xforms_uniform_set = surf->owner->transforms_uniform_set;
 
+		const bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
+
+		RendererRD::MeshStorage::CulledDraw culled_draw;
+		const bool instances_culled = p_params->indirect_view.instance_culling != 0 && (surf->owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == INSTANCE_DATA_FLAG_MULTIMESH && !emulate_point_size && surf->shader->can_cull_instances() && mesh_storage->multimesh_get_culled_draw(surf->owner->data->base, p_params->indirect_view.instance_culling, surf->owner, surf->surface_index, mesh_surface, element_info.lod_index, scene_shader.default_shader_rd, TRANSFORMS_UNIFORM_SET, culled_draw);
+		if (instances_culled) {
+			xforms_uniform_set = culled_draw.uniform_set;
+		}
+
 		SceneShaderForwardClustered::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
 		pipeline_specialization.multimesh = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH);
 		pipeline_specialization.multimesh_format_2d = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
@@ -632,8 +640,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_key.framebuffer_format_id = framebuffer_format;
 		pipeline_key.wireframe = p_params->force_wireframe;
 		pipeline_key.ubershader = 0;
-
-		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
 
 		const RD::PolygonCullMode cull_mode = shader->get_cull_mode_from_cull_variant(cull_variant);
 		RID vertex_array_rd;
@@ -724,6 +730,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
+			} else if (instances_culled) {
+				push_constant.multimesh_motion_vectors_current_offset = 0;
+				push_constant.multimesh_motion_vectors_previous_offset = culled_draw.previous_offset;
 			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
 				mesh_storage->_multimesh_get_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
 			} else {
@@ -761,6 +770,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					WARN_PRINT("Indirect draws are not supported when emulating point size.");
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+			} else if (instances_culled) {
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), culled_draw.command_buffer, culled_draw.command_offset, 1, 0);
 			} else if (indirect) {
 				{
 					// One command per surface, or several (multi-draw, filled by the owner), which may be culled for this view.
@@ -782,6 +793,34 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	if (should_request_redraw) {
 		RenderingServerDefault::redraw_request();
 	}
+}
+
+uint64_t RenderForwardClustered::_cull_multimesh_instances(const RenderDataRD *p_render_data) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	if (!mesh_storage->has_gpu_culled_multimeshes()) {
+		return 0;
+	}
+
+	// As the scene is drawn: temporal antialiasing moves the picture by a part of a pixel.
+	Projection jitter;
+	jitter.add_jitter_offset(p_render_data->scene_data->taa_jitter);
+	const Vector<Plane> planes = (jitter * p_render_data->scene_data->cam_projection).get_projection_planes(p_render_data->scene_data->cam_transform);
+	ERR_FAIL_COND_V(planes.size() != 6, 0);
+
+	RENDER_TIMESTAMP("Cull MultiMesh Instances");
+	RD::get_singleton()->draw_command_begin_label("Cull MultiMesh Instances");
+	const uint64_t view = ++instance_culling_views;
+	// The list of what moves holds nothing that isn't in the opaque one.
+	for (const RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_ALPHA }) {
+		for (const GeometryInstanceSurfaceDataCache *surface : render_list[list].elements) {
+			const GeometryInstanceForwardClustered *owner = surface->owner;
+			if ((owner->base_flags & (INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_PARTICLES)) == INSTANCE_DATA_FLAG_MULTIMESH && surface->shader->can_cull_instances()) {
+				mesh_storage->multimesh_cull_instances(owner->data->base, view, owner, owner->transform, planes.ptr());
+			}
+		}
+	}
+	RD::get_singleton()->draw_command_end_label();
+	return view;
 }
 
 void RenderForwardClustered::_sort_prepass_draws(const RenderDataRD *p_render_data) {
@@ -2843,6 +2882,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RendererRD::MeshStorage::IndirectView indirect_view;
 	if (rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 1) {
 		indirect_view.render_target = rb->get_render_target();
+		indirect_view.instance_culling = _cull_multimesh_instances(p_render_data);
 	}
 
 	if (depth_pre_pass) { //depth pre pass

@@ -126,6 +126,11 @@
 		<member name="custom_data_array" type="PackedColorArray" setter="_set_custom_data_array" getter="_get_custom_data_array" deprecated="Accessing this property is very slow. Use [method set_instance_custom_data] and [method get_instance_custom_data] instead.">
 			Array containing each custom data value used by all instances of this mesh, as a [PackedColorArray].
 		</member>
+		<member name="gpu_culling" type="bool" setter="set_gpu_culling" getter="is_gpu_culling" default="false">
+			If [code]true[/code], a compute shader leaves out the instances outside the camera's view before each frame is drawn. Without it, all instances are drawn whenever a part of the whole [MultiMesh] is in view. This helps when many instances spread over a large area share one [MultiMesh], and only costs time when most of them are in view.
+			An instance is in view when the bounding box of [member mesh] is, see [method Mesh.get_aabb]. Shadows, reflection probes and dynamic global illumination still draw all instances. Everything is also drawn as usual for materials that move vertices, use the instance's index ([code]INSTANCE_ID[/code]) or the size of points, or have the depth test turned off; for stereo rendering; and for 2D transforms. If several nodes in the same view share the [MultiMesh], only one of them is culled.
+			[b]Note:[/b] Only the Forward+ renderer does this. The others ignore it. The counts of primitives in [method RenderingServer.viewport_get_render_info] include the instances that are left out.
+		</member>
 		<member name="instance_count" type="int" setter="set_instance_count" getter="get_instance_count" default="0">
 			Number of instances that will get drawn. This clears and (re)sizes the buffers. Setting data format or flags afterwards will have no effect.
 			By default, all instances are drawn but you can limit this with [member visible_instance_count].

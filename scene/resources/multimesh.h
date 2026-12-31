@@ -57,6 +57,7 @@ private:
 	bool use_custom_data = false;
 	int instance_count = 0;
 	int visible_instance_count = -1;
+	bool gpu_culling = false;
 	PhysicsInterpolationQuality _physics_interpolation_quality = INTERP_QUALITY_FAST;
 
 protected:
@@ -99,6 +100,9 @@ public:
 
 	void set_visible_instance_count(int p_count);
 	int get_visible_instance_count() const;
+
+	void set_gpu_culling(bool p_enable);
+	bool is_gpu_culling() const;
 
 	void set_physics_interpolation_quality(PhysicsInterpolationQuality p_quality);
 	PhysicsInterpolationQuality get_physics_interpolation_quality() const { return _physics_interpolation_quality; }
