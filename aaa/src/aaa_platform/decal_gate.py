@@ -20,8 +20,11 @@ DEFAULT_LIMIT_MS = 1.0
 DEFAULT_GPU = "RTX 3080"  # docs/features/README.md, "Reference hardware and frame budget"
 DEFAULT_SIZE = (2560, 1440)
 MIN_GPU_FRAMES = 20
+SIDES = ("shown", "hidden")
 SEAM_REACH = 2.0  # metres from the marker to the decal's centre
-DECAL_PASSES = ("Pack 3D Cluster Elements", "Render 3D Cluster Elements", "Render Opaque Pass")
+OPAQUE_PASS = "Render Opaque Pass"
+PACK_PASS = "Pack 3D Cluster Elements"
+DECAL_PASSES = (PACK_PASS, "Render 3D Cluster Elements", OPAQUE_PASS)
 
 
 @dataclass(frozen=True)
@@ -90,10 +93,14 @@ def judge_placement(audit: dict[str, Any]) -> dict[str, Any]:
 
 
 def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
-    """The decals' GPU cost is the frame with them less the frame without, per round. Only a run that drew every decal
-    asked for, on the GPU the bar is set for, can pass or fail it."""
+    """The decals' GPU cost is the frame with them less the frame without, per round. Only a complete run that drew
+    exactly the decals asked for, on the very GPU model the bar is set for, can pass or fail it: a report with a
+    missing, non-finite or impossible number gets no verdict."""
     result: dict[str, Any] = {key: value for key, value in raw.items() if key != "rounds"}
     result |= {"limit_ms": config.limit_ms, "reference_gpu": config.gpu}
+    broken = _broken_run(raw, config)
+    if broken:
+        return result | {"status": CANNOT_TELL, "reason": f"The report does not fit the run asked for: {broken}."}
     if raw["drawn"] < config.count:
         why = f"Only {raw['drawn']} of {config.count} decals were drawn"
         if raw["limit"] < config.count:
@@ -102,14 +109,16 @@ def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
                 "Raise it in the project settings"
             )
         return result | {"status": FAIL, "reason": why + "."}
-    frames = [side["gpu_frames"] for pair in raw["rounds"] for side in pair.values()]
     if raw["software"]:
         return result | {"status": CANNOT_TELL, "reason": f"{raw['gpu']} is a software renderer: no GPU was timed."}
-    if not frames or min(frames) < MIN_GPU_FRAMES:
-        fewest = min(frames, default=0)
+    broken = next(filter(None, (_broken_round(pair) for pair in raw["rounds"])), None)
+    if broken:
+        return result | {"status": CANNOT_TELL, "reason": f"A round's timings cannot be used: {broken}."}
+    frames = [pair[side]["gpu_frames"] for pair in raw["rounds"] for side in SIDES]
+    if min(frames) < MIN_GPU_FRAMES:
         return result | {
             "status": CANNOT_TELL,
-            "reason": f"Too few frames with GPU timestamps: {fewest}, at least {MIN_GPU_FRAMES} a side are needed.",
+            "reason": f"Too few frames with GPU timestamps: {min(frames)}, at least {MIN_GPU_FRAMES} a side needed.",
         }
     costs = [pair["shown"]["gpu_total_ms"] - pair["hidden"]["gpu_total_ms"] for pair in raw["rounds"]]
     result |= {
@@ -119,8 +128,8 @@ def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
         "gpu_frames_a_side": min(frames),
         "passes_ms": {name: _pass_cost(raw["rounds"], name) for name in DECAL_PASSES},
     }
-    if config.gpu.lower() not in str(raw["gpu"]).lower():
-        reason = f"Timed on {raw['gpu']}, but the bar is for {config.gpu}."
+    if raw["device_type"] != "discrete" or not _is_model(raw["gpu"], config.gpu):
+        reason = f"Timed on {raw['gpu']} ({raw['device_type']}), but the bar is for {config.gpu}."
         return result | {"status": CANNOT_TELL, "reason": reason}
     if min(costs) <= 0.0:
         reason = "A round came out at zero or less, so the noise is as large as the cost."
@@ -130,6 +139,69 @@ def judge_cost(raw: dict[str, Any], config: CostConfig) -> dict[str, Any]:
     if min(costs) > config.limit_ms:
         return result | {"status": FAIL, "reason": f"Every round is over {config.limit_ms} ms."}
     return result | {"status": CANNOT_TELL, "reason": f"The rounds lie on both sides of {config.limit_ms} ms."}
+
+
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _time(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and value >= 0.0
+
+
+def _is_model(name: str, model: str) -> bool:
+    """Whether the adapter is this very model: an RTX 3080 Ti or a Laptop GPU is another card."""
+    return f" {name.strip()}".lower().endswith(f" {model.strip()}".lower())
+
+
+def _broken_run(raw: dict[str, Any], config: CostConfig) -> str | None:
+    """What in the report contradicts the request, or None."""
+    for key in ("gpu", "vendor", "device_type", "api_version", "engine"):
+        if not isinstance(raw.get(key), str) or not raw[key].strip():
+            return f"no {key}"
+    if not isinstance(raw.get("software"), bool) or raw["software"] != (raw["device_type"] == "cpu"):
+        return f"software is {raw.get('software')!r} on a {raw['device_type']} device"
+    # Godot's JSON has whole numbers as such, so a fraction here is as wrong as a missing one.
+    for key in ("asked", "placed", "drawn", "limit"):
+        if not _count(raw.get(key)):
+            return f"{key} is {raw.get(key)!r}"
+    if raw["asked"] != config.count:
+        return f"asked for {raw['asked']} decals, not {config.count}"
+    if raw["placed"] > config.count or raw["drawn"] > raw["placed"]:
+        return f"{raw['drawn']} drawn of {raw['placed']} placed and {config.count} asked for"
+    if raw.get("size") != list(config.size):
+        return f"the picture is {raw.get('size')}, not {list(config.size)}"
+    rounds = raw.get("rounds")
+    if not isinstance(rounds, list) or len(rounds) != config.rounds:
+        return f"{len(rounds) if isinstance(rounds, list) else 'no'} rounds, not {config.rounds}"
+    return None
+
+
+def _broken_round(pair: Any) -> str | None:
+    """What makes a round's timings unusable, or None. The cluster passes run only when there is something to sort, so
+    they may be missing with the decals hidden; the opaque pass always runs. Packing is work for the processor, so its
+    GPU time may be 0."""
+    if not isinstance(pair, dict) or set(pair) != set(SIDES):
+        return "it does not have the two sides, shown and hidden"
+    for name in SIDES:
+        side = pair[name]
+        if not _count(side.get("gpu_frames")):
+            return f"gpu_frames {name} is {side.get('gpu_frames')!r}"
+        if side["gpu_frames"] == 0:
+            return f"no frame {name} has GPU timestamps"
+        if not _time(side.get("gpu_total_ms")) or side["gpu_total_ms"] == 0.0:
+            return f"gpu_total_ms {name} is {side.get('gpu_total_ms')!r}"
+        passes = side.get("passes")
+        if not isinstance(passes, dict):
+            return f"no passes {name}"
+        wrong = [key for key, ms in passes.items() if not _time(ms)]
+        if wrong:
+            return f"{wrong[0]} {name} is {passes[wrong[0]]!r}"
+        for wanted in DECAL_PASSES if name == "shown" else (OPAQUE_PASS,):
+            times = [ms for key, ms in passes.items() if key.endswith("/" + wanted)]
+            if not times or (wanted != PACK_PASS and max(times) == 0.0):
+                return f"no time for {wanted} {name}"
+    return None
 
 
 def _pass_cost(rounds: list[dict[str, Any]], name: str) -> float:

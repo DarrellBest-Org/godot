@@ -112,8 +112,10 @@ func _run() -> void:
 	var file := FileAccess.open(out.path_join("cost.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify({
 		"engine": Engine.get_version_info()["string"], "gpu": RenderingServer.get_video_adapter_name(),
+		"vendor": RenderingServer.get_video_adapter_vendor(), "device_type": _device_type(),
+		"driver_info": Array(OS.get_video_adapter_driver_info()),
 		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
-		"driver": RenderingServer.get_video_adapter_api_version(), "size": [view.size.x, view.size.y],
+		"api_version": RenderingServer.get_video_adapter_api_version(), "size": [view.size.x, view.size.y],
 		"asked": count, "placed": _decals.size(), "drawn": drawn, "fewest_pixels": fewest,
 		"limit": int(ProjectSettings.get_setting("rendering/limits/cluster_builder/max_clustered_elements")),
 		"rounds": rounds,
@@ -121,6 +123,20 @@ func _run() -> void:
 	file.close()
 	print("BUILD DECAL_COST %d of %d drawn" % [drawn, count])
 	quit(0)
+
+
+func _device_type() -> String:
+	match RenderingServer.get_video_adapter_type():
+		RenderingDevice.DEVICE_TYPE_DISCRETE_GPU:
+			return "discrete"
+		RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU:
+			return "integrated"
+		RenderingDevice.DEVICE_TYPE_VIRTUAL_GPU:
+			return "virtual"
+		RenderingDevice.DEVICE_TYPE_CPU:
+			return "cpu"
+		_:
+			return "other"
 
 
 ## A floor and a wall behind it that fill the view.

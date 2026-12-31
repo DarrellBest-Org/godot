@@ -86,39 +86,129 @@ def test_every_decal_is_proven_drawn_and_a_software_renderer_gives_no_verdict(
     config = decal_gate.CostConfig(count=600, size=(1280, 720), rounds=1, seconds=0.1)  # past Godot's default of 512
     cost = Platform(settings).decal_gate(cost=config, out=str(tmp_path / "gate"))["cost"]
     assert cost["limit"] == 1024 and cost["drawn"] == 600, cost
+    assert cost["placed"] == 600 and cost["vendor"] and cost["device_type"] and cost["api_version"], cost
     if cost["software"]:
+        assert cost["device_type"] == "cpu"
         assert cost["status"] == "cannot_tell" and "software" in cost["reason"]
     assert (tmp_path / "gate" / "cost" / "view.png").is_file()
 
 
-def _raw(costs: list[float], **changes: Any) -> dict[str, Any]:
-    def side(ms: float) -> dict[str, Any]:
-        return {"gpu_total_ms": 2.0 + ms, "gpu_frames": 100, "passes": {"viewport 0/Render Opaque Pass": 1.0 + ms}}
+CLUSTER = {"viewport 0/Pack 3D Cluster Elements": 0.01, "viewport 0/Render 3D Cluster Elements": 0.1}
 
-    raw = {"gpu": "NVIDIA GeForce RTX 3080", "software": False, "asked": 1000, "drawn": 1000, "limit": 1024}
-    return raw | {"rounds": [{"shown": side(cost), "hidden": side(0.0)} for cost in costs]} | changes
+
+def _side(ms: float, **changes: Any) -> dict[str, Any]:
+    passes = {"viewport 0/Render Opaque Pass": 1.0 + ms} | (CLUSTER if ms else {})
+    return {"gpu_total_ms": 2.0 + ms, "gpu_frames": 100, "passes": passes} | changes
+
+
+def _raw(costs: list[float], **changes: Any) -> dict[str, Any]:
+    raw = {
+        "gpu": "NVIDIA GeForce RTX 3080",
+        "vendor": "NVIDIA",
+        "device_type": "discrete",
+        "api_version": "1.4.303",
+        "engine": "4.7.2-stable (official)",
+        "software": False,
+        "asked": 1000,
+        "placed": 1000,
+        "drawn": 1000,
+        "limit": 1024,
+        "size": [2560, 1440],
+    }
+    return raw | {"rounds": [{"shown": _side(cost), "hidden": _side(0.0)} for cost in costs]} | changes
+
+
+def _judge(raw: dict[str, Any], rounds: int = 3) -> dict[str, Any]:
+    return decal_gate.judge_cost(raw, decal_gate.CostConfig(rounds=rounds))
 
 
 @pytest.mark.parametrize(
     ("raw", "status", "reason"),
     [
         (_raw([0.6, 0.7, 0.65]), "pass", ""),
-        (_raw([1.2, 1.3]), "fail", "over 1.0 ms"),
-        (_raw([0.9, 1.1]), "cannot_tell", "both sides"),
-        (_raw([0.5, -0.1]), "cannot_tell", "noise"),
-        (_raw([0.5], drawn=512, limit=512), "fail", "max_clustered_elements"),
-        (_raw([0.5], drawn=999), "fail", "999 of 1000"),
-        (_raw([0.5], software=True), "cannot_tell", "software renderer"),
-        (_raw([0.5], gpu="NVIDIA GeForce RTX 5090"), "cannot_tell", "RTX 5090"),
-        (_raw([]), "cannot_tell", "Too few frames"),
+        (_raw([1.2, 1.3, 1.4]), "fail", "over 1.0 ms"),
+        (_raw([0.9, 1.1, 0.9]), "cannot_tell", "both sides"),
+        (_raw([0.5, -0.1, 0.5]), "cannot_tell", "noise"),
+        (_raw([0.5] * 3, drawn=512, limit=512), "fail", "max_clustered_elements"),
+        (_raw([0.5] * 3, drawn=999), "fail", "999 of 1000"),
+        (_raw([0.5] * 3, software=True, device_type="cpu"), "cannot_tell", "software renderer"),
+        (_raw([0.5] * 3, gpu="NVIDIA GeForce RTX 5090"), "cannot_tell", "RTX 5090"),
     ],
 )
 def test_only_a_full_run_on_the_reference_gpu_is_judged(raw: dict[str, Any], status: str, reason: str) -> None:
-    verdict = decal_gate.judge_cost(raw, decal_gate.CostConfig())
-    assert verdict["status"] == status and reason in verdict.get("reason", "")
+    verdict = _judge(raw)
+    assert verdict["status"] == status and reason in verdict.get("reason", ""), verdict
     if status == "pass":
         assert verdict["decals_gpu_ms"] == pytest.approx(0.65)
         assert verdict["passes_ms"]["Render Opaque Pass"] == pytest.approx(0.65)
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"drawn": 1001}, "1001 drawn"),
+        ({"drawn": 1001, "placed": 1001}, "1001 placed"),
+        ({"drawn": 1000, "placed": 900}, "900 placed"),
+        ({"drawn": float("nan")}, "drawn is nan"),
+        ({"drawn": True}, "drawn is True"),
+        ({"limit": None}, "limit is None"),
+        ({"asked": 500}, "asked for 500"),
+        ({"size": [1280, 720]}, "1280"),
+        ({"rounds": []}, "0 rounds"),
+        ({"rounds": _raw([0.5] * 2)["rounds"]}, "2 rounds"),
+        ({"rounds": _raw([0.5] * 4)["rounds"]}, "4 rounds"),
+        ({"gpu": ""}, "no gpu"),
+        ({"vendor": None}, "no vendor"),
+        ({"api_version": None}, "no api_version"),
+        ({"device_type": "cpu"}, "software is False on a cpu"),
+        ({"software": True}, "software is True on a discrete"),
+        ({"software": None}, "software is None"),
+        ({"gpu": "NVIDIA GeForce RTX 3080 Ti"}, "3080 Ti"),
+        ({"gpu": "NVIDIA GeForce RTX 3080 Laptop GPU"}, "Laptop"),
+        ({"gpu": "NVIDIA GeForce GTX 3080"}, "GTX 3080"),
+        ({"device_type": "virtual"}, "virtual"),
+    ],
+)
+def test_a_report_that_does_not_fit_the_request_gets_no_verdict(changes: dict[str, Any], reason: str) -> None:
+    verdict = _judge(_raw([0.5] * 3, **changes))
+    assert verdict["status"] == "cannot_tell" and reason in verdict["reason"], verdict
+
+
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize("place", [0, 1, 2])
+@pytest.mark.parametrize("side", ["shown", "hidden"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        *({"gpu_total_ms": bad} for bad in (NAN, INF, -INF, None, 0.0, -1.0, "0.5", True)),
+        *({"gpu_frames": bad} for bad in (NAN, INF, None, 0, -5, 19, 100.5, True)),
+        *({"passes": {**CLUSTER, "viewport 0/Render Opaque Pass": bad}} for bad in (NAN, INF, None, 0.0, -1.0)),
+        {"passes": {**CLUSTER, "viewport 0/Render Opaque Pass": 1.0, "viewport 0/Tonemap": NAN}},
+        {"passes": CLUSTER},
+        {"passes": {}},
+        {"passes": None},
+    ],
+)
+def test_one_bad_number_in_any_round_gets_no_verdict(place: int, side: str, changes: dict[str, Any]) -> None:
+    raw = _raw([0.5, 0.5, 0.6])  # min() and max() skip a NaN that comes after a number
+    raw["rounds"][place][side] |= changes
+    assert _judge(raw)["status"] == "cannot_tell"
+
+
+def test_rounds_without_a_side_or_the_cluster_passes_get_no_verdict() -> None:
+    raw = _raw([0.5] * 3)
+    del raw["rounds"][1]["hidden"]
+    assert "two sides" in _judge(raw)["reason"]
+    raw = _raw([0.5] * 3)
+    passes = raw["rounds"][2]["shown"]["passes"]
+    passes["viewport 0/Pack 3D Cluster Elements"] = 0.0
+    assert _judge(raw)["status"] == "pass", "packing may take the GPU no time"
+    passes["viewport 0/Render 3D Cluster Elements"] = 0.0
+    assert "Render 3D Cluster Elements" in _judge(raw)["reason"]
+    del passes["viewport 0/Pack 3D Cluster Elements"]
+    assert "Pack 3D Cluster Elements" in _judge(raw)["reason"]
 
 
 def test_differing_exports_and_empty_seams_fail() -> None:

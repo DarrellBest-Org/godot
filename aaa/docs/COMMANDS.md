@@ -2569,6 +2569,8 @@ meshes, not MultiMesh, skinned poses or vertex shaders.
 `--cost` needs `rendering/limits/cluster_builder/max_clustered_elements` of at least `--count`. Godot draws no more
 decals than that, 512 by default, and drops the rest without a warning. Our project sets 1024; other projects must set
 their own. Godot has no decal pass, so the cost is the whole GPU frame with the decals less the frame without them.
+The run gets no verdict (`cannot_tell`) when any number in its report is missing, not finite or does not fit the request,
+or when the GPU is not exactly `--gpu`: an RTX 3080 Ti or Laptop GPU does not count as an RTX 3080.
 Tests: `tests/test_decal_gate.py`.
 
 The pool's three scatters (10 stains, 12 wall
