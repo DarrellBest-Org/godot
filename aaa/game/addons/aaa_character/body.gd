@@ -156,7 +156,7 @@ static func from(folder: String, full := false) -> AaaBody:
 	out.wardrobe = AaaWardrobe.new()
 	out.wardrobe.skeleton = out.skeleton
 	out.wardrobe.body = out.skin
-	out._levels = kit.levels
+	out._levels = kit.levels.duplicate()
 	out.skin.mesh = out._levels[0].mesh
 	out.sliders = AaaBodySliders.new()
 	out.sliders.skeleton = out.skeleton
@@ -265,7 +265,7 @@ func wear(part: String, slot := &"suit") -> bool:
 	var worn: MeshInstance3D = AaaWardrobe.all_in(model, "MeshInstance3D")[0]
 	if not _kit.parts.has(part):
 		_kit.parts[part] = _part_meshes(_folder, info, part, worn.mesh, _file(0) != "body")
-	var meshes: Array[Mesh] = _kit.parts[part]
+	var meshes: Array[Mesh] = _kit.parts[part].duplicate()  # the list is this body's, the meshes are everybody's
 	if not meshes.is_empty():
 		worn.mesh = meshes[_level - 1]
 	if wardrobe.wear(slot, model, [covered_by(part), PackedByteArray()]):
