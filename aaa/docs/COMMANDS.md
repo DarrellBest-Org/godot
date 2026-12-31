@@ -2612,6 +2612,10 @@ and records `--perf` seconds (3) of GPU time on each side. The folder gets `shee
 - **No made-up times.** Both sides must pass the check of `aaa perf-receipt`. If not (a software renderer, uncommitted
   changes in the project, an engine without driver details), `timing` is `{"status": "unavailable", "reason": ...}`
   with no number in it.
+- **Only matched sides.** Every capture and recording carries the lighting it was taken in: features off, scene, camera,
+  pause and exposure. Both sides must agree on these and on the run, engine, GPU, quality and size (exposure to 0.001
+  stops), and exactly the feature in question must be off on one side. Otherwise the command stops with `ab_mismatch`,
+  names the fields and makes no sheet.
 - **Coverage.** `coverage.target_met` is true only when every feature of the manifest is on the sheet with a cost.
 - **Restored.** `restored.state` compares the scene's stored lighting state from before and after; `ok` is false and
   the exit code 1 if anything differs (`restored.changed` names it). `restored.frame_difference` compares the first

@@ -261,7 +261,9 @@ def test_a_live_recording_is_a_receipt_but_for_what_only_a_real_gpu_can_say(room
             data["run"]["hardware"] |= {"gpu": "GPU", "gpu_is_software": False, "gpu_driver": ["driver", "1.0"]}
             path.write_text(json.dumps(data), encoding="utf-8")
         perf_gate.validate_receipt(path, [])
-    ran = {entry["pass"]: (entry["on_ms"], entry["off_ms"]) for entry in lighting_ab.pass_costs(receipts)["passes"]}
+    ran = {
+        entry["pass"]: (entry["on_ms"], entry["off_ms"]) for entry in lighting_ab.pass_costs(receipts, "ssao")["passes"]
+    }
     on, off = ran["viewport 0/Process SSAO"]
     assert on is not None and off is None, "the named pass goes with its feature"
 
@@ -300,7 +302,12 @@ def test_coverage_counts_only_features_shown_with_a_cost_toward_the_target() -> 
     assert not lighting_ab.coverage(MANIFEST, rows(*["measured"] * 3, "unavailable"))["target_met"]
 
 
-def _receipt(path: Path, total: list[float], passes: dict[str, float]) -> Path:
+def _lighting(*off: str) -> dict[str, Any]:
+    exposure = {"effects": [{"stops": 1.25, "hold": True}], "tonemap": 1.0, "auto": False}
+    return {"off": list(off), "scene": "res://room.tscn", "paused": True, "camera": {"fov": 75}, "exposure": exposure}
+
+
+def _receipt(path: Path, total: list[float], passes: dict[str, float], *off: str) -> Path:
     """A complete native receipt with these GPU frame times and pass medians."""
     count = len(total)
     run = {
@@ -312,7 +319,7 @@ def _receipt(path: Path, total: list[float], passes: dict[str, float]) -> Path:
     perf = {
         "ok": True, "during": "idle", "frames": count, "gpu_frames": count, "main_viewport": "viewport 0",
         "conditions": {"during": "idle", "route": "", "seconds": 1.0, "spot": "", "overrides": [], "vsync": False,
-                       "max_fps": 0},
+                       "max_fps": 0, "lighting": _lighting(*off)},
         "samples": {"frame_ms": [5.0] * count, "gpu_total_ms": total},
         "passes_gpu_ms": [{"pass": p, "median": ms, "p95": ms, "frames": count} for p, ms in passes.items()],
     }  # fmt: skip
@@ -324,17 +331,57 @@ def test_a_cost_is_the_median_with_the_feature_minus_without_it_pass_by_pass(tmp
     opaque, shadow = "viewport 0/Render Opaque Pass", "viewport 0/Render Shadows"
     receipts = {
         "on": _receipt(tmp_path / "on.json", [4.0, 5.0, 90.0], {opaque: 3.0, shadow: 1.5}),
-        "off": _receipt(tmp_path / "off.json", [3.0, 3.25, 3.5], {opaque: 2.75}),
+        "off": _receipt(tmp_path / "off.json", [3.0, 3.25, 3.5], {opaque: 2.75}, "shadows"),
     }
     for path in receipts.values():
         perf_gate.validate_receipt(path, [])
-    timing = lighting_ab.pass_costs(receipts)
+    timing = lighting_ab.pass_costs(receipts, "shadows")
     assert (timing["on_ms"], timing["off_ms"], timing["cost_ms"]) == (5.0, 3.25, 1.75)
     assert [(p["pass"], p["cost_ms"]) for p in timing["passes"]] == [(shadow, 1.5), (opaque, 0.25)]
     assert timing["passes"][0]["off_ms"] is None, "the pass did not run without shadows"
     assert "+1.750 ms" in lighting_ab.describe_timing(timing) and shadow in lighting_ab.describe_timing(timing)
     rows = [{"timing": timing}, {"timing": {**timing, "on_ms": 5.5}}, {"timing": {"status": "unavailable"}}]
     assert lighting_ab.on_spread(rows) == 0.5 and lighting_ab.on_spread(rows[:1]) is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("run.scene", "res://other.tscn"),
+        ("run.run_id", "another"),
+        ("run.revision", "d" * 12),
+        ("run.engine_sha256", "d" * 64),
+        ("run.quality", "low"),
+        ("run.render_size", [640, 360]),
+        ("run.hardware.gpu", "Another GPU"),
+        ("perf.conditions.seconds", 2.0),
+        ("perf.conditions.vsync", True),
+        ("perf.conditions.lighting.camera.fov", 60),
+        ("perf.conditions.lighting.paused", False),
+        ("perf.conditions.lighting.exposure.tonemap", 2.0),
+        ("perf.conditions.lighting.exposure.effects", [{"stops": 1.3, "hold": True}]),
+        ("perf.conditions.lighting.off", []),
+        ("perf.conditions.lighting.off", ["shadows", "ssao"]),
+        ("perf.conditions.lighting", None),
+    ],
+)
+def test_receipts_that_do_not_match_are_never_compared(tmp_path: Path, field: str, value: Any) -> None:
+    receipts = {
+        "on": _receipt(tmp_path / "on.json", [4.0], {"viewport 0/Tonemap": 1.0}),
+        "off": _receipt(tmp_path / "off.json", [3.0], {"viewport 0/Tonemap": 1.0}, "shadows"),
+    }
+    assert lighting_ab.pass_costs(receipts, "shadows")["cost_ms"] == 1.0
+    data = json.loads(receipts["off"].read_text(encoding="utf-8"))
+    *parents, last = field.split(".")
+    node = data
+    for key in parents:
+        node = node[key]
+    node[last] = value
+    receipts["off"].write_text(json.dumps(data), encoding="utf-8")
+    perf_gate.validate_receipt(receipts["off"], [])  # good on its own: only the pair is wrong
+    with pytest.raises(AaaError) as error:
+        lighting_ab.pass_costs(receipts, "shadows")
+    assert error.value.code == "ab_mismatch"
 
 
 class _FakeRuns:
@@ -344,6 +391,8 @@ class _FakeRuns:
     def __init__(self, folder: Path, broken: str = "", drift: str = "") -> None:
         self.folder, self.broken, self.drift = folder, broken, drift
         self.recorded: list[str] = []
+        self.off: list[str] = []
+        self.spoil: dict[str, dict[str, Any]] = {}  # by file name: what that capture says instead
         self.restored = self.stopped = False
 
     def start(self, **_: Any) -> dict[str, Any]:
@@ -359,9 +408,11 @@ class _FakeRuns:
             Image.fromarray(np.zeros((18, 32, 3), np.uint8)).save(path)
         elif payload["op"] == "perf":
             self.recorded.append(path.name)
-            _receipt(path, [1.0], {"viewport 0/Tonemap": 1.0})
+            _receipt(path, [1.0], {"viewport 0/Tonemap": 1.0}, *self.off)
             if path.name.startswith(self.broken or "\0"):
                 path.write_text("{}")
+        elif "toggle" in payload:
+            self.off = [] if payload["on"] else [payload["toggle"]]
         elif payload.get("restore"):
             self.restored = True
         elif set(payload) == {"op"}:
@@ -370,7 +421,8 @@ class _FakeRuns:
                 "toggles": entries,
                 "state": {"/root/Sun": 1, self.drift or "x": int(self.restored)} if self.drift else {},
             }
-        return {"path": str(path)}
+        shot = {"run_id": "ab", "quality": "high", "view": "", "width": 32, "height": 18}
+        return {"path": str(path), **shot, "lighting": _lighting(*self.off), **self.spoil.get(path.name, {})}
 
     def stop(self, _: str) -> dict[str, Any]:
         self.stopped = True
@@ -394,6 +446,29 @@ def test_a_recording_that_is_no_receipt_gives_a_reason_and_ends_the_timing(tmp_p
     good = _FakeRuns(tmp_path / "run")
     report = _fake_sheet(good, tmp_path / "good")
     assert report["coverage"]["timed"] == ["shadows", "ssao"] and report["on_spread_ms"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("frame", "spoiled", "why"),
+    [
+        ("shadows_off.png", {"quality": "low"}, "quality"),
+        ("shadows_off.png", {"width": 64}, "width"),
+        ("ssao_on.png", {"lighting": _lighting() | {"camera": {"fov": 60}}}, "camera.fov"),
+        ("ssao_off.png", {"lighting": _lighting("shadows")}, "Switched off"),
+        ("ssao_off.png", {"lighting": None}, "no record"),
+        ("restored.png", {"lighting": _lighting("ssao")}, "Switched off"),
+    ],
+)
+def test_frames_that_do_not_match_end_the_run_without_a_sheet(
+    tmp_path: Path, frame: str, spoiled: dict[str, Any], why: str
+) -> None:
+    (tmp_path / "run").mkdir()
+    runs = _FakeRuns(tmp_path / "run")
+    runs.spoil[frame] = spoiled
+    with pytest.raises(AaaError, match=why) as error:
+        _fake_sheet(runs, tmp_path / "out")
+    assert error.value.code == "ab_mismatch" and runs.stopped
+    assert not (tmp_path / "out" / "sheet.png").exists() and not (tmp_path / "out" / "report.json").exists()
 
 
 def test_a_scene_that_does_not_come_back_fails(tmp_path: Path) -> None:

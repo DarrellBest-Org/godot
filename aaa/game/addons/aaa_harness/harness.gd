@@ -473,6 +473,8 @@ func record_perf_receipt(relative_path: String, seconds: float) -> Dictionary:
 	summary["ok"] = summary["frames"] > 0
 	summary["during"] = "idle"
 	summary["conditions"] = _perf_conditions("idle", seconds)
+	if can_capture():  # after the recording: reading the exposure back would add to its times
+		summary["conditions"]["lighting"] = lighting_conditions(get_viewport().get_camera_3d(), await read_exposure())
 	write_perf_receipt(relative_path, summary)
 	summary.erase("samples")
 	summary["path"] = safe_path(relative_path)
@@ -786,7 +788,7 @@ func capture(relative_path: String, view_name: String = "") -> Dictionary:
 		"width": image.get_width(), "height": image.get_height(), "quality": quality,
 		"camera": {"position": [origin.x, origin.y, origin.z], "rotation_degrees": [angles.x, angles.y, angles.z],
 				"fov": camera.fov, "near": camera.near, "far": camera.far},
-		"exposure": exposure,
+		"exposure": exposure, "lighting": lighting_conditions(camera, exposure),
 	}
 	write_json(relative_path.get_basename() + ".json", shot)
 	return shot
@@ -1068,6 +1070,36 @@ func switch_lighting(toggle: String, on: bool) -> Dictionary:
 	return {
 		"toggle": toggle, "on": on, "changed": changed, "auto_exposure_held": held, "probes_refreshed": refresh_probes(),
 		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
+	}
+
+
+## What two sides of a lighting A/B must share, all but `off` (the features switched off): scene, camera, pause, and the
+## exposure in use, from `readouts` of the AaaAutoExposure effects that drew the frame.
+func lighting_conditions(camera: Camera3D, readouts: Array) -> Dictionary:
+	var stops: Array = []
+	for readout: Dictionary in readouts:
+		if readout.get("served", true):
+			stops.append({"stops": readout.get("exposure_stops"), "hold": readout.get("hold")})
+	var world := get_viewport().find_world_3d()
+	var environment: Environment = world.environment if world != null else null
+	if camera != null and camera.environment != null:
+		environment = camera.environment
+	var attributes: CameraAttributes = world.camera_attributes if world != null else null
+	if camera != null and camera.attributes != null:
+		attributes = camera.attributes
+	var scene := get_tree().current_scene
+	return {
+		"off": lighting().switched_off(), "scene": scene.scene_file_path if scene != null else "",
+		"paused": get_tree().paused,
+		"camera": {} if camera == null else {"path": str(camera.get_path()),
+				"transform": var_to_str(camera.global_transform), "projection": camera.projection, "fov": camera.fov,
+				"size": camera.size, "near": camera.near, "far": camera.far},
+		"exposure": {
+			"effects": stops, "tonemap": environment.tonemap_exposure if environment != null else 1.0,
+			"auto": attributes != null and attributes.auto_exposure_enabled,
+			"multiplier": attributes.exposure_multiplier if attributes != null else 1.0,
+			"sensitivity": attributes.exposure_sensitivity if attributes != null else 100.0,
+		},
 	}
 
 

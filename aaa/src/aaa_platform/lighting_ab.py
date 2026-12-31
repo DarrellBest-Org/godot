@@ -8,12 +8,18 @@ stored state of the scene's lights, probes, lightmaps, cameras and environments 
 A recording counts only if it is a valid native receipt (``perf_gate.validate_receipt``). Otherwise the sheet says
 "unavailable" and why, and shows no number: a software renderer's times say nothing about a graphics card's.
 
+Two frames or two recordings are compared only if they match: the same run, engine, scene, camera, held exposure,
+quality and size, with exactly the feature in question switched off on one side and nothing on the other. The harness
+writes these down with every capture and recording; any difference, or a missing record, ends the run with
+``ab_mismatch`` and no sheet.
+
 The output folder gets ``sheet.png``, ``report.json``, the captures and the raw receipts.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -31,12 +37,31 @@ COLUMN_WIDTH = 480
 MARGIN = 8
 HEADER = 58
 PASSES_ON_SHEET = 3
+EXPOSURE_TOLERANCE = 0.001  # stops: a held exposure is read back from the GPU, so not compared to the last bit
+# What the run says of itself, in a capture and in a receipt.
+SHOT_KEYS = ("run_id", "revision", "width", "height", "quality", "view")
+RECEIPT_KEYS = (
+    "run_id",
+    "revision",
+    "engine",
+    "engine_hash",
+    "engine_sha256",
+    "debug_build",
+    "scene",
+    "quality",
+    "renderer",
+    "rendering_driver",
+    "display_server",
+    "render_size",
+    "hardware",
+)
 BACKGROUND, INK, FAINT = (20, 20, 20), (235, 235, 235), (165, 165, 165)
 
 
 class LightingAB:
     def __init__(self, runs: RunManager) -> None:
         self.runs = runs
+        self._reference: dict[str, Any] | None = None  # the first capture of a run: what all others must match
 
     def run(
         self,
@@ -59,13 +84,14 @@ class LightingAB:
             out.mkdir(parents=True, exist_ok=True)
             began = self._ask(run_id, begin=view)
             rows: list[dict[str, Any]] = []
+            self._reference = None
             # Why no timing can be had. Once one recording is no native receipt, no other of this run can be.
             software = started["status"]["hardware"].get("gpu_is_software")
             unavailable = "native GPU timings are unavailable on a software renderer." if software else ""
             for entry in chosen:
                 row, unavailable = self._measure(run_id, entry, out, seconds, unavailable)
                 rows.append(row)
-            self._capture(run_id, out / "restored.png")
+            self._capture(run_id, out / "restored.png", [])
             self._ask(run_id, restore=True)
             after = self._ask(run_id)
         finally:
@@ -104,7 +130,7 @@ class LightingAB:
         receipts: dict[str, Path] = {}
         for side in ("on", "off"):
             self._ask(run_id, toggle=name, on=side == "on", settle_frames=entry["settle_frames"])
-            shots[side] = self._capture(run_id, out / f"{name}_{side}.png")
+            shots[side] = self._capture(run_id, out / f"{name}_{side}.png", [] if side == "on" else [name])
             if not unavailable:
                 receipts[side] = self._record(run_id, out / f"{name}_{side}_perf.json", seconds)
                 try:
@@ -112,7 +138,10 @@ class LightingAB:
                 except AaaError as error:
                     unavailable = error.message
         self._ask(run_id, toggle=name, on=True, settle_frames=entry["settle_frames"])
-        timing = {"status": "unavailable", "reason": unavailable} if unavailable else pass_costs(receipts)
+        timing = {"status": "unavailable", "reason": unavailable} if unavailable else pass_costs(receipts, name)
+        if not unavailable:  # the times must be of the picture they stand beside
+            recorded = json.loads(receipts["on"].read_text(encoding="utf-8"))["perf"]["conditions"]["lighting"]
+            require_match(lit_by(recorded, []), (self._reference or {})["lighting"], f"{name}: timing and picture")
         row = {key: entry[key] for key in ("id", "feature", "label", "switch", "count")}
         row |= {"on": str(shots["on"]), "off": str(shots["off"])}
         return row | {"difference": mean_difference(shots["on"], shots["off"]), "timing": timing}, unavailable
@@ -120,8 +149,14 @@ class LightingAB:
     def _ask(self, run_id: str, **fields: Any) -> dict[str, Any]:
         return self.runs.request(run_id, {"op": "lighting", **fields})
 
-    def _capture(self, run_id: str, to: Path) -> Path:
+    def _capture(self, run_id: str, to: Path, off: list[str]) -> Path:
+        """A frame, refused unless it matches the first one of this run with exactly ``off`` switched off."""
         shot = self.runs.request(run_id, {"op": "capture", "path": f"lighting_ab/{to.name}"})
+        taken = {key: shot.get(key) for key in SHOT_KEYS} | {"lighting": lit_by(shot.get("lighting"), off)}
+        if self._reference is None:
+            self._reference = taken
+        require_match(self._reference, taken, to.name)
+        to.with_suffix(".json").write_text(json.dumps(shot, indent=2), encoding="utf-8")
         return Path(shutil.copyfile(shot["path"], to))
 
     def _record(self, run_id: str, to: Path, seconds: float) -> Path:
@@ -164,13 +199,53 @@ def coverage(manifest: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict
     }
 
 
-def pass_costs(receipts: dict[str, Path]) -> dict[str, Any]:
-    """What the feature costs, from two valid receipts: the whole GPU frame's median with it minus without it, and the
-    same for every pass, largest change first. A pass that ran on one side only has None on the other."""
+def lit_by(lighting: Any, off: list[str]) -> dict[str, Any]:
+    """The recorded lighting conditions without ``off``, which must be exactly the features expected to be off."""
+    if not isinstance(lighting, dict) or "off" not in lighting:
+        raise AaaError("ab_mismatch", "A frame or recording has no record of the lighting it was taken in.")
+    if lighting["off"] != off:
+        raise AaaError("ab_mismatch", f"Switched off: {lighting['off']}, not {off} as this side needs.")
+    return {key: value for key, value in lighting.items() if key != "off"}
+
+
+def differences(a: Any, b: Any, path: str = "") -> list[str]:
+    """The fields in which two records differ, by their dotted path."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [
+            found
+            for key in sorted(a.keys() | b.keys())
+            for found in differences(a.get(key), b.get(key), f"{path}.{key}".lstrip("."))
+        ]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [found for i, pair in enumerate(zip(a, b, strict=True)) for found in differences(*pair, f"{path}[{i}]")]
+    if path.endswith(".stops") and all(type(value) in (int, float) for value in (a, b)):
+        return [] if math.isclose(a, b, abs_tol=EXPOSURE_TOLERANCE, rel_tol=0.0) else [path]
+    return [] if a == b else [path]
+
+
+def require_match(a: dict[str, Any], b: dict[str, Any], what: str) -> None:
+    if found := differences(a, b):
+        raise AaaError("ab_mismatch", f"{what}: the two sides differ in {', '.join(found)}.", differences=found)
+
+
+def recorded_under(data: dict[str, Any], off: list[str]) -> dict[str, Any]:
+    """What a receipt says about its run and settings, all of which the other side must share. ``validate_receipt``
+    has already required the run's fields to be there."""
+    conditions = dict(data["perf"]["conditions"])
+    conditions["lighting"] = lit_by(conditions.get("lighting"), off)
+    return {"run": {key: data["run"][key] for key in RECEIPT_KEYS}, "conditions": conditions}
+
+
+def pass_costs(receipts: dict[str, Path], toggle: str) -> dict[str, Any]:
+    """What the feature ``toggle`` costs, from two valid receipts that match but for its switch: the whole GPU frame's
+    median with it minus without it, and the same for every pass, largest change first. A pass that ran on one side
+    only has None on the other."""
+    data = {side: json.loads(path.read_text(encoding="utf-8")) for side, path in receipts.items()}
+    require_match(recorded_under(data["on"], []), recorded_under(data["off"], [toggle]), f"{toggle}: recordings")
     totals: dict[str, float] = {}
     passes: dict[str, dict[str, Any]] = {}
-    for side, path in receipts.items():
-        perf = json.loads(path.read_text(encoding="utf-8"))["perf"]
+    for side in receipts:
+        perf = data[side]["perf"]
         totals[side] = float(np.median(perf["samples"]["gpu_total_ms"]))
         for row in perf["passes_gpu_ms"]:
             entry = passes.setdefault(row["pass"], {"pass": row["pass"], "on_ms": None, "off_ms": None})

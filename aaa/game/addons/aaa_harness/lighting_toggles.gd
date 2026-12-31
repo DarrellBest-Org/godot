@@ -105,6 +105,14 @@ func is_off(id: String) -> bool:
 	return _off.has(id)
 
 
+## The features switched off now, by id.
+func switched_off() -> Array[String]:
+	var ids: Array[String] = []
+	ids.assign(_off.keys().filter(is_off))
+	ids.sort()
+	return ids
+
+
 ## Switches a feature, and returns how many nodes or environments that changed (0: it already was that way).
 func switch(id: String, on: bool) -> int:
 	if on != is_off(id):
