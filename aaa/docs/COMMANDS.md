@@ -491,8 +491,24 @@ Two full soaks on a 4-core cloud machine without a GPU, 2026-12-31 (start to end
 | Tiles, objects, nodes, resources, orphans | level | level |
 | Verdict | cannot tell | fail |
 
-What grows on llvmpipe is outside Godot's count, most likely heap fragmentation: over 8 minutes glibc's memory in use stayed
-at 447 to 482 MB while its freed but kept memory rose from 7 to about 65 MB. That was not followed for the whole hour.
+Two more llvmpipe hours the same day logged glibc's own numbers (`mallinfo2`, every 5 s), one with a single heap arena:
+
+| 60 minutes after the warm-up | default arenas | `MALLOC_ARENA_MAX=1` |
+|---|---|---|
+| Whole process | 472.2 to 512.8 MB, **+8.60 %** | 442.7 to 450.9 MB, **+1.87 %** |
+| Heap in use | 466.7 to 467.2 MB | 463.7 to 466.3 MB |
+| Heap freed but kept | 53.9 to 96.4 MB | 18.3 to 21.8 MB |
+| Video memory | 18.75 to 19.25 MiB, **+2.67 %** | 18.75 to 19.25 MiB, **+2.67 %** |
+
+(Medians at the start and the end, MB of 10^6 bytes. The heap is sampled along the laps, the process at the checkpoints.)
+
+- **The process** grows because glibc keeps freed memory in several arenas, not because more is in use. With one arena
+  8 MB of growth is left, still over the limit; the heap explains about 6 of it and the rest is not traced.
+- **Video memory** rises once, by 512 KiB, and stays: at lap 7, 27 and 36 of three such hours (the first time within the
+  warm-up). It is Godot's pool of upload buffers, which adds blocks when a frame needs more and never gives them back
+  (up to `rendering/rendering_device/staging_buffer/max_size_mb`, 128 by default). Texture and buffer memory stay level,
+  and with `block_size_kb` at 32 the step was 32 KiB. On a scene this small that is over 1 %. To tell it from a leak, take
+  `texture_bytes` and `buffer_bytes` from `video_bytes` in `samples.jsonl`: one step is the pool, a slope is not.
 
 ![The llvmpipe soak: change at the checkpoints, RAM, video memory and resident counts](images/memory-soak.png)
 

@@ -109,6 +109,8 @@ func _sample(kind: String) -> void:
 		"process_bytes": _process_bytes(),
 		"video_bytes": int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)),
 		"texture_bytes": int(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)),
+		# For the reader: video memory less these two is what Godot does not name, its upload buffers above all.
+		"buffer_bytes": int(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)),
 		"static_peak_bytes": _static_peak, "video_peak_bytes": _video_peak, "texture_peak_bytes": _texture_peak,
 		"tiles": _streamer.stats()["loaded"],
 		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
