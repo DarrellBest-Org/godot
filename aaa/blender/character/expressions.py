@@ -57,7 +57,7 @@ def rest_lid_heights(who: Person) -> dict[str, float]:
     rng = np.random.default_rng(who.seed + 92)
     base = ALERT - AGE_DROOP * ageing.years(who)
     shift = float(rng.uniform(-0.015, 0.015))
-    asym = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.008, LID_ASYMMETRY))
+    asym = float(rng.choice([-1.0, 1.0]) * rng.uniform(0.008, LID_ASYMMETRY) * (1.0 - who.symmetry))
     return {"L": base + shift + 0.5 * asym, "R": base + shift - 0.5 * asym}
 
 

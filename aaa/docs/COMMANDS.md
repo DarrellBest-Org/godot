@@ -2009,6 +2009,9 @@ draw `candidates.py` again.
 `brow_ridge` sets how far the bone over the eyes stands out: about 0.1 for women, 0.5 to 1 for men;
 `makeup` (0 to 1: 0.4 for the day, 0.8 for a camera) evens out the skin, shades the lids, lines the lashes, fills the brows
 and paints the lips in the colour of `lipstick`; the lashes get longer, fuller and black.
+`measures` gives a face particular sizes, `{"width of the jaw": 103, "length of the eye": 30, "opening of the eye": 0.7}`: millimetres
+for the names in `MEASURES` and `MORE` of `sexes.py`, standard deviations from the average for those in `LOOKS`; the rest changes as little as
+it can. `symmetry` (0 to 1) makes the two halves more alike than most people's.
 `lean` how hollow the cheeks are, `lips` how full the lips (0.5 is the kit's own; thin ones are 0.1 to 0.3). `hair_style` names
 a haircut, see below. `docs/images/portrait-daylight.jpg`, `portrait-shade.jpg` and `portrait-level.jpg` show three examples before
 and after the eyes, mouths and cheeks of 2026-12-22. `--size 4096` needs more
@@ -2109,7 +2112,7 @@ python build_head.py <ICT-FaceKit>/FaceXModel <head dir> --person people/long_ha
 
 ```gdscript
 var body := AaaBody.from("res://people/anna/body")   # or a folder outside the project
-body.wear("suit")                                    # the shirt (or --suit vest) and shorts built with it
+body.wear("suit")                                    # the shirt (or --suit vest, or --suit long for legs to the ankle) and shorts built with it
 body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```

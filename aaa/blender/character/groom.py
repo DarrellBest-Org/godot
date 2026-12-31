@@ -335,8 +335,9 @@ def _grow_made_up(
             rng,
         )
         points = _comb_brows(root, normal, lines, surface, who, rng)
-        # Brows are darker than the hair, which the sun bleaches, and less red.
-        dark = 0.75 * base * [0.85, 1.0, 1.05]
+        # Brows are darker than the hair, which the sun bleaches, and less red; those of blond people are brown.
+        fair = float(smooth(0.05, 0.16, base[0]))
+        dark = base * ((1.0 - fair) * 0.75 * np.array([0.85, 1.0, 1.05]) + fair * np.array([0.42, 0.40, 0.42]))
         colour = _pigment(len(root), dark, 0.6 * who.grey**2, rng)
         colour += BROW_SKIN * (0.5 * np.exp(person_skin.tone(np.array(who.melanin))) - colour)
         out["brows"] = Strands(points, normal, colour)
@@ -368,7 +369,7 @@ def widths(who: Person) -> dict[str, float]:
         "scalp": haircut.load(who.hair_style).width,
         "beard": 0.00013 if stubble else 0.00011,
         "brows": 0.00008,
-        **({"lashes": LASH * (1.0 + 0.6 * who.makeup)} if who.makeup else {}),
+        **({"lashes": LASH * (1.0 + 0.15 * who.makeup)} if who.makeup else {}),
     }
 
 

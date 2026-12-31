@@ -57,7 +57,7 @@ def ball(
 def face(kit: Path, neutral: ict_face.Head, shapes: np.ndarray, who: person.Person) -> ict_face.Head:
     """The bones, the age and the resting lids and lips of this person, as ``build_head.py`` makes them."""
     head = copy.copy(neutral)
-    head.vertices = ict_face.mix(neutral.vertices, shapes, who.seed, who.spread, who.sex)
+    head.vertices = ict_face.mix(neutral.vertices, shapes, who.seed, who.spread, who.sex, who.measures)
     bones.shape(head, who)
     ageing.age(head, who)
     skin = slice(ict_face.SKIN_VERTICES)

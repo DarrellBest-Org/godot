@@ -551,8 +551,11 @@ def test_makeup_shows_where_it_is_put_on(atlas: Atlas, regions: Regions) -> None
     was, now = _colour(bare, lips), _colour(maps, lips)
     assert now[0] / now[1] > 1.15 * was[0] / was[1], "redder lips"
     marks = regions.marks
-    line = near(atlas.position, marks[[37, 38, 43, 44]], 0.12) > 0.4
-    assert _colour(maps, line).mean() < 0.35 * _colour(bare, line).mean(), "a dark line along the lashes"
+    line = near(atlas.position, marks[[37, 38, 43, 44]], 0.075) > 0.6
+    beside = near(atlas.position, marks[[37, 38, 43, 44]] + [0.0, 0.35, 0.0], 0.2) > 0.4
+    assert beside.any()
+    assert _colour(maps, line).mean() < 0.45 * _colour(bare, line).mean(), "a dark line along the lashes"
+    assert _colour(maps, beside).mean() > 0.5 * _colour(bare, beside).mean(), "a thin one"
     chin = near(atlas.position, marks[[8]] + [0.0, 1.0, 0.0], 1.0) > 0.3
     assert _colour(maps, chin) == pytest.approx(_colour(bare, chin), rel=0.12), "and the skin keeps its tone"
     again = person_skin.paint(atlas, regions, made_up)

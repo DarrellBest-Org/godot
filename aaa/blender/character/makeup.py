@@ -32,8 +32,12 @@ def put_on(maps: dict[str, np.ndarray], atlas: Atlas, regions: Regions, who: Per
     whole = np.maximum(gaussian_filter(covered, wide), 1e-3)
     even = np.stack([gaussian_filter(colour[..., i] * covered, wide) / whole for i in range(3)], -1)
     face = smooth(m[8, 1] - 2.5, m[8, 1] + 0.5, p[..., 1]) * smooth(-6.0, -2.0, p[..., 2] - m[30, 2] + 4.0)
-    colour = _over(colour, even, 0.6 * much * face * bare)
+    colour = _over(colour, even, 0.3 * much * face * bare)
 
+    # Concealer: what is darker and redder under the eyes than the cheek below it goes most of the way to that.
+    cheek = np.median(colour[(at.cheeks > 0.6) & (atlas.covered > 0)], 0)
+    tired = np.clip(at.under_eyes + 0.6 * at.lids, 0.0, 1.0)
+    colour = _over(colour, np.maximum(colour, 0.5 * colour + 0.5 * cheek), 0.9 * min(1.5 * much, 1.0) * tired * bare)
     for side, wing, ear in ((-1.0, m[31], m[1]), (1.0, m[35], m[15])):
         apple = polyline(
             np.stack([wing + np.array([side * 2.3, 0.9, -0.6]), 0.45 * wing + 0.55 * ear + np.array([0.0, 1.2, 0.0])]),
@@ -53,16 +57,17 @@ def put_on(maps: dict[str, np.ndarray], atlas: Atlas, regions: Regions, who: Per
         above = top + np.array([0.0, 0.28, 0.0])
         out = smooth(1.6, 0.2, np.linalg.norm(p - outer, axis=-1))
         shade = np.clip(near(p, above, 0.55) * (0.45 + 0.55 * out), 0.0, 1.0)
-        lid = _over(colour[eye], SHADE * colour[eye] / 0.35, 0.62 * much * shade)
+        lid = _over(colour[eye], SHADE * colour[eye] / 0.35, 0.5 * much * shade)
         flick = polyline(np.stack([outer, outer + np.array([np.sign(outer[0] - m[27, 0]) * 0.32, 0.12, -0.12])]), 16)
-        line = np.maximum(near(p, top, 0.13), 0.8 * near(p, flick, 0.10))
-        line = np.maximum(line, 0.45 * near(p, under, 0.10))
-        colour[eye] = _over(lid, LINER, np.clip(1.6 * much * line, 0.0, 0.93))
+        line = np.maximum(near(p, top, 0.075), 0.7 * near(p, flick, 0.06))
+        line = np.maximum(line, 0.2 * near(p, under, 0.07))
+        colour[eye] = _over(lid, LINER, np.clip(1.15 * much * line, 0.0, 0.8))
         p = whole_face
 
     lines = groom.brow_lines(regions, who)
     brow = np.clip(groom._brow_growth(p.reshape(-1, 3), lines, who), 0.0, 1.0).reshape(p.shape[:-1])
-    colour = _over(colour, np.clip(1.4 * np.array(who.hair_colour), 0.012, 0.16), 0.62 * much * brow)
+    light = float(np.clip(np.array(who.hair_colour)[0], 0.02, 0.12))  # a pencil's brown, lighter for light hair
+    colour = _over(colour, light * np.array([1.0, 0.62, 0.42]), 0.4 * much * brow)
 
     lips = smooth(0.35, 0.75, at.lips)
     colour = _over(colour, np.array(who.lipstick) * (0.8 + 0.2 * colour[..., :1] / 0.3), 0.8 * much * lips)

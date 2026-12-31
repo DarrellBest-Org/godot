@@ -62,18 +62,28 @@ def _vertices(path: Path) -> np.ndarray:
         return np.array([line.split()[1:4] for line in lines if line.startswith("v ")], np.float64)
 
 
-def mix(average: np.ndarray, moves: np.ndarray, seed: int, spread: float, sex: str = "") -> np.ndarray:
-    """Vertices of the face that ``seed`` draws: the ``average`` ones with every identity shape's ``moves``."""
+def mix(
+    average: np.ndarray,
+    moves: np.ndarray,
+    seed: int,
+    spread: float,
+    sex: str = "",
+    measures: dict[str, float] | None = None,
+) -> np.ndarray:
+    """Vertices of the face that ``seed`` draws: the ``average`` ones with every identity shape's ``moves``, brought to
+    these ``measures`` (``sexes.aim``)."""
     weights = np.random.default_rng(seed).normal(size=len(moves)) * spread
     if sex:
         weights = sexes.settle(weights, *sexes.ways(average, moves), sex)
+    if measures:
+        weights = sexes.aim(average, moves, weights, measures)
     out = average.copy()
     for weight, move in zip(weights, moves, strict=True):
         out += weight * move
     return out
 
 
-def load(folder: Path, seed: int, spread: float = 0.8, sex: str = "") -> Head:
+def load(folder: Path, seed: int, spread: float = 0.8, sex: str = "", measures: dict[str, float] | None = None) -> Head:
     """The average head moved along every identity shape by a normal draw of ``spread`` standard deviations, and to the
     average woman or man if ``sex`` is "female" or "male" (``sexes``)."""
     neutral = folder / "generic_neutral_mesh.obj"
@@ -89,7 +99,7 @@ def load(folder: Path, seed: int, spread: float = 0.8, sex: str = "") -> Head:
                 face_uvs.append([int(c[1]) - 1 for c in corners])
     shapes = sorted(folder.glob("identity*.obj"))
     moves = np.array([_vertices(shape) - vertices for shape in shapes])
-    return Head(mix(vertices, moves, seed, spread, sex), np.array(uvs, np.float64), faces, face_uvs)
+    return Head(mix(vertices, moves, seed, spread, sex, measures), np.array(uvs, np.float64), faces, face_uvs)
 
 
 def iris(head: Head) -> float:

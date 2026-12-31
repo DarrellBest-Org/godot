@@ -7,7 +7,7 @@ credit.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 HAIRLINE_SHAPES = ("rounded", "straight", "peak", "m_shaped")
@@ -27,6 +27,7 @@ SHARES = (
     "receding",
     "hairline",
     "makeup",
+    "symmetry",
 )
 
 # What a file that gives a sex gets for these unless it gives them too.
@@ -66,6 +67,8 @@ class Person:
     beard_length: float = 0.4  # cm
     beard_shape: str = "full"
     iris: tuple[float, float, float] = (0.50, 0.53, 0.48)  # tint, sRGB
+    symmetry: float = 0.0  # 0 a face whose halves differ as in most people, 1 a mirror image
+    measures: dict[str, float] = field(default_factory=dict)  # sizes the face must have, by their names in sexes.py
     makeup: float = 0.0  # 0 a bare face, 0.4 for the day, 0.8 for a camera
     lipstick: tuple[float, float, float] = (0.28, 0.075, 0.07)  # linear; shows as strongly as the makeup
 
@@ -89,13 +92,18 @@ class Person:
             raise ValueError(f"hair_colour must be three numbers from 0 to 1, not {self.hair_colour}")
         if len(self.lipstick) != 3 or not all(0.0 <= c <= 1.0 for c in self.lipstick):
             raise ValueError(f"lipstick must be three numbers from 0 to 1, not {self.lipstick}")
+        import sexes
+
+        unknown = set(self.measures) - {*sexes.MEASURES, *sexes.LOOKS, *sexes.MORE}
+        if unknown:
+            raise ValueError(f"measures: there is no {', '.join(sorted(unknown))}")
         if not 18.0 <= self.age <= 85.0:
             raise ValueError(f"age must be 18 to 85, not {self.age}")
 
 
 def load(path: Path) -> Person:
     values = json.loads(path.read_text(encoding="utf-8"))
-    unknown = set(values) - {field.name for field in fields(Person)}
+    unknown = set(values) - {one.name for one in fields(Person)}
     if unknown:
         raise ValueError(f"{path}: unknown settings {', '.join(sorted(unknown))}")
     if str(values.get("hair_style", "")).endswith(".json"):
