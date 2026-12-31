@@ -92,12 +92,36 @@ def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
         [np.stack(x, -1).reshape(-1, 3) for x in ((at, beside, at + 48), (beside, beside + 48, at + 48))]
     )
     cloth = sew.Garment(tube, out, tube[:, :2], faces, np.arange(len(tube)), len(faces))
-    skin = SimpleNamespace(points=tube - 0.01 * out)
+    held = np.zeros((len(tube), 2))
+    held[:, 0] = 1.0
+    skin = SimpleNamespace(points=tube - 0.01 * out, weights=held, names=["Chest", "LeftUpperArm"])
     height = skin.points[:, 1]
-    hidden = sew.covered(cloth, skin, chest=1.2)  # type: ignore[arg-type]
+    hidden = sew.covered(cloth, held, skin, chest=1.2)  # type: ignore[arg-type]
     assert not hidden[height < 0.8 + sew.RIDES - 0.01].any(), "a step lifts the hem"
     assert not hidden[height > 1.4 - sew.EDGE + 0.01].any()
     assert hidden[(height > 0.8 + sew.RIDES + 0.01) & (height < 1.4 - sew.EDGE - 0.01)].all()
+
+
+def test_nothing_shows_in_the_fold_of_an_armpit() -> None:
+    """Cloth sinks a little into what is under it there, and the end of a short sleeve is near."""
+    side = np.linspace(-0.1, 0.1, 41)
+    a, b = (x.ravel() for x in np.meshgrid(side, side))
+    row = np.arange(len(side) - 1)
+    first = (row[:, None] * len(side) + row).ravel()
+    faces = np.concatenate([np.stack([first, first + 1, first + 42], 1), np.stack([first, first + 42, first + 41], 1)])
+    spots = np.stack([a, b + 1.3, np.zeros_like(a)], 1)
+    out = np.tile([0.0, 0.0, 1.0], (len(a), 1))
+    cloth = sew.Garment(spots, out, spots[:, :2], faces, np.arange(len(a)), len(faces))
+    sleeve = (a > 0.05).astype(float)  # its end is at 0.1
+    held = np.stack([1.0 - sleeve, sleeve], 1)
+    sunk = 0.004 * np.exp(-(((a - 0.03) / 0.02) ** 2) - (b / 0.02) ** 2)
+    under = spots + np.stack([0 * a, 0 * a, 2 * sunk - 0.002], 1)  # comes through the cloth in the middle
+    limb = (a > 0.075).astype(float)
+    skin = SimpleNamespace(points=under, weights=np.stack([1.0 - limb, limb], 1), names=["Chest", "LeftUpperArm"])
+    hidden = sew.covered(cloth, held, skin, chest=1.0)  # type: ignore[arg-type]
+    inside = np.abs(b) < 0.06
+    assert hidden[inside & (a > -0.06) & (limb < 0.5)].all(), "the side of the chest, up to the sleeve"
+    assert not hidden[limb > 0.5].any(), "the arm shows in the end of the sleeve"
 
 
 def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:

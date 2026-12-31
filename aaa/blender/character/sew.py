@@ -36,6 +36,7 @@ LAP = {"hip_half": 45.0, "hip_front": 100.0}  # shapes of raised thighs, and how
 HOLD = 0.16  # metres above the hip joint from which cloth stays as it is when a leg rises
 CRUMPLE = 0.012  # metres: narrower folds in the lap are evened out
 ROOM = 0.008  # metres: cloth that lies this near what is under it keeps its distance when a slider is moved
+SNUG = 0.02  # metres: what is this near the cloth is covered, on whichever side of it
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
@@ -723,14 +724,24 @@ def lap(
             shapes[f"{side}_{name}"] = moved, mixed
 
 
-def covered(garment: Garment, body: Body, chest: float) -> np.ndarray:
-    """Which points of the skin lie well under the cloth. Edges lower than ``chest`` are hems that ride up."""
+def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float) -> np.ndarray:
+    """Which points of the skin lie well under the cloth. Edges lower than ``chest`` are hems that ride up. The end of a
+    short sleeve is near the armpit, but only the arm shows in it: the side of the chest would come through the shirt
+    when the arm is raised."""
     edges = np.unique(rim(garment.place[garment.triangles][: garment.sheet]))
     spots = np.zeros((garment.place.max() + 1, 3))
     spots[garment.place] = garment.points
     away, near = cKDTree(garment.points).query(body.points)
     under = ((garment.points[near] - body.points) * garment.normals[near]).sum(1) > 0.0
-    under &= (away < 0.15) & (cKDTree(spots[edges]).query(body.points)[0] > EDGE)
+    # In the fold of an armpit cloth lies on what is under it, or a little in it. An island left there would show.
+    under = (under & (away < 0.15)) | (away < SNUG)
+    arms = [i for i, name in enumerate(body.names) if _of_arm(name)]
+    held = np.zeros(len(spots))
+    held[garment.place] = weights[:, arms].sum(1)
+    sleeves, limb = held[edges] > 0.5, body.weights[:, arms].sum(1) > 0.5
+    for some, whom in ((edges[~sleeves], slice(None)), (edges[sleeves], limb)):
+        if len(some):
+            under[whom] &= cKDTree(spots[some]).query(body.points[whom])[0] > EDGE
     low = spots[edges][spots[edges][:, 1] < chest]
     return under & (cKDTree(low).query(body.points)[0] > RIDES) if len(low) else under
 
@@ -756,10 +767,10 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
     build_body.save(folder / f"{part}.glb", part, body.rests, vertex, shapes, [("cloth", COLOUR, garment.triangles)])
     chest = float(body.joint("Chest")[1])
-    hidden = np.flatnonzero(covered(loose, body, chest)[: body.first])
+    hidden = np.flatnonzero(covered(loose, weights, body, chest)[: body.first])
     body.info["covered"][part] = hidden.tolist()
     body.info.setdefault("covered_parts", {})[part] = {
-        worn: np.flatnonzero(covered(loose, read(folder, worn), chest)).tolist() for worn in over
+        worn: np.flatnonzero(covered(loose, weights, read(folder, worn), chest)).tolist() for worn in over
     }
     (folder / "body.json").write_text(json.dumps(body.info) + "\n", encoding="utf-8")
     godot_import.write(folder)
