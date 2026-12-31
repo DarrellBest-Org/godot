@@ -202,7 +202,7 @@ class Platform:
     """The limits of one kind of machine, over the budget's common ones."""
 
     name: str
-    gpu: str  # part of the GPU's name
+    gpu: str  # the model, as it ends the GPU's name
     limits: dict[str, float]
 
 
@@ -267,10 +267,11 @@ def _platforms(value: Any, where: str) -> tuple[Platform, ...]:
         _keys(row, ["gpu", "limits"], here)
         gpu = row.get("gpu")
         if not isinstance(gpu, str) or not gpu.strip():
-            raise AaaError("bad_budget", f"{here}: gpu must be part of a GPU's name.")
+            raise AaaError("bad_budget", f"{here}: gpu must be the model a GPU's name ends with.")
         limits = _limits(row.get("limits", {}), f"{here} limits")
         if not limits:
             raise AaaError("bad_budget", f"{here} sets no limit: give it a limits table.")
+        gpu = gpu.strip()
         if other := found.get(gpu.lower()):
             raise AaaError("bad_budget", f"{here} is for the same gpu as {other.name!r}: {gpu!r}.")
         found[gpu.lower()] = Platform(name, gpu, limits)
@@ -360,17 +361,13 @@ def for_platform(budget: Budget, record: Record) -> Budget:
     if not budget.platforms:
         return budget
     gpu = str(record.identity["gpu"])
-    matching = [row for row in budget.platforms if row.gpu.lower() in gpu.lower()]
+    matching = [row for row in budget.platforms if _is_model(row.gpu, gpu)]
     if not matching:
         names = ", ".join(f"{row.name} ({row.gpu})" for row in budget.platforms)
         raise AaaError(
             "perf_mismatch", f"{budget.path.name} has no platform for {gpu!r}, only {names}.", differs=["gpu"]
         )
-    longest = max(len(row.gpu) for row in matching)  # "RTX 3080 Ti" before "RTX 3080"
-    chosen, *others = [row for row in matching if len(row.gpu) == longest]
-    if others:
-        names = ", ".join(f"{row.name} ({row.gpu})" for row in (chosen, *others))
-        raise AaaError("bad_budget", f"{budget.path.name}: {names} fit {gpu!r} equally well. Give a longer gpu.")
+    chosen = max(matching, key=lambda row: len(row.gpu))  # both end the name: the longer one says more
     return replace(budget, limits=budget.limits | chosen.limits, gpu=chosen.gpu, platform=chosen.name)
 
 
@@ -602,7 +599,14 @@ def _check_target(budget: Budget, record: Record) -> None:
 
 
 def _same_gpu(budget: Budget, record: Record) -> bool:
-    return budget.gpu.lower() in str(record.identity["gpu"]).lower()
+    return _is_model(budget.gpu, str(record.identity["gpu"]))
+
+
+def _is_model(wanted: str, gpu: str) -> bool:
+    """Whether ``wanted`` names the model of ``gpu``: whole words that end its name. "RTX 3080" is an "NVIDIA GeForce
+    RTX 3080", never a 3080 Ti or a 3080 Laptop GPU, which are other machines."""
+    name = gpu.partition("/PCIe")[0].strip()  # OpenGL adds "/PCIe/SSE2"
+    return re.search(rf"(?<!\w){re.escape(wanted.strip())}$", name, re.IGNORECASE) is not None
 
 
 def _why_not(group: str, record: Record, budget: Budget | None) -> str:

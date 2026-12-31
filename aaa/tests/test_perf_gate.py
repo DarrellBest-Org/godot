@@ -428,14 +428,30 @@ def test_a_memory_lines_range_is_that_of_its_runs() -> None:
     assert (line["low"], line["measured"], line["high"]) == (500, 720, 720)
 
 
-def test_two_platforms_that_fit_equally_well_are_refused(tmp_path: Path) -> None:
-    rows = [perf_gate.Platform("a", "3080", {"ram_mb": 700.0}), perf_gate.Platform("b", "ACME", {"ram_mb": 1.0})]
-    for platforms in (rows, rows[::-1]):
-        with pytest.raises(AaaError, match="equally well") as error:
-            perf_gate.judge(
-                records([measured()] * 5, "r"), perf_gate.Budget(Path("b"), platforms=tuple(platforms)), None
-            )
-        assert error.value.code == "bad_budget"
+DESKTOP = "NVIDIA GeForce RTX 3080"
+
+
+@pytest.mark.parametrize("name", [DESKTOP, f"{DESKTOP}/PCIe/SSE2", f"{DESKTOP} (driver 1.2)"])
+def test_the_reference_gpu_is_known_by_its_model(name: str) -> None:
+    made = records([measured()] * 5, "r", **gpu(name))
+    platform = perf_gate.Platform("desktop", "rtx 3080", SCENE_LIMITS)
+    for budget in (
+        perf_gate.Budget(Path("b"), limits=SCENE_LIMITS, gpu="RTX 3080"),
+        perf_gate.Budget(Path("b"), platforms=(platform,)),
+    ):
+        assert perf_gate.judge(made, budget, None)["status"] == "pass"
+
+
+@pytest.mark.parametrize("name", [f"{DESKTOP} Ti", f"{DESKTOP} Laptop GPU", "NVIDIA GeForce GTX 3080", "RTX 30800"])
+def test_another_model_never_stands_for_the_reference_gpu(name: str) -> None:
+    """Runs well inside every limit, on a GPU whose name only holds or resembles the budget's."""
+    made = records([measured()] * 5, "r", quality="high", **gpu(name))
+    pool = perf_gate.load_budget(ROOT / "game" / "perf" / "budgets" / "slices__pool__pool.toml")
+    platform = perf_gate.Platform("desktop", "RTX 3080", SCENE_LIMITS)
+    for budget in (pool, perf_gate.Budget(Path("b"), platforms=(platform,))):
+        with pytest.raises(AaaError) as error:
+            perf_gate.judge(made, budget, None)
+        assert error.value.code == "perf_mismatch" and "gpu" in error.value.details["differs"]
 
 
 PLATFORMS = """
@@ -467,7 +483,7 @@ def test_a_machine_is_held_to_its_own_platforms_limits(game: Path, tmp_path: Pat
     assert {name: line["limit"] for name, line in lines(report).items()} == SCENE_LIMITS
     assert "platform desktop" in "\n".join(report["report"])
     other = Platform().perf_gate(runs(tmp_path, "ti", **gpu("ACME 3080 Ti")), use_baseline=False)
-    assert other["status"] == "fail" and other["platform"] == "desktop_ti", "the closer name wins"
+    assert other["status"] == "fail" and other["platform"] == "desktop_ti"
     assert lines(other)["video_memory_mb"]["limit"] == 800 and lines(other)["load_ms"]["limit"] == 9000
 
 
@@ -558,8 +574,8 @@ def test_a_budget_for_another_setup_is_refused(game: Path, tmp_path: Path) -> No
         ("[limits]\nram_mb = inf", "bad_budget", "must be a number"),
         ("[limits]\nload_ms = 0", "bad_budget", "above zero"),
         ("platforms = 3", "bad_budget", "must be a table"),
-        ("[platforms.a.limits]\nram_mb = 1", "bad_budget", "part of a GPU's name"),
-        ("[platforms.a]\ngpu = ' '\nlimits = {ram_mb = 1}", "bad_budget", "part of a GPU's name"),
+        ("[platforms.a.limits]\nram_mb = 1", "bad_budget", "a GPU's name ends with"),
+        ("[platforms.a]\ngpu = ' '\nlimits = {ram_mb = 1}", "bad_budget", "a GPU's name ends with"),
         ("[platforms.a]\ngpu = 'x'", "bad_budget", "sets no limit"),
         ("[platforms.a]\ngpu = 'x'\nlimits = {vram = 1}", "bad_budget", "unknown key 'vram'"),
         ("[platforms.a]\ngpu = 'x'\nlimits = {ram_mb = nan}", "bad_budget", "must be a number"),

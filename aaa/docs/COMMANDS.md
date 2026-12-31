@@ -351,7 +351,7 @@ them to two things, each kept with the game under `<project>/perf/` (which carri
 [for]                      # optional: runs of another setup are refused
 quality = "high"
 resolution = "2560x1440"
-gpu = "RTX 3080"           # part of the GPU's name
+gpu = "RTX 3080"           # the model the GPU's name ends with: not a 3080 Ti, not a 3080 Laptop GPU
 
 [limits]
 frame_median_ms = 16.6     # also gpu_, render_cpu_, process_ and physics_, each _median_ms, _p95_ms or _p99_ms
@@ -382,15 +382,15 @@ A scene with limits for several machines names each one, and leaves `gpu` out of
 
 ```toml
 [platforms.desktop]
-gpu = "RTX 3080"           # part of the GPU's name; the longest that fits is used, two of one length are an error
+gpu = "RTX 3080"           # the model, as above
 [platforms.desktop.limits] # any of [limits], over the common ones
 video_memory_mb = 6000
 load_ms = 2000
 ```
 
 A run on a machine that no platform fits is refused (`perf_mismatch`), a headless or software one too: the common limits
-alone would read as a pass. The report names the platform used. `RTX 3080` also fits an RTX 3080 Ti and an RTX 3080 Laptop
-GPU: give those their own sections, or they get the desktop's limits.
+alone would read as a pass. The report names the platform used.
+Each variant of a model (Ti, SUPER, Laptop GPU) needs its own section.
 
 Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
 SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
