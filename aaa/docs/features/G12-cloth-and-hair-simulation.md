@@ -2,7 +2,7 @@
 
 **Rating: 24 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** Strands and fabric are drawn, not moved: `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. Its cost on a real graphics card is unmeasured, and cloth does not move yet.
+**Rating basis:** Fabric is drawn, not moved; hair is drawn and, with [#436](https://github.com/DarrellBest-Org/godot/pull/436), moved. `AaaHair` uses a Marschner fibre model that widens and thins strands with distance. Earlier front scalp renders were within 0.1 stops of Cycles. Merged [#431](https://github.com/DarrellBest-Org/godot/pull/431) adds up to 100,000 strands, quarter-density default and opt-in full quality for close-ups. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. Its cost in crowds is unmeasured. No runtime cloth simulation is merged.
 
 ## What 100 looks like
 
@@ -32,8 +32,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), not in the game. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep.
-- **Gap to 100:** Cloth in motion; the last hair points in the body; hair that shades itself anew as it moves (now an estimate); the cost of hair motion on real hardware.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), not in the game; it merged with [#435](https://github.com/DarrellBest-Org/godot/pull/435). `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep.
+- **In review (not merged):** draft [#437](https://github.com/DarrellBest-Org/godot/pull/437) for cloth motion, with draft [#451](https://github.com/DarrellBest-Org/godot/pull/451) adding a moving coat on top.
+- **Gap to 100:** Runtime cloth simulation; the last hair points in the body ([#432](https://github.com/DarrellBest-Org/godot/issues/432)); actual distance LOD and crowd cost of hair ([#433](https://github.com/DarrellBest-Org/godot/issues/433)); hair that shades itself anew as it moves (now an estimate).
 
 ## How it gets built
 
@@ -42,6 +43,6 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Time hair motion on a real graphics card, and get the last guide points out of the body
+1. Get the last guide points out of the body, and resolve the remaining hair budget gates in crowds
 2. Hair shape beside Cycles: SSIM is 0.64 on the scalp
 3. Cloth, after G13
