@@ -4,7 +4,9 @@
 
 **Rating basis:** Text scenes in Git and issue-based coordination earned 30. Reviewable changes and three-way
 merges for text scenes raise this to 35 (PR #285, issue #372). In the grove fixture, two changes account for
-313 lines of raw diff. Separate objects, locking and isolated editing still need proof.
+313 lines of raw diff. A small level split into one scene per object now shows two parallel edits merging in git
+with no conflicts (issue #504). That proves the convention on three objects and adds no new capability, so the
+rating stays at 35. Locking and isolated editing still need proof.
 
 ## What 100 looks like
 
@@ -29,13 +31,18 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 - Run `python -m pytest -s tests/test_scene_diff.py` from `aaa`. The tests merge independent edits to
   the pool scene, report conflicts on the same property and load the merged fixtures in Godot.
+- Run `python -m pytest tests/test_split_level.py` from `aaa`. Two clones edit different objects of one level at the
+  same time through `aaa scene edit`'s service call, git merges both branches with 0 conflicts, and Godot loads the
+  level with both edits. The control has both clones edit the same lamp: git reports a conflict in that lamp's file only.
 
 ## Where we are
 
 - **Stock Godot 4.7.2:** Text scenes.
 - **Ours:** GitHub Issues for ownership, review history and evidence. Use `aaa scene diff A B` to review
   node and resource changes and `aaa scene merge BASE OURS THEIRS --out RESULT` to combine edits.
-- **Gap to 100:** Binary scenes, one file per object, locking and isolated editing.
+  [One scene per object](../COMMANDS.md#one-scene-per-object) keeps edits to different objects in different files.
+- **Gap to 100:** Binary scenes, splitting the existing levels into one file per object, adding objects in parallel
+  without a manual `aaa scene merge`, locking and isolated editing.
 
 ## How it gets built
 

@@ -3150,6 +3150,19 @@ Reads and writes Godot 4 text scenes (`.tscn`, format 3 and 4) directly in Pytho
 - **Limits:** binary scenes (`.scn`) are not supported; without `unique_id`s, a node that is simultaneously renamed and has
   every one of its properties replaced cannot be distinguished from a remove plus add.
 
+### One scene per object
+
+Split a level this way when several people or agents edit it at once (`tests/data/split_level`,
+`tests/test_split_level.py`):
+
+- Each object is its own `.tscn`, and its root node holds the object's transform and settings.
+- The level only instances the objects. It sets no properties on them: a transform stored in the level overrides the
+  one in the object's file, so moving the object there would have no effect.
+- Edits to different objects then change different files, and plain `git merge` combines them. Edits to the same
+  property conflict in that object's file, and `aaa scene merge` names the property.
+- **Limit:** adding or removing an object still edits the level file. Two people who each add one get a git conflict
+  there, which `aaa scene merge` on the three versions resolves.
+
 ## Exploratory QA bot (`addons/aaa_harness/explorer.gd`, `aaa explore`)
 
 An automated frontier-exploration bot (T12) that drives any game's `aaa_player` exclusively through real Godot inputs
