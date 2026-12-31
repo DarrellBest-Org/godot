@@ -638,6 +638,31 @@ async def render_lighting_reference(
 
 
 @server.tool()
+async def compare_lighting(
+    scene: str | None = None,
+    view: str = "",
+    toggles: list[str] | None = None,
+    seconds: float = 3.0,
+    out: str | None = None,
+    quality: str = "medium",
+    width: int = 1280,
+    height: int = 720,
+) -> dict[str, Any]:
+    """A/B sheet of a view's lighting: each feature the scene uses (baked light, probe GI, SDFGI, voxel GI, reflection
+    probes, shadows, screen-space effects, fog; or just toggles) on and off at one held exposure, with their
+    difference and the GPU cost of each render pass (PASS-MS). timing.status is "unavailable" with a reason when the
+    run gives no valid native receipt (a software renderer, an uncommitted project). coverage lists the features with
+    no switch yet; restored says whether the scene came back exactly as it was. sheet is a PNG to look at. Needs a
+    display."""
+    return await _call(
+        lambda: platform().lighting_ab(
+            scene, view, toggles=toggles, seconds=seconds, out=out, quality=quality, resolution=(width, height)
+        ),
+        _project_lock,
+    )
+
+
+@server.tool()
 async def measure_loudness(
     path: str, target: float = -24.0, tolerance: float = 2.0, peak_ceiling: float = -1.0
 ) -> dict[str, Any]:

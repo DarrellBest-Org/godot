@@ -53,6 +53,7 @@ review), 2 usage error or missing tool.
 | `aaa crack [--seed N] [--out PNG] [--size PX] [--branches N]` | Procedural plaster or concrete crack (RGBA decal) |
 | `aaa ies FILE [--kind spot\|omni] [--out PNG] [--spot-angle DEG] [--size PX]` | IESNA LM-63 profile (Types A, B, C) to an sRGB Godot projector PNG and JSON sidecar for `AaaIesLight` |
 | `aaa reference res://SCENE.tscn --view V [--size W H] [--samples N] [--grid ROWS COLS] [--out DIR]` | Path-traced clay reference of a view (Blender Cycles) vs the game's clay frame: lighting gap per region in stops |
+| `aaa lighting-ab [res://SCENE.tscn] [--view V] [--toggle ID ...] [--perf S] [--quality Q] [--resolution WxH] [--out DIR]` | One sheet of a view with each lighting feature on, off and their difference at one held exposure, with its PASS-MS from native receipts; exit 1 if the scene does not come back as it was. See "Lighting A/B" |
 | `aaa validate [res://FOLDER ...] [--max-texture PX]` | Broken references, files that fail to load, oversize textures, stale imports, meshes without LODs, unused assets, material values no real surface has; exit 1 on any error |
 | `aaa audit [res://FOLDER ...] [--max-texture PX] [--max-materials N] [--max-texels-per-meter PX] [--no-cache] [--strict]` | Space- and time-waste audit (extends `aaa validate`, Godot-free with incremental cache): unused assets (computed paths listed as `unsure`, never `unused`), duplicate files, textures larger than they can show, missing mipmaps or VRAM compression, meshes without LODs, too many materials, scripts with empty `_process`/`_physics_process`. Each finding carries `size_bytes`, `savings_bytes`, `vram_savings_bytes` and `fix`; `--strict` exits 1 on any finding |
 | `aaa ui-audit res://SCENE.tscn [--expansion F] [--rendered] [--out DIR]` | Walks gamepad focus with D-pad events (unreachable controls, focus traps), tests popup close focus restoration, checks AccessKit screen-reader names, swaps in accented expanded pseudo-localized text for clipped labels, and draws `focus_map.png`; exit 1 on any fault. See "UI audit" |
@@ -133,6 +134,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `make_leaf_texture`, `make_leaf_atlas`, `make_stain_texture`, `make_crack_texture`, `make_poster_texture` | service and CLI (`tests/test_decals.py`, `tests/test_foliage.py`) | see "Decals" |
 | `import_ies` | service, CLI and MCP (`tests/test_ies.py`) | see "IES profiles" |
 | `render_lighting_reference` | service (`tests/test_reference.py`, the pool at 160x90) | see "Lighting reference" |
+| `compare_lighting` | service (`tests/test_lighting_ab.py`, a small baked room) | see "Lighting A/B" |
 | `playtest` | yes | `scene` runs a scene other than the main one; `record_fps` records it (`tests/test_recording.py`) |
 | `explore` | unit + check (`tests/test_explore.py`) | exploratory QA bot (`addons/aaa_harness/explorer.gd`), coverage map PNG and `--spot` fault reports |
 | `baseline_check`, `baseline_approve`, `baseline_list` | service yes (tests), MCP wrappers no | |
@@ -176,13 +178,14 @@ min); `run_request` takes `timeout_seconds` to override it. A client connecting 
 | `input` | `action`, `seconds` (max 10), `strength` | held, then released |
 | `device` | a control (see "Device input"), `seconds` | sent through the bindings; returns the `actions` it hit |
 | `bindings` | | every gameplay action's controls, `no_keyboard_or_mouse`, `no_controller` |
-| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both and every AaaAutoExposure is held at the exposure it has when the first `lighting` call comes (call `baked` first, then capture both), and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `reset` restores all. Returns `lightmaps`, `auto_exposure_held` (CameraAttributes switched off plus AaaAutoExposure effects held), `probes_refreshed`, `tonemap_exposure` |
+| `lighting` | `mode`: `sky_only` or `baked` | the A/B of what the bake adds: `sky_only` takes every LightmapGI's data away (real-time lights and sky remain), `baked` puts it back; CameraAttributes auto exposure (world and every camera) is held off in both and every AaaAutoExposure is held at the exposure it has when the first `lighting` call comes (call `baked` first, then capture both), and once-updating reflection probes are re-rendered. `sky_only` means real-time lights plus sky ambient, no bounce. `restore` or `reset` puts all of it back. Returns `lightmaps`, `auto_exposure_held` (CameraAttributes switched off plus AaaAutoExposure effects held), `probes_refreshed`, `tonemap_exposure` |
+| `lighting` | none, or one of `begin` (view), `toggle` (id) with `on` and optional `settle_frames`, `restore: true` | No field: `toggles` (the manifest for this scene, see "Lighting A/B") and `state` (a hash of the stored properties of every light, probe, lightmap, camera, environment and exposure effect, to compare before and after). `begin` looks through a view with the game paused, waits for the exposure to settle and holds it (needs a renderer). `toggle` switches one feature and returns how many nodes or environments `changed`. `restore` puts back every switch, the exposure, the camera and the pause |
 | `exposure` | `hold` (optional bool: freeze or release every AaaAutoExposure first) | `effects`: one readout per AaaAutoExposure, read on a frame drawn after the request: `exposure_stops` (applied now), `target_stops` (where it eases to), `metered_log2` (log2 luminance of scene light the meter saw, before `tonemap_exposure`), `key`, `hold`, `serial`, `served` (false: the effect drew no frame in time, the values are old or empty). Headless runs: `no_renderer`. The hold set by `lighting` stays until `exposure` with `hold: false` or `reset`. A view's `metered_log2` is what its `key` should be for the effect to leave it alone |
 | `look` | `yaw_degrees`, `pitch_degrees` | state |
 | `place` | `position` [x,y,z], `yaw_degrees` | state |
 | `route` | `name` | route result |
 | `explore` | `minutes`, `seed`, `cell_size`, `fall_depth`, `stop_when_explored` | exploratory QA result: faults with `--spot`, coverage, `cpu_ms`, `memory_bytes` |
-| `perf` | `seconds`, `samples` | frame time summary |
+| `perf` | `seconds`, `samples`, `receipt` (a path under artifacts) | frame time summary; with `receipt`, also writes the file that `aaa perf-receipt` checks |
 | `pause`, `resume` | | paused |
 | `reset` | | reloads the scene, state |
 | `tree` | `node`, `depth` | node tree |
@@ -2589,6 +2592,38 @@ Test: `test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near
 cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
 measurable frame time. Evidence:
 `docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.
+
+## Lighting A/B
+
+`aaa lighting-ab res://slices/pool/pool.tscn --view view_2_sunlight` (MCP `compare_lighting`) shows what each lighting
+feature adds to one view, and what it costs. In one live run it looks through the view with the game paused, lets the
+exposure settle and holds it. Then, for each feature the scene uses, it captures the view with the feature on and off
+and records `--perf` seconds (3) of GPU time on each side. The folder gets `sheet.png` (on, off, difference x4),
+`report.json`, every capture and the raw receipts.
+
+- **Which features.** `MANIFEST` in `addons/aaa_harness/lighting_toggles.gd` is the one list. Ten of its 19 features
+  have a switch: `baked_light`, `probe_gi` (the fork's engine), `sdfgi`, `voxel_gi`, `reflection_probes`, `shadows`,
+  `ssr`, `ssao`, `ssil` and `volumetric_fog`. The other nine are listed with the reason they have none. `status` is
+  `available`, `unused` (this scene does not use it) or `missing`. A quality preset that turns a feature off makes it
+  `unused`: ask for `--quality high` to see everything the scene authored.
+- **Cost.** `timing.cost_ms` is the median GPU frame with the feature minus without it; `timing.passes` has the same
+  for every named pass, largest change first (a pass that ran on one side only has `null` on the other).
+  `on_spread_ms` is how far apart the "on" sides were, though they show the same picture: a cost below it is noise.
+- **No made-up times.** Both sides must pass the check of `aaa perf-receipt`. If not (a software renderer, uncommitted
+  changes in the project, an engine without driver details), `timing` is `{"status": "unavailable", "reason": ...}`
+  with no number in it.
+- **Only matched sides.** Every capture and recording carries the lighting it was taken in: features off, scene, camera,
+  pause and exposure. Both sides must agree on these and on the run, engine, GPU, quality and size (exposure to 0.001
+  stops), and exactly the feature in question must be off on one side. Otherwise the command stops with `ab_mismatch`,
+  names the fields and makes no sheet.
+- **Coverage.** `coverage.target_met` is true only when every feature of the manifest is on the sheet with a cost.
+- **Restored.** `restored.state` compares the scene's stored lighting state from before and after; `ok` is false and
+  the exit code 1 if anything differs (`restored.changed` names it). `restored.frame_difference` compares the first
+  frame with one taken after the last switch. Shaders that move with time keep moving, so that one need not be 0.
+
+SDFGI and probe GI get 60 frames to converge after each switch.
+
+![The sheet of a small baked room, on a software renderer](images/lighting-ab.jpg)
 
 ## Lighting reference
 
