@@ -17,7 +17,7 @@ files on average, 44 to 49 dB now).
 
 Price, all measured without a GPU: the 129 maps in use take 280 instead of 140 MiB; the pool refers to 123 MiB more, 3 % of
 the 4 GB a scene may take (G5). Importing the 129 maps takes 514 instead of 19 s on 4 cores, once per clone: Godot 4.7 encodes
-BPTC on the CPU only.
+BPTC on the CPU only. A first `aaa import` took over 15 minutes on a busy 4-core machine, so it may now take 40 instead of 15.
 
 Normal maps keep BC5, which already takes 8 bits a texel. High quality made 9 of 10 materials worse in both sunlit
 panels (mean SSIM 0.984 to 0.981 and 0.976 to 0.969) and gained 0.001 under the even sky. The exception is

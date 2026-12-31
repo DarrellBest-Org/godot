@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import shutil
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -17,30 +19,54 @@ from aaa_platform.service import Platform
 GAME = Path(__file__).resolve().parents[1] / "game"
 
 
-def _fresh_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    project = tmp_path / "fresh"
+@dataclass(frozen=True)
+class FirstRun:
+    project: Path
+    needed_import: bool
+    report: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def first_run(tmp_path_factory: pytest.TempPathFactory) -> FirstRun:
+    """The game without its import cache, played once. One for the module: a first import takes about 13 minutes on
+    4 cores."""
+    folder = tmp_path_factory.mktemp("first")
+    project = folder / "fresh"
     shutil.copytree(GAME, project, ignore=shutil.ignore_patterns(".godot"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("AAA_ROOT", str(GAME.parent))
+        patch.setenv("AAA_PROJECT", str(project))
+        patch.setenv("AAA_ARTIFACTS", str(folder))
+        patch.setenv("AAA_ALLOW_LFS_POINTERS", "1")  # conftest.py's settings come after this fixture
+        platform = Platform(Settings.load())
+        needed = platform.godot.needs_import()
+        report = platform.playtest(shots=False, route="", smoke_seconds=1, headless=True, timeout=600)
+    return FirstRun(project, needed, report)
+
+
+@pytest.fixture
+def imported(first_run: FirstRun, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the imported clone, for a test that changes it."""
+    project = tmp_path / "fresh"
+    shutil.copytree(first_run.project, project)
     monkeypatch.setenv("AAA_PROJECT", str(project))
+    assert not Platform(Settings.load()).godot.needs_import()
     return project
 
 
 @pytest.mark.godot
-def test_a_fresh_clone_imports_then_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    project = _fresh_copy(tmp_path, monkeypatch)
-    platform = Platform(Settings.load())
-    assert platform.godot.needs_import()
-    report = platform.playtest(shots=False, route="", smoke_seconds=1, headless=True, timeout=600)
-    assert report["status"] == "pass", report["lines"]
-    assert (project / ".godot" / "aaa_import.stamp").is_file()
-    assert not platform.godot.needs_import()
+def test_a_fresh_clone_imports_then_runs(first_run: FirstRun, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert first_run.needed_import
+    assert first_run.report["status"] == "pass", first_run.report["lines"]
+    assert (first_run.project / ".godot" / "aaa_import.stamp").is_file()
+    monkeypatch.setenv("AAA_PROJECT", str(first_run.project))
+    assert not Platform(Settings.load()).godot.needs_import()
 
 
 @pytest.mark.godot
-def test_a_harness_that_cannot_load_fails_fast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    project = _fresh_copy(tmp_path, monkeypatch)
+def test_a_harness_that_cannot_load_fails_fast(imported: Path) -> None:
     platform = Platform(Settings.load())
-    platform.import_assets()
-    harness = project / "addons" / "aaa_harness" / "harness.gd"
+    harness = imported / "addons" / "aaa_harness" / "harness.gd"
     harness.write_text(
         harness.read_text(encoding="utf-8") + "\nfunc broken(:\n", encoding="utf-8"
     )  # broken after the import: the game starts
@@ -74,12 +100,9 @@ def test_the_ready_window_shrinks_once_the_load_time_is_known(tmp_path: Path) ->
 
 
 @pytest.mark.godot
-def test_needs_import_sees_changed_sources_but_not_gdignored_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _fresh_copy(tmp_path, monkeypatch)
+def test_needs_import_sees_changed_sources_but_not_gdignored_ones(imported: Path) -> None:
+    project = imported
     platform = Platform(Settings.load())
-    platform.import_assets()
     ignored = project / "tools_data"
     ignored.mkdir()
     (ignored / ".gdignore").touch()
