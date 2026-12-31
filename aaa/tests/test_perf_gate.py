@@ -60,7 +60,7 @@ def perf(frames: Any, gpu: Any, process: Any) -> dict[str, Any]:
             {"pass": "viewport 1/Render Opaque Pass", "median": 0.4},
             {"pass": "frame/Render ReflectionProbes", "median": 0.1},
         ],
-        "memory": {"video_peak_bytes": 900 << 20, "texture_peak_bytes": 500 << 20},
+        "memory": {"video_peak_bytes": 900 << 20, "texture_peak_bytes": 500 << 20, "static_peak_bytes": 700 << 20},
         "scene": {"draw_calls_max": 1200},
         "first_frame_ms": 3000.0,
         "samples": {"frame_ms": [float(value) for value in frames]},
@@ -330,6 +330,128 @@ def test_gpu_limits_alone_on_a_software_renderer_are_no_pass(game: Path, tmp_pat
     assert Platform().perf_gate(runs(tmp_path, "r", **SOFTWARE), use_baseline=False)["status"] == "cannot_tell"
 
 
+# --- memory and load -------------------------------------------------------------------------------------------------
+
+SCENE_LIMITS = {"video_memory_mb": 900.0, "ram_mb": 700.0, "load_ms": 3000.0}
+
+
+def measured(video: float = 900.0, ram: float = 700.0, load: float = 3000.0) -> dict[str, Any]:
+    """A run that peaks at these MB and loads in these ms: by default exactly at SCENE_LIMITS."""
+    summary = perf([10.0] * 300, [9.0], [2.0])
+    summary["memory"] = {"video_peak_bytes": video * perf_gate.MB, "static_peak_bytes": ram * perf_gate.MB}
+    summary["first_frame_ms"] = load
+    return summary
+
+
+def held(perfs: list[dict[str, Any]], **run: Any) -> tuple[str, dict[str, dict[str, Any]]]:
+    verdict = perf_gate.judge(records(perfs, "r", **run), perf_gate.Budget(Path("b.toml"), limits=SCENE_LIMITS), None)
+    return verdict["status"], lines(verdict)
+
+
+def test_memory_and_load_exactly_at_their_limits_pass() -> None:
+    status, found = held([measured()] * 5)
+    assert status == "pass" and {line["status"] for line in found.values()} == {"pass"}
+    assert found["ram_mb"]["samples"] == [700.0] * 5 and found["ram_mb"]["headroom"] == 0
+
+
+@pytest.mark.parametrize(
+    ("over", "name"),
+    [({"video": 900.1}, "video_memory_mb"), ({"ram": 700.1}, "ram_mb"), ({"load": 3000.1}, "load_ms")],
+)
+def test_each_of_memory_and_load_fails_by_itself(over: dict[str, float], name: str) -> None:
+    status, found = held([measured(**over)] * 5)
+    assert status == "fail" and {key for key, line in found.items() if line["status"] == "fail"} == {name}
+    assert "over the limit" in found[name]["note"], found[name]
+
+
+def test_one_run_over_a_memory_limit_fails_although_the_others_fit() -> None:
+    status, found = held([measured()] * 9 + [measured(ram=720.0)])
+    assert status == "fail" and found["ram_mb"]["measured"] == 720
+    assert found["ram_mb"]["note"] == "1 of 10 runs over the limit, by up to 20 MB"
+    assert held([measured(video=901.0)])[1]["video_memory_mb"]["status"] == "fail", "sure with a single run"
+    assert held([measured()] * 4)[0] == "cannot_tell", "under it, four runs are too few"
+
+
+@pytest.mark.parametrize("bad", [None, 0, -1, float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("name", list(SCENE_LIMITS))
+@pytest.mark.parametrize("broken", [1, 5])
+def test_a_memory_or_load_number_that_is_none_never_passes(name: str, bad: float | None, broken: int) -> None:
+    def spoil(summary: dict[str, Any]) -> dict[str, Any]:
+        where, key = {
+            "video_memory_mb": (summary["memory"], "video_peak_bytes"),
+            "ram_mb": (summary["memory"], "static_peak_bytes"),
+            "load_ms": (summary, "first_frame_ms"),
+        }[name]
+        where[key] = bad
+        return summary
+
+    status, found = held([measured()] * (5 - broken) + [spoil(measured()) for _ in range(broken)])
+    assert status == "cannot_tell" and found[name]["status"] == "cannot_tell" and found[name]["note"], found[name]
+
+
+def test_no_limit_passes_on_a_number_that_is_none(tmp_path: Path) -> None:
+    nan = float("nan")
+    broken = perf([10.0] * 299 + [nan], [nan], [nan])
+    limits = {"gpu_median_ms": 14.0, "process_median_ms": 4.0}
+    budget = perf_gate.Budget(tmp_path / "b.toml", limits=limits, hitches=((25.0, 1.0),))
+    verdict = perf_gate.judge(records([broken] * 5, "r"), budget, None)
+    assert {line["status"] for line in verdict["lines"]} == {"cannot_tell"}, verdict["lines"]
+    against = perf_gate.judge(records([broken] * 5, "new"), None, records([perf([10.0] * 300, [9.0], [2.0])] * 5, "o"))
+    assert lines(against, "baseline")["process_median_ms"]["status"] == "cannot_tell"
+
+
+def test_headless_runs_hold_ram_and_load_but_cannot_pass_video_memory() -> None:
+    headless = {"hardware": {**RUN["hardware"], "gpu": ""}, "renderer": ""}
+    status, found = held([measured(video=0)] * 5, **headless)
+    assert status == "cannot_tell"
+    assert {key: line["status"] for key, line in found.items()} == {
+        "video_memory_mb": "cannot_tell",
+        "ram_mb": "pass",
+        "load_ms": "pass",
+    }
+
+
+PLATFORMS = """
+[limits]
+load_ms = 9000
+ram_mb = 700
+
+[platforms.desktop]
+gpu = "ACME 3080"
+[platforms.desktop.limits]
+video_memory_mb = 900
+load_ms = 3000
+
+[platforms.desktop_ti]
+gpu = "acme 3080 ti"
+[platforms.desktop_ti.limits]
+video_memory_mb = 800
+"""
+
+
+def gpu(name: str) -> dict[str, Any]:
+    return {"hardware": {**RUN["hardware"], "gpu": name}, "renderer": f"forward_plus on {name}"}
+
+
+def test_a_machine_is_held_to_its_own_platforms_limits(game: Path, tmp_path: Path) -> None:
+    (game / "perf" / "budgets" / "main.toml").write_text(PLATFORMS)
+    report = Platform().perf_gate(runs(tmp_path, "r"), use_baseline=False)
+    assert report["status"] == "pass" and report["platform"] == "desktop"
+    assert {name: line["limit"] for name, line in lines(report).items()} == SCENE_LIMITS
+    assert "platform desktop" in "\n".join(report["report"])
+    other = Platform().perf_gate(runs(tmp_path, "ti", **gpu("ACME 3080 Ti")), use_baseline=False)
+    assert other["status"] == "fail" and other["platform"] == "desktop_ti", "the closer name wins"
+    assert lines(other)["video_memory_mb"]["limit"] == 800 and lines(other)["load_ms"]["limit"] == 9000
+
+
+@pytest.mark.parametrize("name", ["OTHER", "llvmpipe", ""])
+def test_a_machine_without_a_platform_is_refused(game: Path, tmp_path: Path, name: str) -> None:
+    (game / "perf" / "budgets" / "main.toml").write_text(PLATFORMS)
+    with pytest.raises(AaaError, match="no platform for") as error:
+        Platform().perf_gate(runs(tmp_path, "r", **gpu(name)), use_baseline=False)
+    assert error.value.code == "perf_mismatch"
+
+
 # --- refusals --------------------------------------------------------------------------------------------------------
 
 
@@ -406,6 +528,20 @@ def test_a_budget_for_another_setup_is_refused(game: Path, tmp_path: Path) -> No
         ("[passes.Post]\nlimit_ms = 1", "bad_budget", "list of pass names"),
         ("[for]\nresolution = '4K'\n[limits]\ndraw_calls = 1", "bad_budget", "WIDTHxHEIGHT"),
         ("[limits]\ndraw_calls = 9\n[baseline]\ndetect_percent = 2", "bad_budget", "above tolerance_percent"),
+        ("[limits]\nram_mb = inf", "bad_budget", "must be a number"),
+        ("[limits]\nload_ms = 0", "bad_budget", "above zero"),
+        ("platforms = 3", "bad_budget", "must be a table"),
+        ("[platforms.a.limits]\nram_mb = 1", "bad_budget", "part of a GPU's name"),
+        ("[platforms.a]\ngpu = ' '\nlimits = {ram_mb = 1}", "bad_budget", "part of a GPU's name"),
+        ("[platforms.a]\ngpu = 'x'", "bad_budget", "sets no limit"),
+        ("[platforms.a]\ngpu = 'x'\nlimits = {vram = 1}", "bad_budget", "unknown key 'vram'"),
+        ("[platforms.a]\ngpu = 'x'\nlimits = {ram_mb = nan}", "bad_budget", "must be a number"),
+        ("[for]\ngpu = 'x'\n[platforms.a]\ngpu = 'x'\nlimits = {ram_mb = 1}", "bad_budget", "not in both"),
+        (
+            "[platforms]\na = {gpu = 'x', limits = {ram_mb = 1}}\nb = {gpu = 'X', limits = {ram_mb = 2}}",
+            "bad_budget",
+            "same gpu",
+        ),
         ("[passes]\n'Render Opaqe Pass' = 1.0", "unknown_pass", "'Render Opaque Pass'"),
         ("[passes]\n'other/Tone map' = 1.0", "unknown_pass", "'Tonemap'"),
     ],
@@ -566,7 +702,8 @@ def test_a_stall_seeded_on_the_main_thread_of_a_real_game_fails(
     game = small_game(tmp_path / "small", monkeypatch, SCENE, process=2000, physics=1000)
     (game / "perf" / "budgets").mkdir(parents=True)
     (game / "perf" / "budgets" / "main.toml").write_text(
-        "[limits]\nprocess_median_ms = 10.0\nphysics_median_ms = 8.0\nload_ms = 60000\nmain_thread_cpu_ms = 50\n"
+        "[limits]\nprocess_median_ms = 10.0\nphysics_median_ms = 8.0\nmain_thread_cpu_ms = 50\n"
+        "load_ms = 60000\nram_mb = 2000\n"
     )
     platform = Platform()
     platform.perf_approve(repeats=5, seconds=1.0, headless=True)
@@ -580,6 +717,8 @@ def test_a_stall_seeded_on_the_main_thread_of_a_real_game_fails(
     assert baseline["process_median_ms"]["status"] == "fail"
     # The stall is booked where it is: the physics step holds its own 1 ms, and a wait is no time on the CPU.
     assert 1.0 <= budget["physics_median_ms"]["measured"] < 5.0 and budget["physics_median_ms"]["status"] == "pass"
+    assert budget["ram_mb"]["status"] == "pass" and len(budget["ram_mb"]["samples"]) == 5, budget["ram_mb"]
+    assert 5 < budget["ram_mb"]["measured"] < 2000
     if budget["main_thread_cpu_ms"]["measured"] is not None:  # Linux
         assert budget["main_thread_cpu_ms"]["measured"] < 10.0
     summaries = [json.loads((tmp_path / "runs" / run / "perf.json").read_text())["perf"] for run in report["runs"]]

@@ -2,7 +2,9 @@
 
 **Rating: 25 / 100.** Goal: 100. Staying inside memory and loading fast.
 
-**Rating basis:** `--perf` reports VRAM and load time; no budgets enforced.
+**Rating basis:** `--perf` reports VRAM, RAM and load time, and `aaa perf-gate` holds them to a budget file per scene and
+platform (#462, simulated runs only). Not proven: a budget report from the reference GPU, approved memory limits, the
+soak (#461) and enforcement in CI.
 
 ## What 100 looks like
 
@@ -21,7 +23,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 "(to build)" needs its tool added first; building it is part of the feature.
 
 - LOAD 2 s or less for the pool on RTX 3080 (today 2.0 s, `--perf`).
-- VRAM within the scene budget file (to build); 0 leaks over a 1 h soak (RAM growth 1% or less).
+- VRAM within the scene budget file (`aaa perf-gate`; the pool's limit is not approved yet); 0 leaks over a 1 h soak (RAM growth 1% or less).
 
 ## Evidence that proves it
 
@@ -30,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** Monitors.
-- **Ours:** VRAM and load time in perf runs.
-- **Gap to 100:** Budgets in the gate.
+- **Ours:** VRAM, RAM and load time in perf runs and in the gate's budgets. The pool's budget holds LOAD to 2 s.
+- **Gap to 100:** Approved VRAM and RAM limits, the native budget report, the soak, CI.
 
 ## How it gets built
 
@@ -40,4 +42,5 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Budget file per scene
+1. A native budget report of the pool on the RTX 3080, then VRAM and RAM limits approved from it
+2. The hour-long soak (#461)
