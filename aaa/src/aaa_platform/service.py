@@ -1329,7 +1329,7 @@ class Platform:
             cost.check()
         self.settings.require_blender()  # before drawing anything
         folder = self._path(out, write=True) if out else self.settings.artifacts / "silhouette"
-        request = {"width": size[0], "height": size[1], "step_m": outlines.STEP_M}
+        request: dict[str, Any] = {"width": size[0], "height": size[1], "step_m": outlines.STEP_M}
         info = self._displacement_script("silhouette_check", folder, request, "scene.json")
         for view in info["views"]:
             (folder / f"{view}_{outlines.REFERENCE}.png").unlink(missing_ok=True)
