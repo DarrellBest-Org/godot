@@ -134,6 +134,7 @@ static func from(folder: String, full := false) -> AaaBody:
 			for mesh: MeshInstance3D in AaaWardrobe.all_in(part, "MeshInstance3D"):
 				out._show_all(mesh)
 			out._hide_under()
+			out._forget()
 			out.solid_body.worn = out._parts.values()
 			out._lay_cloth_on())
 	out.sliders.changed.connect(func() -> void:
@@ -336,6 +337,19 @@ func _hide_under() -> void:
 					_cut[mesh.mesh] = known
 				_whole[mesh] = mesh.mesh
 				mesh.mesh = known[1]
+
+
+## Lets go of what is left of meshes that it no longer wears: put on again from a file, a part comes with new ones.
+func _forget() -> void:
+	var worn := {}
+	for slot: StringName in _parts:
+		for mesh: Mesh in _worn_meshes.get(slot, []):
+			worn[mesh] = true
+		for shown: MeshInstance3D in AaaWardrobe.all_in(wardrobe.worn(slot), "MeshInstance3D"):
+			worn[_whole.get(shown, shown.mesh)] = true
+	for mesh: Mesh in _cut.keys():
+		if not worn.has(mesh):
+			_cut.erase(mesh)
 
 
 func _show_all(mesh: MeshInstance3D) -> void:
