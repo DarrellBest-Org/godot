@@ -366,7 +366,11 @@ def for_platform(budget: Budget, record: Record) -> Budget:
         raise AaaError(
             "perf_mismatch", f"{budget.path.name} has no platform for {gpu!r}, only {names}.", differs=["gpu"]
         )
-    chosen = max(matching, key=lambda row: len(row.gpu))  # "RTX 3080 Ti" before "RTX 3080"
+    longest = max(len(row.gpu) for row in matching)  # "RTX 3080 Ti" before "RTX 3080"
+    chosen, *others = [row for row in matching if len(row.gpu) == longest]
+    if others:
+        names = ", ".join(f"{row.name} ({row.gpu})" for row in (chosen, *others))
+        raise AaaError("bad_budget", f"{budget.path.name}: {names} fit {gpu!r} equally well. Give a longer gpu.")
     return replace(budget, limits=budget.limits | chosen.limits, gpu=chosen.gpu, platform=chosen.name)
 
 
@@ -610,7 +614,7 @@ def _why_not(group: str, record: Record, budget: Budget | None) -> str:
         return "software renderer: says nothing about GPU speed"
     if budget is not None and record.software and group == "frame":
         return "software renderer: the CPU drew the frame"
-    if budget is not None and budget.gpu and group not in ("memory", "count") and not _same_gpu(budget, record):
+    if budget is not None and budget.gpu and group != "count" and not _same_gpu(budget, record):
         return f"the limit is for {budget.gpu}'s machine, this one has {record.identity['gpu']}"
     if budget is None and record.capped and group == "frame":
         return f"the frame rate is capped ({record.capped}): a slowdown would not show"
@@ -684,9 +688,10 @@ def _budget_lines(records: list[Record], budget: Budget) -> list[dict[str, Any]]
         got, broken = _finite(values)
         line["samples"] = got
         reason = _why_not(group, first, budget)
-        interval = order_interval(got)
-        if got:
-            _measured(line, max(got) if group in CEILINGS else statistics.median(got), *(interval or (None, None)))
+        if got and group in CEILINGS:  # the highest run, with the range of the runs: not the median's interval
+            _measured(line, max(got), min(got), max(got))
+        elif got:
+            _measured(line, statistics.median(got), *(order_interval(got) or (None, None)))
         if reason:  # the number is shown, never set against the limit
             line |= {"note": reason, "headroom": None, "headroom_percent": None}
             if group in MUST_BE_JUDGED:
@@ -1022,7 +1027,9 @@ class PerfGate:
                 "software renderer: GPU limits are not checked; frame times are the CPU drawing, not GPU speed"
             )
         if first.headless:
-            notes.append("headless runs: only the main thread's work, RAM and the load time are checked")
+            notes.append(
+                "headless runs: only the main thread's work, RAM and load time can be checked, no limit for a GPU"
+            )
         if use_baseline and baseline is None:
             notes.append("no baseline is approved, so slowdowns cannot be told: approve one, or judge the budget alone")
             if verdict["status"] == PASS:

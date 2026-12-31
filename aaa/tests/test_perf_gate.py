@@ -411,6 +411,33 @@ def test_headless_runs_hold_ram_and_load_but_cannot_pass_video_memory() -> None:
     }
 
 
+@pytest.mark.parametrize("name", ["llvmpipe", ""])
+@pytest.mark.parametrize("limit", ["video_memory_mb", "texture_memory_mb", "ram_mb", "load_ms"])
+def test_a_limit_for_a_gpu_is_not_passed_without_it(name: str, limit: str) -> None:
+    """Software and headless runs are let past ``[for] gpu``, far under the limit: still no pass."""
+    hardware = {**RUN["hardware"], "gpu": name, "gpu_is_software": bool(name)}
+    made = records([perf([10.0] * 300, [9.0], [2.0])] * 5, "r", hardware=hardware)
+    verdict = perf_gate.judge(made, perf_gate.Budget(Path("b.toml"), limits={limit: 1e6}, gpu="RTX 3080"), None)
+    assert verdict["status"] == verdict["lines"][0]["status"] == "cannot_tell", verdict["lines"]
+    assert verdict["lines"][0]["note"]
+
+
+def test_a_memory_lines_range_is_that_of_its_runs() -> None:
+    peaks = [*np.linspace(500, 540, 9), 720.0]
+    line = held([measured(ram=float(peak)) for peak in peaks])[1]["ram_mb"]
+    assert (line["low"], line["measured"], line["high"]) == (500, 720, 720)
+
+
+def test_two_platforms_that_fit_equally_well_are_refused(tmp_path: Path) -> None:
+    rows = [perf_gate.Platform("a", "3080", {"ram_mb": 700.0}), perf_gate.Platform("b", "ACME", {"ram_mb": 1.0})]
+    for platforms in (rows, rows[::-1]):
+        with pytest.raises(AaaError, match="equally well") as error:
+            perf_gate.judge(
+                records([measured()] * 5, "r"), perf_gate.Budget(Path("b"), platforms=tuple(platforms)), None
+            )
+        assert error.value.code == "bad_budget"
+
+
 PLATFORMS = """
 [limits]
 load_ms = 9000

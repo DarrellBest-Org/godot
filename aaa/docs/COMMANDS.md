@@ -382,14 +382,15 @@ A scene with limits for several machines names each one, and leaves `gpu` out of
 
 ```toml
 [platforms.desktop]
-gpu = "RTX 3080"           # part of the GPU's name; the longest that fits is used
+gpu = "RTX 3080"           # part of the GPU's name; the longest that fits is used, two of one length are an error
 [platforms.desktop.limits] # any of [limits], over the common ones
 video_memory_mb = 6000
 load_ms = 2000
 ```
 
 A run on a machine that no platform fits is refused (`perf_mismatch`), a headless or software one too: the common limits
-alone would read as a pass. The report names the platform used.
+alone would read as a pass. The report names the platform used. `RTX 3080` also fits an RTX 3080 Ti and an RTX 3080 Laptop
+GPU: give those their own sections, or they get the desktop's limits.
 
 Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
 SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
@@ -409,9 +410,9 @@ What each number is:
 | `gpu_*` | all passes of all viewports | needs a GPU |
 
 **Memory and load.** A memory limit is a ceiling: one run over it fails, however few the runs, and a pass needs 5 runs or
-more, all at or under it. The number shown is the highest run's. Load time is judged as every other time. A memory or load
-limit that the runs cannot answer (missing, zero, headless for video memory, another GPU's load time) is `cannot_tell`,
-so the gate does not pass. A value of any metric that is not a finite number is `cannot_tell` too. `samples` in
+more, all at or under it. The number shown is the highest run's, and the range is from the lowest run to the highest. Load time is judged as every other time. A memory or load
+limit that the runs cannot answer (missing, zero, video memory of a headless run, any limit for a GPU the runs did not
+use) is `cannot_tell`, so the gate does not pass. A value of any metric that is not a finite number is `cannot_tell` too. `samples` in
 report.json lists each run's number.
 
 **Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
@@ -438,7 +439,9 @@ another setup. Compare the frame times of two engine builds by hand until there 
 again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
 
 **Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
-GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread, RAM and the load time are checked. If
+GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread, RAM and the load time are checked.
+A budget for a named GPU holds less there: its CPU time limits are `not checked`, and its memory and load limits are
+`cannot_tell`. So the pool's budget, which limits the load time on an RTX 3080, never passes on another machine. If
 nothing could be checked the gate cannot tell.
 
 ## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
