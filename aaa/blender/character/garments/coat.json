@@ -171,13 +171,13 @@
       ]
     },
     "vent_under": {
-      "laid": {"on": "back-", "off": -0.004, "from": "inner"},
+      "laid": {"on": "back-", "off": -0.005, "from": "inner"},
       "finish": {"hem": {"hem": 0.04}},
       "start": ["0 - tuck", "vent + 0.03"],
       "edges": [["top", [0.045, "vent - 0.02"]], ["edge", [0.045, 0.006]], ["hem", ["0 - tuck", 0.006]], ["inner", ["0 - tuck", "vent + 0.03"]]]
     },
     "vent_lap": {
-      "laid": {"on": "back+", "off": 0.003, "from": "inner"},
+      "laid": {"on": "back+", "off": 0.005, "from": "inner"},
       "finish": {"edge": {"stitch": [0.006]}, "hem": {"hem": 0.04}},
       "start": ["tuck", "vent + 0.035"],
       "edges": [["inner", ["tuck", 0]], ["hem", [-0.035, 0]], ["edge", [-0.035, "vent"]], ["top", ["tuck", "vent + 0.035"]]]

@@ -177,3 +177,35 @@ def test_a_skirt_goes_with_both_legs_and_more_so_in_the_middle() -> None:
     middle, side = low & (np.abs(spots[:, 0]) < 0.01), low & (spots[:, 0] > 0.2)
     assert out[middle] == pytest.approx(0.5, abs=0.12)
     assert out[side, 0].min() > 0.95
+
+
+@pytest.mark.parametrize("buttons", [0, 2])
+def test_a_garment_with_nothing_laid_on_it_stays_as_it_is(buttons: int) -> None:
+    import stitches
+
+    pattern = patterns.load("t_shirt", MEASURED)
+    cloth = patterns.cut(pattern, 0.02)
+    if buttons:
+        on = cloth.names[0].rstrip("+-")
+        pattern.buttons = [{"on": on, "at": [0.05, 0.3], "wide": 0.01, "count": buttons, "step": [0, -0.05]}]
+    points = np.column_stack([cloth.points, np.zeros(len(cloth.points))])
+    sheet = stitches.lay(pattern)
+    up = np.tile([0.0, 0.0, 1.0], (len(points), 1))
+    plain = sew.hemmed(points, up, np.arange(len(points)), cloth.triangles, sheet.uvs(cloth))
+    dressed, goes, _ = sew.dress(pattern, cloth, plain, sheet, 0.02)
+    assert (dressed.triangles[: len(plain.triangles)] == plain.triangles).all()
+    assert goes.shape == (len(dressed.points) - len(plain.points), len(plain.points))
+    assert (len(dressed.points) > len(plain.points)) == bool(buttons)
+
+
+def test_an_edge_that_is_sewn_down_starts_on_the_other_side_of_the_cloth() -> None:
+    """Level with it the two would flicker."""
+    pattern, cloth, host = _flat()
+    on = pattern.part(True)
+    on.outlines = {name: lines for name, lines in on.outlines.items() if "along" not in on.about[name]["laid"]}
+    _, pieces = laid.lay(on, host, cloth, np.zeros_like(host.points), 0.01)
+    for name, side in (("overlap", 1.0), ("vent_lap", 1.0), ("underlap", -1.0), ("vent_under", -1.0)):
+        one = pieces[name]
+        assert one.sewn_down.any()
+        assert one.points[one.sewn_down, 2] * side == pytest.approx(-laid.SUNK, abs=1e-4)
+        assert (one.points[:, 2] * side).max() > 0.0029

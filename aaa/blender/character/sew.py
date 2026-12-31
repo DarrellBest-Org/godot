@@ -424,11 +424,13 @@ def dress(
     faces = garment.triangles[: garment.sheet]
     inwards = from_edge(spots, normal, rim(garment.place[faces]))[garment.place[:count]]
     host = laid.Host(garment.points[:count], garment.normals[:count], cloth.points, faces, cloth.piece, cloth.names)
-    cut, pieces = laid.lay(whole.part(True), host, cloth, inwards, spacing)
-    uvs, own, added, goes, shade = sheet.uvs(cut), sheet.uvs(cloth), [], [], []
-    for number, name in enumerate(cut.names):
-        one = pieces[name]
-        own_uvs, down = uvs[cut.piece == number], one.sewn_down
+    on, own = whole.part(True), sheet.uvs(cloth)
+    added: list[Garment] = []
+    goes, shade = [], []
+    cut, pieces = laid.lay(on, host, cloth, inwards, spacing) if on.outlines else (cloth, {})
+    uvs = sheet.uvs(cut)
+    for name, one in pieces.items():
+        own_uvs, down = uvs[cut.piece == cut.names.index(name)], one.sewn_down
         sheets = hemmed(one.points, one.normals, np.arange(len(one.points)), one.triangles, own_uvs, down, LAID_HEM)
         edges = rim(one.triangles)
         edges = edges[~down[edges].all(1)]

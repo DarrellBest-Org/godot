@@ -24,6 +24,7 @@ from scipy.spatial import cKDTree
 
 OFF = 0.003  # metres
 RISES = 0.006  # metres from the edge where it is sewn down over which a piece comes up to its height
+SUNK = 0.0015  # metres that this edge starts on the other side of the cloth: level with it, the two would flicker
 STEP = 0.004  # metres between the points of what is folded over
 ROLL = 0.003  # metres that a fold stands higher than what falls from it
 SETTLES = 0.2  # how quickly stiff cloth sinks back onto what it lies on: metres down for each metre on
@@ -89,7 +90,8 @@ def _up(outline: list[tuple[str, np.ndarray]], begins: str | None, flat: np.ndar
     if not lines:
         return np.full(len(flat), off)
     x = np.clip(cKDTree(np.concatenate(lines)).query(flat)[0] / RISES, 0.0, 1.0)
-    return off * x * x * (3.0 - 2.0 * x)
+    x = x * x * (3.0 - 2.0 * x)
+    return off * x - np.sign(off) * SUNK * (1.0 - x)
 
 
 def on_cloth(host: Host, name: str, flat: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray, csr_matrix]:
@@ -228,7 +230,7 @@ def lay(
         if (np.cross(b - a, c - a) * facing[triangles[:, 0]]).sum() < 0.0:
             triangles = triangles[:, ::-1]
         normals = build_body.normals(points, triangles)
-        down = flat[:, 1] < 1e-6 if "along" in how else np.abs(up) < 0.02 * abs(off)
+        down = flat[:, 1] < 1e-6 if "along" in how else up * np.sign(off) < 0.05 * SUNK - SUNK
         if "along" not in how:
             normals[down] = facing[down]
         normals /= np.linalg.norm(normals, axis=1, keepdims=True)
