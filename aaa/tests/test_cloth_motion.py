@@ -197,6 +197,7 @@ def test_a_skirt_stays_outside_of_two_legs_that_stride(settings: Settings, tmp_p
     print(report)
     assert report["swing"] > 50.0
     assert report["between"] < 1.0, "a leg does not come through between two threads"
+    assert report["leap"] < 100.0, "skin it has slid past does not throw it"
     assert report["stretch"] < 1.0, "no thread stays behind on the other side of a leg"
 
 

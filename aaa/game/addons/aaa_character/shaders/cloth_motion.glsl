@@ -48,6 +48,7 @@ const float PRESSED = 0.003;  // metres that cloth keeps off the body where a ha
 const float GIVES = 12.0;  // metres a second that a hand pushes cloth at most: more than its threads pull it back
 const float OVER = 0.06;  // metres that cloth may hang over a hand and still be pushed back under it
 const float STRETCH = 1.05;  // how much longer than sewn hanging cloth gets
+const float BESIDE_IT = 0.02;  // about as far as points of the skin are apart
 const float FACES = 1.5;  // how much more the way that cloth faces counts than that of the skin when it is pushed out
 const float DEEP = 0.03;  // metres that it is pushed out at most, unless it is deeper in
 const float LAP = 0.05;  // metres from each other in which the two sides of a slit feel one another
@@ -286,6 +287,20 @@ void main() {
 }
 #endif
 
+#if defined(CLEAR) || defined(TAUT)
+/** 1 over skin that was found before, 0 beside it: there it would go on pushing what has long slid past it. */
+float over_skin(vec3 at, uvec4 close) {
+	float least = 1e9;
+	for (int k = 0; k < 4; k++) {
+		vec3 to = at - samples[close[k]].place.xyz;
+		vec3 normal = samples[close[k]].normal.xyz;
+		to -= normal * dot(to, normal);
+		least = min(least, dot(to, to));
+	}
+	return 1.0 - smoothstep(BESIDE_IT, 2.0 * BESIDE_IT, sqrt(least));
+}
+#endif
+
 #ifdef CLEAR
 void main() {
 	uint i = gl_GlobalInvocationID.x;
@@ -298,6 +313,9 @@ void main() {
 	vec3 way;
 	vec3 goes;
 	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - mix(0.5, 1.0, hanging(i)) * min(knots[i].off, frame.more.x);
+#ifndef SEARCH
+	off *= over_skin(places[i].xyz, nearest[i]);
+#endif
 	places[i].xyz += outwards(i, way, max(-off, 0.0));
 }
 #endif
@@ -521,7 +539,8 @@ vec3 between(uint i, uint j, vec3 at, float room) {
 		way += share * skin.normal.xyz;
 		all += share;
 	}
-	return outwards(i, normalize(way + 1e-6), max(room - off / max(all, 1e-6), 0.0));
+	float over = max(over_skin(at, nearest[i]), over_skin(at, nearest[j]));
+	return outwards(i, normalize(way + 1e-6), over * max(room - off / max(all, 1e-6), 0.0));
 }
 
 void main() {

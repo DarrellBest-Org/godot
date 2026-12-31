@@ -320,8 +320,8 @@ func _crossed(net: String, over: Array, under: Array) -> float:
 	return most * 1000.0 if pairs.size() > 5 else -1.0
 
 
-## Strides and turns under a skirt. Gives how far the cloth half way between two of the net's points gets into a leg,
-## and how much longer than sewn it gets.
+## Strides and turns under a skirt, then crouches. Gives how far one point goes in a frame, how far the cloth half way between two of the net's points gets into a leg,
+## and how much longer than sewn it gets as it strides.
 func _stride(net: String) -> Dictionary:
 	_motion = AaaClothMotion.new()
 	_motion.net = net
@@ -335,22 +335,27 @@ func _stride(net: String) -> Dictionary:
 	await _frames(30)
 	var sewn := _carried()
 	var beside: PackedInt32Array = (_motion.get("_knots") as PackedByteArray).to_int32_array()
-	var out := {"between": 0.0, "stretch": 0.0, "swing": 0.0}
-	for i in 150:
+	var out := {"between": 0.0, "stretch": 0.0, "swing": 0.0, "leap": 0.0}
+	var last := _places()
+	for i in 240:
 		var stride := 0.55 * sin(1.4 * TAU * i * STEP)
-		_rig.set_bone_pose_rotation(1, Quaternion(Vector3.RIGHT, stride))
-		_rig.set_bone_pose_rotation(2, Quaternion(Vector3.RIGHT, -stride))
+		var up := -0.8 * smoothstep(150.0, 210.0, i)
+		stride *= 1.0 + up / 1.6
+		_rig.set_bone_pose_rotation(1, Quaternion(Vector3.RIGHT, up + stride))
+		_rig.set_bone_pose_rotation(2, Quaternion(Vector3.RIGHT, up - stride))
 		_rig.rotation.y = 0.7 * sin(0.9 * TAU * i * STEP)
 		await _frames(1)
 		var now := _places()
 		out.swing = maxf(out.swing, _furthest(now, _carried()))
+		out.leap = maxf(out.leap, _furthest(now, last))
+		last = now
 		for p in now.size():
 			for k in 9:
 				var other := beside[20 * p + k]
 				if other <= p:
 					continue
 				var long := sewn[p].distance_to(sewn[other])
-				if long > 0.0:
+				if long > 0.0 and i < 150:
 					out.stretch = maxf(out.stretch, now[p].distance_to(now[other]) / long - 1.0)
 				for bone in [1, 2]:
 					var at: Vector3 = (Transform3D(_rig.basis) * _rig.get_bone_global_pose(bone)).affine_inverse() * ((now[p] + now[other]) / 2.0)
