@@ -15,6 +15,7 @@ var _hair: AaaHair
 var _motion: AaaHairMotion
 var _stand: Node3D
 var _asked := []
+var _inside: Array[SubViewport] = []  # what is seen from the middle of the ball, all round
 
 
 func _initialize() -> void:
@@ -37,6 +38,7 @@ func _run() -> void:
 	shape.height = 2.0 * ROUND
 	ball.mesh = shape
 	ball.position = BALL
+	ball.layers = 2
 	root.add_child(ball)
 	_stand = Node3D.new()
 	root.add_child(_stand)
@@ -90,6 +92,7 @@ func _run() -> void:
 		report["led"].append(_led())
 	report["beside"] = await _beside()
 	report["shaped"] = _shaped(ball)
+	report["corner"] = await _corner()
 	_motion.queue_free()
 	await _frames(2)
 	report["gone"] = [material.get_shader_parameter("guided")]
@@ -212,7 +215,7 @@ func _swing(ball: MeshInstance3D) -> Array:
 	for i in rest.size():
 		combed.append(SIZE * Vector3(numbers[4 * i], numbers[4 * i + 1], numbers[4 * i + 2]))
 	var all := PackedVector3Array()
-	var out := {"rest": _furthest(rest, combed), "swing": 0.0, "stretch": 0.0, "inside": 0.0, "touched": 0, "strands_in": [0, 0]}
+	var out := {"rest": _furthest(rest, combed), "swing": 0.0, "stretch": 0.0, "inside": 0.0, "touched": 0, "strands_in": [0, 0], "drawn_in": [0, 0]}
 	for i in 120:
 		_stand.position.z = 0.1 * sin(TAU * i * STEP)
 		await _frames(1)
@@ -222,6 +225,7 @@ func _swing(ball: MeshInstance3D) -> Array:
 		if i % 2 == 0:
 			for with in 2:
 				out.strands_in[with] += _strands_in(with == 1)
+				out.drawn_in[with] += await _drawn_in(with == 1)
 		for p in now.size():
 			var off := (now[p] + _stand.position).distance_to(BALL) - ROUND
 			out.inside = maxf(out.inside, -off * 1000.0)
@@ -233,6 +237,50 @@ func _swing(ball: MeshInstance3D) -> Array:
 	await _frames(240)
 	out["stops"] = _furthest(_places(), rest)
 	return [out, all]
+
+
+## How deep it gets into either side of a corner, as where a collar stands on a neck, when it is shaken into that: a wall behind it
+## and a ledge under its ends. And how often it touches them.
+func _corner() -> Array:
+	const WALL := -0.03
+	const LEDGE := -0.28  # just under them
+	var sides: Array[MeshInstance3D] = []
+	for way: Vector3 in [Vector3.BACK, Vector3.UP]:
+		var side := MeshInstance3D.new()
+		var shape := PlaneMesh.new()
+		shape.size = Vector2(0.4, 0.08 if way == Vector3.UP else 0.3)
+		shape.subdivide_width = 39
+		shape.subdivide_depth = 7 if way == Vector3.UP else 29
+		side.mesh = shape
+		side.basis = Basis(Quaternion(Vector3.UP, way))
+		side.position = Vector3(0.0, LEDGE, WALL + 0.04) if way == Vector3.UP else Vector3(0.0, LEDGE + 0.12, WALL)
+		root.add_child(side)
+		sides.append(side)
+	_motion.free()
+	_motion = AaaHairMotion.new()
+	_motion.body = sides
+	_motion.at_once = true
+	_hair.add_child(_motion)
+	_motion.set_process(false)
+	await _frames(30)
+	var out := [0.0, 0]
+	for i in 240:
+		_stand.position.z = -0.015 * sin(2.0 * TAU * i * STEP)
+		_stand.position.y = -0.05 * absf(sin(TAU * i * STEP))
+		await _frames(1)
+		var now := _places()
+		for p in now.size():
+			var at := now[p] + _stand.position
+			if p % int(_motion.get("_points")) < 4 or absf(at.x) > 0.15:
+				continue
+			var off := minf(at.z - WALL, at.y - LEDGE)
+			if at.z < WALL + 0.02 and at.y < LEDGE + 0.02:
+				out[0] = maxf(out[0], -off * 1000.0)
+				out[1] += 1
+	_stand.position = Vector3.ZERO
+	for side in sides:
+		side.free()
+	return out
 
 
 ## How far the strands that are built are rooted from the guide that they mostly go with: 19 of 20 are nearer.
@@ -366,6 +414,56 @@ func _strands_in(with_ground: bool) -> int:
 			var deep := 0.001 + 0.004 * fmod(strand * 0.618034, 1.0) - (way.dot(place) - ground.w) / way.length()
 			place += way.normalized() * maxf(deep, 0.0) * minf(way.length() / whole, 1.0)
 		out += int((_hair.global_transform * place).distance_to(BALL) < ROUND - 0.0005)
+	return out
+
+
+## How many pixels show hair that is drawn more than a millimetre in the ball, by the shader itself: from the middle of it, where a
+## shell just under its surface hides all other hair.
+func _drawn_in(with_ground: bool) -> int:
+	if _inside.is_empty():
+		var shell := MeshInstance3D.new()
+		var shape := SphereMesh.new()
+		shape.radius = ROUND - 0.001
+		shape.height = 2.0 * shape.radius
+		var plain := StandardMaterial3D.new()
+		plain.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		plain.cull_mode = BaseMaterial3D.CULL_DISABLED
+		plain.albedo_color = Color.MAGENTA
+		shape.material = plain
+		shell.mesh = shape
+		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shell.layers = 1 << 19  # only for these cameras
+		shell.position = BALL
+		root.add_child(shell)
+		for way: Vector3 in [Vector3.LEFT, Vector3.RIGHT, Vector3.UP, Vector3.DOWN, Vector3.FORWARD, Vector3.BACK]:
+			var view := SubViewport.new()
+			view.size = Vector2i(128, 128)
+			view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			var eye := Camera3D.new()
+			eye.fov = 90.0
+			eye.near = 0.002
+			eye.far = 1.0
+			eye.cull_mask = 1 | 1 << 19
+			view.add_child(eye)
+			root.add_child(view)
+			eye.look_at_from_position(BALL, BALL + way, Vector3.UP if way.y == 0.0 else Vector3.BACK)
+			_inside.append(view)
+	var material := _hair.material_override as ShaderMaterial
+	var ground: Texture2D = material.get_shader_parameter("guide_grounds")
+	if not with_ground:
+		material.set_shader_parameter("guide_grounds", ImageTexture.create_from_image(Image.create_empty(1, 1, false, Image.FORMAT_RGBAF)))
+	for view in _inside:
+		view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_motion.set("_delta", 0.0)  # it stays where it is
+	await RenderingServer.frame_post_draw
+	material.set_shader_parameter("guide_grounds", ground)
+	var out := 0
+	for view in _inside:
+		var seen := view.get_texture().get_image()
+		seen.convert(Image.FORMAT_RGB8)
+		var bytes := seen.get_data()
+		for i in range(0, bytes.size(), 3):
+			out += int(bytes[i] < 200 or bytes[i + 1] > 55 or bytes[i + 2] < 200)
 	return out
 
 

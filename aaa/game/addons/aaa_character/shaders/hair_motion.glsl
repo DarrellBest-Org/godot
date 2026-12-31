@@ -40,8 +40,12 @@ const uint BLOCK = 16u;  // points of the skin that lie together, in the order t
 const float LEAST = 0.001;  // metres off the skin that loose hair stays, however close it was combed
 const float RECOIL = 0.9;
 const float GRAZE = 0.004;  // metres that hair may be combed into the skin: the points that stand for it are no more exact
+const float BULGE = 0.002;  // metres that skin and cloth rise over the points that stand for them, at most: hair ends no closer
+const float EAR = 0.004;  // and the folds of an ear: for hair that swings over it from elsewhere
+const float BESIDE = 0.014;  // metres that such a point stands for around it
 const float DEEP = 0.012;  // metres that it may be combed into the head
 const float FAST = 5.0;  // metres a second past the head that hair moves at most
+const float FOLD = 1.0;  // radians that a guide turns the hairs around it from one point to the next, at most
 const float OVER = 0.06;  // metres from skin or cloth at which the hairs around a guide have nothing to do with it any more
 const float CLOSE = 0.02;  // metres over which locks cling to each other
 
@@ -533,8 +537,37 @@ void main() {
 	vec3 way;
 	bool of_head;
 	float off = off_any(places[i].xyz, nearest[i], way, of_head);
-	off -= 0.5 * room(places[i].w, distance(places[i].xyz, mat3(frame.hair) * laid[i].xyz));
-	places[i].xyz -= way * min(off, 0.0) * (1.0 - laid[i].w);
+	float gone = distance(places[i].xyz, mat3(frame.hair) * laid[i].xyz);
+	float least = 0.5 * room(places[i].w, gone);
+	if (of_head) {
+		least = least < 0.0 ? least : min(2.0 * least, BULGE);  // as close as it was combed
+		least = mix(least, max(least, EAR), smoothstep(0.002, 0.008, gone));
+	} else {
+		least = max(least, BULGE);
+	}
+	float loose = 1.0 - laid[i].w;
+	places[i].xyz -= way * min(off - least, 0.0) * loose;
+	if (of_head) {
+		return;
+	}
+	// In a corner, as where a collar stands on a neck, the closest is only one side of it. And where the skin of the head
+	// goes under that of the neck, both together would be too deep.
+	uvec4 close = closest(places[i].xyz, 1.0, nearest[i]);
+	Sample one = samples[close[0]];
+	for (int k = 0; k < TOUCH; k++) {
+		Sample other = samples[close[k]];
+		vec3 to = other.place.xyz - one.place.xyz;
+		float alike = dot(one.normal.xyz, other.normal.xyz);
+		if (k > 0 && (other.normal.w > 0.5 || alike > 0.2 || alike < -0.5 || dot(to, one.normal.xyz) < 0.0 || dot(to, other.normal.xyz) > 0.0)) {
+			continue;
+		}
+		vec3 from = places[i].xyz - other.place.xyz;
+		float above = dot(from, other.normal.xyz);
+		float need = k > 0 ? BULGE : LEAST;
+		if (above < need && length(from - above * other.normal.xyz) < BESIDE) {
+			places[i].xyz += other.normal.xyz * (need - above) * loose;
+		}
+	}
 }
 #endif
 
@@ -558,7 +591,12 @@ void main() {
 		if (i + 1 < count) {
 			vec3 combed_way = normalize(combed[from + i + 1].xyz - rest);
 			vec3 way = normalize(turn(back, places[from + i + 1].xyz) - here);
-			axes = normalize(turned(between(turn(axes, combed_way), way), axes));
+			vec4 bend = between(turn(axes, combed_way), way);
+			// Where a guide is folded up, what lies beside it would be flung about.
+			if (i > 0 && bend.w < cos(0.5 * FOLD)) {
+				bend = vec4(normalize(bend.xyz + 1e-9) * sin(0.5 * FOLD), cos(0.5 * FOLD));
+			}
+			axes = normalize(turned(bend, axes));
 		}
 		vec4 middle = normalize(old + axes * (dot(old, axes) < 0.0 ? -1.0 : 1.0));
 		middle = i == 0 ? axes : middle;

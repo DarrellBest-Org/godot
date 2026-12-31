@@ -134,6 +134,10 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["touched"] > 100 and report["inside"] < 2.0, "it lies against the ball, not in it"
     without, there = report["strands_in"]
     assert without > 20 and there == 0, "nor do the hairs between the guides"
+    without, there = report["drawn_in"]
+    assert without > 20 and there == 0, "nor are they seen in it, as the shader draws them"
+    deep, touched = report["corner"]
+    assert touched > 1000 and deep < 0.5, "in a corner it stays off both sides, not only off the closest"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["finest"] == [True, False], "it goes over the finest meshes, once, and gives them back"
     assert report["same"], "the same movement moves it the same way"

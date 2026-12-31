@@ -669,10 +669,14 @@ func _send() -> void:
 	for number: int in [_guides, _points, _samples, maxi(ceili(0.1 * rate), 1) if rounds > 0 else steps]:
 		frame.put_32(number)
 	_put4(frame, Vector3(gap, now.size(), 20.0 * cling), _size)
-	var bones := StreamPeerBuffer.new()
+	var bones := PackedVector4Array()  # number by number it takes ten times as long, 0.2 ms a head
 	for all: Array[Transform3D] in [now, _was]:
 		for one in all:
-			_put(bones, Transform3D(one.basis, one.origin - origin))
+			var columns := Projection(Transform3D(one.basis, one.origin - origin))
+			bones.append(columns.x)
+			bones.append(columns.y)
+			bones.append(columns.z)
+			bones.append(columns.w)
 	var rest := PackedByteArray()
 	var anew := _again or _redressed
 	if anew:  # its room is measured where it was combed
@@ -681,7 +685,7 @@ func _send() -> void:
 			for one in now:
 				_put(standing, Transform3D(Basis.IDENTITY, -_combed_at.origin))
 		rest = standing.data_array
-	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, bones.data_array, rest, _combed_at.basis,
+	RenderingServer.call_on_render_thread(_run.bind(_gpu, frame.data_array, _floats(bones), rest, _combed_at.basis,
 		_skin if _redressed else PackedByteArray(), _samples, anew, _size, rounds))
 	if _again:
 		_show(true)
@@ -694,8 +698,9 @@ func _send() -> void:
 
 func _posed() -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
+	var stands := skeleton.global_transform if skeleton != null else Transform3D.IDENTITY
 	for i in _bones.size():
-		out.append(skeleton.global_transform * _drawn.pose(_bones[i]) * _unposed[i])
+		out.append(stands * _drawn.pose(_bones[i]) * _unposed[i])
 	for i in _rigid.size():
 		if not is_instance_valid(_rigid[i]) or not _rigid[i].is_inside_tree():  # taken off, and not gone over again yet
 			out.append(_was[out.size()] if _was.size() > out.size() else Transform3D.IDENTITY)
@@ -705,6 +710,12 @@ func _posed() -> Array[Transform3D]:
 	if out.is_empty():
 		out.append(Transform3D.IDENTITY)
 	return out
+
+
+## As the shaders read them, also where an engine built with double precision has twice as many bytes for each.
+static func _floats(all: PackedVector4Array) -> PackedByteArray:
+	var bytes := all.to_byte_array()
+	return bytes if bytes.size() == 16 * all.size() else PackedFloat32Array(Array(bytes.to_float64_array())).to_byte_array()
 
 
 static func _put(out: StreamPeerBuffer, by: Transform3D) -> void:
