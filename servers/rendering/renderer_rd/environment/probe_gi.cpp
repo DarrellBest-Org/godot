@@ -571,7 +571,8 @@ void ProbeGI::update(RID p_environment, SkyRD::Sky *p_sky, const RayTracingScene
 		sky_energy = scene_render->environment_get_bg_energy_multiplier(p_environment);
 		const RSE::EnvironmentBG bg = scene_render->environment_get_background(p_environment);
 		if (bg == RSE::ENV_BG_CLEAR_COLOR || bg == RSE::ENV_BG_COLOR) {
-			const Color c = bg == RSE::ENV_BG_COLOR ? scene_render->environment_get_bg_color(p_environment) : RSG::texture_storage->get_default_clear_color().srgb_to_linear();
+			const Color background = bg == RSE::ENV_BG_COLOR ? scene_render->environment_get_bg_color(p_environment) : RSG::texture_storage->get_default_clear_color();
+			const Color c = background.srgb_to_linear();
 			sky_mode = 1;
 			sky_data[0] = c.r;
 			sky_data[1] = c.g;
