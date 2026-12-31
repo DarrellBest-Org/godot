@@ -156,6 +156,7 @@ var _initialized := false
 
 var _page_image: Image
 var _page_texture: ImageTexture
+var _any_holes := false   # so far: ground without any is not looked at for them
 var _pool_layers := 0
 var _pool_task := -1
 var _pool_made: Array = []
@@ -401,6 +402,9 @@ func reset_tiles() -> void:
 	_loaded_tiles.clear()
 	_stream_far_valid = false
 	_edited_tiles.clear()
+	_any_holes = false
+	if _material != null:
+		_material.set_shader_parameter(&"any_holes", false)
 	_clear_all_collision()
 	_last_body_cells.clear()
 	if _page_image != null and _page_texture != null:
@@ -1281,6 +1285,7 @@ func _setup_material() -> void:
 	_placed_at = Vector3(NAN, NAN, NAN)
 	_material.set_shader_parameter(&"lattice_offset", lattice_offset)
 	_material.set_shader_parameter(&"skirt_depth", skirt_depth)
+	_material.set_shader_parameter(&"any_holes", _any_holes)
 	_material.set_shader_parameter(&"terrain_origin", terrain_origin)
 	_material.set_shader_parameter(&"terrain_size", terrain_size_m())
 	_material.set_shader_parameter(&"grid_size", grid_size)
@@ -2047,6 +2052,10 @@ func _finalize_tiles(touched: Array[Vector2i], bounds: Rect2i, recompute_nrm: bo
 		if recompute_nrm:
 			tile.recompute_normals(cell_size, _current_grid_height)
 		tile.refresh_bounds()
+		if tile.has_holes and not _any_holes:
+			_any_holes = true
+			if _material != null:
+				_material.set_shader_parameter(&"any_holes", true)
 		if tile.gpu_slot > 0 and _initialized:
 			_upload_tile(tile, tile.gpu_slot)
 		if update_col and _collision_nodes.has(coord):

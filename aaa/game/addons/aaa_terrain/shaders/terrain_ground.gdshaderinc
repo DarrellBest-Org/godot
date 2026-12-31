@@ -11,6 +11,7 @@ uniform vec2 terrain_size = vec2(4096.0, 4096.0);
 uniform vec3 node_origin = vec3(0.0);   // the terrain node's world position
 uniform vec2 lattice_offset = vec2(0.0);
 uniform float skirt_depth = 0.0;
+uniform bool any_holes = false;   // since the terrain was made
 uniform ivec2 grid_size = ivec2(32, 32);
 uniform int tile_cells = 128;
 uniform int patch_cells = 8;
@@ -90,7 +91,8 @@ vec3 terrain_vertex(vec3 world, mat4 model, out vec2 local_xz) {
 	return vec3(local_xz.x, h, local_xz.y) + node_origin;
 }
 
-// The ground's own normal (x and z, from -1 to 1) and whether it is a hole (over 0.5) at a place.
+// The ground's own normal (x and z, from -1 to 1) and whether it is a hole (over 0.5) at a place. In `vertex()` it is far cheaper than
+// taking the normal from heights.
 vec3 terrain_map(vec2 xz) {
 	vec2 rel = (xz - terrain_origin) / (float(tile_cells) * cell_size);
 	vec2 tile_f = clamp(floor(rel), vec2(0.0), vec2(grid_size - ivec2(1)));
@@ -98,10 +100,15 @@ vec3 terrain_map(vec2 xz) {
 	vec4 nh;
 	if (slot > 0) {
 		vec2 tile_uv = (clamp(rel - tile_f, vec2(0.0), vec2(1.0)) * float(tile_cells) + 0.5) / float(tile_cells + 1);
-		nh = texture(normal_hole_array, vec3(tile_uv, float(slot)));
+		nh = textureLod(normal_hole_array, vec3(tile_uv, float(slot)), 0.0);
 	} else {
 		vec2 world_rel = clamp((xz - terrain_origin) / terrain_size, vec2(0.0), vec2(1.0));
-		nh = texture(overview_normal_hole, (world_rel * float(overview_cells) + 0.5) / float(overview_cells + 1));
+		nh = textureLod(overview_normal_hole, (world_rel * float(overview_cells) + 0.5) / float(overview_cells + 1), 0.0);
 	}
 	return vec3(nh.rg * 2.0 - 1.0, nh.a);
+}
+
+// Whether the ground is a hole here, for `fragment()` to discard. Costs nothing until a first hole is made.
+bool terrain_hole(vec2 xz) {
+	return any_holes && terrain_map(xz).z > 0.5;
 }

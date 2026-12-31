@@ -20,6 +20,7 @@ const MIN_INDEX := -4
 const MAX_INDEX := 5
 const LEVEL0_PATCHES := 100
 const RING_PATCHES := 75
+const COLUMN_CELLS := 8
 const MORPH_START_RATIO := 3.1
 const MORPH_END_RATIO := 3.9
 
@@ -84,20 +85,23 @@ static func build_patch_mesh(patch_cells: int = 8, other_diagonal: bool = false)
 		for x in verts_side:
 			vertices[z * verts_side + x] = Vector3(float(x), 0.0, float(z))
 
+	# In columns a few cells wide: the card then still has a row's vertices at hand for the next, and works out each about once
+	# instead of twice.
 	var at := 0
-	for z in patch_cells:
-		for x in patch_cells:
-			var v00 := z * verts_side + x
-			var v10 := v00 + 1
-			var v01 := v00 + verts_side
-			var v11 := v01 + 1
-			indices[at] = v00
-			indices[at + 1] = v10
-			indices[at + 2] = v01 if other_diagonal else v11
-			indices[at + 3] = v10 if other_diagonal else v00
-			indices[at + 4] = v11
-			indices[at + 5] = v01
-			at += 6
+	for x0 in range(0, patch_cells, COLUMN_CELLS):
+		for z in patch_cells:
+			for x in range(x0, mini(x0 + COLUMN_CELLS, patch_cells)):
+				var v00 := z * verts_side + x
+				var v10 := v00 + 1
+				var v01 := v00 + verts_side
+				var v11 := v01 + 1
+				indices[at] = v00
+				indices[at + 1] = v10
+				indices[at + 2] = v01 if other_diagonal else v11
+				indices[at + 3] = v10 if other_diagonal else v00
+				indices[at + 4] = v11
+				indices[at + 5] = v01
+				at += 6
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
