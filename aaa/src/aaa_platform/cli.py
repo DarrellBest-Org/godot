@@ -39,6 +39,7 @@ from typing import Any
 from aaa_platform import __version__, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
+from aaa_platform.hlod import Options as HlodOptions
 from aaa_platform.service import (
     DOF_CASES,
     DOF_MODES,
@@ -213,6 +214,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.0,
         help="trees: how fast light dies behind the crown's first leaves (4-7)",
     )
+
+    far = commands.add_parser("hlod", help="one simplified mesh with one baked material for a world cell seen far off")
+    far.add_argument("cell", help="res:// scene of the cell")
+    far.add_argument("--out", help="res:// prefix (default res://hlod/<cell name>)")
+    far.add_argument("--max-error", type=float, default=0.25, help="metres the proxy may stray from the cell")
+    far.add_argument("--texel", type=float, default=0.25, help="metres a texel of the baked atlas covers")
+    far.add_argument("--max-atlas", type=int, default=2048, help="the atlas's largest side in pixels")
+    far.add_argument("--force", action="store_true", help="build even when nothing changed")
+    stale = commands.add_parser("hlod-check", help="is a cell's proxy up to date? Exit 1 with the reasons if not")
+    stale.add_argument("proxy", help="the proxy's res:// prefix, as given to hlod --out")
 
     reduce = commands.add_parser("foliage-reduce", help="light .glb from a heavy scanned plant (leaf cards, less wood)")
     reduce.add_argument("source", help=".gltf or .glb of the scanned plant")
@@ -750,6 +761,10 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "leaf-atlas": lambda: platform.leaf_atlas(args.recipe, args.out),
         "grow-tree": lambda: platform.grow_tree(args.recipe, args.out, args.seed),
         "impostor": lambda: platform.impostor(args.model, args.out, args.frames, args.frame_size, args.shade_density),
+        "hlod": lambda: platform.hlod(
+            args.cell, args.out, HlodOptions(args.max_error, args.texel, args.max_atlas), args.force
+        ),
+        "hlod-check": lambda: platform.hlod_check(args.proxy),
         "foliage-reduce": lambda: platform.foliage_reduce(
             args.source, args.out, args.alpha, args.only, args.leaf_triangles, args.wood_triangles, args.seed
         ),

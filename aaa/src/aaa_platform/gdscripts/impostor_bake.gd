@@ -11,9 +11,9 @@ extends SceneTree
 ## Albedo comes from the renderer's unshaded debug draw (the material's colour, no light); normals from an override
 ## material per surface that keeps the surface's alpha cut-out (leaves) and writes the normal in the model's space.
 ## A surface with a ShaderMaterial (wind foliage and the like) has no BaseMaterial3D fields to read: the baker takes
-## its textures, colour and cut-out from the shader's parameters by their usual names (SHADER_ALBEDO_TEXTURES and
-## friends below), or the shader's own defaults for them, and draws its albedo through the same override. A parameter
-## that is not there is skipped, and the cut-out only applies to a shader that cuts (_cuts_out).
+## its textures, colour and cut-out from the shader's parameters by their usual names (ALBEDO_TEXTURES and friends in
+## material_reader.gd), or the shader's own defaults for them, and draws its albedo through the same override. A parameter
+## that is not there is skipped, and the cut-out only applies to a shader that cuts (MaterialReader.cuts_out).
 
 const NORMAL_SHADER := """
 shader_type spatial;
@@ -82,10 +82,7 @@ void fragment() {
 ## Each picture is drawn this many times larger (a power of two) and averaged down, so a leaf smaller than a texel is
 ## its share of the texel, not a hit or a miss.
 const SUPERSAMPLE := 4
-const SHADER_ALBEDO_TEXTURES := ["albedo_texture", "texture_albedo", "albedo_tex", "albedo", "base_color_texture", "main_texture"]
-const SHADER_NORMAL_TEXTURES := ["normal_texture", "texture_normal", "normal_tex", "normal_map", "normalmap"]
-const SHADER_COLOURS := ["albedo_color", "albedo", "base_color", "color", "tint"]
-const SHADER_CUTOFFS := ["alpha_scissor_threshold", "alpha_scissor", "alpha_cutoff", "cutoff", "alpha_threshold"]
+const MaterialReader := preload("material_reader.gd")
 
 
 func _initialize() -> void:
@@ -347,10 +344,10 @@ func _read_roughness(base: BaseMaterial3D, material: ShaderMaterial) -> void:
 
 ## Fills an override from the usual parameter names of a ShaderMaterial (a missing one is skipped, not an error).
 func _read_shader_material(source: ShaderMaterial, material: ShaderMaterial) -> void:
-	var albedo_texture: Texture2D = _first_param(source, SHADER_ALBEDO_TEXTURES, "texture")
-	var normal_texture: Texture2D = _first_param(source, SHADER_NORMAL_TEXTURES, "texture")
-	var colour: Variant = _first_param(source, SHADER_COLOURS, "colour")
-	var cutoff: Variant = _first_param(source, SHADER_CUTOFFS, "number")
+	var albedo_texture: Texture2D = MaterialReader.first_param(source, MaterialReader.ALBEDO_TEXTURES, "texture")
+	var normal_texture: Texture2D = MaterialReader.first_param(source, MaterialReader.NORMAL_TEXTURES, "texture")
+	var colour: Variant = MaterialReader.first_param(source, MaterialReader.COLOURS, "colour")
+	var cutoff: Variant = MaterialReader.first_param(source, MaterialReader.CUTOFFS, "number")
 	material.set_shader_parameter("albedo_color", colour if colour != null else Color.WHITE)
 	material.set_shader_parameter("use_texture", albedo_texture != null)
 	material.set_shader_parameter("albedo_texture", albedo_texture)
@@ -359,70 +356,18 @@ func _read_shader_material(source: ShaderMaterial, material: ShaderMaterial) -> 
 	# Only a shader that cuts its surface out is cut here: alpha in an opaque shader's texture is packed data (a
 	# roughness or height map), not coverage. With no cut-off parameter of its own, cut at the usual half.
 	var cut := 0.0
-	if _cuts_out(source.shader):
+	if MaterialReader.cuts_out(source.shader):
 		cut = float(cutoff) if cutoff != null else (0.5 if albedo_texture != null else 0.0)
 	material.set_shader_parameter("alpha_scissor", cut)
 	if albedo_texture == null:
-		push_warning("%s: no albedo texture among %s: it bakes as one colour" % [source.resource_path, SHADER_ALBEDO_TEXTURES])
-
-
-## The first of `names` that is a "texture", a "colour" or a "number"; else null. What the material sets wins over the
-## shader's own defaults, which get_shader_parameter leaves out (it returns null for them).
-func _first_param(source: ShaderMaterial, names: Array, kind: String) -> Variant:
-	for defaults: bool in [false, true]:
-		for name: String in names:
-			var value: Variant = _default_param(source.shader, name, kind) if defaults else source.get_shader_parameter(name)
-			if kind == "texture" and value is Texture2D:
-				return value
-			if kind == "colour" and value is Color:
-				return value
-			if kind == "number" and (value is float or value is int):
-				return value
-	return null
-
-
-func _default_param(shader: Shader, name: String, kind: String) -> Variant:
-	if shader == null:
-		return null
-	if kind == "texture":  # a sampler's default is kept by the Shader resource, not in the shader's code
-		return shader.get_default_texture_parameter(name)
-	return RenderingServer.shader_get_parameter_default(shader.get_rid(), name)
-
-
-## Whether a shader makes parts of its surface clear: it writes ALPHA or ALPHA_SCISSOR_THRESHOLD, or discards. Read
-## from its code with the includes followed and the comments left out; code under an #if counts either way.
-func _cuts_out(shader: Shader) -> bool:
-	if shader == null:
-		return false
-	var cut := RegEx.create_from_string("\\b(ALPHA|ALPHA_SCISSOR_THRESHOLD)\\s*[-+*/]?=(?!=)|\\bdiscard\\b")
-	return cut.search(_shader_code(shader.code, shader.resource_path, [])) != null
-
-
-func _shader_code(code: String, path: String, seen: Array) -> String:
-	var plain := RegEx.create_from_string("(?s)/\\*.*?\\*/|//[^\\n]*").sub(_hide_paths(code), "", true)
-	for found in RegEx.create_from_string("#include\\s+\"([^\"]+)\"").search_all(plain):
-		var file := found.get_string(1).replace("\u0001", "//")
-		if file.is_relative_path():
-			file = path.get_base_dir().path_join(file)
-		if file in seen or not ResourceLoader.exists(file):
-			continue
-		seen.append(file)
-		var include := load(file) as ShaderInclude
-		if include != null:
-			plain += "\n" + _shader_code(include.code, file, seen)
-	return plain
-
-
-## "res://" inside an #include would read as a comment: its slashes are swapped out while comments are removed.
-func _hide_paths(code: String) -> String:
-	return RegEx.create_from_string("(#include\\s+\"\\w+:)//").sub(code, "$1\u0001", true)
+		push_warning("%s: no albedo texture among %s: it bakes as one colour" % [source.resource_path, MaterialReader.ALBEDO_TEXTURES])
 
 
 ## A surface with a cut-out: a plant's leaves, as against its wood.
 func _is_leaf(material: Material) -> bool:
 	if material is BaseMaterial3D:
 		return (material as BaseMaterial3D).transparency != BaseMaterial3D.TRANSPARENCY_DISABLED
-	return material is ShaderMaterial and _cuts_out((material as ShaderMaterial).shader)
+	return material is ShaderMaterial and MaterialReader.cuts_out((material as ShaderMaterial).shader)
 
 
 ## Leaves exported as blended (glTF's BLEND, the usual for scanned plants): drawn plainly they mix with whatever is

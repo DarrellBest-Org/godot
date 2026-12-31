@@ -24,6 +24,7 @@ from aaa_platform import (
     depth_of_field,
     foliage,
     glass,
+    hlod,
     impostors,
     motion_blur,
     posefit,
@@ -448,6 +449,19 @@ class Platform:
         default res://impostors/<model name>)."""
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size, shade_density)
+
+    def hlod(
+        self, cell: str, out: str | None = None, options: hlod.Options | None = None, force: bool = False
+    ) -> dict[str, Any]:
+        """Builds the far-off proxy of a world cell (hlod.py): its static meshes as one simplified mesh with one baked
+        material, and a manifest of what went in. An up-to-date proxy is left alone unless ``force``."""
+        return hlod.build(self.godot, cell, out, options, force)
+
+    def hlod_check(self, out: str) -> dict[str, Any]:
+        """Whether the proxy at ``out`` (its res:// prefix) is up to date, and why not. Reads files only."""
+        report = hlod.check(self.settings, out)
+        report.pop("manifest", None)
+        return report
 
     def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and

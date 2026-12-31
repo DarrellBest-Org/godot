@@ -8,6 +8,7 @@ extends SceneTree
 ## so the caller can tell which assets nothing references. Prints one line:
 ## BUILD DEPENDENCIES {"scanned": n, "missing": [...], "load_failed": [...], "used": [...]}.
 
+const ResourcePaths := preload("resource_paths.gd")
 const CHECKED := ["tscn", "scn", "tres", "res", "gd", "gdshader", "material"]
 ## Files whose dependencies count as uses: the checked ones, plus a lightmap's data (it holds the baked texture).
 const USERS := ["tscn", "scn", "tres", "res", "gd", "gdshader", "material", "lmbake"]
@@ -25,7 +26,7 @@ func _initialize() -> void:
 	for file in files:
 		var broken := false
 		for dependency in ResourceLoader.get_dependencies(file):
-			var target := _dependency_path(dependency)
+			var target := ResourcePaths.of_dependency(dependency)
 			if target.is_empty() or not ResourceLoader.exists(target):
 				missing.append({"file": file, "dependency": dependency})
 				broken = true
@@ -40,7 +41,7 @@ func _initialize() -> void:
 	var used := {}
 	for file in users:
 		for dependency in ResourceLoader.get_dependencies(file):
-			var target := _dependency_path(dependency)
+			var target := ResourcePaths.of_dependency(dependency)
 			if not target.is_empty():
 				used[target] = true
 	# A used imported model uses its own textures: follow what each used file needs, to the end. A model nothing uses
@@ -48,7 +49,7 @@ func _initialize() -> void:
 	var queue: Array = used.keys()
 	while not queue.is_empty():
 		for dependency in ResourceLoader.get_dependencies(queue.pop_back()):
-			var target := _dependency_path(dependency)
+			var target := ResourcePaths.of_dependency(dependency)
 			if not target.is_empty() and not used.has(target):
 				used[target] = true
 				queue.append(target)
@@ -62,19 +63,6 @@ func _initialize() -> void:
 ## reparsed (Godot refuses to reload a script while instances exist, such as an autoload's).
 func _parses(script: Script) -> bool:
 	return script.can_instantiate() or script.reload() == OK
-
-
-## A dependency is "path", "uid://...::Type::path" or "uid://...": prefer the uid when it resolves, since the
-## path in a scene is only a hint once the file has a uid.
-func _dependency_path(dependency: String) -> String:
-	var parts := dependency.split("::")
-	var hinted := parts[parts.size() - 1]
-	if parts[0].begins_with("uid://"):
-		var id := ResourceUID.text_to_id(parts[0])
-		if id != ResourceUID.INVALID_ID and ResourceUID.has_id(id):
-			return ResourceUID.get_id_path(id)
-		return "" if hinted.begins_with("uid://") else hinted
-	return hinted
 
 
 func _collect(folder: String, into: Array[String], extensions: Array) -> void:

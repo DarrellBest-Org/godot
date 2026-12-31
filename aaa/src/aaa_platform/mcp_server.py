@@ -25,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from aaa_platform import physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
+from aaa_platform.hlod import Options as HlodOptions
 from aaa_platform.service import SKY_DAY, Platform
 from aaa_platform.world import Flight
 
@@ -325,6 +326,31 @@ async def bake_impostor(
     far level of detail. shade_density: for a tree, how fast light dies behind the first leaves of its crown
     (4 to 7, matched to the model by eye or measure). Needs a renderer. Default prefix: res://impostors/<model name>."""
     return await _call(lambda: platform().impostor(model, out, frames, frame_size, shade_density), _project_lock)
+
+
+@server.tool()
+async def build_hlod(
+    cell: str,
+    out: str | None = None,
+    max_error: float = 0.25,
+    texel: float = 0.25,
+    max_atlas: int = 2048,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Builds the far-off proxy of one world cell (res:// scene): its static meshes merged into one simplified mesh
+    with one material, everything baked into an atlas, so the cell is one draw. Writes <out>.tscn, .res, the textures
+    and <out>.json, a manifest with the SHA-256 of every file the cell depends on. Refuses a proxy that strays more than
+    max_error metres from the cell. Same input, same bytes; does nothing when up to date unless force. Headless, no GPU.
+    Nodes in the group aaa_no_hlod stay out. Default prefix: res://hlod/<cell name>."""
+    options = HlodOptions(max_error, texel, max_atlas)
+    return await _call(lambda: platform().hlod(cell, out, options, force), _project_lock)
+
+
+@server.tool()
+async def check_hlod(proxy: str) -> dict[str, Any]:
+    """Whether a cell's far-off proxy (the res:// prefix build_hlod wrote to) is up to date: ok, and the reasons if not
+    (a source changed or gone, an output edited or missing). Compares file hashes, does not start Godot."""
+    return await _call(lambda: platform().hlod_check(proxy), _project_lock)
 
 
 @server.tool()
