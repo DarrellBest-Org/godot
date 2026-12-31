@@ -8,6 +8,43 @@ and verification across branches. Link evidence for each revision from the PR. T
 a shared file and preserves the history after a merge. The [migration](https://github.com/DarrellBest-Org/godot/issues/361)
 links the original snapshot and the imported work.
 
+## 2026-12-31: normal maps are BC5 with plain mipmaps, encoded on the CPU everywhere
+
+All downloaded normal maps now share one setting: `compress/normal_map=2` (Disabled), `compress/channel_pack=1`
+(Optimized) and `process/channel_remap/blue=9` (Zero). Godot then builds plain mipmaps and still picks BC5, at the same 8 bits
+a texel. Its own normal map mode renormalises every mipmap: the slopes that averaging had flattened become steep again.
+`brown_mud_dry` no longer needs an exception (#532).
+
+Mean SSIM of the ten materials against Cycles, and the lowest material (always `brown_mud_dry`), in Godot 4.7.2 on llvmpipe with
+32 Cycles samples. 256 pixels a panel is what `aaa material-sheet` draws; 128 and 64 are the same surface two and four times as
+far away.
+
+| Mipmaps, BC5 encoder | Pixels | oblique | raking | overcast |
+|---|---|---|---|---|
+| renormalised, CPU (before) | 256 | 0.984, 0.969 | 0.976, 0.954 | 0.959, **0.894** |
+| renormalised, GPU | 256 | 0.985, 0.972 | 0.977, 0.958 | 0.960, 0.908 |
+| **plain, CPU (now)** | 256 | 0.983, 0.959 | 0.976, 0.955 | 0.963, 0.926 |
+| plain, GPU | 256 | 0.983, 0.954 | 0.976, 0.952 | 0.963, 0.928 |
+| renormalised, CPU (before) | 128 | 0.981, 0.953 | 0.968, 0.918 | 0.961, 0.930 |
+| **plain, CPU (now)** | 128 | 0.981, 0.952 | 0.971, 0.939 | 0.963, 0.940 |
+| renormalised, CPU (before) | 64 | 0.974, 0.923 | 0.952, **0.873** | 0.961, 0.942 |
+| renormalised, GPU | 64 | 0.976, 0.930 | 0.958, **0.886** | 0.961, 0.943 |
+| **plain, CPU (now)** | 64 | 0.974, 0.930 | 0.961, 0.920 | 0.961, 0.942 |
+
+Price: up to 0.010 under the oblique sun for `brown_mud_dry` close by, 0.001 on average.
+
+`compress_with_gpu` is off in `project.godot`. Godot's GPU encoder is the more exact one, but it only runs where Godot draws,
+so an editor and the headless `aaa import` wrote different files. Now they are the same byte for byte. With plain mipmaps the
+better encoder is worth 0.005 at most in any mean, at any of the three sizes. Price: an editor compresses HDR textures on the CPU too, 14 s for the
+pool's lightmap after a bake on 4 cores, as every `aaa import` already did.
+
+Rejected:
+
+- `aaa import` with a renderer where there is one: the files would depend on the machine.
+- Lost slope into roughness (`roughness/mode` with `src_normal`): 0.001 or less in any mean at 256 and 128 pixels, 0.0015 at 64,
+  for a second setting on every `arm` map. The most any panel gained is 0.012 (`brown_mud_dry`, oblique, 64).
+- High quality (BPTC) with plain mipmaps: 0.954 instead of 0.976 under the raking sun, and slower to import.
+
 ## 2026-12-31: Poly Haven maps are imported in high quality, normal maps are not
 
 Every downloaded map but the normal maps has `compress/high_quality=true` (BPTC, 8 bits a texel) in its tracked `.import`,
@@ -20,10 +57,8 @@ the 4 GB a scene may take (G5). Importing the 129 maps takes 514 instead of 19 s
 BPTC on the CPU only. A first `aaa import` took over 15 minutes on a busy 4-core machine, so it may now take 40 instead of 15.
 
 Normal maps keep BC5, which already takes 8 bits a texel. High quality made 9 of 10 materials worse in both sunlit
-panels (mean SSIM 0.984 to 0.981 and 0.976 to 0.969) and gained 0.001 under the even sky. The exception is
-`brown_mud_dry`: its overcast panel scores 0.897 with BC5 and 0.908 in high quality, so it alone has it, at 0.006 to 0.007 less
-in the sun. Two steps of the import cost that panel, not BC5 itself: Godot renormalises the mipmaps of normal maps (0.931
-to 0.911), and a headless import encodes with a fast CPU encoder (0.911 to 0.897). #532 is about both.
+panels (mean SSIM 0.984 to 0.981 and 0.976 to 0.969) and gained 0.001 under the even sky. How they are imported is the entry
+above.
 
 Rejected: high quality as the project's default for textures (it would reach every normal map and 2D picture), and
 uncompressed maps (32 bits a texel).

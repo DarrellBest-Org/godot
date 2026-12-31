@@ -62,6 +62,8 @@ rendering_device/driver.windows="vulkan"
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
 reflections/reflection_atlas/reflection_size=512
 textures/default_filters/anisotropic_filtering_level=4
+; The GPU encoder is only there when Godot draws. Off, an editor and the headless `aaa import` write the same files (#532).
+textures/vram_compression/compress_with_gpu=false
 anti_aliasing/quality/msaa_3d=1
 environment/volumetric_fog/volume_size=96
 environment/volumetric_fog/volume_depth=96

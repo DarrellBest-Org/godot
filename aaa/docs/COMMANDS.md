@@ -1380,21 +1380,21 @@ that would pass, the panel is `cannot_tell`. A sheet of fewer than ten materials
 
 | SSIM against Cycles: imported (uncompressed) | oblique | raking | overcast | lowest with Godot's default import |
 |---|---|---|---|---|
-| `brown_mud_dry` | 0.963 (0.960) | 0.947 (0.959) | 0.908 (0.936) | 0.856 |
-| `cobblestone_floor_08` | 0.982 (0.990) | 0.963 (0.978) | 0.957 (0.966) | 0.879 |
+| `brown_mud_dry` | 0.959 (0.960) | 0.955 (0.959) | 0.929 (0.936) | 0.856 |
+| `cobblestone_floor_08` | 0.982 (0.990) | 0.966 (0.978) | 0.958 (0.966) | 0.879 |
 | `concrete_floor_worn_001` | 0.987 (0.994) | 0.986 (0.995) | 0.982 (0.987) | 0.894 |
 | `concrete_wall_007` | 0.989 (0.997) | 0.982 (0.994) | 0.984 (0.992) | 0.884 |
 | `green_metal_rust` | 0.989 (0.997) | 0.987 (0.996) | 0.983 (0.987) | 0.885 |
-| `painted_plaster_wall` | 0.989 (0.997) | 0.980 (0.985) | 0.983 (0.991) | 0.879 |
-| `red_brick_03` | 0.982 (0.989) | 0.977 (0.986) | 0.951 (0.973) | 0.893 |
+| `painted_plaster_wall` | 0.989 (0.997) | 0.979 (0.985) | 0.983 (0.991) | 0.879 |
+| `red_brick_03` | 0.981 (0.989) | 0.978 (0.986) | 0.962 (0.973) | 0.893 |
 | `rough_wood` | 0.980 (0.983) | 0.972 (0.976) | 0.961 (0.966) | 0.913 |
 | `rust_coarse_01` | 0.987 (0.996) | 0.984 (0.994) | 0.984 (0.994) | 0.927 |
 | `white_plaster_02` | 0.989 (0.996) | 0.976 (0.980) | 0.988 (0.995) | 0.913 |
 
 All ten pass `shading` since the Poly Haven maps are imported with `compress/high_quality` (BPTC); with Godot's default, seven
 failed (`docs/images/material-import-before-after.jpg`). `tests/test_assets.py` fails if a downloaded map loses the setting.
-Normal maps keep the default, except `brown_mud_dry`'s: see DECISIONS.md, 2026-12-31, for that and for the cost in memory and
-import time. A material whose maps show little in the usual patch can name another (`"region": [u, v]`, its upper left
+Normal maps are BC5 with plain mipmaps, all with the same three settings: see DECISIONS.md, 2026-12-31, for those and for the
+cost in memory and import time. A material whose maps show little in the usual patch can name another (`"region": [u, v]`, its upper left
 corner), as `green_metal_rust` does: its control scored 0.915 in the usual one and now scores 0.884 or less.
 
 `--cost` times one full 2560x1440 surface with its maps alone and with the five layers `StandardMaterial3D` has for this
