@@ -4469,6 +4469,7 @@ scatter_seed = 41
 width_range = Vector2(1.2, 2.2)
 spacing = 2.5
 min_face_area = 0.72
+avoid_seams = false
 
 [node name="wall_cracks" type="Node3D" parent="Decals" unique_id=682214654]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
@@ -4481,6 +4482,7 @@ width_range = Vector2(0.6, 1.4)
 spacing = 1.5
 min_face_area = 0.18
 upright = false
+avoid_seams = false
 
 [node name="floor_cracks" type="Node3D" parent="Decals" unique_id=830767615]
 script = ExtResource("165_aikka")
@@ -4494,6 +4496,7 @@ width_range = Vector2(0.8, 1.8)
 spacing = 1.5
 min_face_area = 0.32
 upright = false
+avoid_seams = false
 
 [node name="Vines" type="Node3D" parent="." unique_id=245087272]
 script = ExtResource("173_kcveu")

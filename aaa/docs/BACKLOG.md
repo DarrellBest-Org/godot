@@ -396,3 +396,8 @@ the pool. Pictures with ray tracing off must stay identical when only ray tracin
 - Small: the grown trees' bark is the nearest Poly Haven scan, not the species' own.
 - Small: the ground cover and vines rebuild their MultiMeshes when a preset changes, a hitch in a settings screen (not timed).
 - Small: about 50 pipelines on HIGH still compile in the first frames, probably the mirrors' (no MSAA); not isolated.
+
+## Owed or small, from the decal seam check (R11)
+
+- Owed on the RTX 3080: `aaa decal-gate --cost` (1,000 decals at 1440p, 1 ms or less).
+- Small: the pool's scatters have `avoid_seams` off, to keep its approved pictures. One crack at `seam_entrance_door` is cut and stretched. With the check on, 3 of the 10 stains find room: smaller stains, then new pictures.
