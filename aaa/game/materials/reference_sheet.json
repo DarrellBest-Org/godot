@@ -1,0 +1,14 @@
+{
+  "materials": [
+    {"id": "brown_mud_dry"},
+    {"id": "cobblestone_floor_08"},
+    {"id": "concrete_floor_worn_001"},
+    {"id": "concrete_wall_007"},
+    {"id": "green_metal_rust"},
+    {"id": "painted_plaster_wall"},
+    {"id": "red_brick_03"},
+    {"id": "rough_wood"},
+    {"id": "rust_coarse_01"},
+    {"id": "white_plaster_02"}
+  ]
+}

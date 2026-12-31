@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import physics_bench, process
+from aaa_platform import material_sheet, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -823,6 +823,31 @@ async def baseline_approve(run_id: str, views: list[str] | None = None, note: st
 async def baseline_list() -> dict[str, Any]:
     """The approved baselines: scene, profile, view, the run and revision they came from, the note."""
     return await _call(lambda: platform().baseline_list())
+
+
+@server.tool()
+async def check_material_sheet(
+    sheet: str = material_sheet.DEFAULT_SHEET,
+    panel: int = material_sheet.DEFAULT_PANEL,
+    samples: int = material_sheet.DEFAULT_SAMPLES,
+    limit: float = material_sheet.DEFAULT_LIMIT,
+    cost: bool = False,
+    rounds: int = 6,
+    seconds: float = 2.0,
+    limit_ms: float = material_sheet.DEFAULT_LIMIT_MS,
+    gpu: str = material_sheet.DEFAULT_GPU,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Scores the ten materials of `sheet` under three fixed lights by SSIM (R10, 0.90). `photo` compares each with a
+    licensed photo of the same surface and is cannot_tell without one; `shading` compares it with Blender Cycles on
+    the same maps, which checks the engine and not the maps. Another region of each material is the control.
+    cost=true also times five material layers against `limit_ms` on `gpu`; on any other GPU that part is
+    cannot_tell. View sheet.png. Needs a renderer and Blender."""
+    config = material_sheet.CostConfig(rounds, seconds, limit_ms, gpu) if cost else None
+    return await _call(
+        lambda: platform().material_sheet(sheet, panel=panel, samples=samples, limit=limit, cost=config, out=out),
+        _project_lock,
+    )
 
 
 @server.tool()

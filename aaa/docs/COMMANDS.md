@@ -71,6 +71,7 @@ review), 2 usage error or missing tool.
 | `aaa perf-gate [RUN ...] [--budget FILE] [--against RUN ...] [--no-baseline] [--repeats N] [--perf S] [--route [NAME]] [--scene res://...] [--quality Q] [--resolution WxH] [--headless] [--out DIR]` | Holds `--perf` runs (given, or N new ones; default 7 of 10 s) to the scene's budget and approved baseline; writes `report.txt`, `report.json` and `chart.png`. Exit 0 pass, 1 fail, 3 cannot tell, 2 refused or a mistake in the budget. See "Performance gate" |
 | `aaa perf-gate [RUN ...] --approve [--note TEXT]` | Makes the runs (given, or 10 new ones) the performance baseline of their scene and profile |
 | `aaa session REQUESTS.json [--keep-going]` | Starts a live run, sends control requests in order, stops it |
+| `aaa material-sheet [SHEET.json] [--panel PX] [--samples N] [--limit SSIM] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Scores ten materials under three fixed lights by SSIM (R10, 0.90): against photos, and against Blender Cycles. `--cost` also times five material layers on the GPU. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 100 s on llvmpipe. **Fails today**, see "Material sheet" |
 | `aaa compare REF CAND [--mode pixel\|look] [--mask M] [--align] [--threshold T] [--out DIR]` | Image comparison |
 | `aaa patch make OLD NEW OUT --key PRIV.pem [--from-version V] [--to-version V]` | Signed, checksummed binary delta patch (`*.aaapatch`) between two build directories using content-defined chunking (T18). See "Patches and add-on packs" |
 | `aaa patch apply PATCH BUILD --key PUB.pem [--dry-run]` | Verifies RSA-2048 signature, payload/chunk SHA-256 and source build digest, then crash-safely updates `BUILD` byte for byte |
@@ -153,6 +154,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
 | `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
+| `check_material_sheet` | service and CLI (`tests/test_material_sheet.py`), MCP wrapper against a fake | CLI `aaa material-sheet` too; see "Material sheet" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
 | `seam_test` | yes | CLI `aaa seams` too |
@@ -1357,6 +1359,48 @@ streaks; the film uses `grime_color`, not `wear_grime_color`.
 3. **Albedo range.** Checks linear luminance against `validate.py`'s bounds (`0.01`..`0.95`, and channels `<= 1.0`), reports the out-of-range pixel share, fails with `albedo_out_of_range` when that share exceeds `--max-clamp` (default `0.15`), and clamps out-of-range pixels into bounds while preserving hue (nudging 8-bit boundary rounding so every saved pixel validates cleanly).
 4. **Seamless tiling.** Crops an overlap band (~25 % of each side, kept a multiple of 4 for sides >= 32 px) in X and Y with one shared Efros & Freeman minimum-error boundary cut (periodic along the second pass). For albedo, height and roughness, a two-band split blends only low frequencies across the overlap band with a linear ramp while high frequencies keep the sharp cut, hiding large-area tone steps without blurring detail. Normals keep the sharp cut and are renormalised. Pass `--no-tile` to de-light and range-check without tiling.
 5. **Provenance.** Requires non-empty `--source` and `--author`, accepts only `CC0` and unrestricted `CC BY` (refusing SA, NC, ND and all other licences with `bad_licence`), and writes `<out>.json` beside the textures with `id`, `maps`, `resolution`, `format`, `source`, `author`, `licence` and `files`. Deterministic: identical inputs produce byte-identical outputs.
+
+## Material sheet (`aaa material-sheet`)
+
+Ten Poly Haven materials of the project (`game/materials/reference_sheet.json`), each drawn flat, straight on and at two
+texels a pixel under three fixed lights: `oblique` (sun 45 degrees above the surface), `raking` (20 degrees) and
+`overcast` (an even sky). Each panel gets an SSIM against two references that are reported apart:
+
+- **`photo`**, R10's bar. It needs a photograph of the *same patch of the same surface* under one of the lights. Poly
+  Haven publishes the maps and no such photograph, so all ten are `cannot_tell`. A photo of a similar surface is no use:
+  another region of the same material scores 0.01 to 0.85 here. To add one, crop and square it to the panel's region
+  (`regions.sheet` in the report), put it beside the sheet and add it to the material's entry. Only CC0 and CC BY are
+  taken. Its exposure is matched to the render, its colours are not.
+
+  `"photo": {"file": "brick.jpg", "light": "raking", "license": "CC BY 4.0", "author": "...", "source": "https://..."}`
+- **`shading`**: Cycles with the same maps and light. It tests the engine and the import, not whether the maps look real.
+
+`uncompressed_ssim` is the shading score with the maps as downloaded. `control_ssim` is another region of the material: if
+that would pass, the panel is `cannot_tell`. A sheet of fewer than ten materials can fail but not pass.
+
+| SSIM against Cycles: imported (uncompressed) | oblique | raking | overcast | |
+|---|---|---|---|---|
+| `brown_mud_dry` | 0.953 (0.960) | 0.946 (0.959) | **0.856** (0.936) | fail |
+| `cobblestone_floor_08` | 0.938 (0.990) | 0.936 (0.978) | **0.879** (0.966) | fail |
+| `concrete_floor_worn_001` | 0.903 (0.994) | **0.894** (0.995) | **0.8998** (0.987) | fail |
+| `concrete_wall_007` | 0.919 (0.997) | 0.909 (0.994) | **0.884** (0.992) | fail |
+| `green_metal_rust` | **0.8998** (0.996) | **0.885** (0.996) | 0.916 (0.987) | fail |
+| `painted_plaster_wall` | 0.928 (0.997) | 0.940 (0.985) | **0.879** (0.991) | fail |
+| `red_brick_03` | 0.950 (0.989) | 0.950 (0.986) | **0.893** (0.973) | fail |
+| `rough_wood` | 0.946 (0.983) | 0.951 (0.976) | 0.913 (0.966) | pass |
+| `rust_coarse_01` | 0.938 (0.996) | 0.930 (0.994) | 0.927 (0.994) | pass |
+| `white_plaster_02` | 0.927 (0.996) | 0.934 (0.980) | 0.913 (0.995) | pass |
+
+So the shading is right and the import is not good enough: every panel passes with uncompressed maps, and the default VRAM
+compression takes seven materials below the bar (`docs/images/material-sheet-compression.jpg`). Imported once with
+`compress/high_quality` (BPTC, twice the memory for the colour and `arm` maps), all 30 panels scored 0.908 or more. The
+control of `green_metal_rust` then rises to 0.915, so that smooth surface will need a region with more in it.
+
+`--cost` times one full 2560x1440 surface with its maps alone and with the five layers `StandardMaterial3D` has for this
+(detail, clearcoat, rim, anisotropy, subsurface; Godot has no thin film, and `rim` stands in for sheen). It has its own
+status under `cost`. Only a complete run on an RTX 3080 (`--gpu`, not its Ti or laptop versions) in which every layer shows
+in the picture can pass or fail 0.5 ms. On Linux Godot reads the driver's name and version with `lspci` and `modinfo`,
+and without them there is no verdict. Read `cost.status`, not the exit code, while the sheet fails.
 
 ## Displacement (`pom.gdshaderinc`)
 

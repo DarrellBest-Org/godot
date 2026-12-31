@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, physics_bench, process
+from aaa_platform import __version__, material_sheet, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
@@ -677,6 +677,22 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--headless", action="store_true", help="no rendering: the main thread's work and load time only")
     gate.add_argument("--out", help="folder for the report and chart (default: artifacts/perf_gate/<last run>)")
 
+    sheet = commands.add_parser(
+        "material-sheet",
+        help="score ten materials under fixed lights by SSIM, against photos and against Cycles (R10), and time five "
+        "layers (--cost): exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    sheet.add_argument("sheet", nargs="?", default=material_sheet.DEFAULT_SHEET, help="JSON list of the materials")
+    sheet.add_argument("--panel", type=int, default=material_sheet.DEFAULT_PANEL, help="pixels a side")
+    sheet.add_argument("--samples", type=int, default=material_sheet.DEFAULT_SAMPLES, help="Cycles samples a pixel")
+    sheet.add_argument("--limit", type=float, default=material_sheet.DEFAULT_LIMIT, help="lowest SSIM that passes")
+    sheet.add_argument("--cost", action="store_true", help="time five material layers too (needs a GPU)")
+    sheet.add_argument("--rounds", type=int, default=6, help="times each side is timed, in turn")
+    sheet.add_argument("--seconds", type=float, default=2.0, help="recording a side in each round")
+    sheet.add_argument("--limit-ms", type=float, default=material_sheet.DEFAULT_LIMIT_MS)
+    sheet.add_argument("--gpu", default=material_sheet.DEFAULT_GPU, help="the GPU the limit is for (its whole model)")
+    sheet.add_argument("--out", help="folder for the report (default: artifacts/material_sheet)")
+
     diff = commands.add_parser("compare", help="compare a render with a reference image")
     diff.add_argument("reference")
     diff.add_argument("candidate")
@@ -976,6 +992,11 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         )
         print("\n".join(report["report"]), file=sys.stderr)  # for a person; stdout stays one JSON object
         return report
+    if args.command == "material-sheet":
+        cost = material_sheet.CostConfig(args.rounds, args.seconds, args.limit_ms, args.gpu) if args.cost else None
+        return platform.material_sheet(
+            args.sheet, panel=args.panel, samples=args.samples, limit=args.limit, cost=cost, out=args.out
+        )
     if args.command == "fit-camera":
         run_id = platform.runs.start(quality=args.quality, resolution=args.resolution, scene=args.scene)["run_id"]
         return platform.fit_camera(
