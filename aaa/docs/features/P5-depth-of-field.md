@@ -1,8 +1,8 @@
 # P5 Depth of field
 
-**Rating: 67 / 100.** Goal: 100. Focus blur.
+**Rating: 65 / 100.** Goal: 100. Focus blur.
 
-**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool. 62 to 65 (2026-12-26): accumulated depth of field for recordings (`playtest --camera-samples N --camera-fstop F`), focused by the camera path's `focus` keys. On the pool's focus pull the picture moves per metre across the lens as a thin lens says, within the measurement's 20 px or so: 14 and 45 px for the duck's beak just in front of the focus (32), 217 to 219 px for the wall behind (216 at 3 m). 65 to 67 (2026-12-31): the edge criterion is met. All four edges of `aaa dof-edges` are within FLIP 0.10 of Cycles; the two blurred in front of the focus went from 0.120 and 0.124 to 0.078 and 0.075.
+**Rating basis:** Stock bokeh DOF; CONA's aim DOF is game code. Built `AaaDepthOfField` (thin-lens units, separate near and far layers, blades and cat-eye, autofocus): mean error vs a 256-render accumulation is about 40% to 85% lower than stock on five cases, no halo at depth edges, lamp light kept, off is bit-identical. No GPU numbers, 2x MSAA unchecked, not on in the pool. 62 to 65 (2026-12-26): accumulated depth of field for recordings (`playtest --camera-samples N --camera-fstop F`), focused by the camera path's `focus` keys. On the pool's focus pull the picture moves per metre across the lens as a thin lens says, within the measurement's 20 px or so: 14 and 45 px for the duck's beak just in front of the focus (32), 217 to 219 px for the wall behind (216 at 3 m). Not yet rated (2026-12-31), until it has run on the RTX 3080: on a software renderer all four edges of `aaa dof-edges` are within FLIP 0.10 of Cycles; the two blurred in front of the focus went from 0.120 and 0.124 to 0.078 and 0.075.
 
 ## What 100 looks like
 
@@ -40,7 +40,7 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 - **Edges against Cycles (2026-12-31):** `aaa dof-edges` passes both edges in focus before a blurred wall (FLIP 0.012 and
   0.050 at 720p) and both edges blurred in front of the focus (0.078 and 0.075, limit 0.10).
   What a near object hides is filled from the nearest visible background, found by jump flooding.
-- **Gap to 100:** PASS-MS is not measured (no GPU here). Rims of
+- **Gap to 100:** The edges and PASS-MS are not measured on a GPU (none here). Rims of
   small discs are soft; true sprites for the brightest lights would sharpen them. Under MSAA up to a fifth of a small
   lamp's light is lost at its rim. Accumulated recordings use a round, full-frame lens only (no blades or cat's eye). Transparent surfaces
   blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe).
