@@ -15,6 +15,7 @@ pytestmark = pytest.mark.anyio
 EXPECTED = {
     "doctor",
     "kit_export",
+    "kit_gate",
     "blender_script",
     "import_assets",
     "build_scene",

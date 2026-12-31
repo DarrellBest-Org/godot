@@ -100,6 +100,22 @@ async def kit_export(script: str, out: str, seed: int | None = None, blend: str 
 
 
 @server.tool()
+async def kit_gate(
+    manifest: str | None = None,
+    only: list[str] | None = None,
+    runs: int = 3,
+    jobs: int = 1,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Exports every Blender kit of a manifest (default blender/kits.json) `runs` times with its seed. Fails when a
+    file's sha256 differs between runs, a model is malformed, or `validate_assets` finds an error; `issues` say which
+    kit and file. `checks_passed` covers just the kits and runs asked for; `g7_acceptance` also needs every kit, three
+    runs and every model imported. `only` picks kits by name. All kits take about 25 minutes, the four
+    hall and pool kits one."""
+    return await _call(lambda: platform().kit_gate(manifest, only=only, runs=runs, jobs=jobs, out=out), _project_lock)
+
+
+@server.tool()
 async def blender_script(script: str, args: list[str] | None = None) -> dict[str, Any]:
     """Runs any Blender Python script headless with the given arguments."""
     return await _call(lambda: platform().blender_script(script, args), _project_lock)

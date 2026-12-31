@@ -42,6 +42,7 @@ from aaa_platform import body_bench as people_bench
 from aaa_platform import compare as image_compare
 from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
+from aaa_platform import kit_gate as kit_gates
 from aaa_platform import lipsync as audio_lipsync
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import patch as patch_tools
@@ -178,6 +179,20 @@ class Platform:
             seed=seed,
             blend=self._path(blend, write=True) if blend else None,
         )
+
+    def kit_gate(
+        self,
+        manifest: str | None = None,
+        *,
+        only: list[str] | None = None,
+        runs: int = kit_gates.DEFAULT_RUNS,
+        jobs: int = 1,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """Exports every kit of a manifest several times: byte-identical, sound models, clean under validate."""
+        path = self._path(manifest) if manifest else self.settings.root / "blender" / kit_gates.MANIFEST
+        folder = self._path(out, write=True) if out else None
+        return kit_gates.KitGate(self.settings, self.blender).run(path, folder, only=only, runs=runs, jobs=jobs)
 
     def blender_script(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
         return self.blender.run_script(self._script(script), args)

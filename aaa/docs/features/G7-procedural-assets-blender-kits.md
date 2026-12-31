@@ -4,7 +4,9 @@
 
 **Rating basis:** Five seeded kits (pool, rubble, and the civic hall's shell, gallery and props: 39 modules with real
 plaster thickness, broken rims, joints and rounded edges) on one shared library, byte-identical per seed, with
-triangle budgets and material slots checked by test. No LOD or UV checks and no rigged parts yet.
+triangle budgets and material slots checked by test. `aaa kit gate` exports every kit three times and fails on a
+changed byte, a malformed model or a validation error (both acceptance criteria below). No LOD or UV checks and no
+rigged parts yet.
 
 ## What 100 looks like
 
@@ -24,8 +26,8 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- Every kit export passes `aaa validate` (pytest).
-- Byte-identical across 3 runs (sha256).
+- Every kit export passes `aaa validate` (`aaa kit gate`; pytest runs it on the pool and hall kits).
+- Byte-identical across 3 runs (sha256, `aaa kit gate`).
 
 ## Evidence that proves it
 
