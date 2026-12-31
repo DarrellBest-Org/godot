@@ -74,6 +74,16 @@ This fork is public. Never post private game details, support logs, credentials 
    base SHA and any dependencies. Recheck for overlapping claims. Coordinate on the issue before touching
    shared files. After three days without commits, verify inactivity on the branch and PR, then record the
    stale claim and handoff before taking it over. Never erase another contributor’s history.
+   Always name the actual worker and the issue ID, planned proof and definition of done in this dated claim;
+   self-assign in addition only when the worker has a distinct, assignable GitHub identity. Do not impersonate or
+   assign another contributor. Choose one highest-impact unblocked, independently testable child issue, never an
+   entire roadmap umbrella. Record prerequisite issue IDs and concrete acceptance/evidence; split oversized work
+   before claiming. Reuse existing safe checkouts, sync before editing, keep unfinished dirty work untouched, and
+   isolate each change on its own branch or designated safe worktree. Check storage and avoid unnecessary duplicate
+   engine trees or assets; do not relax the fresh-clone quality gate below when it applies. Select the least expensive
+   capable model/reasoning level (Sol Medium for routine work, Sol High for difficult debugging, Astra High for
+   architecture/independent review, Astra Max only for exceptional difficulty or explicit owner direction). Stay within
+   approved budgets and the local-machine testing policy; no paid CI without owner authorization.
 3. **Keep a timeline.** Append a new comment for each meaningful change of scope, owner or status
    (claimed, in progress, blocked, handoff, in review, merged, verified or reopened). Keep earlier entries,
    including failed attempts. Name the blocker or decision, the relevant commit and the next step.
@@ -87,6 +97,11 @@ This fork is public. Never post private game details, support logs, credentials 
    Record the destination branch, merge SHA, verification result and remaining work, then release the claim.
    Keep the issue open for incomplete scope. Close only after verification and keep feature tracking active below 100.
    Reopen with a reproduction and the affected revision if the problem returns.
+   Give the owner a per-PR decision (including batches): exact reviewed head/base, actual matched evidence (images
+   or video for visuals/motion, measured cost for performance, and a playable sample where audio behavior changes),
+   what passed, skipped or failed, and why it was merged, held or sent back. Keep contributor-supplied evidence
+   distinct from independent checks. A new revision after fixes needs a new exact-revision receipt and independent
+   review; no bypass of required checks/protected merges. Close only after the merged destination revision is verified.
 
 The catalog records ratings. A change in capability must update the feature spec and rating basis,
 `aaa/docs/features/README.md` and the summary here. Keep hardware checks visible on the issue.
