@@ -42,6 +42,9 @@ def vertex_normals(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
 
 
+IRIS = 0.59  # cm, the radius of the iris in most people
+
+
 @dataclass
 class Head:
     vertices: np.ndarray
@@ -87,6 +90,14 @@ def load(folder: Path, seed: int, spread: float = 0.8, sex: str = "") -> Head:
     shapes = sorted(folder.glob("identity*.obj"))
     moves = np.array([_vertices(shape) - vertices for shape in shapes])
     return Head(mix(vertices, moves, seed, spread, sex), np.array(uvs, np.float64), faces, face_uvs)
+
+
+def iris(head: Head) -> float:
+    """Radius of the iris (cm) of somebody made up. A real eye opens two and a half irises wide, but irises hardly
+    differ between people, whatever their eyes: a wide eye shows more white, not a larger iris."""
+    corners = head.landmarks[[36, 39, 42, 45]]
+    usual = 0.2 * float(np.linalg.norm(corners[[0, 2]] - corners[[1, 3]], axis=1).mean())
+    return IRIS * (usual / IRIS) ** 0.3
 
 
 def eyeballs(head: Head) -> list[tuple[np.ndarray, float]]:

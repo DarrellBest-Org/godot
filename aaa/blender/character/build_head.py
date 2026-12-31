@@ -443,7 +443,7 @@ def main(argv: list[str]) -> None:
         bones.shape(head, who)
         ageing.age(head, who)
         head.vertices[: ict_face.SKIN_VERTICES] = fit_scan.close_lips(head.vertices)[: ict_face.SKIN_VERTICES]
-        expressions.rest_lids(options.kit, head)
+        expressions.rest_lids(options.kit, head, who)
         if options.neck:
             join = neck.Neck(options.neck, head)
             join.fit(head, skin_triangles(head))
@@ -473,9 +473,10 @@ def main(argv: list[str]) -> None:
     skin = bpy.data.objects["Skin"]
     bpy.data.objects["Teeth"].location.y += 0.006  # behind closed lips they must not show through the seam
     eyes = ict_face.eyeballs(head)
-    # The opening of a real eye is two and a half irises wide.
-    corners_ = head.landmarks[[36, 39, 42, 45]]
-    iris = 0.2 * float(np.linalg.norm(corners_[[0, 2]] - corners_[[1, 3]], axis=1).mean()) * IRIS_SIZE
+    iris = ict_face.iris(head)
+    if source is not None:  # the opening of a real eye is two and a half irises wide
+        corners_ = head.landmarks[[36, 39, 42, 45]]
+        iris = 0.2 * float(np.linalg.norm(corners_[[0, 2]] - corners_[[1, 3]], axis=1).mean()) * IRIS_SIZE
     for name, (centre, tip) in zip(("EyeL", "EyeR"), eyes, strict=True):
         add_eye(name, centre, tip, iris)
     if source is not None:
@@ -514,7 +515,9 @@ def main(argv: list[str]) -> None:
             maps["surface"], maps["normal"] = join.sheen(maps["surface"], maps["normal"], atlas.position)
         skins.append(groom.Skin(atlas, (maps["albedo"] / 255.0) ** 2.2, photo_hair))
         if source is None:
-            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, bare[:, 1].max(), who)
+            top = bare[:, 1].max()
+            maps["albedo"] = groom.shade_scalp(maps["albedo"], atlas, head.landmarks, top, who)
+            maps["surface"] = groom.dull_scalp(maps["surface"], atlas, head.landmarks, top, who)
         elif name == "body":
             maps["albedo"] = dim_under(maps["albedo"], atlas, garment[0])
         for kind, image in maps.items():
@@ -525,13 +528,14 @@ def main(argv: list[str]) -> None:
             else:
                 Image.fromarray(image).save(out / f"{name}_{kind}.png")
 
-    strands = groom.grow(skins[0], skins[1], head, who)
+    strands = groom.grow(skins[0], skins[1], head, who, join)
     for name, hair in strands.items():
         if join is not None:
-            stays = join.keeps(hair.points[:, 0])
-            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays])
+            stays = join.keeps(hair.held)
+            skin = None if hair.skin is None else hair.skin[stays]
+            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays], skin)
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
-        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.points[:, 0], parts))
+        groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts), groom.widths(who).get(name, 0.0))
     rig.write(out / "head.rig")
 
     bpy.ops.export_scene.gltf(
@@ -565,7 +569,12 @@ def main(argv: list[str]) -> None:
     }
     if source is None:
         sidecar["widths"] = groom.widths(who)
+        sidecar["taper"] = 0.7  # cut hair is nearly as thick at its ends: thinner, they let the light through
+        # Hair is darker and redder until sun and washing have bleached it. Grey hair has nothing to bleach.
+        sidecar["root_pigment"] = 1.1 * (1.0 - who.grey)
+        sidecar["roughness"] = 0.54  # as far as the scales of real hair spread its shine; smoother looks wet
         sidecar["scatter"] = groom.scatter(who)
+        sidecar["forward"] = 1.0  # soft light goes on through hair more than back: a gold edge with a lamp behind it
         sidecar["sclera_tint"] = person_skin.eye_white(who)
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
     if join is not None:

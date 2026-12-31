@@ -1,0 +1,8 @@
+{
+  "about": "Shaved over one ear; the rest long, thrown over to the other side and down past the eye.", "strands": 160, "points": 14, "width": 0.000120,
+  "areas": [
+    {"where": {"side": "right", "under": [[0, -20], [40, 16], [62, 26], [116, 24], [126, -60]]}, "blend": 0.3, "length": 0.3, "taper": false, "comb": {"down": 1, "back": 0.4}, "lift": 0.45, "volume": 0.2, "texture": {"like": "sleek", "pull": 0.05, "fray": 0.03}},
+    {"where": [{"area": "top", "round": [0, 135]}, {"side": "right", "round": [0, 135]}], "blend": 3, "length": {"top": 13.5, "front": 13.5, "sides": 12}, "comb": {"left": 1, "up": 0.5, "forward": 0.15}, "then": {"left": 1, "down": 0.5, "forward": 0.3}, "lift": 0.6, "volume": 3.4, "stiff": 0.6, "weight": 0.3, "taper": false, "texture": {"like": "choppy", "lock": 1.4, "pull": 0.6, "fray": 0.1, "ends": 0.3}},
+    {"length": {"top": 10, "sides": 8, "nape": 5}, "comb": {"crown": 1, "down": 0.8, "left": 0.3}, "lift": 0.55, "volume": 2.4, "weight": 0.35, "taper": false, "texture": {"like": "choppy", "lock": 1.1, "pull": 0.7, "fray": 0.12, "ends": 0.45}}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "about": "Swept back full over the ears into a low bun at the nape.", "strands": 112, "points": 16, "width": 0.000092, "over_edge": true, "tie": {"up": -36, "tail": 3, "bun": 2.7},
+  "areas": [
+    {"where": {"round": [62, 112], "up": [-70, -8]}, "blend": 2, "length": 3, "comb": {"tie": 0.3, "back": 0.6, "up": 1.2}, "then": {"tie": 1}, "lift": 0.05, "volume": 0.9, "stiff": 0.35, "taper": false, "texture": {"like": "sleek", "lock": 1.0, "pull": 0.5, "fray": 0.03}},
+    {"length": 3, "comb": {"tie": 1, "back": 1.2, "up": 0.5}, "then": {"tie": 1}, "lift": 0.3, "volume": 2.6, "stiff": 0.45, "taper": false, "texture": {"like": "sleek", "lock": 1.4, "pull": 0.4, "fray": 0.12}}
+  ]
+}
