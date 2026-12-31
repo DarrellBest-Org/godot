@@ -5,20 +5,24 @@ extends SceneTree
 ##
 ## (Needs a renderer.) dolly.json: {"size": [w, h], "backdrop", "backdrop_size", "backdrop_z", "sky", "panes" as in
 ## glass_check.gd, "fov": degrees, "from": [x, y, z], "to": [x, y, z], "frames": N,
+## "aim": [x, y, z]   optional: the camera turns to keep looking at this point,
+## "sorter": true     optional: AaaGlassSorter sorts the panes instead of Godot,
 ## "swap": {"frame": F, "panes": [a, b]}   optional: from frame F on, a and b change places in the drawing order}
 ##
 ## A pop is the change that a new drawing order makes to one frame, so each frame is drawn twice from the same camera:
-## as Godot sorts it, and in the order of the frame before (held by the materials' render_priority, which outranks
+## as it is sorted, and in the order of the frame before (held by the materials' render_priority, which outranks
 ## depth). Motion is the same in both, so any difference is the pop itself. Writes <frame>.f32 and <frame>_held.f32
 ## (rows of linear RGB 32-bit floats). Where the order is new, <frame>_pinned.f32 is the new order held by priority:
 ## it must equal <frame>.f32, or the order worked out here is not the one Godot draws.
-## Prints "BUILD GLASSDOLLY {json}": "changes", the frames whose order differs from the frame before.
+## Prints "BUILD GLASSDOLLY {json}": "changes", the frames whose order differs from the frame before, and
+## "orders", every frame's pane numbers, farthest first.
 
 const Check := preload("res://addons/aaa_render/glass_check.gd")
 
 var _viewport: SubViewport
 var _camera: Camera3D
 var _panes: Array[MeshInstance3D] = []
+var _sorter: AaaGlassSorter
 
 
 func _initialize() -> void:
@@ -38,11 +42,14 @@ func _run() -> void:
 	var to := _vector(config["to"])
 	var frames := int(config["frames"])
 	var changes: Array[int] = []
+	var orders := []
 	var before: Array[int] = []
 	for i in frames:
 		_camera.position = from.lerp(to, float(i) / float(frames - 1))
 		var swapped: bool = config.has("swap") and i >= int(config["swap"]["frame"])
-		var order := _by_distance()
+		if config.has("aim"):
+			_camera.look_at(_vector(config["aim"]))
+		var order := _by_distance() if _sorter == null else _by_sorter()
 		if swapped:
 			_swap(order, config["swap"]["panes"])
 		if i == 0:
@@ -57,7 +64,9 @@ func _run() -> void:
 			_hold(order)
 			await _draw(args[0].path_join("%d_pinned.f32" % i))
 		before = order
-	print("BUILD GLASSDOLLY " + JSON.stringify({"frames": frames, "panes": _panes.size(), "changes": changes}))
+		orders.append(order)
+	print("BUILD GLASSDOLLY " + JSON.stringify({"frames": frames, "panes": _panes.size(), "changes": changes,
+			"orders": orders}))
 	quit(0)
 
 
@@ -77,6 +86,9 @@ func _build(config: Dictionary) -> void:
 	_camera.fov = config["fov"]
 	_viewport.add_child(_camera)
 	root.add_child(_viewport)
+	if config.get("sorter", false):
+		_sorter = AaaGlassSorter.new()
+		_viewport.add_child(_sorter)
 
 
 ## Pane numbers, farthest first, as Godot's perspective cameras sort them: by the distance to each one's centre.
@@ -86,6 +98,14 @@ func _by_distance() -> Array[int]:
 	var eye := _camera.position
 	order.sort_custom(func(a: int, b: int) -> bool:
 		return eye.distance_squared_to(_panes[a].position) > eye.distance_squared_to(_panes[b].position))
+	return order
+
+
+func _by_sorter() -> Array[int]:
+	_sorter.sort_now()
+	var order: Array[int] = []
+	for pane in _sorter.order():
+		order.append(_panes.find(pane))
 	return order
 
 

@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from aaa_platform import process
 from aaa_platform.blender import Blender
 from aaa_platform.config import Settings
 from aaa_platform.service import Platform
@@ -278,9 +279,10 @@ DOLLY_FRAMES = 30
 POP_LEVELS = 2
 
 
-def _layers(gap: float) -> list[dict[str, Any]]:
+def _layers(gap: float, yaw: float = 0.0) -> list[dict[str, Any]]:
     """50 clear tinted panes, 0.9 m square: five layers `gap` metres apart, each two rows of five, every other layer
-    set half a pane sideways so that each pane overlaps its neighbours in front and behind."""
+    set half a pane sideways so that each pane overlaps its neighbours in front and behind. Neighbours in a row turn by
+    `yaw` degrees in opposite directions."""
     tints = [[0.55, 0.9, 0.7], [0.9, 0.7, 0.5], [0.6, 0.75, 0.95], [0.85, 0.85, 0.85], [0.9, 0.6, 0.65]]
     pitch = 0.95
     panes = []
@@ -291,16 +293,43 @@ def _layers(gap: float) -> list[dict[str, Any]]:
                 params = {**CLEAR, "thickness": 0.006, "absorption_distance": 0.006, "absorption_color": colour}
                 x = (column - 2 + (0.25 if layer % 2 else -0.25)) * pitch
                 y = (row - 0.5) * pitch
-                panes.append({"kind": "glass", "x": x, "y": y, "z": -gap * layer, "size": 0.9, "params": params})
+                turn = yaw if (row + column) % 2 else -yaw
+                place = {"x": x, "y": y, "z": -gap * layer, "yaw": turn, "size": 0.9}
+                panes.append({"kind": "glass", **place, "params": params})
     return panes
 
 
-def _dolly(settings: Settings, folder: Path, gap: float, **extra: Any) -> dict[str, Any]:
+def _wrong_pairs(panes: list[dict[str, Any]], order: list[int], eye: np.ndarray, toward: np.ndarray) -> int:
+    """Rays, of 64 x 36 through the frame, on which a pane is drawn after one that is nearer: the truth by geometry."""
+    ahead = toward / np.linalg.norm(toward)
+    right = np.cross(ahead, [0.0, 1.0, 0.0])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, ahead)
+    v, u = np.meshgrid(np.linspace(-1, 1, 36), np.linspace(-1, 1, 64), indexing="ij")
+    half = math.tan(math.radians(30.0))
+    rays = ahead + u[..., None] * half * DOLLY_SIZE[0] / DOLLY_SIZE[1] * right + v[..., None] * half * up
+    nearest = np.full(u.shape, np.inf)
+    wrong = np.zeros(u.shape, bool)
+    for i in order:
+        pane = panes[i]
+        a = math.radians(pane["yaw"])
+        along, normal = np.array([math.cos(a), 0.0, -math.sin(a)]), np.array([math.sin(a), 0.0, math.cos(a)])
+        centre = np.array([pane["x"], pane["y"], pane["z"]])
+        distance = ((centre - eye) @ normal) / (rays @ normal)
+        offset = eye + rays * distance[..., None] - centre
+        hit = (np.abs(offset @ along) < 0.45) & (np.abs(offset[..., 1]) < 0.45) & (distance > 0)
+        wrong |= hit & (distance > nearest)
+        nearest = np.where(hit, np.minimum(nearest, distance), nearest)
+    return int(wrong.sum())
+
+
+def _dolly(settings: Settings, folder: Path, gap: float, yaw: float = 0.0, **extra: Any) -> dict[str, Any]:
     """The camera slides 1.2 m past the panes and 0.3 m nearer in 30 frames (about 1.2 m/s at 30 fps). Returns the
-    pops by frame: the largest change in 8-bit levels, and the pixels over POP_LEVELS."""
+    pops by frame (the largest change in 8-bit levels, and the pixels over POP_LEVELS), and the rays that met panes
+    drawn in the wrong order, over all frames."""
     width, height = DOLLY_SIZE
     start, end = [-0.6, 0.15, 3.0], [0.6, 0.15, 2.7]
-    panes = _layers(gap)
+    panes = _layers(gap, yaw)
     for eye in (start, end):
         for pane in panes:
             reach = (eye[2] - pane["z"]) * math.tan(math.radians(30.0))
@@ -334,19 +363,25 @@ def _dolly(settings: Settings, folder: Path, gap: float, **extra: Any) -> dict[s
     for i in range(DOLLY_FRAMES):
         drawn, held = read(f"{i}"), read(f"{i}_held")
         if i in report["changes"]:
-            assert np.array_equal(drawn, read(f"{i}_pinned")), f"frame {i}: not the order Godot draws"
+            assert np.array_equal(drawn, read(f"{i}_pinned")), f"frame {i}: not the order drawn"
         else:
-            assert np.array_equal(drawn, held), f"frame {i}: Godot changed the order unseen"
+            assert np.array_equal(drawn, held), f"frame {i}: the order changed unseen"
         change = np.abs(levels(drawn) - levels(held)).max(axis=2)
         if change.max() > POP_LEVELS:
             pops[i] = {"levels": int(change.max()), "pixels": int((change > POP_LEVELS).sum())}
-    print(json.dumps({"gap": gap, "order_changes": len(report["changes"]), "pops": pops}))
+    wrong = 0
+    for i, order in enumerate(report["orders"]):
+        eye = np.array(start) + (np.array(end) - np.array(start)) * i / (DOLLY_FRAMES - 1)
+        toward = np.array(extra["aim"]) - eye if "aim" in extra else np.array([0.0, 0.0, -1.0])
+        wrong += _wrong_pairs(panes, order, eye, toward)
+    changes = len(report["changes"])
+    print(json.dumps({"gap": gap, "yaw": yaw, **extra, "order_changes": changes, "wrong_rays": wrong, "pops": pops}))
     if pops and (keep := os.environ.get("AAA_GLASS_OUT")):
         worst = max(pops, key=lambda i: pops[i]["pixels"])
         drawn, held = levels(read(f"{worst}")), levels(read(f"{worst}_held"))
         sheet = np.concatenate([held, drawn, np.clip(np.abs(drawn - held) * 5, 0, 255)])
         Image.fromarray(sheet.astype(np.uint8)).save(Path(keep) / f"pop_{gap}_held_drawn_change_x5.png")
-    return {"changes": report["changes"], "pops": pops}
+    return {"changes": report["changes"], "pops": pops, "wrong_rays": wrong}
 
 
 @pytest.mark.godot
@@ -363,12 +398,43 @@ def test_the_pop_counter_sees_only_a_seeded_swap(settings: Settings, tmp_path: P
 @pytest.mark.godot
 @pytest.mark.render
 def test_no_sorting_pops_past_fifty_panes(settings: Settings, tmp_path: Path) -> None:
-    """R17's criterion: 0 pops in a 50-pane window test over a dolly, here with layers 0.3 m apart. Godot sorts by the
-    distance to each pane's centre, which puts overlapping panes in the wrong order when they are off to the side.
-    The checks inside _dolly fail the test as usual; only the count itself is an expected failure."""
-    result = _dolly(settings, tmp_path, 0.3)
-    if result["pops"]:
-        pytest.xfail(f"{len(result['pops'])} sorting pops, R17 asks for 0; Godot sorts by distance to the centre")
+    """R17's criterion: 0 pops in a 50-pane window test over a dolly, with layers 0.3 m apart. Godot's own sorting
+    pops there; AaaGlassSorter must not, and must draw every overlap in its true order (a wrong order that never
+    changed would not pop either)."""
+    for name in ("godot", "sorter"):
+        (tmp_path / name).mkdir()
+    plain = _dolly(settings, tmp_path / "godot", 0.3)
+    assert plain["pops"] and plain["wrong_rays"], "Godot sorts this right by itself now: is the sorter still needed?"
+    result = _dolly(settings, tmp_path / "sorter", 0.3, sorter=True)
+    assert not result["pops"] and result["wrong_rays"] == 0, result
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("aim", [[0.0, 0.0, -0.6], [0.3, -1.2, -0.6]], ids=["turning", "looking_down"])
+def test_no_sorting_pops_past_turned_panes(settings: Settings, tmp_path: Path, aim: list[float]) -> None:
+    """Panes at 15 degrees either way, whose own planes cut through their neighbours, and a camera that turns."""
+    result = _dolly(settings, tmp_path, 0.3, yaw=15.0, sorter=True, aim=aim)
+    assert not result["pops"] and result["wrong_rays"] == 0, result
+
+
+@pytest.mark.godot
+def test_the_sorter_follows_the_scene_and_gives_the_offsets_back(settings: Settings) -> None:
+    script = Path(__file__).parent / "gdscripts" / "glass_sorter_life.gd"
+    command = [str(settings.require_godot()), "--headless", "--path", str(settings.require_project())]
+    run = process.run([*command, "--script", str(script)], timeout=120)
+    marker = "BUILD GLASSSORTER "
+    assert json.loads(run.lines_with(marker)[0][len(marker) :]) == {
+        "order": [2, 1, 0],
+        "keys_fall": True,
+        "plain_offset": 0.5,
+        "orthographic_offsets": [0.25, 0.0, 0.0],
+        "order_from_behind": [0, 1, 2],
+        "after_free": [0, 1],
+        "after_adding": [0, 1, 2],
+        "offsets_given_back": [0.25, 0.0, 0.0],
+    }, run.output[-2000:]
+    assert "SCRIPT ERROR" not in run.output, run.output[-2000:]
 
 
 def _checkers(folder: Path) -> str:

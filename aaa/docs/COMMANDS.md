@@ -1565,24 +1565,38 @@ The Cycles frames come from `blender/glass_reference.py`, a real slab with the s
 keeps the side by side (bare, ours, Cycles). Pictures: `docs/images/glass-vs-cycles.jpg`, `docs/images/glass-slice.jpg`
 (old materials left, new right).
 
-Sorting pops (`addons/aaa_render/glass_dolly_check.gd`, same test file): the camera slides 1.2 m past 50 overlapping
-tinted panes in five layers, 30 frames of 320 x 180. Each frame is drawn twice from the same camera, as Godot sorts it
-and in the drawing order of the frame before, so a difference is the pop alone and not motion. More than 2 of 255
-levels in any pixel counts. The order the script works out is checked against Godot's own picture in every frame.
+### Sorting overlapping panes (`AaaGlassSorter`)
 
-| Layers apart | Order changes | Pops | Worst |
-|---|---|---|---|
-| 0.6 m, two overlapping panes swapped at frame 15 (control) | 28 | 1, at frame 15 | 17 levels, 1,153 px |
-| 0.3 m | 29 | 5 (R17 asks for 0: an expected failure in the suite) | 33 levels (frame 2), 902 px (frame 15) |
+Godot sorts transparent surfaces by the distance from the camera to each centre, not by which is in front, so close
+panes seen off to the side mix in the wrong order and pop as the camera moves. `AaaGlassSorter`
+(`addons/aaa_render/glass_sorter.gd`) is a node that draws them in their true order. Put it under the panes' parent, or
+set `root`; call `refresh()` after adding glass. It finds a plane between every two panes and keeps the pane on the
+camera's side in front, through `sorting_offset`, which it gives back when removed. No engine change, and moving panes
+are followed. No kit or slice uses it yet.
 
-Picture (order before, order after, change x 5): `docs/images/glass-sorting-pop.png`.
+Check (`addons/aaa_render/glass_dolly_check.gd`, `tests/test_glass.py`): the camera slides 1.2 m past 50 overlapping
+tinted panes in five layers, 30 frames of 320 x 180. Each frame is drawn twice from the same camera, as sorted and in
+the drawing order of the frame before, so a difference is the pop alone and not motion. More than 2 of 255 levels in any
+pixel counts. Wrong rays are those, of 64 x 36 a frame, that meet panes drawn in the wrong order by geometry.
+
+| Layers apart | Sorted by | Order changes | Pops | Wrong rays |
+|---|---|---|---|---|
+| 0.3 m | Godot | 29 | 5, up to 33 levels and 902 px | 1,155 |
+| 0.3 m | `AaaGlassSorter` | 0 | 0 (R17 asks for 0) | 0 |
+| 0.3 m, panes turned 15 degrees either way, camera turning | `AaaGlassSorter` | 0 | 0 | 0 |
+| The same, camera also looking down | `AaaGlassSorter` | 8 | 0 | 0 |
+| 0.6 m, two panes swapped at frame 15 (control) | Godot, then the swap | 28 | 1, at frame 15 | not judged |
+
+The pop at 0.3 m under Godot's sorting (order before, order after, change x 5): `docs/images/glass-sorting-pop.png`.
+In script time, 50 panes took 0.45 ms a frame, 0.9 ms with one pane moving and 12 ms once at the start (cloud CPU,
+headless); the work grows with the square of the number of panes.
 
 Limits:
 
 - Two thick panes one behind the other double the hard edges of the picture, because each knows only the opaque scene
   (SSIM 0.53 against Cycles, worse than no pane). Thin panes are fine. `show_behind` 0 trades that for losing the pane behind.
-- Overlapping panes off to the side of a perspective camera can pop. Godot sorts them by the distance from the camera
-  to each centre, not by which is in front, so the order of two close layers flips as the camera slides past.
+- `AaaGlassSorter` serves one perspective camera. Panes that cut through each other or overlap in a ring can still pop,
+  and so can panes against other transparent things. A MultiMesh cannot be sorted inside.
 - Two deeply coloured panes one behind the other mix wrongly, since blending has one opacity for three channels:
   green behind amber gave (0.74, 0.26, -0.06) where the product of the two is (0.20, 0.18, 0.01).
 - Glass shows other transparent things (particles, alpha labels, decal cards) unrefracted. Use alpha scissor for print.
