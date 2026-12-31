@@ -3,16 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dmfl6a77el0uq"
-path.s3tc="res://.godot/imported/red_brick_03_diff_2k.jpg-09a24e61bd4088553bbc2b002b098aef.s3tc.ctex"
+path="res://.godot/imported/red_brick_03_diff_2k.jpg-09a24e61bd4088553bbc2b002b098aef.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
 source_file="res://assets/polyhaven/red_brick_03/red_brick_03_diff_2k.jpg"
-dest_files=["res://.godot/imported/red_brick_03_diff_2k.jpg-09a24e61bd4088553bbc2b002b098aef.s3tc.ctex"]
+dest_files=["res://.godot/imported/red_brick_03_diff_2k.jpg-09a24e61bd4088553bbc2b002b098aef.ctex"]
 
 [params]
 
