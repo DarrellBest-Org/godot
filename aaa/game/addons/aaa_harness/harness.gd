@@ -28,6 +28,7 @@ const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
 const CAMERA_CLEARANCE := 0.25  # metres a camera path keeps from collision geometry
 const RouteRunner := preload("res://addons/aaa_harness/route_runner.gd")
 const Explorer := preload("res://addons/aaa_harness/explorer.gd")
+const LightingToggles := preload("res://addons/aaa_harness/lighting_toggles.gd")
 const ControlServer := preload("res://addons/aaa_harness/control_server.gd")
 # Preloaded, not global class names: those exist only after an import has built the class cache, and an
 # autoload that fails to compile on a fresh clone leaves the game running with no harness.
@@ -36,6 +37,9 @@ const Values := preload("res://addons/aaa_core/values.gd")
 
 const VERSION := "0.1.0"
 const SETTLE_FRAMES := 12
+## An exposure this close to its target (stops) has settled; reads (of a frame or more each) before giving up on it.
+const EXPOSURE_SETTLED_STOPS := 0.02
+const EXPOSURE_SETTLE_READS := 300
 const MAX_EVENTS := 20000
 ## Names a test can use for pad controls (indices work too).
 const PAD_BUTTON_NAMES := {
@@ -70,8 +74,11 @@ var _started_usec := 0
 var _load_ms := 0.0
 var _first_frame_ms := 0.0
 var _control: ControlServer
+var _lighting: LightingToggles
+var _lighting_view: Dictionary = {}  # what begin_lighting_view changed: the camera and pause to go back to
 var _events: Array[Dictionary] = []
 var _events_dropped := 0
+var _engine_sha256 := ""
 
 
 ## True when a test is driving the game: the player then accepts synthetic mouse motion without capture.
@@ -442,23 +449,11 @@ func _step_route_and_perf() -> Array[Dictionary]:
 		# From process start (the engine's clock) to the first frame drawn with the scene loaded; load_ms counts from
 		# the harness's start and holds its warm-up frames.
 		summary["first_frame_ms"] = _first_frame_ms
-		summary["conditions"] = {
-			"during": summary["during"], "route": _args.get("route", ""), "seconds": float(_args["perf"]),
-			"spot": _args.get("spot", ""), "overrides": _overrides,
-			"vsync": can_capture() and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
-			"max_fps": Engine.max_fps,
-		}
+		summary["conditions"] = _perf_conditions(summary["during"], float(_args["perf"]))
 		if _args.has("route"):
 			summary["conditions"]["route_actual"] = steps[0].get("route", "")
 			summary["conditions"]["route_ok"] = steps[0]["ok"]
-		var run := describe_run()
-		run["display_server"] = DisplayServer.get_name()
-		run["rendering_driver"] = RenderingServer.get_current_rendering_driver_name()
-		if can_capture():
-			# Driver probing and hashing can block. The recorder has stopped and its samples are final.
-			run["hardware"]["gpu_driver"] = Array(OS.get_video_adapter_driver_info())
-			run["engine_sha256"] = FileAccess.get_sha256(OS.get_executable_path())
-		write_json("perf.json", {"run": run, "perf": summary})
+		write_perf_receipt("perf.json", summary)
 		summary.erase("samples")
 		var frame: Dictionary = summary["frame_ms"]
 		print("PERF frames=%d median_ms=%.2f p95_ms=%.2f max_ms=%.2f gpu_median_ms=%.2f load_ms=%d" % [
@@ -466,6 +461,45 @@ func _step_route_and_perf() -> Array[Dictionary]:
 			(summary["render_gpu_ms"] as Dictionary).get("median", 0.0), int(_load_ms)])
 		steps.append(summary)
 	return steps
+
+
+## Records `seconds` of the current view into a receipt that `aaa perf-receipt` can check, as an idle `--perf` run does.
+func record_perf_receipt(relative_path: String, seconds: float) -> Dictionary:
+	if safe_path(relative_path).is_empty():
+		return {"error": "path must stay inside the artifacts directory: %s" % relative_path}
+	var recorder := PerfRecorder.new()
+	await recorder.record(get_tree(), get_viewport(), seconds)
+	var summary := recorder.summary(true)
+	summary["ok"] = summary["frames"] > 0
+	summary["during"] = "idle"
+	summary["conditions"] = _perf_conditions("idle", seconds)
+	write_perf_receipt(relative_path, summary)
+	summary.erase("samples")
+	summary["path"] = safe_path(relative_path)
+	return summary
+
+
+func _perf_conditions(during: String, seconds: float) -> Dictionary:
+	return {
+		"during": during, "route": _args.get("route", ""), "seconds": seconds,
+		"spot": _args.get("spot", ""), "overrides": _overrides,
+		"vsync": can_capture() and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
+		"max_fps": Engine.max_fps,
+	}
+
+
+## Writes a finished recording with the engine, GPU and driver it came from.
+func write_perf_receipt(relative_path: String, summary: Dictionary) -> void:
+	var run := describe_run()
+	run["display_server"] = DisplayServer.get_name()
+	run["rendering_driver"] = RenderingServer.get_current_rendering_driver_name()
+	if can_capture():
+		# Driver probing and hashing can block. The recorder has stopped and its samples are final.
+		run["hardware"]["gpu_driver"] = Array(OS.get_video_adapter_driver_info())
+		if _engine_sha256.is_empty():
+			_engine_sha256 = FileAccess.get_sha256(OS.get_executable_path())
+		run["engine_sha256"] = _engine_sha256
+	write_json(relative_path, {"run": run, "perf": summary})
 
 
 func _step_explore() -> Dictionary:
@@ -1013,41 +1047,87 @@ func set_quality(preset: String) -> bool:
 	return true
 
 
-## The lighting A/B (Afterlight): "sky_only" takes the baked light away (every LightmapGI's data, kept to put back),
-## leaving the real-time lights and the sky; "baked" puts it back. Either way CameraAttributes auto exposure is turned
-## off on the world and on every camera, and every AaaAutoExposure is held where it is, so both frames share one
-## exposure. Reflection probes that update once are
-## re-rendered on each switch (see refresh_probes), or sky-only reflections would still show the bake. The `reset`
-## op (a scene reload) restores it all.
-## Returns the mode, the lightmaps switched and the exposure in use, or {"error": ...} for an unknown mode.
+## The lighting switches of this scene (see lighting_toggles.gd).
+func lighting() -> LightingToggles:
+	if _lighting == null:
+		_lighting = LightingToggles.new(get_viewport())
+	return _lighting
+
+
+## The lighting A/B: switches one feature of the manifest off or on. The exposure is held from the first call on, where
+## it is at that moment, so every frame of the A/B shares it. Reflection probes that update once are drawn again on each
+## switch (see refresh_probes), or their reflections would still show the light that is gone. restore_lighting() puts
+## all of it back.
+func switch_lighting(toggle: String, on: bool) -> Dictionary:
+	if not lighting().has_switch(toggle):
+		return {"error": "no lighting switch named '%s'" % toggle}
+	var held := lighting().hold_exposure(exposure_effects())
+	var changed := lighting().switch(toggle, on)
+	var world := get_viewport().find_world_3d()
+	var environment: Environment = world.environment if world != null else null
+	return {
+		"toggle": toggle, "on": on, "changed": changed, "auto_exposure_held": held, "probes_refreshed": refresh_probes(),
+		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
+	}
+
+
+## The bake's own A/B (Afterlight): "sky_only" switches the baked light off, leaving the real-time lights and the sky;
+## "baked" switches it back on. Returns the mode, the lightmaps in the scene and the exposure in use, or
+## {"error": ...} for an unknown mode.
 func set_lighting(mode: String) -> Dictionary:
 	if mode not in ["baked", "sky_only"]:
 		return {"error": "mode must be baked or sky_only, not '%s'" % mode}
-	var lightmaps := 0
-	for node in get_tree().root.find_children("*", "LightmapGI", true, false):
-		var lightmap := node as LightmapGI
-		if not lightmap.has_meta(&"aaa_baked_data"):
-			lightmap.set_meta(&"aaa_baked_data", lightmap.light_data)
-		lightmap.light_data = null if mode == "sky_only" else lightmap.get_meta(&"aaa_baked_data")
-		lightmaps += 1
-	var held := 0
-	for effect in exposure_effects():
-		effect.set(&"hold", true)
-		held += 1
-	var world := get_viewport().find_world_3d()
-	var environment: Environment = world.environment if world != null else null
-	var all_attributes: Array = [world.camera_attributes if world != null else null]
-	for node in get_tree().root.find_children("*", "Camera3D", true, false):  # view cameras too: capture uses them
-		all_attributes.append((node as Camera3D).attributes)
-	for attributes: CameraAttributes in all_attributes:
-		if attributes != null and attributes.auto_exposure_enabled:
-			attributes.auto_exposure_enabled = false
-			held += 1
-	var probes := refresh_probes()
-	return {
-		"lighting": mode, "lightmaps": lightmaps, "auto_exposure_held": held, "probes_refreshed": probes,
-		"tonemap_exposure": environment.tonemap_exposure if environment != null else 1.0,
-	}
+	var result := switch_lighting("baked_light", mode == "baked")
+	result["lighting"] = mode
+	result["lightmaps"] = get_tree().root.find_children("*", "LightmapGI", true, false).size()
+	return result
+
+
+## Looks through one view until restore_lighting(), with the game paused so nothing moves between the two sides of an
+## A/B, and holds the exposure once it has settled there. Returns {"error": ...} without such a view.
+func begin_lighting_view(view_name: String) -> Dictionary:
+	if not can_capture():
+		return {"error": "no renderer: this run is headless"}
+	restore_lighting()
+	var camera := get_viewport().get_camera_3d()
+	var previous := camera
+	if not view_name.is_empty():
+		var named := views().filter(func(view: Camera3D) -> bool: return view.name == view_name)
+		if named.size() != 1:
+			return {"error": "%s named %s" % ["no view" if named.is_empty() else "%d views are" % named.size(), view_name]}
+		camera = named[0]
+	if camera == null:
+		return {"error": "no active camera"}
+	_lighting_view = {"camera": previous, "paused": get_tree().paused}
+	get_tree().paused = true
+	camera.make_current()
+	await wait_frames(SETTLE_FRAMES)
+	var effects: Array = []
+	var settled := false
+	for i in EXPOSURE_SETTLE_READS:
+		effects = await read_exposure()
+		settled = effects.all(_exposure_has_settled)
+		if settled:
+			break
+	var held := lighting().hold_exposure(exposure_effects())
+	return {"view": view_name, "auto_exposure_held": held, "exposure_settled": settled, "exposure": effects}
+
+
+## An effect that draws nothing in this view (not served) has nothing to settle.
+static func _exposure_has_settled(readout: Dictionary) -> bool:
+	var gap := float(readout.get("exposure_stops", 0.0)) - float(readout.get("target_stops", 0.0))
+	return not readout["served"] or absf(gap) < EXPOSURE_SETTLED_STOPS
+
+
+## Puts back every lighting switch, the exposure, and what begin_lighting_view changed. Returns the probes refreshed.
+func restore_lighting() -> int:
+	lighting().restore()
+	if not _lighting_view.is_empty():
+		if is_instance_valid(_lighting_view["camera"]):
+			(_lighting_view["camera"] as Camera3D).make_current()
+		get_tree().paused = _lighting_view["paused"]
+		_lighting_view = {}
+	return refresh_probes()
 
 
 ## Collected readouts of every AaaAutoExposure, each marked `served` (false: its viewport drew no frame in time, the

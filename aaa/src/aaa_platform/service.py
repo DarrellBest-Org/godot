@@ -66,6 +66,7 @@ from aaa_platform.godot import (
     new_run_id,
     require_lfs_files,
 )
+from aaa_platform.lighting_ab import LightingAB
 from aaa_platform.perf_gate import DEFAULT_BASELINE_REPEATS, DEFAULT_REPEATS, PerfGate, load_budget, validate_receipt
 from aaa_platform.validate import DEFAULT_MAX_TEXTURE, AssetValidator
 
@@ -1310,6 +1311,35 @@ class Platform:
         )
         runner = lighting_reference.LightingReference(self.godot, self.blender, self.settings.require_project())
         return runner.run(scene, view, destination, size, samples, grid, bake, keep_glass)
+
+    def lighting_ab(
+        self,
+        scene: str | None = None,
+        view: str = "",
+        *,
+        toggles: list[str] | None = None,
+        seconds: float = 3.0,
+        out: str | None = None,
+        quality: str = "medium",
+        resolution: tuple[int, int] = DEFAULT_RESOLUTION,
+    ) -> dict[str, Any]:
+        """One sheet of a view with each lighting feature on and off at one exposure, with its PASS-MS where the
+        run gives a valid native receipt (lighting_ab.py)."""
+        name = f"{Path(scene).stem if scene else 'main'}-{view or 'player'}"
+        destination = (
+            self._path(out, write=True)
+            if out
+            else self.settings.writable(self.settings.artifacts / "lighting_ab" / f"{name}-{new_run_id('ab')}")
+        )
+        return LightingAB(self.runs).run(
+            destination,
+            scene=scene,
+            view=view,
+            toggles=toggles,
+            seconds=seconds,
+            quality=quality,
+            resolution=resolution,
+        )
 
     # --- approved baselines ---------------------------------------------------------------------------------
 

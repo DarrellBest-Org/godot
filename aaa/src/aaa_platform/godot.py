@@ -64,6 +64,9 @@ RECORD_SECONDS = 3600.0
 # The most pre-roll frames a camera path may ask for at each cut (20 s at 30 frames a second).
 PREROLL_MAX = 600
 LENS_POINTS_MIN = 8  # fewer points on the lens are lopsided: 4 lie a quarter of its radius off centre
+# Per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second. No vsync: it
+# rounds every frame up to the screen's refresh, which hides a slowdown until a whole refresh is lost.
+GPU_PROFILE_ARGS = ["--gpu-profile", "--disable-vsync"]
 WARMUP_FRAMES = 30  # the harness's default --aaa-warmup
 
 
@@ -668,9 +671,7 @@ class Godot:
         args += overrides or []
         movie_folder = artifacts / "movie"
         movie = recording.movie_args(movie_folder, record_fps, camera_samples) if record_fps is not None else []
-        # Per-pass GPU timestamps (PASS-MS) for perf runs; they also print a "GPU PROFILE" block each second. No vsync:
-        # it rounds every frame up to the screen's refresh, which hides a slowdown until a whole refresh is lost.
-        timestamps = ["--gpu-profile", "--disable-vsync"] if perf_seconds is not None and not headless else []
+        timestamps = GPU_PROFILE_ARGS if perf_seconds is not None and not headless else []
         command = [*self._game_command(resolution, headless, scene), *movie, *timestamps, "--", *args]
         steps_limit = RUN_SECONDS if record_fps is None else RECORD_SECONDS * camera_samples
         steps_limit += (perf_seconds or 0.0) + (smoke_seconds or 0.0)  # a long soak is asked for, not a hang
@@ -962,9 +963,11 @@ class RunManager:
         overrides: list[str] | None = None,
         scene: str | None = None,
         spot: str | None = None,
+        gpu_profile: bool = False,
     ) -> dict[str, Any]:
         """Starts the game with its control port open. The port listens on 127.0.0.1 and every request must
-        carry this run's token (passed to the game in the environment, never on the command line)."""
+        carry this run's token (passed to the game in the environment, never on the command line).
+        ``gpu_profile``: with GPU timestamps, so `perf` requests report each pass's time (as ``--perf`` runs do)."""
         import secrets
         import socket
 
@@ -991,7 +994,8 @@ class RunManager:
             *([spot_arg(spot)] if spot is not None else []),
             *(overrides or []),
         ]
-        command = [*self.godot._game_command(resolution, headless, scene), "--", *args]
+        timestamps = GPU_PROFILE_ARGS if gpu_profile and not headless else []
+        command = [*self.godot._game_command(resolution, headless, scene), *timestamps, "--", *args]
         offscreen = self.settings.offscreen and not headless
         with (artifacts / "godot.log").open("w", encoding="utf-8") as log:  # the child keeps its own handle
             try:

@@ -32,6 +32,7 @@ EXPECTED = {
     "measure_loudness",
     "generate_lipsync",
     "render_lighting_reference",
+    "compare_lighting",
     "make_graffiti_decal",
     "make_leaf_texture",
     "grow_tree",

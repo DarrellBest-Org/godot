@@ -83,6 +83,9 @@ USAGE_CODES = {
     "bad_report_id",
     "no_report",
     "bad_symbols",
+    "bad_toggle",
+    "no_view",
+    "nothing_to_compare",
 }
 
 
@@ -487,6 +490,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ref.add_argument("--keep-glass", action="store_true", help="keep stained glass and its coloured light in both")
 
+    ab = commands.add_parser(
+        "lighting-ab", help="one sheet of a view with each lighting feature on and off, and its PASS-MS"
+    )
+    ab.add_argument("scene", nargs="?", help="res:// scene (default: the project's main scene)")
+    ab.add_argument("--view", default="", help="a camera in the scene's aaa_view group (default: the game camera)")
+    ab.add_argument("--toggle", action="append", metavar="ID", help="only this feature (repeatable; default: all used)")
+    ab.add_argument("--perf", type=float, default=3.0, metavar="S", help="seconds of GPU timing on each side")
+    ab.add_argument("--out", help="folder (default: artifacts/lighting_ab/<scene>-<view>-<id>)")
+    ab.add_argument("--quality", default="medium")
+    ab.add_argument("--resolution", type=_resolution, default=(1280, 720))
+
     validate = commands.add_parser(
         "validate", help="find broken references, files that fail to load, oversize textures and stale imports"
     )
@@ -860,6 +874,15 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             tuple(args.grid),
             args.bake,
             args.keep_glass,
+        ),
+        "lighting-ab": lambda: platform.lighting_ab(
+            args.scene,
+            args.view,
+            toggles=args.toggle,
+            seconds=args.perf,
+            out=args.out,
+            quality=args.quality,
+            resolution=args.resolution,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
         "lipsync": lambda: platform.lipsync(args.audio, args.out, args.text, args.fps),

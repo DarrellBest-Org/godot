@@ -147,6 +147,10 @@ func _dispatch(r: Dictionary) -> Dictionary:
 				bool(r.get("stop_when_explored", false)),
 			)
 		"perf":
+			if r.has("receipt"):
+				var measured: Dictionary = await _harness.record_perf_receipt(
+						str(r["receipt"]), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))
+				return {"error": _error("bad_path", measured["error"])} if measured.has("error") else measured
 			var recorder := _harness.PerfRecorder.new() as RefCounted
 			await recorder.call(&"record", tree, _harness.get_viewport(), clampf(float(r.get("seconds", 3.0)), 0.2, 120.0))
 			return recorder.call(&"summary", bool(r.get("samples", false)))
@@ -155,6 +159,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			return {"paused": tree.paused}
 		"reset":
 			_harness.release_all()
+			_harness.restore_lighting()  # an environment in its own file stays loaded, and altered, over a reload
 			tree.paused = false
 			var error := tree.reload_current_scene()
 			if error != OK:
@@ -184,12 +189,7 @@ func _dispatch(r: Dictionary) -> Dictionary:
 				return {"error": _error("unknown_preset", "presets: %s" % ", ".join(_harness.Quality.names()))}
 			return {"quality": _harness.quality}
 		"lighting":
-			var switched: Dictionary = _harness.set_lighting(str(r.get("mode", "")))
-			if switched.has("error"):
-				return {"error": _error("bad_mode", switched["error"])}
-			for frame in 10:  # the probes re-render (8 frames), so the next capture shows the new lighting
-				await tree.process_frame
-			return switched
+			return await _lighting(r)
 		"frames":
 			var taken: Dictionary = await _harness.capture_frames(str(r.get("path", "frames")), str(r.get("view", "")),
 				int(r.get("count", 30)), float(r.get("step", 0.0)), int(r.get("settle", 0)))
@@ -232,6 +232,31 @@ func _dispatch(r: Dictionary) -> Dictionary:
 			_harness.finish()
 			return {"replied": true}
 	return {"error": _error("unknown_op", "ops: %s" % ", ".join(OPS))}
+
+
+## The `lighting` op: the manifest and state (no field), `begin` (a view), `toggle` with `on`, `restore`, or `mode`.
+func _lighting(r: Dictionary) -> Dictionary:
+	var result: Dictionary
+	if r.has("begin"):
+		result = await _harness.begin_lighting_view(str(r["begin"]))
+		if result.has("error"):
+			return {"error": _error("no_view" if _harness.can_capture() else "no_renderer", result["error"])}
+		return result
+	if r.has("restore"):
+		result = {"probes_refreshed": _harness.restore_lighting()}
+	elif r.has("toggle"):
+		result = _harness.switch_lighting(str(r["toggle"]), bool(r.get("on", true)))
+		if result.has("error"):
+			return {"error": _error("bad_toggle", result["error"])}
+	elif r.has("mode"):
+		result = _harness.set_lighting(str(r["mode"]))
+		if result.has("error"):
+			return {"error": _error("bad_mode", result["error"])}
+	else:
+		return {"toggles": _harness.lighting().manifest(), "state": _harness.lighting().state(_harness.exposure_effects())}
+	# The probes re-render (8 frames), so the next capture shows the new lighting.
+	await _harness.wait_frames(maxi(10, mini(int(r.get("settle_frames", 0)), 600)))
+	return result
 
 
 func _node(path: String) -> Node:
