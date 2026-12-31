@@ -40,6 +40,7 @@ from aaa_platform import (
 )
 from aaa_platform import body_bench as people_bench
 from aaa_platform import compare as image_compare
+from aaa_platform import dof_edges as edges_of_dof
 from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
 from aaa_platform import lipsync as audio_lipsync
@@ -691,6 +692,71 @@ class Platform:
         report = {"ok": True, "f_stop": f_stop, "points": points, "cases": measured, "extras": extras}
         (folder / "report.json").write_text(json.dumps(report, indent=1))
         return {**report, "folder": str(folder)}
+
+    def dof_edges(
+        self,
+        *,
+        size: tuple[int, int] = edges_of_dof.DEFAULT_SIZE,
+        samples: int = edges_of_dof.DEFAULT_SAMPLES,
+        points: int = edges_of_dof.DEFAULT_POINTS,
+        limit_flip: float = edges_of_dof.DEFAULT_LIMIT_FLIP,
+        cost: edges_of_dof.CostConfig | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """P5's edge bar: AaaDepthOfField within ``limit_flip`` (mean FLIP) of Blender Cycles in a band round each
+        named edge, with an accumulated picture and a seeded halo as the controls (dof_edges.py). ``cost`` also times
+        the effect at 1440p HIGH, a verdict of its own."""
+        edges_of_dof.check_request(size, samples, points, limit_flip)
+        if cost is not None:
+            cost.check()
+        self.settings.require_blender()  # before drawing anything
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "dof_edges"
+        lens = {"f_stop": edges_of_dof.F_STOP}
+        request: dict[str, Any] = {"width": size[0], "height": size[1], "points": points} | lens
+        info = self._dof_script("dof_edges", folder, request, "scene.json")
+        for case in edges_of_dof.CASES:
+            (folder / f"{case}_cycles.rgbf").unlink(missing_ok=True)
+        rendered = self.blender.run_script(edges_of_dof.BLENDER_SCRIPT, [str(folder), str(samples)])["lines"]
+        line = next(line for line in rendered if line.startswith("REFERENCE "))
+        regions = edges_of_dof.measure(folder, info, limit_flip)
+        report: dict[str, Any] = {
+            "limit_flip": limit_flip,
+            "scene": {key: value for key, value in info.items() if key != "cases"},
+            "reference": json.loads(line[len("REFERENCE ") :]),
+            "edges": {"status": edges_of_dof.judge_regions(regions), "regions": regions},
+            "cost": {"status": edges_of_dof.NOT_CHECKED},
+        }
+        if cost is not None:
+            width, height = edges_of_dof.COST_SIZE
+            request = {"width": width, "height": height, "rounds": cost.rounds, "seconds": cost.seconds} | lens
+            # The timestamps come from --gpu-profile; vsync would leave the GPU idling at a lower clock.
+            timed = self._dof_script(
+                "dof_cost", folder / "cost", request, "cost.json", ["--gpu-profile", "--disable-vsync"]
+            )
+            report["cost"] = edges_of_dof.judge_cost(timed, cost)
+        statuses = [report["edges"]["status"]] + ([report["cost"]["status"]] if cost is not None else [])
+        report = {"ok": True, "status": edges_of_dof.worst_status(statuses), **report, "folder": str(folder)}
+        (folder / "dof_edges.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def _dof_script(
+        self, name: str, folder: Path, request: dict[str, Any], writes: str, godot_args: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Runs one of slices/dof's scripts on a request file and reads the JSON it wrote."""
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / writes).unlink(missing_ok=True)  # an earlier run's must not pass for this one's
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request | {"out": str(folder.resolve())}, indent=2), encoding="utf-8")
+        result = self.godot.run_script(
+            f"res://slices/dof/{name}.gd",
+            [str(request_file.resolve())],
+            timeout=1800,
+            rendered=True,
+            godot_args=godot_args,
+        )
+        if not (folder / writes).is_file():
+            raise AaaError("dof_edges_failed", f"{name}.gd wrote no {writes}.", log=result["log"])
+        return dict(json.loads((folder / writes).read_text(encoding="utf-8")))
 
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,

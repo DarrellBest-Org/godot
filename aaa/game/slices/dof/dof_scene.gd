@@ -62,13 +62,13 @@ func _ready() -> void:
 	group = _group("bar")
 	_put(group, _quad(Vector2(2.6, 1.5), coarse, 4.0), Vector2.ZERO, WALL)
 	_put(group, _quad(Vector2(0.6, 0.9), _flat(0.8), 4.0), Vector2(-0.3, 0.0), WALL - 0.1)
-	_put(group, _quad(Vector2(0.04, 0.7), _flat(0.2)), Vector2(-0.3, 0.0), FOCUS)
-	_put(group, _quad(Vector2(0.4, 0.5), fine), Vector2(0.4, 0.0), FOCUS)
+	_put(group, _quad(Vector2(0.04, 0.7), _flat(0.2)), Vector2(-0.3, 0.0), FOCUS, "bar")
+	_put(group, _quad(Vector2(0.4, 0.5), fine), Vector2(0.4, 0.0), FOCUS, "card")
 
 	group = _group("near")
 	_put(group, _quad(Vector2(2.6, 1.5), fine, 1.0, 2.0), Vector2.ZERO, FOCUS)
-	_put(group, _quad(Vector2(0.06, 0.7), _flat(0.9)), Vector2(-0.4, 0.0), 1.2)
-	_put(group, _quad(Vector2(0.5, 0.6), coarse), Vector2(0.4, 0.0), 1.4)
+	_put(group, _quad(Vector2(0.06, 0.7), _flat(0.9)), Vector2(-0.4, 0.0), 1.2, "bar")
+	_put(group, _quad(Vector2(0.5, 0.6), coarse), Vector2(0.4, 0.0), 1.4, "card")
 
 	group = _group("ground")
 	_put(group, _quad(Vector2(2.6, 1.5), _flat(0.4)), Vector2.ZERO, WALL)
@@ -87,7 +87,10 @@ func _group(named: String) -> Node3D:
 
 
 ## Puts `shape`, whose size is in frame heights, at `at` (-1 to 1 across a 16:9 frame) and `distance` metres.
-func _put(group: Node3D, shape: MeshInstance3D, at: Vector2, distance: float) -> void:
+## `named` is for the things whose edges `aaa dof-edges` measures.
+func _put(group: Node3D, shape: MeshInstance3D, at: Vector2, distance: float, named := "") -> void:
+	if not named.is_empty():
+		shape.name = named
 	var height := view_height() * distance
 	shape.scale = Vector3.ONE * height
 	shape.position = Vector3(at.x * height * 8.0 / 9.0, at.y * height * 0.5, -distance)

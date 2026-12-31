@@ -19,6 +19,7 @@ const NEAR := 0.05
 const FAR := 100.0
 
 var _viewport: SubViewport
+var _size := SIZE
 var _camera: Camera3D
 var _scene: Node3D
 var _stop := 1.4
@@ -70,10 +71,10 @@ func _run() -> void:
 	var lamps := []
 	for i in Scene.LAMPS.size():
 		var at: Vector2 = Scene.lamp_at(i)
-		lamps.append({"distance": Scene.LAMPS[i], "x": (at.x + 1.0) * 0.5 * SIZE.x, "y": (1.0 - at.y) * 0.5 * SIZE.y,
+		lamps.append({"distance": Scene.LAMPS[i], "x": (at.x + 1.0) * 0.5 * _size.x, "y": (1.0 - at.y) * 0.5 * _size.y,
 			"diameter": AaaDepthOfField.circle_of_confusion(Scene.LAMPS[i], Scene.FOCUS, Scene.FOCAL_MM, _stop,
-				Scene.SENSOR_MM, SIZE.y)})
-	print("BUILD DOF " + JSON.stringify({"size": [SIZE.x, SIZE.y], "points": points, "f_stop": _stop, "lamps": lamps,
+				Scene.SENSOR_MM, _size.y)})
+	print("BUILD DOF " + JSON.stringify({"size": [_size.x, _size.y], "points": points, "f_stop": _stop, "lamps": lamps,
 		"focus": Scene.FOCUS, "focal_mm": Scene.FOCAL_MM, "sensor_mm": Scene.SENSOR_MM, "cases": results,
 		"extras": extras}))
 	quit(0)
@@ -81,7 +82,7 @@ func _run() -> void:
 
 func _build() -> void:
 	_viewport = SubViewport.new()
-	_viewport.size = SIZE
+	_viewport.size = _size
 	_viewport.own_world_3d = true
 	_viewport.use_hdr_2d = true  # the picture stays linear and unclipped
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -134,7 +135,7 @@ func _lens(kind: String) -> void:
 		stock.dof_blur_near_enabled = true
 		stock.dof_blur_near_distance = Scene.FOCUS
 		stock.dof_blur_near_transition = -1.0
-		var infinity := AaaDepthOfField.circle_of_confusion(1e9, Scene.FOCUS, Scene.FOCAL_MM, _stop, Scene.SENSOR_MM, SIZE.y)
+		var infinity := AaaDepthOfField.circle_of_confusion(1e9, Scene.FOCUS, Scene.FOCAL_MM, _stop, Scene.SENSOR_MM, _size.y)
 		stock.dof_blur_amount = infinity * 0.5 / 64.0
 		_camera.attributes = stock
 

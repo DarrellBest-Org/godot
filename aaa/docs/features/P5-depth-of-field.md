@@ -22,8 +22,8 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- No halo: edge test FLIP 0.1 or less vs Cycles DOF (to build).
-- DOF PASS-MS 1 ms or less at 1440p HIGH.
+- No halo: edge test FLIP 0.1 or less vs Cycles DOF (`aaa dof-edges`).
+- DOF PASS-MS 1 ms or less at 1440p HIGH (`aaa dof-edges --cost`).
 
 ## Evidence that proves it
 
@@ -37,7 +37,10 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   autofocus, ring counts in the quality presets. `aaa dof` measures it against an accumulation of 256 points on the lens
   (the mean of sharp pictures, in the test scene `slices/dof`) and next to Godot's own: mean FLIP 0.02 to 0.09 where
   Godot's has 0.03 to 0.12, no halo beside an object in focus. Numbers in [COMMANDS.md](../COMMANDS.md). Not on in the pool.
-- **Gap to 100:** PASS-MS is not measured (no GPU here). The edge test is against the accumulation, not Cycles. Rims of
+- **Edges against Cycles (2026-12-31):** `aaa dof-edges` passes both edges in focus before a blurred wall (FLIP 0.012 and
+  0.050 at 720p) and fails both edges blurred in front of the focus (0.120 and 0.124, limit 0.10). The error is inside
+  the near object's outline, where the smear that stands in for the hidden background is wrong. No change of rating.
+- **Gap to 100:** The two near edges above. PASS-MS is not measured (no GPU here). Rims of
   small discs are soft; true sprites for the brightest lights would sharpen them. Under MSAA up to a fifth of a small
   lamp's light is lost at its rim. Accumulated recordings use a round, full-frame lens only (no blades or cat's eye). Transparent surfaces
   blur as what is behind them. MSAA 2x, FSR 2 and stereo are untested (2x cannot be read on llvmpipe).
@@ -49,7 +52,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Measure the passes on Thor or the RTX 3080
-2. A focus key per camera-path key (G18) that sets `focus_distance`
-3. Accumulation DOF for `playtest --record` (done: `--camera-fstop`; open: blades, cat's eye, sensor size)
-4. Scatter the brightest lights as sprites
+1. Measure the effect on the RTX 3080 (`aaa dof-edges --cost`)
+2. Fill what a near object hides from the nearest visible pixel instead of a smear. In a trial outside the engine at
+   640x360 that gave FLIP 0.071 at both near edges. Weighting the present fill towards the nearest taps gave only 0.104
+3. A focus key per camera-path key (G18) that sets `focus_distance`
+4. Accumulation DOF for `playtest --record` (done: `--camera-fstop`; open: blades, cat's eye, sensor size)
+5. Scatter the brightest lights as sprites

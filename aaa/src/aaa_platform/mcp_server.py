@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import physics_bench, process
+from aaa_platform import dof_edges, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -607,6 +607,34 @@ async def make_crack_texture(
     """Draws a branching plaster or concrete crack as an RGBA PNG for a Decal (any rotation fits); AaaDecalScatter
     places such decals. Default path: artifacts/decals/crack_<seed>.png."""
     return await _call(lambda: platform().crack(seed, out, size, branches))
+
+
+@server.tool()
+async def check_dof_edges(
+    width: int = dof_edges.DEFAULT_SIZE[0],
+    height: int = dof_edges.DEFAULT_SIZE[1],
+    samples: int = dof_edges.DEFAULT_SAMPLES,
+    points: int = dof_edges.DEFAULT_POINTS,
+    limit_flip: float = dof_edges.DEFAULT_LIMIT_FLIP,
+    cost: bool = False,
+    rounds: int = 6,
+    seconds: float = 2.0,
+    limit_ms: float = dof_edges.DEFAULT_LIMIT_MS,
+    gpu: str = dof_edges.DEFAULT_GPU,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Holds AaaDepthOfField to P5's bar at four named edges between sharp and blurred things: mean FLIP of at most
+    `limit_flip` against the same scene path-traced in Blender Cycles with the same camera, focus and f-stop. At each
+    edge an accumulated picture must pass and a seeded halo must fail, or its status is cannot_tell. cost=true also
+    times the effect at 1440p HIGH against `limit_ms` on `gpu`; on any other GPU that part is cannot_tell.
+    <case>_edges.png shows both renders and where they differ."""
+    config = dof_edges.CostConfig(rounds, seconds, limit_ms, gpu) if cost else None
+    return await _call(
+        lambda: platform().dof_edges(
+            size=(width, height), samples=samples, points=points, limit_flip=limit_flip, cost=config, out=out
+        ),
+        _project_lock,
+    )
 
 
 @server.tool()

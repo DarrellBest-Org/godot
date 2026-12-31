@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, physics_bench, process
+from aaa_platform import __version__, dof_edges, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
@@ -617,6 +617,24 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--epsilon", type=float, default=1e-5, help="meters either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
+    edges = commands.add_parser(
+        "dof-edges",
+        help="hold AaaDepthOfField to P5's bar at the edges between sharp and blurred things: FLIP against a Blender "
+        "Cycles render, GPU cost (--cost): exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    edges.add_argument("--resolution", type=_resolution, default=dof_edges.DEFAULT_SIZE)
+    edges.add_argument("--samples", type=int, default=dof_edges.DEFAULT_SAMPLES, help="Cycles samples a pixel")
+    edges.add_argument(
+        "--points", type=int, default=dof_edges.DEFAULT_POINTS, help="points on the lens in the accumulated control"
+    )
+    edges.add_argument("--limit-flip", type=float, default=dof_edges.DEFAULT_LIMIT_FLIP)
+    edges.add_argument("--cost", action="store_true", help="time the effect too, at 1440p HIGH (needs a GPU)")
+    edges.add_argument("--rounds", type=int, default=6, help="times each side is timed, in turn")
+    edges.add_argument("--seconds", type=float, default=2.0, help="recording a side in each round")
+    edges.add_argument("--limit-ms", type=float, default=dof_edges.DEFAULT_LIMIT_MS)
+    edges.add_argument("--gpu", default=dof_edges.DEFAULT_GPU, help="the GPU the limit is for (its whole name)")
+    edges.add_argument("--out", help="folder for the report (default: artifacts/dof_edges)")
+
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
     survey.add_argument("manifest", help="JSON: spots with id, reference photo and camera (survey.py)")
     survey.add_argument("--scene", help="res:// scene to run instead of the main scene")
@@ -801,6 +819,14 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             cells=args.cells,
             cell_size=args.cell_size,
             rendered=args.rendered,
+            out=args.out,
+        ),
+        "dof-edges": lambda: platform.dof_edges(
+            size=args.resolution,
+            samples=args.samples,
+            points=args.points,
+            limit_flip=args.limit_flip,
+            cost=dof_edges.CostConfig(args.rounds, args.seconds, args.limit_ms, args.gpu) if args.cost else None,
             out=args.out,
         ),
         "physics-bench": lambda: platform.physics_bench(
