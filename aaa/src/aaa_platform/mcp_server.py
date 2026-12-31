@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import physics_bench, process
+from aaa_platform import decal_gate, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -607,6 +607,34 @@ async def make_crack_texture(
     """Draws a branching plaster or concrete crack as an RGBA PNG for a Decal (any rotation fits); AaaDecalScatter
     places such decals. Default path: artifacts/decals/crack_<seed>.png."""
     return await _call(lambda: platform().crack(seed, out, size, branches))
+
+
+@server.tool()
+async def check_decals(
+    scene: str = "",
+    seed: int = 1,
+    naive: bool = False,
+    pictures: bool = False,
+    cost: bool = False,
+    count: int = decal_gate.DEFAULT_COUNT,
+    width: int = decal_gate.DEFAULT_SIZE[0],
+    height: int = decal_gate.DEFAULT_SIZE[1],
+    rounds: int = 6,
+    seconds: float = 2.0,
+    limit_ms: float = decal_gate.DEFAULT_LIMIT_MS,
+    gpu: str = decal_gate.DEFAULT_GPU,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Holds decals to R11's bars. The placements of `scene` (default: a level of named seams dressed by
+    AaaDecalScatter) must be identical in three separate runs, and no decal stretched or cut by a corner, edge or step
+    (`faults` lists them; `seams` counts them by aaa_seam marker). cost=true also draws `count` decals, proves that all
+    of them reach the picture and times them against `limit_ms` on `gpu`; on any other GPU the status is cannot_tell.
+    naive=true is the control that ignores seams and must fail; pictures=true draws each seam."""
+    config = decal_gate.CostConfig(count, (width, height), rounds, seconds, limit_ms, gpu) if cost else None
+    return await _call(
+        lambda: platform().decal_gate(scene, seed=seed, naive=naive, pictures=pictures, cost=config, out=out),
+        _project_lock,
+    )
 
 
 @server.tool()

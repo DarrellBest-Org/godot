@@ -12,6 +12,9 @@ extends Node3D
 ## which properties changed (however many did); moving the node does not rebuild, call `rebuild()`. `placements()`
 ## and `rebuild()` answer at once. The decals are not saved with the scene.
 ##
+## A decal lands whole on one surface (`avoid_seams`): points where it would smear over a corner, a chamfer or a tight
+## curve, hang over an edge or run into a step are skipped and another is tried. AaaDecalFit has the limits.
+##
 ## A re-scatter reads only the triangles near the box: each mesh's triangles are sorted once into a grid of small
 ## cells, cached for every scatter and instance that uses the mesh and dropped on Mesh.changed (see CACHE_TRIANGLES).
 
@@ -75,6 +78,15 @@ enum Surfaces { WALLS, FLOORS, CEILINGS }
 	set(value):
 		albedo_mix = value
 		_queue_rebuild()
+
+## Skip points where the decal would be stretched or cut by a corner, an edge or a step of the `target` meshes. Off, it
+## goes wherever its centre fits, which costs less on dense meshes.
+@export var avoid_seams := true:
+	set(value):
+		avoid_seams = value
+		_queue_rebuild()
+
+const NORMAL_FADE := 0.5
 
 ## Facing tolerance: a wall's normal is within this of horizontal, a floor's or ceiling's of vertical.
 const FACING := 0.25
@@ -147,11 +159,45 @@ class Grid:
 		if lists.is_empty():
 			return PackedInt32Array(range(triangles))
 		var out := PackedInt32Array()
-		for slot in lists.size():
-			if (into * bounds[slot]).intersects(box):
-				out.append_array(lists[slot])
+		for slot in cells(into, box):
+			out.append_array(lists[slot])
 		out.sort()
 		return out
+
+	## The cells whose bounds may touch `box` once moved by `into`.
+	func cells(into: Transform3D, box: AABB) -> PackedInt32Array:
+		var out := PackedInt32Array()
+		for slot in lists.size():
+			if (into * bounds[slot]).intersects(box):
+				out.append(slot)
+		return out
+
+
+## A surface's triangles around the scatter's box, ready to be read again for every decal that is tried.
+class Patch:
+	var into: Transform3D  # from the mesh to the scatter's space
+	var mirrored := false
+	var grid: Grid
+	var slots: PackedInt32Array
+
+	## Appends the corners of the triangles that may touch `box` (in the space `to_decal` leads to), clockwise.
+	func collect(to_decal: Transform3D, box: AABB, out: PackedVector3Array) -> void:
+		var whole := to_decal * into
+		if grid.lists.is_empty():
+			for id in grid.triangles:
+				_append(id, whole, out)
+			return
+		for slot in slots:
+			if (whole * grid.bounds[slot]).intersects(box):
+				for id in grid.lists[slot]:
+					_append(id, whole, out)
+
+	func _append(id: int, whole: Transform3D, out: PackedVector3Array) -> void:
+		var b := grid.indices[id * 3 + 1]
+		var c := grid.indices[id * 3 + 2]
+		out.append(whole * grid.vertices[grid.indices[id * 3]])
+		out.append(whole * grid.vertices[c if mirrored else b])
+		out.append(whole * grid.vertices[b if mirrored else c])
 
 
 func _ready() -> void:
@@ -236,6 +282,7 @@ func _place() -> void:
 		cumulative.append(total)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = scatter_seed
+	var patches := _patches() if avoid_seams else ([] as Array[Patch])
 	var placed: Array[Vector3] = []
 	var tries := 0
 	while placed.size() < count and tries < count * TRIES_PER_DECAL:
@@ -244,10 +291,63 @@ func _place() -> void:
 		var point := _sample(triangle, rng)
 		if not _inside(point) or placed.any(func(other: Vector3) -> bool: return other.distance_to(point) < spacing):
 			continue
-		_add_decal(placed.size(), point, triangle[1], rng)
+		var decal := _make_decal(point, triangle[1], rng)
+		if avoid_seams and not _fits(decal, patches):
+			decal.free()
+			continue
+		decal.name = "decal_%d" % placed.size()
+		add_child(decal)
 		placed.append(point)
 	if placed.size() < count:
-		push_warning("%s: placed %d of %d decals (no room at this spacing, or few faces in the region)" % [get_path(), placed.size(), count])
+		push_warning("%s: placed %d of %d decals (no room at this spacing, few faces in the region, or no flat spot wide enough)" % [get_path(), placed.size(), count])
+
+
+## The surfaces a decal placed in the box can touch.
+func _patches() -> Array[Patch]:
+	var out: Array[Patch] = []
+	var tallest := 0.0
+	for texture in textures:
+		tallest = maxf(tallest, float(texture.get_height()) / float(maxi(texture.get_width(), 1)))
+	var width := maxf(width_range.x, width_range.y)
+	var reach := AABB(-region / 2.0, region).grow(Vector3(width, depth, width * tallest).length() / 2.0)
+	for instance in _instances(reach):
+		var into := global_transform.affine_inverse() * instance.global_transform
+		for grid: Grid in _grids(instance.mesh):
+			if grid == null:
+				continue
+			var patch := Patch.new()
+			patch.into = into
+			patch.mirrored = into.basis.determinant() < 0.0
+			patch.grid = grid
+			patch.slots = grid.cells(into, reach)
+			out.append(patch)
+	return out
+
+
+func _fits(decal: Decal, patches: Array[Patch]) -> bool:
+	var box := AABB(-decal.size / 2.0, decal.size)
+	var to_decal := decal.transform.affine_inverse()
+	var corners := PackedVector3Array()
+	for patch in patches:
+		patch.collect(to_decal, box, corners)
+	return AaaDecalFit.is_clean(AaaDecalFit.measure(corners, decal.size, decal.normal_fade))
+
+
+## The visible target meshes whose bounds touch `box` (this node's space).
+func _instances(box: AABB) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	var root := get_node_or_null(target)
+	if root == null:
+		return out
+	var to_local := global_transform.affine_inverse()
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var instance := node as MeshInstance3D
+		if instance.mesh == null or not instance.is_visible_in_tree() or is_ancestor_of(instance):
+			continue
+		# get_aabb also makes a changed primitive mesh rebuild and emit `changed`, before the cache is asked.
+		if (to_local * instance.global_transform * instance.get_aabb()).intersects(box):
+			out.append(instance)
+	return out
 
 
 ## The mesh's grids, one per surface (null for a surface that is not triangles), from the cache or built now.
@@ -300,21 +400,12 @@ static func _forget(id: int) -> void:
 ## least `min_face_area`: [[a, b, c], normal, pick weight, clipped box or null when wholly inside]. Points
 ## picked on them are checked against the box again.
 func _triangles() -> Array:
-	var root := get_node_or_null(target)
-	if root == null:
-		return []
 	var to_local := global_transform.affine_inverse()
 	var box := AABB(-region / 2.0, region)
 	var least_area := maxf(min_face_area, 1e-6)
 	var out := []
-	for node in root.find_children("*", "MeshInstance3D", true, false):
-		var instance := node as MeshInstance3D
-		if instance.mesh == null or not instance.is_visible_in_tree() or is_ancestor_of(instance):
-			continue
+	for instance in _instances(box):
 		var into := to_local * instance.global_transform
-		# get_aabb also makes a changed primitive mesh rebuild and emit `changed`, before the cache is asked.
-		if not (into * instance.get_aabb()).intersects(box):
-			continue
 		var mirrored := into.basis.determinant() < 0.0  # a negative scale reverses the winding
 		# Room for rounding when whole cells are moved: 1e-5 of the distances the transform works with.
 		var reach := box.grow(1e-5 * (region.length() + into.origin.length() + (into * instance.get_aabb()).size.length()))
@@ -397,7 +488,7 @@ func _inside(point: Vector3) -> bool:
 	return point.is_finite() and absf(point.x) <= region.x / 2.0 and absf(point.y) <= region.y / 2.0 and absf(point.z) <= region.z / 2.0
 
 
-func _add_decal(index: int, point: Vector3, normal: Vector3, rng: RandomNumberGenerator) -> void:
+func _make_decal(point: Vector3, normal: Vector3, rng: RandomNumberGenerator) -> Decal:
 	var texture: Texture2D = textures[rng.randi_range(0, textures.size() - 1)]
 	var width := rng.randf_range(width_range.x, width_range.y)
 	var height := width * float(texture.get_height()) / float(maxi(texture.get_width(), 1))
@@ -407,12 +498,11 @@ func _add_decal(index: int, point: Vector3, normal: Vector3, rng: RandomNumberGe
 	if not (upright and surfaces == Surfaces.WALLS):
 		along = along.rotated(normal, rng.randf() * TAU)
 	var decal := Decal.new()
-	decal.name = "decal_%d" % index
 	decal.texture_albedo = texture
 	decal.transform = Transform3D(Basis(along, normal, along.cross(normal)), point)
 	decal.size = Vector3(width, depth, height)
 	decal.albedo_mix = albedo_mix
-	decal.normal_fade = 0.5
+	decal.normal_fade = NORMAL_FADE
 	decal.upper_fade = 0.1
 	decal.lower_fade = 0.1
-	add_child(decal)
+	return decal

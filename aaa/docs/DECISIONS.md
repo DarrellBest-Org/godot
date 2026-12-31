@@ -185,3 +185,11 @@ normal's length already says how far the normals spread, and the depth frames ar
 its shadow maps, so no new atlas data is needed and old atlases can change over without a rebake. Rejected: a baked
 sky-visibility or directional-occlusion texture (reasoned, not measured: another atlas, smooth where the shade is
 sharp, and it would darken twice under a real shadow map). A second shader, not a switch: older impostors must render bit for bit as before.
+
+## 2026-12-31: decals keep off seams by default, and the project allows 1,024 of them
+
+`AaaDecalScatter.avoid_seams` is on for new scatters and off in the pool, whose approved pictures would lose 7 of 10
+stains. Rejected: a stronger `normal_fade`, which hides the smear but leaves the decal cut off. The gate judges only
+decals near `aaa_seam` markers, because litter and mouldings part almost every decal of a dressed level.
+`max_clustered_elements` goes from 512 to 1024 in our project, since Godot silently drops decals past it. The cost of
+the larger cluster buffers on a GPU is not measured.

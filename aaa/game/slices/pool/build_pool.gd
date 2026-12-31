@@ -392,6 +392,9 @@ func _build_decals() -> void:
 		scatter.upright = entry[9]
 		scatter.scatter_seed = entry[10]
 		scatter.min_face_area = entry[11]
+		# The walls' windows, mouldings and tiles leave room for 3 of the 10 stains if none may be cut. The approved
+		# pictures have all of them, so the pool keeps its places until it is dressed and approved again.
+		scatter.avoid_seams = false
 		_add(group, scatter)
 		scatter.target = NodePath("../../%s" % entry[2])  # Pool/Decals/<scatter> to Pool/<group>
 

@@ -40,6 +40,7 @@ from aaa_platform import (
 )
 from aaa_platform import body_bench as people_bench
 from aaa_platform import compare as image_compare
+from aaa_platform import decal_gate as decal_checks
 from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
 from aaa_platform import lipsync as audio_lipsync
@@ -1231,6 +1232,105 @@ class Platform:
         """A plaster or concrete crack as an RGBA decal texture (see decals.crack)."""
         destination = self._path(out, write=True) if out else self.settings.artifacts / "decals" / f"crack_{seed}.png"
         return decals.crack(seed, destination, size=size, branches=branches)
+
+    def decal_gate(
+        self,
+        scene: str = "",
+        *,
+        seed: int = 1,
+        naive: bool = False,
+        pictures: bool = False,
+        cost: decal_checks.CostConfig | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """Holds decals to R11's bars: ``scene`` (or, without one, a level of named seams dressed by AaaDecalScatter)
+        gives the same placements in three separate runs of Godot, and none of its decals is stretched or cut. ``cost``
+        also times many decals after proving they are all drawn. ``naive`` scatters without looking at the seams, the
+        control that must fail; ``pictures`` draws each seam."""
+        if cost is not None:
+            cost.check()
+        if scene and (naive or pictures):
+            raise AaaError("bad_request", "naive and pictures are for the built-in level of seams: leave scene out.")
+        if scene:
+            self.settings.inside_project(scene)
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "decal_gate"
+        hashes = []
+        for number in range(1, decal_checks.EXPORTS + 1):
+            export = folder / f"export_{number}"
+            request = {"scene": scene, "scatter_seed": seed, "avoid_seams": not naive}
+            self._decal_script("decal_check", export, request, ("placements.json", "audit.json"))
+            hashes.append(hashlib.sha256((export / "placements.json").read_bytes()).hexdigest())
+        audit = json.loads((folder / "export_1" / "audit.json").read_text(encoding="utf-8"))
+        report: dict[str, Any] = {
+            "engine": audit["engine"],
+            "scene": scene or "decal_seams",
+            "seed": seed,
+            "naive": naive,
+            "exports": decal_checks.judge_exports(hashes),
+            "placement": decal_checks.judge_placement(audit),
+            "cost": {"status": decal_checks.NOT_CHECKED},
+        }
+        if pictures:
+            request = {"mode": "seams", "scatter_seed": seed, "avoid_seams": not naive}
+            self._decal_script("decal_render", folder / "pictures", request, (), rendered=True)
+            report["pictures"] = str(folder / "pictures")
+        if cost is not None:
+            report["cost"] = decal_checks.judge_cost(self._decal_cost(folder / "cost", cost), cost)
+        status = decal_checks.overall([report["exports"], report["placement"], report["cost"]])
+        report = {"ok": True, "status": status, **report, "folder": str(folder)}
+        (folder / "decal_gate.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    def _decal_cost(self, folder: Path, cost: decal_checks.CostConfig) -> dict[str, Any]:
+        textures = [folder / f"{kind}_{seed}.png" for kind in ("stain", "crack") for seed in (1, 2, 3)]
+        folder.mkdir(parents=True, exist_ok=True)
+        for seed in (1, 2, 3):
+            decals.stain(seed, folder / f"stain_{seed}.png")
+            decals.crack(seed, folder / f"crack_{seed}.png")
+        request = {
+            "count": cost.count,
+            "width": cost.size[0],
+            "height": cost.size[1],
+            "rounds": cost.rounds,
+            "seconds": cost.seconds,
+            "textures": [str(texture) for texture in textures],
+        }
+        # The timestamps come from --gpu-profile; vsync would leave the GPU idling at a lower clock.
+        self._decal_script(
+            "decal_cost",
+            folder,
+            request,
+            ("cost.json",),
+            rendered=True,
+            godot_args=["--gpu-profile", "--disable-vsync"],
+        )
+        return dict(json.loads((folder / "cost.json").read_text(encoding="utf-8")))
+
+    def _decal_script(
+        self,
+        name: str,
+        folder: Path,
+        request: dict[str, Any],
+        writes: tuple[str, ...],
+        *,
+        rendered: bool = False,
+        godot_args: list[str] | None = None,
+    ) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        for file in writes:  # an earlier run's must not pass for this one's
+            (folder / file).unlink(missing_ok=True)
+        request_file = folder / "request.json"
+        request_file.write_text(json.dumps(request | {"out": str(folder)}, indent=2), encoding="utf-8")
+        result = self.godot.run_script(
+            f"res://addons/aaa_dressing/{name}.gd",
+            [str(request_file)],
+            timeout=900,
+            rendered=rendered,
+            godot_args=godot_args,
+        )
+        missing = [file for file in writes if not (folder / file).is_file()]
+        if missing:
+            raise AaaError("decal_gate_failed", f"{name}.gd wrote no {', '.join(missing)}.", log=result["log"])
 
     def loudness(
         self,

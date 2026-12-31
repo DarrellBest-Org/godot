@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, physics_bench, process
+from aaa_platform import __version__, decal_gate, physics_bench, process
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
@@ -617,6 +617,24 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--epsilon", type=float, default=1e-5, help="meters either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
+    decal = commands.add_parser(
+        "decal-gate",
+        help="hold decals to R11's bars: repeatable placement, none stretched or cut at a seam, GPU cost (--cost): "
+        "exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    decal.add_argument("--scene", default="", help="res:// scene to check (default: a level of named seams)")
+    decal.add_argument("--seed", type=int, default=1, help="scatter seed of the built-in level")
+    decal.add_argument("--naive", action="store_true", help="the control: scatter without looking at the seams")
+    decal.add_argument("--pictures", action="store_true", help="draw each seam of the built-in level")
+    decal.add_argument("--cost", action="store_true", help="time --count decals too (needs a GPU)")
+    decal.add_argument("--count", type=int, default=decal_gate.DEFAULT_COUNT)
+    decal.add_argument("--resolution", type=_resolution, default=decal_gate.DEFAULT_SIZE)
+    decal.add_argument("--rounds", type=int, default=6, help="times shown and hidden are compared")
+    decal.add_argument("--seconds", type=float, default=2.0, help="recording a side of each round")
+    decal.add_argument("--limit-ms", type=float, default=decal_gate.DEFAULT_LIMIT_MS)
+    decal.add_argument("--gpu", default=decal_gate.DEFAULT_GPU, help="the GPU the limit is for (part of its name)")
+    decal.add_argument("--out", help="folder for the report (default: artifacts/decal_gate)")
+
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
     survey.add_argument("manifest", help="JSON: spots with id, reference photo and camera (survey.py)")
     survey.add_argument("--scene", help="res:// scene to run instead of the main scene")
@@ -801,6 +819,16 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             cells=args.cells,
             cell_size=args.cell_size,
             rendered=args.rendered,
+            out=args.out,
+        ),
+        "decal-gate": lambda: platform.decal_gate(
+            args.scene,
+            seed=args.seed,
+            naive=args.naive,
+            pictures=args.pictures,
+            cost=decal_gate.CostConfig(args.count, args.resolution, args.rounds, args.seconds, args.limit_ms, args.gpu)
+            if args.cost
+            else None,
             out=args.out,
         ),
         "physics-bench": lambda: platform.physics_bench(

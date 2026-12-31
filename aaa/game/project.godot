@@ -57,6 +57,8 @@ scene={
 
 [rendering]
 
+limits/cluster_builder/max_clustered_elements=1024
+
 rendering_device/driver.windows="vulkan"
 
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3

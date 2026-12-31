@@ -64,6 +64,7 @@ review), 2 usage error or missing tool.
 | `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
+| `aaa decal-gate [--scene res://...] [--seed N] [--naive] [--pictures] [--cost [--count N] [--resolution WxH] [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Holds decals to R11's bars: the same placements in three separate runs (sha256), none stretched or cut at a named seam, and with `--cost` the GPU time of 1,000 decals that are proven drawn. `--naive` is the control that must fail. Exit 0 pass, 1 fail, 3 cannot tell (no RTX 3080, too few frames). See "Decals" |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP highest passing 0.05, LPIPS 0.013: both pass the pool's run-to-run noise and fail the Sun at half energy in every view the sun reaches, see "Approved baselines") |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
@@ -151,6 +152,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_stability` | yes | CLI `aaa stability` too |
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
+| `check_decals` | service, CLI and MCP (`tests/test_decal_gate.py`) | CLI `aaa decal-gate` too; see "Decals" |
 | `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
@@ -2553,7 +2555,23 @@ scatter 44-57 ms (37-53 ms before, without a cache), later ones 1.2-2.3 ms (38-4
 changed at once 1.3-1.9 ms (231-305 ms before); the mesh's grid takes 3.8 MB.
 Test: `test_the_scatter_finds_what_a_full_walk_finds_and_reads_only_what_is_near`.
 
- The pool's three scatters (10 stains, 12 wall
+With `avoid_seams` (the default) a point is skipped when the decal would be stretched more than 1.25 times (a face
+turned by 37 degrees: chamfers, tight curves), hang over an edge, or cross a step of more than 1 cm. Joints between
+flush panels are fine. `AaaDecalFit` holds these limits; they judge the decal's rectangle, not its texture's alpha, and
+only against the `target` meshes. A surface broken up by windows and mouldings may then hold fewer than `count` decals.
+It costs time on dense meshes: 12 decals on 150,152 triangles took 13 ms instead of 4 ms (same container, headless).
+
+`aaa decal-gate` (MCP `check_decals`) checks this. Its level (`AaaDecalSeams`) has ten bays, each with an `aaa_seam`
+marker and a scatter aimed at it; `docs/images/decal-seams.jpg` shows six of them before and after. `--scene` checks
+the decals within 2 m of the `aaa_seam` markers of another scene, and only counts the rest. It reads MeshInstance3D
+meshes, not MultiMesh, skinned poses or vertex shaders.
+
+`--cost` needs `rendering/limits/cluster_builder/max_clustered_elements` of at least `--count`. Godot draws no more
+decals than that, 512 by default, and drops the rest without a warning. Our project sets 1024; other projects must set
+their own. Godot has no decal pass, so the cost is the whole GPU frame with the decals less the frame without them.
+Tests: `tests/test_decal_gate.py`.
+
+The pool's three scatters (10 stains, 12 wall
 cracks, 10 floor cracks) are in `build_pool.gd`'s DECALS table; cost on an RTX 3080: about 50 ms load, no
 measurable frame time. Evidence:
 `docs/images/decal-scatter.jpg`. Test: `test_dressing_generators_are_seeded_and_stay_on_their_wall`.
