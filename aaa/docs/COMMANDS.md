@@ -2824,7 +2824,7 @@ prints one `BUILD TERRAIN {json}` line, which `tests/test_terrain.py` checks. Wh
 | Asked for | Field | Meaning |
 |---|---|---|
 | Worst step | `drive_40ms.pass_max_ms`, `drive_max_ms` | Slowest `step()` of each of three passes, and the best of the three (`drive_median_ms` and `drive_p95_ms` are also the best pass) |
-| Triangles | `clipmap.triangles`, `max_triangles` | Drawn and most possible, 8 levels at `patch_cells` 8, one draw call |
+| Triangles | `clipmap.triangles`, `max_triangles` | In the patches placed round the camera, before the engine leaves out those out of view, and most possible (8 levels at `patch_cells` 8). `draw_calls` is a constant, not a measurement |
 | CPU memory | `drive_40ms.cpu_tile_mb`, `static_mem_delta_mb` | Tile and collision arrays, and the growth of Godot's static memory over the check |
 | GPU memory | `drive_40ms.gpu_pool_mb` | Calculated size of the tile texture pool and overview, not a driver reading |
 
