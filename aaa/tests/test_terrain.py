@@ -231,6 +231,7 @@ def test_import_while_running_own_material_and_memory_near_the_camera(report: di
     r = report["while_running"]
     assert not r["ready_at_once"] and r["ready"]
     assert r["worst_m"] < 1e-3 and r["overview_error_m"] < 1e-3
+    assert r["edited_early_m"] == pytest.approx(7.0, abs=1e-3)
     assert r["own_material"] and not r["weights_kept"]
     assert r["far_mb"] < 2.0 < r["near_mb"]
 
