@@ -2807,6 +2807,41 @@ telling each moved node that wants to know, `render` the rendering server's cull
 | a quarter of the tiles | 7,920 | 7,290 | 0.3 | 1.2 | 0.2 | 0.0 | 1.8 |
 | boxes merged into 4 MultiMeshes a tile | 3,360 | 840 | 0.1 | 0.6 | 0.0 | 0.1 | 0.8 |
 
+## Terrain (`addons/aaa_terrain`)
+
+`AaaTerrain` (`terrain.gd`, a `Node3D`) is a height field drawn by a geometry clipmap, with streamed tiles, holes, painted
+layers, undoable edits and collision near registered bodies. Run these from `aaa/`, after `git lfs pull` and `aaa import`.
+
+Example, 4 x 4 km from generated heights (`slices/terrain/terrain.tscn`: hills, a cliff, a painted path and a hole):
+
+- `godot --path game res://slices/terrain/terrain.tscn` opens it at `view_1_valley`.
+- `aaa playtest --scene res://slices/terrain/terrain.tscn` shoots its three `aaa_view` cameras (valley, cliff, hole).
+  Needs a renderer. `--headless --no-shots --smoke 2` only checks that it loads and runs without errors.
+
+The 40 m/s drive, headless: `aaa build res://addons/aaa_terrain/terrain_check.gd -- <work_dir>` (`<work_dir>` must exist). It
+prints one `BUILD TERRAIN {json}` line, which `tests/test_terrain.py` checks. What to read in it:
+
+| Asked for | Field | Meaning |
+|---|---|---|
+| Worst step | `drive_40ms.pass_max_ms`, `drive_max_ms` | Slowest `step()` of each of three passes, and the best of the three (`drive_median_ms` and `drive_p95_ms` are also the best pass) |
+| Triangles | `clipmap.triangles`, `max_triangles` | Drawn and most possible, 8 levels at `patch_cells` 8, one draw call |
+| CPU memory | `drive_40ms.cpu_tile_mb`, `static_mem_delta_mb` | Tile and collision arrays, and the growth of Godot's static memory over the check |
+| GPU memory | `drive_40ms.gpu_pool_mb` | Calculated size of the tile texture pool and overview, not a driver reading |
+
+The first 360 steps of a pass move 1/60 s each and the other 180 move 0.25 s each. The times are the CPU cost of `step()`
+alone, not rendered frames, so they cannot show that a drive has no frame over 25 ms. Report every value of
+`pass_max_ms`, not only `drive_max_ms`.
+
+The hole, open and closed (needs a renderer):
+`godot --path game --script res://addons/aaa_terrain/terrain_check.gd -- <work_dir> render` writes `valley.png`, `hole_open.png` and
+`hole_closed.png` and prints `BUILD TERRAIN_RENDER {json}`. `hole_center_diff` is the mean RGB difference, summed over the three
+channels, between the two hole pictures in their middle 32 x 32 px; the test wants it above 0.05.
+
+Whole frames, GPU time and engine-counted video memory: `tests/terrain_matched/run.sh paced <out_dir>` compares the
+terrain with City of No Angels' on the same heights, at 1440p and about 36 m/s. It needs the custom Mono engine, City's
+compiled assembly and its terrain tiles. Setup, results and limits are in
+[its README](../tests/terrain_matched/README.md). There is no whole-frame measurement of the 40 m/s drive yet.
+
 ## Perception (`addons/aaa_perception`)
 
 Game-agnostic creature sight, hearing, memory and lazy debug drawing (G15 step 1).
