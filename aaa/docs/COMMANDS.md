@@ -737,7 +737,8 @@ A run of some kits (`--only`), or of two exports, is useful while working on a k
 
 - `checks_passed`: no issue in the kits and runs you asked for. This sets the exit code.
 - `g7_acceptance`: `met` only when every kit of the platform's own `blender/kits.json` was exported at least three times
-  with identical files, Godot imported every model, and there was no issue. `lacks` says what is missing.
+  with identical files, Godot imported every model, and there was no issue. The manifest must list every `*_kit.py` and
+  `rubble_*.py` in `blender/`, and that folder must have no uncommitted changes. `lacks` says what is missing.
 
 | Issue | Means |
 |---|---|

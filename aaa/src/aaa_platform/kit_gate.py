@@ -6,7 +6,8 @@ what Godot imports without a word (no triangles, coordinates that are not number
 project and runs ``aaa validate`` on it. The game's own project is never touched.
 
 ``checks_passed`` speaks only for the kits and runs that were asked for. ``g7_acceptance`` is met only by every kit of
-the platform's own manifest, at least three identical exports of each, and Godot having imported every model.
+the platform's own manifest, at least three identical exports of each, and Godot having imported every model. The
+manifest is not taken at its word: every kit script in the folder must be in it, and the folder must be as committed.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from aaa_platform.godot import Godot, git_revision, new_run_id
 from aaa_platform.validate import AssetValidator
 
 MANIFEST = "kits.json"
+KIT_SCRIPTS = ("*_kit.py", "rubble_*.py")  # what a maintained kit in the platform's blender folder is called
 DEFAULT_RUNS = 3
 ACCEPTANCE_RUNS = 3  # G7's criterion: byte-identical across three runs
 PROJECT = 'config_version=5\n\n[application]\n\nconfig/name="kit gate"\n'
@@ -61,6 +63,11 @@ class Export:
     seconds: float = 0.0
     digests: dict[str, str] = field(default_factory=dict)
     error: AaaError | None = None
+
+
+def kit_scripts(folder: Path) -> set[Path]:
+    """The maintained kit scripts in a folder, whatever a manifest says."""
+    return {path.resolve() for pattern in KIT_SCRIPTS for path in folder.glob(pattern)}
 
 
 def load_manifest(path: Path) -> list[Kit]:
@@ -114,6 +121,8 @@ class KitGate:
             raise AaaError("bad_argument", f"{folder} is not empty; old files would count as exported ones.")
         blender_version = self.blender.version()
         revision = git_revision(self.settings.root)  # before the long exports, so it names the scripts that ran
+        sources = git_revision(self.settings.root / "blender")
+        committed = sources != "unknown" and not sources.endswith("-dirty")
 
         exports = {kit.name: [self._export(kit, folder / "run_1" / kit.name)] for kit in chosen}
         again = [
@@ -141,7 +150,7 @@ class KitGate:
         report = {
             "ok": not issues,  # the command's exit code
             "checks_passed": not issues,
-            "g7_acceptance": self._acceptance(manifest, kits, exports, issues, validation),
+            "g7_acceptance": self._acceptance(manifest, kits, exports, issues, validation, committed),
             "issues": [asdict(issue) for issue in issues],
             "manifest": str(manifest),
             "blender": blender_version,
@@ -165,11 +174,16 @@ class KitGate:
         exports: dict[str, list[Export]],
         issues: list[Issue],
         validation: dict[str, Any],
+        committed: bool,
     ) -> dict[str, Any]:
         """Whether this run proves G7's criteria, and if not, everything it lacks."""
         lacks = []
         if manifest.resolve() != (self.settings.root / "blender" / MANIFEST).resolve():
             lacks.append("not the platform's own manifest")
+        if not committed:
+            lacks.append("the blender folder is not as committed, or not in Git")
+        if unlisted := kit_scripts(self.settings.root / "blender") - {kit.script for kit in kits}:
+            lacks.append(f"scripts not in the manifest: {', '.join(sorted(path.name for path in unlisted))}")
         if left_out := [kit.name for kit in kits if kit.name not in exports]:
             lacks.append(f"kits not run: {', '.join(left_out)}")
         for name, done in exports.items():

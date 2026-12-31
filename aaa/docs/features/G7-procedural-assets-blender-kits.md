@@ -1,6 +1,6 @@
 # G7 Procedural assets (Blender kits)
 
-**Rating: 64 / 100.** Goal: 100. Seeded kits that build models outside the engine.
+**Rating: 62 / 100.** Goal: 100. Seeded kits that build models outside the engine.
 
 **Rating basis:** Five seeded kits (pool, rubble, and the civic hall's shell, gallery and props: 39 modules with real
 plaster thickness, broken rims, joints and rounded edges) on one shared library, byte-identical per seed, with

@@ -5,6 +5,7 @@ The broken kits are plain Python scripts run by this Python with a stand-in ``bp
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -79,8 +80,8 @@ def manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_the_manifest_lists_every_kit_script() -> None:
     kits = kit_gate.load_manifest(ROOT / "blender" / "kits.json")
-    scripts = {*(ROOT / "blender").glob("*_kit.py"), *(ROOT / "blender").glob("rubble_*.py")}
-    assert {kit.script for kit in kits} == scripts
+    assert {kit.script for kit in kits} == kit_gate.kit_scripts(ROOT / "blender")
+    assert len(kits) == 11
 
 
 @pytest.mark.blender
@@ -165,10 +166,17 @@ def test_only_a_complete_run_meets_the_acceptance(manifest: Path, monkeypatch: p
     (root / "blender").mkdir(parents=True)
     script = (manifest.parent / "good.py").read_text(encoding="utf-8")
     for name in ("one", "two"):
-        (root / "blender" / f"{name}.py").write_text(script, encoding="utf-8")
+        (root / "blender" / f"{name}_kit.py").write_text(script, encoding="utf-8")
     own = root / "blender" / "kits.json"
-    kits = [{"name": name, "script": f"{name}.py", "seed": 3, "models": 1} for name in ("one", "two")]
+    kits = [{"name": name, "script": f"{name}_kit.py", "seed": 3, "models": 1} for name in ("one", "two")]
     own.write_text(json.dumps({"kits": kits}), encoding="utf-8")
+
+    def commit() -> None:
+        author = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        for command in (["init", "-q"], ["add", "blender"], [*author, "commit", "-q", "-m", "kits"]):
+            subprocess.run(["git", "-C", str(root), *command], check=True)
+
+    unsaved = "the blender folder is not as committed, or not in Git"
     platform = Platform(replace(Settings.load(), root=root, script_dirs=(root / "blender", manifest.parent)))
 
     def lacks(path: str | None = None, **options: Any) -> list[str]:
@@ -177,11 +185,20 @@ def test_only_a_complete_run_meets_the_acceptance(manifest: Path, monkeypatch: p
         assert result["g7_acceptance"]["met"] is not bool(result["g7_acceptance"]["lacks"])
         return result["g7_acceptance"]["lacks"]
 
+    assert lacks() == [unsaved]
+    commit()
     assert lacks() == []
     assert lacks(runs=2) == ["one: 2 identical exports, not 3", "two: 2 identical exports, not 3"]
     assert lacks(only=["one"]) == ["kits not run: two"]
     assert lacks(str(manifest), only=["good"])[0] == "not the platform's own manifest"
 
+    # The platform's manifest cut down to one kit, first as an edit and then committed.
+    own.write_text(json.dumps({"kits": kits[:1]}), encoding="utf-8")
+    assert lacks() == [unsaved, "scripts not in the manifest: two_kit.py"]
+    commit()
+    assert lacks() == ["scripts not in the manifest: two_kit.py"]
+
+    own.write_text(json.dumps({"kits": kits}), encoding="utf-8")
     monkeypatch.setattr(kit_gate, "_imported", lambda project, model: False)
     result = platform.kit_gate()
     assert not result["checks_passed"] and {issue["kind"] for issue in result["issues"]} == {"import_failed"}
