@@ -161,6 +161,7 @@ func _beside(folder: String) -> Dictionary:
 			await process_frame
 		rig.skeleton_updated.disconnect(see)
 	out.fade = await _fades(body)
+	out.late = _late(body)
 	body.free()
 	return out
 
@@ -186,6 +187,43 @@ func _fades(body: AaaBody) -> Dictionary:
 	for i in range(10, turned.size()):
 		step = maxf(step, absf(turned[i] - turned[i - 1]))
 	return {"near": turned[59], "far": turned[119], "back": turned[179], "step": step, "levels": count}
+
+
+## Somebody walks at a level at which not every frame is worked out. How far (mm, and pixels where that level is nearest) a hand
+## ever is from where it would be if it were.
+func _late(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var hands := [rig.find_bone("LeftHand"), rig.find_bone("RightHand")]
+	var exact := AaaSolidBody.new()
+	exact.tubes = body.solid_body.tubes
+	exact.forearm = body.solid_body.forearm
+	exact._find(rig)
+	body.fixed_level = mini(3, body._levels.size())
+	for i in 30:
+		body._process(1.0 / 60.0)
+	body.solid_body.settle()
+	var late := 0.0
+	var first := 0.0
+	var moved := 0.0
+	for frame in 240:
+		var at := []
+		for solid: AaaSolidBody in [null, exact, body.solid_body]:
+			Crowd.stride(rig, frame / 60.0 * 5.5)
+			if solid != null:
+				solid._swing(rig)
+			at.append(hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin))
+		for i in 2:
+			moved = maxf(moved, at[0][i].distance_to(at[1][i]))
+			var off: float = at[1][i].distance_to(at[2][i])
+			if frame < 6:  # it does not know yet how fast it changes
+				first = maxf(first, off)
+			else:
+				late = maxf(late, off)
+	exact.free()
+	return {
+		"every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0, "first": first * 1000.0,
+		"pixels": late * body.pixels / float(body._levels[body.fixed_level - 1].about.off),
+	}
 
 
 ## How far (degrees) the left arm swings out of the chest.

@@ -627,6 +627,9 @@ def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settin
     fade = found["fade"]
     assert fade["near"] == pytest.approx(fade["back"], abs=0.01) and fade["near"] > 2 and fade["levels"] > 1
     assert fade["far"] < 0.01 and fade["step"] < 1, "it goes evenly as somebody walks away, and comes back"
+    late = found["late"]
+    assert late["every"] == 3 and late["moved"] > 10, "or nothing would be left out"
+    assert 0 < late["pixels"] < 1, "nobody sees that not every frame is worked out"
 
 
 @pytest.mark.godot

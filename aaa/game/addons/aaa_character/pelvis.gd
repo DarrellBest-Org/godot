@@ -15,6 +15,9 @@ extends SkeletonModifier3D
 ## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
 var resting := false
 
+var _of: Skeleton3D  # whose bones these are: hips, spine, chest and thighs
+var _bones := PackedInt32Array()
+
 
 func _process_modification_with_delta(_delta: float) -> void:
 	if resting:
@@ -22,11 +25,14 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var rig := get_skeleton()
 	if rig == null:
 		return
-	var hips := rig.find_bone("Hips")
-	var spine := rig.find_bone("Spine")
-	var chest := rig.find_bone("Chest")
-	var legs := [rig.find_bone("LeftUpperLeg"), rig.find_bone("RightUpperLeg")]
-	if hips < 0 or spine < 0 or legs.min() < 0 or rig.get_bone_parent(spine) != hips:
+	if rig != _of or _bones[0] < 0:
+		_of = rig
+		_bones = PackedInt32Array(["Hips", "Spine", "Chest", "LeftUpperLeg", "RightUpperLeg"].map(rig.find_bone))
+	var hips := _bones[0]
+	var spine := _bones[1]
+	var chest := _bones[2]
+	var legs: Array[int] = [_bones[3], _bones[4]]
+	if hips < 0 or spine < 0 or legs[0] < 0 or legs[1] < 0 or rig.get_bone_parent(spine) != hips:
 		return
 	var upper := chest if chest >= 0 and rig.get_bone_parent(chest) == spine else spine
 	var trunk := _turned(rig, upper)  # what the trunk has turned from how it was built
