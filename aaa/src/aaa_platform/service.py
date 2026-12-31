@@ -183,7 +183,8 @@ class Platform:
         return self.blender.run_script(self._script(script), args)
 
     def validate(self, under: list[str] | None = None, max_texture: int = DEFAULT_MAX_TEXTURE) -> dict[str, Any]:
-        """Broken references, files that fail to load, textures over budget, stale imports."""
+        """Broken references, files that fail to load, textures over budget, stale imports, generated textures
+        without a provenance record or with a visible seam."""
         return self.validator.validate(under, max_texture)
 
     def ui_audit(
@@ -449,13 +450,23 @@ class Platform:
         prefix = out or "res://impostors/" + Path(model.removeprefix("res://")).stem
         return impostors.bake(self.godot, model, prefix, frames, frame_size, shade_density)
 
-    def tile_wear(self, prefix: str, seed: int = 0, tile_pixels: int = 256, grime_pixels: int = 2048) -> dict[str, Any]:
+    def tile_wear(
+        self,
+        prefix: str,
+        seed: int = 0,
+        tile_pixels: int = 256,
+        grime_pixels: int = 2048,
+        *,
+        author: str,
+        licence: str,
+    ) -> dict[str, Any]:
         """Worn ceramic tile (tilewear.py) for tile_surface.gdshaderinc: ``<prefix>_shape.png`` and
-        ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone) and ``<prefix>_grime.png``."""
+        ``<prefix>_look.png`` (texture arrays of 64 tiles, sound to gone), ``<prefix>_grime.png`` and their
+        provenance record."""
         # The files land beside the prefix, so it is their folder and names that must be in scope, not only the prefix.
         path = self._path(prefix, write=True)
         self.settings.writable(path.with_name(path.name + "_shape.png"))
-        return tilewear.generate(path, seed, tile_pixels, grime_pixels)
+        return tilewear.generate(path, seed, tile_pixels, grime_pixels, author=author, licence=licence)
 
     def scan_material(
         self,

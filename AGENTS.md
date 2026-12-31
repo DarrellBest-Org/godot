@@ -372,7 +372,7 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | T11 | [Crash reporting and telemetry](aaa/docs/features/T11-crash-reporting-and-telemetry.md) (new) | 30 | Add-on |
 | T12 | [Automated QA bots](aaa/docs/features/T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](aaa/docs/features/T13-memory-and-load-budgets.md) (new) | 25 | Tools |
-| T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 20 | Tools |
+| T14 | [Generative content pipeline](aaa/docs/features/T14-generative-content-pipeline.md) (new) | 25 | Tools |
 | T15 | [Collaboration and version control](aaa/docs/features/T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](aaa/docs/features/T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
 | T17 | [Validated data tables](aaa/docs/features/T17-validated-data-tables.md) | 50 | Tools and add-on |

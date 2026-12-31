@@ -8,6 +8,18 @@ and verification across branches. Link evidence for each revision from the PR. T
 a shared file and preserves the history after a merge. The [migration](https://github.com/DarrellBest-Org/godot/issues/361)
 links the original snapshot and the imported work.
 
+## 2026-12-31: a texture's seam is judged against the texture, and generated folders are declared
+
+T14 asks for SSIM 0.9 across the seams of a generated texture. Between the two edge lines themselves that is no test:
+neighbouring lines inside a 256 px `aaa tile-wear` grime map, which tiles perfectly, have a median SSIM of 0.80 in the
+dirt film and 0.25 in the pitting. So the wrap's strip is compared with itself after its step is healed, and what the
+texture's own roughest joins lose in the same test is taken off. Over 30 seeds the whole maps score 0.989 or more and
+cut ones 0.65 or less. Rejected: the same test on mip levels (cut photo textures scored higher, not lower).
+
+A missing record can only be noticed if something says the texture is generated, so a project lists those folders in
+`aaa_generated.json`. Rejected: a marker inside the PNG (lost on any re-save, and absent from an image model's output)
+and a fixed folder name (a game may already use it for something else).
+
 ## 2026-12-19: stock Godot 4.7.2 for milestone 1, platform code under `aaa/`
 The fork's master is 4.9-dev and CONA ships on 4.7.2 .NET. Milestone 1 changes no engine code, so it runs on the
 official 4.7.2 build and lives in `aaa/` beside the engine tree. Engine changes come later, one at a time, each

@@ -40,7 +40,6 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import re
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +49,7 @@ from PIL import Image
 from scipy import ndimage
 
 from aaa_platform.errors import AaaError
+from aaa_platform.provenance import validate_provenance
 from aaa_platform.validate import BRIGHTEST_ALBEDO, DARKEST_ALBEDO
 
 FloatArray = NDArray[np.float64]
@@ -63,10 +63,6 @@ SHADING_DEGREE = 2  # 5 smooth 2D Legendre modes (u, v, u^2, uv, v^2): vignettes
 WORK_MAX_SIDE = 20  # macro grid for multi-lag low-frequency fit (averages out tile/brick/grain noise)
 SH_SAMPLE_LIMIT = 25_000  # deterministic stride target for SH and occlusion IRLS
 HORIZON_DIRS: tuple[tuple[int, int], ...] = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
-_LICENCE_RE = re.compile(
-    r"^(?:cc0(?:[\s-]+1\.0(?:\s+universal)?)?|cc[\s-]+by(?:[\s-]+(1\.0|2\.0|2\.5|3\.0|4\.0))?)$",
-    re.IGNORECASE,
-)
 
 
 def ingest(
@@ -171,33 +167,6 @@ def ingest(
         "tiling": tile_stats,
         **written,
     }
-
-
-# --- provenance and licences ------------------------------------------------------------------------------------
-
-
-def validate_licence(licence: str) -> str:
-    """Validates and normalises ``licence``. Accepts CC0 and unrestricted CC BY only."""
-    cleaned = " ".join(licence.strip().split())
-    match = _LICENCE_RE.match(cleaned)
-    if match is None:
-        raise AaaError(
-            "bad_licence",
-            f"Refused licence {licence!r}: only CC0 and CC BY (without SA, NC or ND restrictions) are accepted.",
-        )
-    if cleaned.lower().startswith("cc0"):
-        return "CC0 1.0"
-    version = match.group(1)
-    return f"CC BY {version}" if version else "CC BY"
-
-
-def validate_provenance(source: str, author: str, licence: str) -> tuple[str, str, str]:
-    clean_source, clean_author = source.strip(), author.strip()
-    if not clean_source:
-        raise AaaError("bad_request", "--source is required and must not be empty.")
-    if not clean_author:
-        raise AaaError("bad_request", "--author is required and must not be empty.")
-    return clean_source, clean_author, validate_licence(licence)
 
 
 # --- colour space and image I/O ---------------------------------------------------------------------------------

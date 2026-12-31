@@ -217,7 +217,7 @@ is part of the first feature that needs it.
 | T11 | [Crash reporting and telemetry](T11-crash-reporting-and-telemetry.md) (new) | 30 | Add-on |
 | T12 | [Automated QA bots](T12-automated-qa-bots.md) (new) | 68 | Tools |
 | T13 | [Memory and load budgets](T13-memory-and-load-budgets.md) (new) | 25 | Tools |
-| T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 20 | Tools |
+| T14 | [Generative content pipeline](T14-generative-content-pipeline.md) (new) | 25 | Tools |
 | T15 | [Collaboration and version control](T15-collaboration-and-version-control.md) | 35 | Tools |
 | T16 | [Photogrammetry and scan ingest](T16-photogrammetry-and-scan-ingest.md) (new) | 18 | Tools (external capture apps plus import scripts) |
 | T17 | [Validated data tables](T17-validated-data-tables.md) | 50 | Tools and add-on |
