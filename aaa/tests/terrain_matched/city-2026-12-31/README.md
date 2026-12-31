@@ -44,7 +44,6 @@ Left City, right ours: [steep](steep.jpg), [coast](coast.jpg) (drawn in software
   ours and 21 ms with City's.
 - By the card's time ours was quicker in all 8 pairs of runs on the steep ground, in 6 of 8 at the coast and in 5 of 8 on the flat one. So: quicker on steep ground, no slower elsewhere.
 - Ours stands sooner after a start (1.5 to 2.0 s against 2.5 to 3.1 s) and takes 100 to 270 MB more of the process's memory: it keeps the heights as floats besides City's own copy.
-PACED
 
 ## The whole game
 
