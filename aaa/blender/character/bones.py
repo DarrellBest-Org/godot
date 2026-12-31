@@ -22,6 +22,8 @@ def shape(head: ict_face.Head, who: Person) -> None:
     # Eyes and teeth are not moved, so the skin next to them is not either.
     move = (lean(p, marks, who.lean) + uneven(p, marks, who.seed)) * clear
     p = p + move + lips(p, marks, who.lips)
+    if who.sex:
+        p = p + by_sex(p, marks, who.sex) * clear
     head.vertices[: ict_face.SKIN_VERTICES] = p + set_mouth(p, marks)
 
 
@@ -41,12 +43,12 @@ def set_mouth(p: np.ndarray, m: np.ndarray) -> np.ndarray:
     aside, up = np.abs(p[:, 0] - seam[0]) / half, p[:, 1] - seam[1]
     front = smooth(-2.5, -1.2, p[:, 2] - seam[2])
     move = np.zeros_like(p)
-    line = np.interp(aside, [0.0, 0.25, 0.55, 0.8, 1.0, 1.3], [-0.03, 0.0, 0.04, 0.0, -0.05, 0.0])
+    line = np.interp(aside, [0.0, 0.25, 0.55, 0.8, 1.0, 1.3], [-0.03, 0.0, 0.04, 0.0, -0.02, 0.0])
     move[:, 1] = line * np.exp(-((up / 0.55) ** 2)) * front
     lips_meet = m[[61, 62, 63, 65, 66, 67], 1].mean()
     for side, corner in ((-1.0, m[48]), (1.0, m[54])):
-        # At rest the corners lie a little under the middle of the mouth, both alike: else it smirks.
-        level = 0.85 * (lips_meet - 0.12 - corner[1])
+        # At rest the corners lie just under the middle of the mouth, both alike: else it smirks. Lower, it sulks.
+        level = 0.85 * (lips_meet - 0.05 - corner[1])
         move += near(p, corner[None], 1.0)[:, None] * [0.0, level, 0.0]
         move += near(p, (corner + np.array([side * 0.20, -0.05, -0.1]))[None], 0.55)[:, None] * [0.0, 0.0, -0.16]
         move += near(p, (corner + np.array([side * 0.40, 0.10, -0.2]))[None], 1.0)[:, None] * [side * 0.02, 0.0, 0.04]
@@ -70,6 +72,29 @@ def lean(p: np.ndarray, m: np.ndarray, amount: float) -> np.ndarray:
         beside = 0.5 * wing + 0.5 * corner + [side * 0.55, 0.0, -0.2]
         move += near(p, beside[None], 0.9)[:, None] * [0.0, 0.0, -0.18]  # the start of the smile line
     return amount * move
+
+
+def by_sex(p: np.ndarray, m: np.ndarray, sex: str) -> np.ndarray:
+    """What the measures of ``sexes`` do not say: women have a rounder forehead, fuller cheeks, arched brows and a chin
+    that narrows; men a flatter forehead, a square chin and corners at the jaw."""
+    chin, move = m[8], np.zeros_like(p)
+    man = sex == "male"
+    high = m[19:25].mean(0) + np.array([0.0, 2.4, -0.6])
+    move += near(p, high[None], 4.6)[:, None] * [0.0, 0.0, -0.10 if man else 0.16]
+    for side, beside, corner, eye, brow in (
+        (-1.0, m[7], m[4], m[36:42].mean(0), m[18]),
+        (1.0, m[9], m[12], m[42:48].mean(0), m[25]),
+    ):
+        square = beside + np.array([side * 0.55, 0.45, 0.0])
+        move += near(p, square[None], 1.7)[:, None] * (
+            [side * 0.20, -0.06, 0.08] if man else [-side * 0.20, 0.03, -0.04]
+        )
+        move += near(p, corner[None], 2.4)[:, None] * ([side * 0.16, -0.05, 0.0] if man else [-side * 0.12, 0.04, 0.0])
+        cheek = eye + np.array([side * 1.1, -2.1, 0.6])
+        move += near(p, cheek[None], 2.3)[:, None] * ([0.0, 0.0, -0.04] if man else [side * 0.04, 0.05, 0.16])
+        if not man:
+            move += near(p, (brow + np.array([-side * 0.3, 0.1, 0.0]))[None], 1.5)[:, None] * [0.0, 0.16, 0.05]
+    return move + near(p, (chin + np.array([0.0, 0.5, 0.2]))[None], 1.3)[:, None] * [0.0, 0.0, 0.10 if man else 0.03]
 
 
 def lid_crease(p: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

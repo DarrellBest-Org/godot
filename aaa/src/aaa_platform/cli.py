@@ -187,6 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
     loud.add_argument("--tolerance", type=float, default=2.0, metavar="LU")
     loud.add_argument("--peak-ceiling", type=float, default=-1.0, metavar="DBFS")
 
+    lip = commands.add_parser("lipsync", help="audio-to-viseme curves (.visemes.json) for AaaLipSync (G25)")
+    lip.add_argument("audio", help="WAV file to analyze")
+    lip.add_argument("--text", default="", help="optional English transcript for DTW forced alignment")
+    lip.add_argument("-o", "--out", help="output .visemes.json path (default: artifacts/lipsync/<name>.visemes.json)")
+    lip.add_argument("--fps", type=int, default=60, help="curve sample rate in Hz (default 60)")
+
     decal = commands.add_parser("decal", help="procedural decal textures (graffiti tags)")
     decal.add_argument("text", help="the tag, 1-12 letters or digits")
     decal.add_argument("--seed", type=int, default=0)
@@ -334,6 +340,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Godot's fade mode: hard swap, impostor fades, or both crossfade",
     )
     swap.add_argument("--out", help="folder for the frames (default: artifacts/impostor_swap/<model>_<fade>)")
+
+    people = commands.add_parser("body-bench", help="how many build_body.py people fit into a frame, by level (G11)")
+    people.add_argument("bodies", nargs="+", help="folders that build_body.py wrote")
+    people.add_argument("--counts", type=int, nargs="+", default=[1, 10, 25, 50], help="sizes of the crowds")
+    people.add_argument("--seconds", type=float, default=4.0, help="for each measurement")
+    people.add_argument("--size", type=int, nargs=2, default=[1920, 1080], metavar=("WIDTH", "HEIGHT"))
+    people.add_argument("--no-jumps", action="store_true", help="leave out the pictures at each change of level")
+    people.add_argument("--out", help="folder for its project and pictures (default: artifacts/body_bench)")
 
     lod_pop = commands.add_parser("lod-pop", help="POP at a mesh's automatic LOD switches on a dolly (G1)")
     lod_pop.add_argument("model", help="res:// model: an imported .glb/.gltf/.obj, a scene or a mesh resource")
@@ -763,6 +777,9 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),
         "impostor-swap": lambda: platform.impostor_swap(args.model, args.impostor, args.fade, args.out),
+        "body-bench": lambda: platform.body_bench(
+            args.bodies, args.counts, args.seconds, (args.size[0], args.size[1]), not args.no_jumps, args.out
+        ),
         "lod-pop": lambda: platform.lod_pop(args.model, args.threshold, args.out),
         "lod-gate": lambda: platform.lod_gate(args.paths, args.max_drop, args.threshold),
         "world-stream": lambda: platform.world_stream(
@@ -839,6 +856,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.keep_glass,
         ),
         "loudness": lambda: platform.loudness(args.file, args.target, args.tolerance, args.peak_ceiling),
+        "lipsync": lambda: platform.lipsync(args.audio, args.out, args.text, args.fps),
         "validate": lambda: platform.validate(args.folders or None, args.max_texture),
         "ui-audit": lambda: platform.ui_audit(args.scene, args.out, args.expansion, args.rendered),
         "audit": lambda: platform.audit(

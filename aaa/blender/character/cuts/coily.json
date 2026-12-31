@@ -1,0 +1,6 @@
+{
+  "about": "Short tight coils, standing off the head.", "top": 3.4, "strands": 140, "points": 16, "width": 0.000182, "kink": 1.0,
+  "areas": [
+    {"length": {"top": 3.6, "sides": 1.8, "nape": 0.7}, "comb": {"out": 1}, "lift": 0.95, "stand": 0.85, "volume": 2.6, "stiff": 0.8, "texture": "coily"}
+  ]
+}

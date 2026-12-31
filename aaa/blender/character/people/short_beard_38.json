@@ -1,5 +1,6 @@
 {
   "seed": 1014,
+  "sex": "male",
   "age": 38,
   "melanin": 0.3,
   "redness": 0.3,
@@ -22,7 +23,6 @@
     0.44,
     0.5
   ],
-  "brow_ridge": 0.35,
   "lips": 0.35,
   "lean": 0.35
 }

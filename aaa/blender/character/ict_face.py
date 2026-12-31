@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import sexes
 
 SKIN_VERTICES = 11248  # face, head and neck come first
 # Polygon ranges of the kit's parts (its README, "Face Model Topology").
@@ -41,6 +42,9 @@ def vertex_normals(vertices: np.ndarray, triangles: np.ndarray) -> np.ndarray:
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
 
 
+IRIS = 0.59  # cm, the radius of the iris in most people
+
+
 @dataclass
 class Head:
     vertices: np.ndarray
@@ -58,8 +62,20 @@ def _vertices(path: Path) -> np.ndarray:
         return np.array([line.split()[1:4] for line in lines if line.startswith("v ")], np.float64)
 
 
-def load(folder: Path, seed: int, spread: float = 0.8) -> Head:
-    """The average head moved along every identity shape by a normal draw of ``spread`` standard deviations."""
+def mix(average: np.ndarray, moves: np.ndarray, seed: int, spread: float, sex: str = "") -> np.ndarray:
+    """Vertices of the face that ``seed`` draws: the ``average`` ones with every identity shape's ``moves``."""
+    weights = np.random.default_rng(seed).normal(size=len(moves)) * spread
+    if sex:
+        weights = sexes.settle(weights, *sexes.ways(average, moves), sex)
+    out = average.copy()
+    for weight, move in zip(weights, moves, strict=True):
+        out += weight * move
+    return out
+
+
+def load(folder: Path, seed: int, spread: float = 0.8, sex: str = "") -> Head:
+    """The average head moved along every identity shape by a normal draw of ``spread`` standard deviations, and to the
+    average woman or man if ``sex`` is "female" or "male" (``sexes``)."""
     neutral = folder / "generic_neutral_mesh.obj"
     vertices = _vertices(neutral)
     uvs, faces, face_uvs = [], [], []
@@ -72,11 +88,16 @@ def load(folder: Path, seed: int, spread: float = 0.8) -> Head:
                 faces.append([int(c[0]) - 1 for c in corners])
                 face_uvs.append([int(c[1]) - 1 for c in corners])
     shapes = sorted(folder.glob("identity*.obj"))
-    weights = np.random.default_rng(seed).normal(size=len(shapes)) * spread
-    out = vertices.copy()
-    for weight, shape in zip(weights, shapes, strict=True):
-        out += weight * (_vertices(shape) - vertices)
-    return Head(out, np.array(uvs, np.float64), faces, face_uvs)
+    moves = np.array([_vertices(shape) - vertices for shape in shapes])
+    return Head(mix(vertices, moves, seed, spread, sex), np.array(uvs, np.float64), faces, face_uvs)
+
+
+def iris(head: Head) -> float:
+    """Radius of the iris (cm) of somebody made up. A real eye opens two and a half irises wide, but irises hardly
+    differ between people, whatever their eyes: a wide eye shows more white, not a larger iris."""
+    corners = head.landmarks[[36, 39, 42, 45]]
+    usual = 0.2 * float(np.linalg.norm(corners[[0, 2]] - corners[[1, 3]], axis=1).mean())
+    return IRIS * (usual / IRIS) ** 0.3
 
 
 def eyeballs(head: Head) -> list[tuple[np.ndarray, float]]:

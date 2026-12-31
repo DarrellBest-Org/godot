@@ -38,9 +38,11 @@ from aaa_platform import (
     wetness,
     world,
 )
+from aaa_platform import body_bench as people_bench
 from aaa_platform import compare as image_compare
 from aaa_platform import explore as qa_explore
 from aaa_platform import ies as ies_profiles
+from aaa_platform import lipsync as audio_lipsync
 from aaa_platform import loudness as audio_loudness
 from aaa_platform import patch as patch_tools
 from aaa_platform import physics_bench as phys_bench
@@ -740,6 +742,31 @@ class Platform:
         (folder / "swap.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
+    def body_bench(
+        self,
+        bodies: list[str],
+        counts: list[int] | None = None,
+        seconds: float = 4.0,
+        size: tuple[int, int] = (1920, 1080),
+        jumps: bool = True,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """People that build_body.py made (folders), walking in rows from 1.6 m on, in crowds of ``counts``: frame, GPU
+        and CPU times, triangles, vertices and video memory with the full body for everybody, with the finest level,
+        with each its own level, and with the joint helpers on for everybody. ``jumps`` measures how far the picture
+        jumps at each change of level, as ``lod_pop`` does. It makes a project of its own in ``out``."""
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "body_bench"
+
+        def run(settings: Settings, script: str, args: list[str]) -> list[str]:
+            here = Platform(settings)
+            here.import_assets()
+            return list(here.build(script, args, rendered=True)["lines"])
+
+        paths = [self._path(body) for body in bodies]
+        return people_bench.bench(
+            self.settings, run, pair_ssim, paths, folder, counts or [1, 10, 25, 50], seconds, size, jumps
+        )
+
     def lod_pop(self, model: str, threshold: float = 1.0, out: str | None = None) -> dict[str, Any]:
         """POP at a mesh's automatic LOD switches (G1): the model alone, the camera dollying away from it (1.8 to
         24 radii, geometric steps), twice: at the viewport LOD threshold (pixels of error, Godot's default 1) and
@@ -1214,6 +1241,19 @@ class Platform:
     ) -> dict[str, Any]:
         """Integrated loudness, loudest moment and peak of a WAV or a recording's clip, against a target."""
         return audio_loudness.measure(self._path(path), target=target, tolerance=tolerance, peak_ceiling=peak_ceiling)
+
+    def lipsync(
+        self,
+        audio: str,
+        out: str | None = None,
+        text: str = "",
+        fps: int = audio_lipsync.DEFAULT_FPS,
+    ) -> dict[str, Any]:
+        """Audio-to-viseme lip sync (.visemes.json) from a WAV file, optionally forced-aligned to ``text``."""
+        wav_path = self._path(audio)
+        default_out = self.settings.artifacts / "lipsync" / f"{wav_path.stem}.visemes.json"
+        destination = self._path(out, write=True) if out else default_out
+        return audio_lipsync.write_visemes(wav_path, destination, text=text, fps=fps)
 
     def compare(
         self,
