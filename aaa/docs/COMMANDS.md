@@ -1434,8 +1434,8 @@ every mode that is not a control is judged.
 
 `--cost` times a floor of `cobble_street.tres` from the same two cameras against a `StandardMaterial3D` with the same
 maps (`relief_gpu_ms`, held to 1 ms), and against its own shader with no steps (`march_gpu_ms`, for information). It has
-its own status under `cost`, and only an RTX 3080 (`--gpu`) can pass or fail it. Read that, not the exit code, while the
-outline fails.
+its own status under `cost`, and only a complete run on an RTX 3080 (`--gpu`, not its Ti or laptop versions) at 2560x1440
+can pass or fail it. Read that, not the exit code, while the outline fails.
 
 ## Room damage
 

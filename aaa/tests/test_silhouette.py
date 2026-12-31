@@ -3,6 +3,7 @@ drawn masks, then the real thing in Godot and Cycles. Set AAA_SILHOUETTE_OUT to 
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -72,13 +73,33 @@ def test_no_verdict_unless_both_controls_do_their_job(mesh: float, pom: float, f
     assert bool(judged["problems"]) == (status == "cannot_tell")
 
 
+@pytest.mark.parametrize("broken", ["mesh", "pom", "flat"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, None, True])
+def test_a_distance_that_is_no_number_is_never_a_verdict(broken: str, value: Any) -> None:
+    distances = _distances(1.0, 1.0, 30.0)
+    distances[broken]["worst_px"] = value
+    assert silhouette.judge_view(distances, LIMIT)["status"] == "cannot_tell"
+
+
+@pytest.mark.parametrize("missing", ["mesh", "pom", "flat"])
+def test_a_missing_tile_is_never_a_verdict(missing: str) -> None:
+    distances = _distances(1.0, 1.0, 30.0)
+    del distances[missing]
+    assert silhouette.judge_view(distances, LIMIT)["status"] == "cannot_tell"
+
+
 def test_a_run_is_measured_from_its_pictures(tmp_path: Path) -> None:
     pictures = {"cycles": _tile(8), "mesh": _tile(8), "pom": _tile(7), "flat": _tile()}
     for name, covered in pictures.items():
         _save(tmp_path / f"low_{name}.png", covered)
-    info = {"views": {"low": {}}, "modes": ["mesh", "pom", "flat"]}
+        _save(tmp_path / f"grazing_{name}.png", covered)
+    info: dict[str, Any] = {"views": {"grazing": {}, "low": {}}, "modes": ["mesh", "pom", "flat"]}
     assert silhouette.measure(tmp_path, info, LIMIT)["low"]["status"] == "pass"
     assert (tmp_path / "low_outlines.png").is_file()
+    for wrong, code in (({"views": {"low": {}}}, "wrong_views"), ({"modes": ["mesh", "flat"]}, "wrong_modes")):
+        with pytest.raises(AaaError) as error:
+            silhouette.measure(tmp_path, info | wrong, LIMIT)
+        assert error.value.code == code
 
 
 def test_pictures_without_a_whole_outline_are_refused(tmp_path: Path) -> None:
@@ -112,7 +133,18 @@ def _timed(
         }
         for cost in relief
     ]
-    return {"gpu": gpu, "software": software, "views": {"grazing": rounds, "low": rounds}}
+    return {
+        "gpu": gpu,
+        "software": software,
+        "adapter_type": "cpu" if software else "discrete",
+        "driver": "1.4.312",
+        "size": [2560, 1440],
+        "views": {"grazing": rounds, "low": copy.deepcopy(rounds)},
+    }
+
+
+def _judged(raw: dict[str, Any], **options: Any) -> dict[str, Any]:
+    return silhouette.judge_cost(raw, silhouette.CostConfig(rounds=len(raw["views"]["low"]) or 6, **options))
 
 
 @pytest.mark.parametrize(
@@ -125,15 +157,18 @@ def _timed(
         (_timed([0.5], frames=5), "cannot_tell"),
         (_timed([0.5], gpu="AMD Radeon RX 6800"), "cannot_tell"),
         (_timed([0.5], gpu="llvmpipe", software=True), "cannot_tell"),
+        (_timed([0.5], gpu="NVIDIA GeForce RTX 3080 Ti"), "cannot_tell"),
+        (_timed([0.5], gpu="NVIDIA GeForce RTX 3080 Laptop GPU"), "cannot_tell"),
+        (_timed([0.5], gpu="NVIDIA GeForce RTX 3080/PCIe/SSE2"), "pass"),
         (_timed([]), "cannot_tell"),
     ],
 )
 def test_only_a_clear_result_on_the_named_gpu_is_a_verdict(raw: dict[str, Any], status: str) -> None:
-    assert silhouette.judge_cost(raw, silhouette.CostConfig())["status"] == status
+    assert _judged(raw)["status"] == status
 
 
 def test_the_cost_is_the_relief_less_a_stock_material() -> None:
-    view = silhouette.judge_cost(_timed([0.5, 0.6, 0.7]), silhouette.CostConfig())["views"]["low"]
+    view = _judged(_timed([0.5, 0.6, 0.7]))["views"]["low"]
     assert view["relief_gpu_ms"] == pytest.approx(0.6)
     assert view["march_gpu_ms"] == pytest.approx(0.5)
 
@@ -141,7 +176,47 @@ def test_the_cost_is_the_relief_less_a_stock_material() -> None:
 def test_one_slow_view_fails_the_cost() -> None:
     raw = _timed([0.5])
     raw["views"]["low"] = _timed([1.5])["views"]["low"]
-    assert silhouette.judge_cost(raw, silhouette.CostConfig())["status"] == "fail"
+    assert _judged(raw)["status"] == "fail"
+
+
+@pytest.mark.parametrize("cost", [0.5, 1.5])  # neither a pass nor a fail
+@pytest.mark.parametrize("side", ["relief", "no_march", "stock"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 0.0, -1.0, None, True])
+def test_one_broken_sample_in_a_later_round_voids_the_cost(cost: float, side: str, value: Any) -> None:
+    raw = _timed([cost, cost, cost])
+    raw["views"]["low"][2][side]["gpu_total_ms"] = value
+    assert _judged(raw)["status"] == "cannot_tell"
+
+
+@pytest.mark.parametrize("cost", [0.5, 1.5])
+def test_an_incomplete_run_is_never_a_verdict(cost: float) -> None:
+    good = _timed([cost, cost])
+    assert _judged(good)["status"] in ("pass", "fail")
+    assert silhouette.judge_cost(good, silhouette.CostConfig(rounds=3))["status"] == "cannot_tell"
+    broken = [copy.deepcopy(good) for _ in range(5)]
+    del broken[0]["views"]["grazing"]
+    broken[1]["views"]["extra"] = broken[1]["views"]["low"]
+    broken[2]["views"]["grazing"].pop()
+    del broken[3]["views"]["low"][1]["stock"]
+    del broken[4]["views"]["low"][1]["relief"]["gpu_frames"]
+    for raw in broken:
+        assert silhouette.judge_cost(raw, silhouette.CostConfig(rounds=2))["status"] == "cannot_tell"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"software": None},
+        {"adapter_type": "virtual"},
+        {"adapter_type": None},
+        {"driver": ""},
+        {"gpu": None},
+        {"size": [640, 360]},
+        {"size": None},
+    ],
+)
+def test_only_a_real_card_at_the_size_of_the_bar_is_judged(change: dict[str, Any]) -> None:
+    assert _judged(_timed([0.5]) | change)["status"] == "cannot_tell"
 
 
 @pytest.mark.parametrize(

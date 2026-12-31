@@ -17,6 +17,10 @@ const SilhouetteCheck := preload("res://addons/aaa_render/silhouette_check.gd")
 
 const FLOOR := 24.0  # metres a side: past the distance where the relief has faded out
 const SETTLE_FRAMES := 12  # frames in flight when the material changes, whose timings belong to the other side
+const ADAPTERS := {
+	RenderingDevice.DEVICE_TYPE_DISCRETE_GPU: "discrete", RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU: "integrated",
+	RenderingDevice.DEVICE_TYPE_VIRTUAL_GPU: "virtual", RenderingDevice.DEVICE_TYPE_CPU: "cpu",
+}
 const SIDES := ["relief", "no_march", "stock"]
 
 
@@ -99,7 +103,8 @@ func _run() -> void:
 	file.store_string(JSON.stringify({
 		"engine": Engine.get_version_info()["string"], "gpu": RenderingServer.get_video_adapter_name(),
 		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
-		"driver": RenderingServer.get_video_adapter_api_version(), "size": [view.size.x, view.size.y],
+		"adapter_type": ADAPTERS.get(RenderingServer.get_video_adapter_type(), "other"),
+		"vendor": RenderingServer.get_video_adapter_vendor(), "driver": RenderingServer.get_video_adapter_api_version(), "size": [view.size.x, view.size.y],
 		"material": request["material"], "views": views,
 	}, "\t"))
 	file.close()

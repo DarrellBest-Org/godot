@@ -12,6 +12,7 @@ wrong, there is no verdict on anything else.
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ BLENDER_SCRIPT = Path(__file__).resolve().parent / "blender_scripts" / "silhouet
 PASS, FAIL, CANNOT_TELL, NOT_CHECKED = "pass", "fail", "cannot_tell", "not_checked"
 TRUE_MESH, FLAT, REFERENCE = "mesh", "flat", "cycles"
 CONTROLS = (TRUE_MESH, FLAT)
+VIEWS = ("grazing", "low")  # the angles silhouette_check.gd must have drawn, all of them
+SIDES = ("relief", "no_march", "stock")  # the materials displacement_cost.gd must have timed, all of them
 DEFAULT_LIMIT_PX = 2.0
 DEFAULT_SIZE = (2560, 1440)
 DEFAULT_SAMPLES = 32
@@ -110,22 +113,30 @@ def outline_distance(covered: np.ndarray, reference: np.ndarray, limit_px: float
     }
 
 
+def _number(value: object) -> float | None:
+    """The value if it is a finite number of zero or more. NaN would pass any comparison written the wrong way round."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0.0 else None
+
+
 def judge_view(distances: Mapping[str, dict[str, Any]], limit_px: float) -> dict[str, Any]:
     """The verdict on each candidate (every mode that is not a control) in one view."""
-    problems = []
-    if distances[TRUE_MESH]["worst_px"] > limit_px:
+    worst = {mode: _number(measured.get("worst_px")) for mode, measured in distances.items()}
+    problems = [f"There is no {mode} control." for mode in CONTROLS if mode not in worst]
+    problems += [f"The distance of {mode} is not a number." for mode, px in worst.items() if px is None]
+    mesh, flat = (worst.get(mode) for mode in CONTROLS)
+    if mesh is not None and mesh > limit_px:
         problems.append(
-            f"The true mesh is {distances[TRUE_MESH]['worst_px']:.1f} px from Cycles, so the two do not show the same "
-            "tile from the same place."
+            f"The true mesh is {mesh:.1f} px from Cycles, so the two do not show the same tile from the same place."
         )
-    if distances[FLAT]["worst_px"] <= limit_px:
+    if flat is not None and flat <= limit_px:
         problems.append(
-            f"The flat control is only {distances[FLAT]['worst_px']:.1f} px from Cycles, so the relief does not show "
-            "at the outline."
+            f"The flat control is only {flat:.1f} px from Cycles, so the relief does not show at the outline."
         )
     candidates = {
-        mode: CANNOT_TELL if problems else PASS if measured["worst_px"] <= limit_px else FAIL
-        for mode, measured in distances.items()
+        mode: CANNOT_TELL if problems or px is None else PASS if px <= limit_px else FAIL
+        for mode, px in worst.items()
         if mode not in CONTROLS
     }
     return {
@@ -138,6 +149,12 @@ def judge_view(distances: Mapping[str, dict[str, Any]], limit_px: float) -> dict
 
 def measure(folder: Path, info: Mapping[str, Any], limit_px: float) -> dict[str, Any]:
     """Every view of a run, and ``<view>_outlines.png``: the outlines round the worst place of the first candidate."""
+    if set(info["views"]) != set(VIEWS):
+        raise AaaError(
+            "wrong_views", f"The run must have the views {', '.join(VIEWS)}, got {', '.join(info['views'])}."
+        )
+    if not set(CONTROLS) < set(info["modes"]):
+        raise AaaError("wrong_modes", f"The run must have {' and '.join(CONTROLS)} and something to judge.")
     views = {}
     for view in info["views"]:
         reference = coverage(folder / f"{view}_{REFERENCE}.png")
@@ -173,24 +190,53 @@ def _close_up(folder: Path, view: str, names: Sequence[str], reference: np.ndarr
 
 def judge_cost(raw: Mapping[str, Any], config: CostConfig) -> dict[str, Any]:
     """The relief's GPU time in each view: the frame with it less the frame with a stock material on the same floor,
-    per round. Only the GPU the bar is set for can pass or fail it."""
+    per round. Only a complete run on the GPU and at the size the bar is set for can pass or fail it."""
     result: dict[str, Any] = {key: value for key, value in raw.items() if key != "views"}
-    result |= {"limit_ms": config.limit_ms, "reference_gpu": config.gpu}
-    if raw["software"]:
-        return result | {"status": CANNOT_TELL, "reason": f"{raw['gpu']} is a software renderer: no GPU was timed."}
-    frames = [side["gpu_frames"] for rounds in raw["views"].values() for sides in rounds for side in sides.values()]
-    if not frames or min(frames) < MIN_GPU_FRAMES:
-        return result | {
-            "status": CANNOT_TELL,
-            "reason": f"Too few frames with GPU timestamps: {min(frames, default=0)}, at least {MIN_GPU_FRAMES} a "
-            "side are needed.",
-        }
-    views = {name: _view_cost(rounds, config.limit_ms) for name, rounds in raw["views"].items()}
-    result |= {"gpu_frames_a_side": min(frames), "views": views}
-    if config.gpu.lower() not in str(raw["gpu"]).lower():
-        reason = f"Timed on {raw['gpu']}, but the bar is for {config.gpu}."
-        return result | {"status": CANNOT_TELL, "reason": reason}
+    result |= {"limit_ms": config.limit_ms, "reference_gpu": config.gpu, "reference_size": list(DEFAULT_SIZE)}
+    problem = _run_problem(raw, config)
+    if problem:
+        return result | {"status": CANNOT_TELL, "reason": problem}
+    views = {name: _view_cost(raw["views"][name], config.limit_ms) for name in VIEWS}
+    result |= {"views": views}
+    problem = _device_problem(raw, config)
+    if problem:
+        return result | {"status": CANNOT_TELL, "reason": problem}
     return result | {"status": worst_status([view["status"] for view in views.values()])}
+
+
+def _run_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
+    """Why the timings cannot be used at all: no GPU, or not every sample that was asked for."""
+    if raw.get("software") is not False:
+        return f"{raw.get('gpu')} is a software renderer, or the run does not say that it is not: no GPU was timed."
+    views = raw.get("views") or {}
+    if set(views) != set(VIEWS):
+        return f"The run must time the views {', '.join(VIEWS)}, got {', '.join(views) or 'none'}."
+    for name, rounds in views.items():
+        if len(rounds) != config.rounds:
+            return f"{name} has {len(rounds)} rounds, not the {config.rounds} asked for."
+        for number, sides in enumerate(rounds, 1):
+            for side in SIDES:
+                sample = sides.get(side) or {}
+                where = f"{name}, round {number}, {side}"
+                if not _number(sample.get("gpu_total_ms")):
+                    return f"{where}: the GPU time is missing, zero or not a number."
+                frames = _number(sample.get("gpu_frames"))
+                if frames is None or frames < MIN_GPU_FRAMES:
+                    return f"{where}: too few frames with GPU timestamps, at least {MIN_GPU_FRAMES} are needed."
+    return None
+
+
+def _device_problem(raw: Mapping[str, Any], config: CostConfig) -> str | None:
+    """Why good timings still say nothing about the bar: another card, or another picture size."""
+    # "RTX 3080" must not match an RTX 3080 Ti or a laptop's RTX 3080, which are other chips.
+    name = re.escape(config.gpu.strip()) + r"(?![0-9])(?!\s*(ti|super|laptop|mobile|max-q|with max-q)\b)"
+    if not re.search(name, str(raw.get("gpu")), re.IGNORECASE):
+        return f"Timed on {raw.get('gpu')}, but the bar is for {config.gpu}."
+    if raw.get("adapter_type") != "discrete" or not raw.get("driver"):
+        return f"The run does not show that {raw.get('gpu')} is a real card: adapter type {raw.get('adapter_type')}."
+    if list(raw.get("size") or []) != list(DEFAULT_SIZE):
+        return f"Timed at {raw.get('size')}, but the bar is for {DEFAULT_SIZE[0]}x{DEFAULT_SIZE[1]}."
+    return None
 
 
 def _view_cost(rounds: Sequence[Mapping[str, Any]], limit_ms: float) -> dict[str, Any]:
