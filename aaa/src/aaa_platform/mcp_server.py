@@ -109,7 +109,9 @@ async def kit_gate(
 ) -> dict[str, Any]:
     """Exports every Blender kit of a manifest (default blender/kits.json) `runs` times with its seed. Fails when a
     file's sha256 differs between runs, a model is malformed, or `validate_assets` finds an error; `issues` say which
-    kit and file. `only` picks kits by name. All kits take about 25 minutes, the four hall and pool kits one."""
+    kit and file. `checks_passed` covers just the kits and runs asked for; `g7_acceptance` also needs every kit, three
+    runs and every model imported. `only` picks kits by name. All kits take about 25 minutes, the four
+    hall and pool kits one."""
     return await _call(lambda: platform().kit_gate(manifest, only=only, runs=runs, jobs=jobs, out=out), _project_lock)
 
 

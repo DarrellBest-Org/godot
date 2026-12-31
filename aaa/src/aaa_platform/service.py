@@ -191,11 +191,8 @@ class Platform:
     ) -> dict[str, Any]:
         """Exports every kit of a manifest several times: byte-identical, sound models, clean under validate."""
         path = self._path(manifest) if manifest else self.settings.root / "blender" / kit_gates.MANIFEST
-        kits = kit_gates.load_manifest(path)
-        for kit in kits:
-            self.settings.runnable_script(kit.script)
         folder = self._path(out, write=True) if out else None
-        return kit_gates.KitGate(self.settings, self.blender).run(kits, folder, only=only, runs=runs, jobs=jobs)
+        return kit_gates.KitGate(self.settings, self.blender).run(path, folder, only=only, runs=runs, jobs=jobs)
 
     def blender_script(self, script: str, args: list[str] | None = None) -> dict[str, Any]:
         return self.blender.run_script(self._script(script), args)

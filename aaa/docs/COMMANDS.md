@@ -729,9 +729,15 @@ which ships with the platform rather than the game, so it runs on any project. E
 
 `aaa kit gate` (MCP `kit_gate`, `src/aaa_platform/kit_gate.py`) checks the Blender kits listed in `blender/kits.json`, or
 in your own `--manifest`: `{"kits": [{"name", "script", "seed", "models"}]}`, scripts relative to the manifest, `models`
-the number of `.glb` files each writes. A new kit script needs an entry there. Each kit is exported `--runs` times
+the number of `.glb` files each writes (at least 1). A new kit script needs an entry there. Each kit is exported `--runs` times
 (default 3) by the same Blender. One copy is then imported into a new, empty project and validated, so the game's
 project is not touched, and its import settings and `kit_post_import.gd` are not part of the check.
+
+A run of some kits (`--only`), or of two exports, is useful while working on a kit, so the result has two verdicts:
+
+- `checks_passed`: no issue in the kits and runs you asked for. This sets the exit code.
+- `g7_acceptance`: `met` only when every kit of the platform's own `blender/kits.json` was exported at least three times
+  with identical files, Godot imported every model, and there was no issue. `lacks` says what is missing.
 
 | Issue | Means |
 |---|---|

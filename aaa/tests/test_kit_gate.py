@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ model = options.out / "ok.glb"
 glb.write(model, "ok", [glb.Surface("plain", part, picture, picture)])
 run = int(options.out.parent.name.removeprefix("run_"))
 """
+NO_MODELS = '{"kits": [{"name": "none", "script": "a.py", "seed": 1, "models": 0}]}'
 BROKEN = {
     "truncated": "model.write_bytes(model.read_bytes()[:-200])",
     "changing": "(options.out / 'note.txt').write_text(str(run))",
@@ -85,7 +87,12 @@ def test_the_manifest_lists_every_kit_script() -> None:
 @pytest.mark.godot
 def test_the_quick_kits_pass_the_gate(settings: Settings) -> None:
     result = Platform(settings).kit_gate(only=QUICK, jobs=2)
-    assert result["passed"], result["issues"]
+    assert result["checks_passed"], result["issues"]
+    assert result["validation"]["models_imported"] == 74
+    # Seven kits short of G7's criteria, and it says so.
+    acceptance = result["g7_acceptance"]
+    assert not acceptance["met"] and len(acceptance["lacks"]) == 1
+    assert acceptance["lacks"][0].startswith("kits not run: rubble_brick")
     assert [kit["name"] for kit in result["kits"]] == QUICK
     assert all(kit["repeatable"] and len(kit["seconds"]) == 3 for kit in result["kits"])
     assert result["validation"]["ran"] and result["validation"]["errors"] == 0
@@ -107,7 +114,7 @@ def test_the_quick_kits_pass_the_gate(settings: Settings) -> None:
 def test_the_gate_names_what_is_wrong(manifest: Path, kit: str, kinds: set[tuple[str, str]]) -> None:
     result = Platform(Settings.load()).kit_gate(str(manifest), only=[kit])
     assert {(issue["kind"], issue["file"]) for issue in result["issues"]} == kinds, result["issues"]
-    assert result["passed"] is not bool(kinds)
+    assert result["checks_passed"] is not bool(kinds)
     assert {issue["kit"] for issue in result["issues"]} <= {kit}
 
 
@@ -117,7 +124,7 @@ def test_one_broken_kit_fails_the_command_and_the_others_are_still_checked(
 ) -> None:
     code = cli.main(["kit", "gate", "--manifest", str(manifest), "--only", "good", "truncated", "--jobs", "2"])
     result = json.loads(capsys.readouterr().out)
-    assert code == 1 and not result["passed"]
+    assert code == 1 and not result["checks_passed"]
     assert {issue["kit"] for issue in result["issues"]} == {"truncated"}
     assert result["kits"][0]["repeatable"]
 
@@ -128,7 +135,12 @@ def test_bad_requests_are_refused(manifest: Path, tmp_path: Path) -> None:
         with pytest.raises(AaaError) as error:
             platform.kit_gate(str(manifest), **call)
         assert error.value.code == "bad_argument", call
-    for text in ("[]", '{"kits": []}', '{"kits": [{"name": "../up", "script": "a.py", "seed": 1, "models": 1}]}'):
+    for text in (
+        "[]",
+        '{"kits": []}',
+        '{"kits": [{"name": "../up", "script": "a.py", "seed": 1, "models": 1}]}',
+        NO_MODELS,
+    ):
         bad = tmp_path / "bad.json"
         bad.write_text(text, encoding="utf-8")
         with pytest.raises(AaaError) as error:
@@ -144,3 +156,33 @@ def test_a_model_godot_would_import_silently_is_found(tmp_path: Path) -> None:
     assert any("without triangles" in problem for problem in glb.problems(empty))
     (tmp_path / "text.glb").write_bytes(b"not a model")
     assert glb.problems(tmp_path / "text.glb")
+
+
+@pytest.mark.godot
+def test_only_a_complete_run_meets_the_acceptance(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A platform whose own manifest has two good kits: both, three times, is acceptance; anything less is not."""
+    root = manifest.parents[1] / "platform"
+    (root / "blender").mkdir(parents=True)
+    script = (manifest.parent / "good.py").read_text(encoding="utf-8")
+    for name in ("one", "two"):
+        (root / "blender" / f"{name}.py").write_text(script, encoding="utf-8")
+    own = root / "blender" / "kits.json"
+    kits = [{"name": name, "script": f"{name}.py", "seed": 3, "models": 1} for name in ("one", "two")]
+    own.write_text(json.dumps({"kits": kits}), encoding="utf-8")
+    platform = Platform(replace(Settings.load(), root=root, script_dirs=(root / "blender", manifest.parent)))
+
+    def lacks(path: str | None = None, **options: Any) -> list[str]:
+        result = platform.kit_gate(path, **options)
+        assert result["checks_passed"], result["issues"]
+        assert result["g7_acceptance"]["met"] is not bool(result["g7_acceptance"]["lacks"])
+        return result["g7_acceptance"]["lacks"]
+
+    assert lacks() == []
+    assert lacks(runs=2) == ["one: 2 identical exports, not 3", "two: 2 identical exports, not 3"]
+    assert lacks(only=["one"]) == ["kits not run: two"]
+    assert lacks(str(manifest), only=["good"])[0] == "not the platform's own manifest"
+
+    monkeypatch.setattr(kit_gate, "_imported", lambda project, model: False)
+    result = platform.kit_gate()
+    assert not result["checks_passed"] and {issue["kind"] for issue in result["issues"]} == {"import_failed"}
+    assert "Godot imported and validated 0 of 2 models" in result["g7_acceptance"]["lacks"]

@@ -4,12 +4,16 @@ A manifest (``blender/kits.json``) lists the kits with their seeds and how many 
 script several times, compares the sha256 of everything it wrote (models and textures), looks inside the models for
 what Godot imports without a word (no triangles, coordinates that are not numbers), then imports one copy into an empty
 project and runs ``aaa validate`` on it. The game's own project is never touched.
+
+``checks_passed`` speaks only for the kits and runs that were asked for. ``g7_acceptance`` is met only by every kit of
+the platform's own manifest, at least three identical exports of each, and Godot having imported every model.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -25,7 +29,9 @@ from aaa_platform.validate import AssetValidator
 
 MANIFEST = "kits.json"
 DEFAULT_RUNS = 3
+ACCEPTANCE_RUNS = 3  # G7's criterion: byte-identical across three runs
 PROJECT = 'config_version=5\n\n[application]\n\nconfig/name="kit gate"\n'
+IMPORTED_SCENE = re.compile(r'^path="res://([^"]+)"', re.MULTILINE)
 NOT_IMPORTED = "\nvalid=false"  # in the .import file of a source Godot could not read
 # Nothing in the gate's project uses the kits, so every model is reported unused there.
 EXPECTED_WARNINGS = frozenset({"unused"})
@@ -72,6 +78,8 @@ def load_manifest(path: Path) -> list[Kit]:
         raise AaaError("bad_manifest", f"{path}: kits need different names of letters, digits and _, not {names}.")
     if any(type(number) is not int for kit in kits for number in (kit.seed, kit.models)):
         raise AaaError("bad_manifest", f"{path}: seed and models are whole numbers.")
+    if empty := [kit.name for kit in kits if kit.models < 1]:
+        raise AaaError("bad_manifest", f"{path}: a kit writes at least one model; not so for {', '.join(empty)}.")
     return kits
 
 
@@ -82,17 +90,20 @@ class KitGate:
 
     def run(
         self,
-        kits: list[Kit],
+        manifest: Path,
         out: Path | None = None,
         *,
         only: list[str] | None = None,
         runs: int = DEFAULT_RUNS,
         jobs: int = 1,
     ) -> dict[str, Any]:
-        """Exports each kit ``runs`` times and checks the results; ``passed`` is whether there are no issues.
+        """Exports each kit ``runs`` times and checks the results; ``checks_passed`` is whether there are no issues.
 
         The first round runs one kit at a time, because the kits download shared scans into one cache. Later rounds
         run ``jobs`` at a time."""
+        kits = load_manifest(manifest)
+        for kit in kits:
+            self.settings.runnable_script(kit.script)
         if runs < 2 or jobs < 1:
             raise AaaError("bad_argument", "The gate needs at least 2 runs to compare, and at least 1 job.")
         if unknown := set(only or []) - {kit.name for kit in kits}:
@@ -128,8 +139,11 @@ class KitGate:
         issues += found
 
         report = {
-            "passed": not issues,
+            "ok": not issues,  # the command's exit code
+            "checks_passed": not issues,
+            "g7_acceptance": self._acceptance(manifest, kits, exports, issues, validation),
             "issues": [asdict(issue) for issue in issues],
+            "manifest": str(manifest),
             "blender": blender_version,
             "revision": revision,
             "runs": runs,
@@ -143,6 +157,32 @@ class KitGate:
                 if export.digests == first[kit.name].digests:  # a copy of the first; a different one is evidence
                     shutil.rmtree(export.folder)
         return report
+
+    def _acceptance(
+        self,
+        manifest: Path,
+        kits: list[Kit],
+        exports: dict[str, list[Export]],
+        issues: list[Issue],
+        validation: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Whether this run proves G7's criteria, and if not, everything it lacks."""
+        lacks = []
+        if manifest.resolve() != (self.settings.root / "blender" / MANIFEST).resolve():
+            lacks.append("not the platform's own manifest")
+        if left_out := [kit.name for kit in kits if kit.name not in exports]:
+            lacks.append(f"kits not run: {', '.join(left_out)}")
+        for name, done in exports.items():
+            identical = sum(export.error is None and export.digests == done[0].digests for export in done)
+            if identical < ACCEPTANCE_RUNS:
+                lacks.append(f"{name}: {identical} identical exports, not {ACCEPTANCE_RUNS}")
+        exported = sum(_models(done[0]) for done in exports.values())
+        imported = validation.get("models_imported", 0)
+        if not validation["ran"] or not exported or imported != exported:
+            lacks.append(f"Godot imported and validated {imported} of {exported} models")
+        if issues:
+            lacks.append(f"{len(issues)} issues")
+        return {"met": not lacks, "lacks": lacks}
 
     def _export(self, kit: Kit, folder: Path) -> Export:
         folder.mkdir(parents=True)
@@ -182,7 +222,18 @@ class KitGate:
             why = {"ran": False, "why": error.message, "log": error.details.get("log")}
             return why, issues or [Issue("import_failed", "", "", error.message)]
         result = AssetValidator(settings, godot).validate()
-        issues, warnings = [], []
+        warnings = []
+        models = sorted((project / "kits").rglob("*.glb"))
+        unimported = [model for model in models if not _imported(project, model)]
+        issues = [
+            Issue(
+                "import_failed",
+                model.relative_to(project / "kits").parts[0],
+                Path(*model.relative_to(project / "kits").parts[1:]).as_posix(),
+                "Godot reported no error but wrote no scene",
+            )
+            for model in unimported
+        ]
         for found in result["issues"]:
             kit, _, file = found["path"].removeprefix("res://kits/").partition("/")
             if found["severity"] == "error":
@@ -192,11 +243,23 @@ class KitGate:
         return {
             "ran": True,
             "godot": godot.version(),
+            "models_imported": len(models) - len(unimported),
             "errors": result["errors"],
             "warnings": warnings,
             "files": result["scanned"]["files"],
             "log": result["log"],
         }, issues
+
+
+def _models(export: Export) -> int:
+    return sum(file.endswith(".glb") for file in export.digests)
+
+
+def _imported(project: Path, model: Path) -> bool:
+    """Whether Godot wrote the scene that the model's .import file names."""
+    settings = model.with_name(model.name + ".import")
+    scene = IMPORTED_SCENE.search(settings.read_text(encoding="utf-8")) if settings.is_file() else None
+    return scene is not None and (project / scene.group(1)).is_file()
 
 
 def _export_issues(kit: Kit, exports: list[Export]) -> list[Issue]:
@@ -209,7 +272,7 @@ def _export_issues(kit: Kit, exports: list[Export]) -> list[Issue]:
     if not good:
         return issues
     base_number, base = good[0]
-    models = sum(file.endswith(".glb") for file in base.digests)
+    models = _models(base)
     if models != kit.models:
         issues.append(Issue("model_count", kit.name, "", f"wrote {models} models, the manifest says {kit.models}"))
     for number, export in good[1:]:
