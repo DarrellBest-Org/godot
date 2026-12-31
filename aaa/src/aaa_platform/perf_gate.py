@@ -11,6 +11,7 @@ per metric (its median, its p95); the measured value is the median of those.
 - **Budget**: the interval is a pair of order statistics of the runs, which holds the true median with a chance
   known exactly (the sign test's interval): each end is wrong at most 5 % of the time. All of it within the limit is
   a pass, all of it over is a fail, a limit inside it is "cannot tell". Five runs are the fewest that can give one.
+  Memory is a ceiling, not a typical value: one run over it fails, and a pass needs five runs at or under it.
 - **Baseline**: the change is the median of all differences between a new run and a baseline run (Hodges-Lehmann),
   with the exact interval of the rank-sum test. Not a bootstrap: that needs a seed, and with five runs a side it was
   wrong 0.7 to 0.8 % of the time where 0.5 % was asked for (3,000 simulated comparisons); this one keeps its promise.
@@ -37,7 +38,7 @@ import statistics
 import time
 import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +95,7 @@ PLACES = ("main", "other", "frame")
 class Metric:
     label: str
     unit: str
-    group: str  # "gpu", "frame" (holds the GPU's work), "render_cpu", "cpu", "load", "memory" or "count"
+    group: str  # "gpu", "frame" (holds the GPU's work), "render_cpu", "cpu", "load", "memory" (video), "ram" or "count"
     floor: float  # a change smaller than this is never a slowdown, whatever its share: timer steps, housekeeping
     read: Callable[[dict[str, Any]], float | None]  # from a run's perf summary
 
@@ -109,17 +110,30 @@ def _stat(key: str, stat: str) -> Callable[[dict[str, Any]], float | None]:
     return read
 
 
-def _at(outer: str, key: str, scale: float = 1.0) -> Callable[[dict[str, Any]], float | None]:
+def _at(outer: str, key: str) -> Callable[[dict[str, Any]], float | None]:
     def read(perf: dict[str, Any]) -> float | None:
         value = (perf.get(outer) or {}).get(key)
-        return None if value is None else float(value) / scale
+        return None if value is None else float(value)
+
+    return read
+
+
+def _above_zero(value: Any) -> float | None:
+    """A running game holds memory and takes time to load: zero or less is a counter that did not count (Godot's
+    static memory in a release build, video memory without a renderer), never a small number."""
+    return None if value is None or float(value) <= 0 else float(value)
+
+
+def _peak_mb(key: str) -> Callable[[dict[str, Any]], float | None]:
+    def read(perf: dict[str, Any]) -> float | None:
+        value = _above_zero((perf.get("memory") or {}).get(key))
+        return None if value is None else value / MB
 
     return read
 
 
 def _first_frame(perf: dict[str, Any]) -> float | None:
-    value = perf.get("first_frame_ms")
-    return float(value) if value else None
+    return _above_zero(perf.get("first_frame_ms"))
 
 
 METRICS: dict[str, Metric] = {
@@ -148,10 +162,14 @@ METRICS: dict[str, Metric] = {
         _at("threads", "all_ms_per_frame"),
     ),
     "load_ms": Metric("load, process start to first frame", "ms", "load", 100.0, _first_frame),
-    "video_memory_mb": Metric("video memory, peak", "MB", "memory", 1.0, _at("memory", "video_peak_bytes", MB)),
-    "texture_memory_mb": Metric("texture memory, peak", "MB", "memory", 1.0, _at("memory", "texture_peak_bytes", MB)),
+    "video_memory_mb": Metric("video memory, peak", "MB", "memory", 1.0, _peak_mb("video_peak_bytes")),
+    "texture_memory_mb": Metric("texture memory, peak", "MB", "memory", 1.0, _peak_mb("texture_peak_bytes")),
+    "ram_mb": Metric("RAM, Godot's own allocations, peak", "MB", "ram", 1.0, _peak_mb("static_peak_bytes")),
     "draw_calls": Metric("draw calls, most in a frame", "", "count", 1.0, _at("scene", "draw_calls_max")),
 }
+CEILINGS = ("memory", "ram")  # one run over the limit is over it
+# A limit of these groups that a run says nothing about leaves the gate undecided; other groups' are "not checked".
+MUST_BE_JUDGED = ("memory", "ram", "load")
 # What a baseline is compared on unless the budget says otherwise, with every pass the budget names.
 BASELINE_METRICS = (
     "frame_median_ms",
@@ -180,6 +198,15 @@ class PassLimit:
 
 
 @dataclass(frozen=True)
+class Platform:
+    """The limits of one kind of machine, over the budget's common ones."""
+
+    name: str
+    gpu: str  # the model, as it ends the GPU's name
+    limits: dict[str, float]
+
+
+@dataclass(frozen=True)
 class Budget:
     path: Path
     limits: dict[str, float] = field(default_factory=dict)
@@ -191,6 +218,8 @@ class Budget:
     tolerance_percent: float = TOLERANCE_PERCENT
     detect_percent: float = DETECT_PERCENT
     baseline_metrics: tuple[str, ...] = BASELINE_METRICS
+    platforms: tuple[Platform, ...] = ()
+    platform: str = ""  # the one of ``platforms`` that ``for_platform`` chose
 
 
 # --- the budget file -------------------------------------------------------------------------------------------------
@@ -224,6 +253,31 @@ def _number(value: Any, where: str, *, zero: bool = False) -> float:
     return float(value)
 
 
+def _limits(value: Any, where: str) -> dict[str, float]:
+    table = _table(value, where)
+    _keys(table, list(METRICS), where)
+    return {key: _number(limit, f"{where} {key}") for key, limit in table.items()}
+
+
+def _platforms(value: Any, where: str) -> tuple[Platform, ...]:
+    found: dict[str, Platform] = {}
+    for name, row in _table(value, where).items():
+        here = f"{where} {name!r}"
+        row = _table(row, here)
+        _keys(row, ["gpu", "limits"], here)
+        gpu = row.get("gpu")
+        if not isinstance(gpu, str) or not gpu.strip():
+            raise AaaError("bad_budget", f"{here}: gpu must be the model a GPU's name ends with.")
+        limits = _limits(row.get("limits", {}), f"{here} limits")
+        if not limits:
+            raise AaaError("bad_budget", f"{here} sets no limit: give it a limits table.")
+        gpu = gpu.strip()
+        if other := found.get(gpu.lower()):
+            raise AaaError("bad_budget", f"{here} is for the same gpu as {other.name!r}: {gpu!r}.")
+        found[gpu.lower()] = Platform(name, gpu, limits)
+    return tuple(found.values())
+
+
 def load_budget(path: Path) -> Budget:
     """Reads a budget file, refusing anything it does not understand: a limit misspelt is a limit not held."""
     try:
@@ -233,7 +287,7 @@ def load_budget(path: Path) -> Budget:
         raise AaaError("bad_budget", f"Cannot read the budget {path}: {error}.") from None
     where = path.name
     data = _table(data, where)
-    _keys(data, ["for", "limits", "passes", "hitches", "baseline"], where)
+    _keys(data, ["for", "limits", "platforms", "passes", "hitches", "baseline"], where)
 
     target = _table(data.get("for", {}), f"{where} [for]")
     _keys(target, ["quality", "resolution", "gpu"], f"{where} [for]")
@@ -246,8 +300,10 @@ def load_budget(path: Path) -> Budget:
             raise AaaError("bad_budget", f"{where} [for]: resolution is WIDTHxHEIGHT, not {target['resolution']!r}.")
         resolution = (int(size[1]), int(size[2]))
 
-    limits = _table(data.get("limits", {}), f"{where} [limits]")
-    _keys(limits, list(METRICS), f"{where} [limits]")
+    limits = _limits(data.get("limits", {}), f"{where} [limits]")
+    platforms = _platforms(data.get("platforms", {}), f"{where} [platforms]")
+    if platforms and "gpu" in target:
+        raise AaaError("bad_budget", f"{where}: give the gpu in [for] or in each of [platforms], not in both.")
 
     passes = []
     for name, row in _table(data.get("passes", {}), f"{where} [passes]").items():
@@ -282,11 +338,11 @@ def load_budget(path: Path) -> Budget:
         raise AaaError("bad_budget", f"{where} [baseline]: metrics must be a list of limit names.")
     _keys(dict.fromkeys(metrics), list(METRICS), f"{where} [baseline] metrics")
 
-    if not limits and not passes and not hitches:
-        raise AaaError("bad_budget", f"{where} sets no limit: give [limits], [passes] or [[hitches]].")
+    if not limits and not platforms and not passes and not hitches:
+        raise AaaError("bad_budget", f"{where} sets no limit: give [limits], [platforms], [passes] or [[hitches]].")
     return Budget(
         path=path,
-        limits={key: _number(value, f"{where} [limits] {key}") for key, value in limits.items()},
+        limits=limits,
         passes=tuple(passes),
         hitches=tuple(hitches),
         quality=target.get("quality", ""),
@@ -295,7 +351,24 @@ def load_budget(path: Path) -> Budget:
         tolerance_percent=tolerance,
         detect_percent=detect,
         baseline_metrics=tuple(metrics),
+        platforms=platforms,
     )
+
+
+def for_platform(budget: Budget, record: Record) -> Budget:
+    """The budget with the limits of the run's machine. Refuses a machine it has none for: the common limits alone
+    would read as a pass of limits nobody set for it."""
+    if not budget.platforms:
+        return budget
+    gpu = str(record.identity["gpu"])
+    matching = [row for row in budget.platforms if _is_model(row.gpu, gpu)]
+    if not matching:
+        names = ", ".join(f"{row.name} ({row.gpu})" for row in budget.platforms)
+        raise AaaError(
+            "perf_mismatch", f"{budget.path.name} has no platform for {gpu!r}, only {names}.", differs=["gpu"]
+        )
+    chosen = max(matching, key=lambda row: len(row.gpu))  # both end the name: the longer one says more
+    return replace(budget, limits=budget.limits | chosen.limits, gpu=chosen.gpu, platform=chosen.name)
 
 
 def _split(pass_name: str) -> tuple[str, str]:
@@ -487,6 +560,7 @@ def judge(
             raise AaaError("bad_request", f"{both[0]} is a run of the baseline too: it cannot be judged by itself.")
     lines: list[dict[str, Any]] = []
     if budget is not None:
+        budget = for_platform(budget, first)
         _check_target(budget, first)
         everyone = [*records, *(baseline or [])]
         check_pass_names(budget, {name for r in everyone for rows in r.passes.values() for name in rows})
@@ -501,6 +575,7 @@ def judge(
         status = CANNOT_TELL
     return {
         "status": status,
+        "platform": budget.platform if budget else "",
         "lines": lines,
         "counts": {s: statuses.count(s) for s in (PASS, FAIL, CANNOT_TELL, NOT_CHECKED)},
     }
@@ -524,7 +599,14 @@ def _check_target(budget: Budget, record: Record) -> None:
 
 
 def _same_gpu(budget: Budget, record: Record) -> bool:
-    return budget.gpu.lower() in str(record.identity["gpu"]).lower()
+    return _is_model(budget.gpu, str(record.identity["gpu"]))
+
+
+def _is_model(wanted: str, gpu: str) -> bool:
+    """Whether ``wanted`` names the model of ``gpu``: whole words that end its name. "RTX 3080" is an "NVIDIA GeForce
+    RTX 3080", never a 3080 Ti or a 3080 Laptop GPU, which are other machines."""
+    name = gpu.partition("/PCIe")[0].strip()  # OpenGL adds "/PCIe/SSE2"
+    return re.search(rf"(?<!\w){re.escape(wanted.strip())}$", name, re.IGNORECASE) is not None
 
 
 def _why_not(group: str, record: Record, budget: Budget | None) -> str:
@@ -536,7 +618,7 @@ def _why_not(group: str, record: Record, budget: Budget | None) -> str:
         return "software renderer: says nothing about GPU speed"
     if budget is not None and record.software and group == "frame":
         return "software renderer: the CPU drew the frame"
-    if budget is not None and budget.gpu and group not in ("memory", "count") and not _same_gpu(budget, record):
+    if budget is not None and budget.gpu and group != "count" and not _same_gpu(budget, record):
         return f"the limit is for {budget.gpu}'s machine, this one has {record.identity['gpu']}"
     if budget is None and record.capped and group == "frame":
         return f"the frame rate is capped ({record.capped}): a slowdown would not show"
@@ -555,6 +637,7 @@ def _line(kind: str, name: str, label: str, unit: str, limit: float | None, **re
         "high": None,
         "headroom": None,
         "headroom_percent": None,
+        "samples": [],
         "status": NOT_CHECKED,
         "note": "",
         **rest,
@@ -565,6 +648,17 @@ def _measured(line: dict[str, Any], value: float, low: float | None, high: float
     limit = line["limit"]
     line |= {"measured": value, "low": low, "high": high, "headroom": limit - value}
     line["headroom_percent"] = (limit - value) / limit * 100.0 if limit else None
+
+
+def _finite(values: list[float | None]) -> tuple[list[float], int]:
+    """The values that are numbers, and how many are not (NaN, infinite): those compare as anything."""
+    recorded = [value for value in values if value is not None]
+    good = [value for value in recorded if math.isfinite(value)]
+    return good, len(recorded) - len(good)
+
+
+def _no_number(broken: int) -> str:
+    return f"{broken} run{'s' if broken != 1 else ''} recorded a value that is not a number"
 
 
 def _few(have: int) -> str:
@@ -584,34 +678,56 @@ def _budget_lines(records: list[Record], budget: Budget) -> list[dict[str, Any]]
     for over, most in budget.hitches:
         line = _line("budget", f"hitches:{over:g}", f"hitches over {over:g} ms", "frames", most)
         counts: list[float | None] = [
-            float(sum(ms > over for ms in record.frames_ms)) if record.frames_ms else None for record in records
+            None
+            if not record.frames_ms
+            else float(sum(ms > over for ms in record.frames_ms))
+            if all(math.isfinite(ms) for ms in record.frames_ms)
+            else math.nan
+            for record in records
         ]
         wanted.append(("frame", line, counts))
     lines = []
     for group, line, values in wanted:
         lines.append(line)
-        got = [value for value in values if value is not None]
+        got, broken = _finite(values)
+        line["samples"] = got
         reason = _why_not(group, first, budget)
-        if got:
-            interval = order_interval(got)
-            _measured(line, statistics.median(got), *(interval or (None, None)))
+        if got and group in CEILINGS:  # the highest run, with the range of the runs: not the median's interval
+            _measured(line, max(got), min(got), max(got))
+        elif got:
+            _measured(line, statistics.median(got), *(order_interval(got) or (None, None)))
         if reason:  # the number is shown, never set against the limit
             line |= {"note": reason, "headroom": None, "headroom_percent": None}
-        elif not got:
-            line["note"], line["status"] = _unrecorded(line["name"], records)
-        elif interval is None or len(got) < len(records):
-            line["status"] = CANNOT_TELL
-            line["note"] = _few(len(got)) if interval is None else f"{len(records) - len(got)} runs did not record it"
-        elif interval[0] > line["limit"]:
-            line["status"] = FAIL
-        elif interval[1] <= line["limit"]:
-            line["status"] = PASS
+            if group in MUST_BE_JUDGED:
+                line["status"] = CANNOT_TELL
         else:
-            line["status"] = CANNOT_TELL
-            line["note"] = "too close to the limit for these runs"
+            line["status"], line["note"] = _held(line, group, got, broken, records)
         if line["name"].startswith("pass:") and got and not max(got):
             line["note"] = line["note"] or "did not run"
     return lines
+
+
+def _held(line: dict[str, Any], group: str, got: list[float], broken: int, records: list[Record]) -> tuple[str, str]:
+    """A budget line's status and why, from the numbers its runs recorded."""
+    limit, interval = line["limit"], order_interval(got)
+    ceiling = group in CEILINGS
+    over = sum(value > limit for value in got)
+    if ceiling and over:  # sure whatever the other runs say
+        return FAIL, f"{over} of {len(records)} runs over the limit, by up to {_show(max(got) - limit)} {line['unit']}"
+    if broken:
+        return CANNOT_TELL, _no_number(broken)
+    if not got:
+        note, status = _unrecorded(line["name"], records)
+        return CANNOT_TELL if group in MUST_BE_JUDGED else status, note
+    if interval is None:
+        return CANNOT_TELL, _few(len(got))
+    if len(got) < len(records):
+        return CANNOT_TELL, f"{len(records) - len(got)} runs did not record it"
+    if ceiling or interval[1] <= limit:
+        return PASS, ""
+    if interval[0] > limit:
+        return FAIL, f"over the limit by {_show(line['measured'] - limit)} {line['unit']}".rstrip()
+    return CANNOT_TELL, "too close to the limit for these runs"
 
 
 def _unrecorded(name: str, records: list[Record]) -> tuple[str, str]:
@@ -648,7 +764,7 @@ def uneven_metrics(records: list[Record]) -> list[str]:
         (metric, [record.values[key] for record in records])
         for key in BASELINE_METRICS
         if not _why_not((metric := METRICS[key]).group, records[0], None)
-        and all(key in record.values for record in records)
+        and all(math.isfinite(record.values.get(key, math.nan)) for record in records)
     ]
     found = []
     for metric, values in metrics:
@@ -677,14 +793,17 @@ def _baseline_lines(records: list[Record], baseline: list[Record], budget: Budge
     judged = []
     lines = []
     for group, floor, line, some_new, some_old in wanted:
-        after = [value for value in some_new if value is not None]
-        before = [value for value in some_old if value is not None]
-        if not before and not after and not line["name"].startswith("pass:"):
+        after, broken_after = _finite(some_new)
+        before, broken_before = _finite(some_old)
+        broken = broken_after + broken_before
+        if not before and not after and not broken and not line["name"].startswith("pass:"):
             continue  # neither has it: a game without physics, a system that does not report threads
         lines.append(line)
         reason = _why_not(group, records[0], None)
         if reason:
             line["note"] = reason
+        elif broken:
+            line["status"], line["note"] = CANNOT_TELL, _no_number(broken)
         elif not before or not after:
             line["status"], line["note"] = CANNOT_TELL, f"the {'baseline' if not before else 'runs'} did not record it"
         else:
@@ -750,6 +869,8 @@ def _notes(line: dict[str, Any]) -> str:
         parts.append(part)
     elif line["low"] is not None and line["status"] != NOT_CHECKED and line["low"] != line["high"]:
         parts.append(f"{_show(line['low'])} to {_show(line['high'])}")
+    if line["samples"]:
+        parts.append(f"{len(line['samples'])} samples")
     if line["note"]:
         parts.append(line["note"])
     return "; ".join(parts)
@@ -765,7 +886,8 @@ def render_text(report: dict[str, Any]) -> str:
     out.append(f"machine   {setup['gpu']}; {setup['cpu']}; {setup['system']}")
     out.append(f"engine    {setup['engine build']}")
     out.append(f"runs      {len(report['runs'])}, revision {report['revision']}")
-    out.append(f"budget    {report['budget'] or 'none'}")
+    platform = f", platform {report['platform']}" if report["platform"] else ""
+    out.append(f"budget    {report['budget'] or 'none'}{platform}")
     out.append(f"baseline  {report['baseline']['text']}")
     out += [f"NOTE      {note}" for note in report["notes"]]
     for kind, title in (("budget", "Budget"), ("baseline", "Against the baseline (limit: baseline plus tolerance)")):
@@ -909,7 +1031,9 @@ class PerfGate:
                 "software renderer: GPU limits are not checked; frame times are the CPU drawing, not GPU speed"
             )
         if first.headless:
-            notes.append("headless runs: only the main thread's work and the load time are checked")
+            notes.append(
+                "headless runs: only the main thread's work, RAM and load time can be checked, no limit for a GPU"
+            )
         if use_baseline and baseline is None:
             notes.append("no baseline is approved, so slowdowns cannot be told: approve one, or judge the budget alone")
             if verdict["status"] == PASS:

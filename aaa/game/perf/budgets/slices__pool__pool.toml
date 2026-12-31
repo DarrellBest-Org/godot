@@ -9,6 +9,7 @@ gpu = "RTX 3080"
 [limits]
 frame_median_ms = 16.6 # 60 fps
 gpu_median_ms = 14.0   # the table's total, every viewport
+load_ms = 2000         # T13: 2 s or less. Memory has no limit here until one is approved
 
 # Passes are the main viewport's unless they say `other/` (mirrors, SubViewports) or
 # `frame/` (drawn outside any viewport). Godot shades geometry and

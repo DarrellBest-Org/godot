@@ -674,7 +674,9 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--scene", help="res:// scene to run instead of the main scene")
     gate.add_argument("--quality", default="medium")
     gate.add_argument("--resolution", type=_resolution, default=(1280, 720))
-    gate.add_argument("--headless", action="store_true", help="no rendering: the main thread's work and load time only")
+    gate.add_argument(
+        "--headless", action="store_true", help="no rendering: the main thread's work, RAM and load time only"
+    )
     gate.add_argument("--out", help="folder for the report and chart (default: artifacts/perf_gate/<last run>)")
 
     diff = commands.add_parser("compare", help="compare a render with a reference image")

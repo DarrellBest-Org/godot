@@ -351,13 +351,14 @@ them to two things, each kept with the game under `<project>/perf/` (which carri
 [for]                      # optional: runs of another setup are refused
 quality = "high"
 resolution = "2560x1440"
-gpu = "RTX 3080"           # part of the GPU's name
+gpu = "RTX 3080"           # the model the GPU's name ends with: not a 3080 Ti, not a 3080 Laptop GPU
 
 [limits]
 frame_median_ms = 16.6     # also gpu_, render_cpu_, process_ and physics_, each _median_ms, _p95_ms or _p99_ms
 gpu_median_ms = 14.0
 main_thread_cpu_ms = 8.0   # also all_threads_cpu_ms
 video_memory_mb = 6000     # also texture_memory_mb: the highest of the recording
+ram_mb = 4000              # Godot's own allocations, the highest since the start
 draw_calls = 3000          # the most in one frame
 load_ms = 8000
 
@@ -377,6 +378,20 @@ detect_percent = 10        # a pass means a slowdown this big is ruled out
 metrics = ["frame_median_ms", "gpu_median_ms"]   # default: medians, frame p95, main thread CPU, load, memory, draw calls
 ```
 
+A scene with limits for several machines names each one, and leaves `gpu` out of `[for]`:
+
+```toml
+[platforms.desktop]
+gpu = "RTX 3080"           # the model, as above
+[platforms.desktop.limits] # any of [limits], over the common ones
+video_memory_mb = 6000
+load_ms = 2000
+```
+
+A run on a machine that no platform fits is refused (`perf_mismatch`), a headless or software one too: the common limits
+alone would read as a pass. The report names the platform used.
+Each variant of a model (Ti, SUPER, Laptop GPU) needs its own section.
+
 Pass names are Godot's timestamp names, as `passes_gpu_ms` lists them; `other/` means the other viewports (mirrors,
 SubViewports), `frame/` what is drawn outside any, `all/` everywhere, and `*` any text. A name neither the runs nor
 Godot know is an error that gives the closest one, as is any unknown key. A pass limit is compared with the baseline
@@ -390,7 +405,15 @@ What each number is:
 | `physics_*` | a physics step, from `physics_frame` to its end | leaves out contact callbacks of a frame's first step, flushed before that signal |
 | `main_thread_cpu_ms`, `all_threads_cpu_ms` | the system's own count per thread (`threads` in the summary lists each by name), a frame's mean | Linux only. Time on the CPU, so a wait does not count, and another program's work hardly shows |
 | `load_ms` | process start to the first frame drawn with the scene loaded (`first_frame_ms`) | the first run after a change also compiles shaders: runs the gate makes start with an uncounted one |
+| `video_memory_mb`, `texture_memory_mb` | Godot's video memory monitors, the highest of the recorded frames | a peak while loading, before the recording, is missed |
+| `ram_mb` | Godot's static memory peak since the start (`static_peak_bytes`) | not the whole process: drivers and other libraries are left out. Release builds do not count it, so they cannot be judged |
 | `gpu_*` | all passes of all viewports | needs a GPU |
+
+**Memory and load.** A memory limit is a ceiling: one run over it fails, however few the runs, and a pass needs 5 runs or
+more, all at or under it. The number shown is the highest run's, and the range is from the lowest run to the highest. Load time is judged as every other time. A memory or load
+limit that the runs cannot answer (missing, zero, video memory of a headless run, any limit for a GPU the runs did not
+use) is `cannot_tell`, so the gate does not pass. A value of any metric that is not a finite number is `cannot_tell` too. `samples` in
+report.json lists each run's number.
 
 **Verdicts.** The run is the unit: each run gives one number per metric, and the measured value is their median. For a
 limit, `pass` and `fail` need the whole 95 % interval of that median on one side of it; for a baseline, `fail` needs a
@@ -416,7 +439,9 @@ another setup. Compare the frame times of two engine builds by hand until there 
 again on a quiet machine then: gates against such a baseline mostly say `cannot_tell`.
 
 **Software renderer** (llvmpipe): GPU, frame time and hitch limits are `not checked`, whatever was measured, and so are
-GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread and the load time are checked. If
+GPU comparisons; the rest is. Headless runs draw nothing, so only the main thread, RAM and the load time are checked.
+A budget for a named GPU holds less there: its CPU time limits are `not checked`, and its memory and load limits are
+`cannot_tell`. So the pool's budget, which limits the load time on an RTX 3080, never passes on another machine. If
 nothing could be checked the gate cannot tell.
 
 ## Physics benchmark (`addons/aaa_harness/physics_bench.gd`)
