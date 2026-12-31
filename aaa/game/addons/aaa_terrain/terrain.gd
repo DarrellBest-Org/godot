@@ -8,8 +8,10 @@ extends Node3D
 ## Efficiency & budgets:
 ## - No autoload; zero per-frame work and zero allocations when `auto_follow_camera` is false or when the camera and
 ##   tracked bodies are still and streaming is settled.
-## - One shared `patch_cells x patch_cells` grid mesh in one `MultiMeshInstance3D` (1 draw call regardless of world
-##   size; `<= 80,000` triangles for 8 levels covering 4 x 4 km from any corner).
+## - One shared `patch_cells x patch_cells` grid mesh, an instance a patch with its own height bounds: the engine leaves out
+##   what the camera or a light cannot see and draws the rest together (at most 80,000 triangles for 8 levels covering
+##   4 x 4 km from any corner).
+## - Between two looks at which tiles to load the camera moves a sixteenth of a tile; until then a frame only sets where it is.
 ## - Fixed-size `Texture2DArray` slot pool (`max_gpu_slots` layers, ~29 MB at 112 slots of `129 x 129`) plus a pooled
 ##   tile cache and `WorkerThreadPool` off-thread tile population so steady-state driving stays well under 25 ms/frame.
 ## - Tile streaming obeys `tile_budget_per_frame` loads/unloads per step with `unload_radius > load_radius` hysteresis
@@ -22,7 +24,6 @@ const SHADER := preload("res://addons/aaa_terrain/shaders/terrain.gdshader")
 const Clipmap := preload("res://addons/aaa_terrain/terrain_clipmap.gd")
 const Tile := preload("res://addons/aaa_terrain/terrain_tile.gd")
 
-const OVERVIEW_CELLS := 128
 const MAX_LAYERS := 8
 const DEFAULT_LAYER_TEX_SIZE := 64
 const MAX_IN_FLIGHT_TASKS := 4
@@ -56,6 +57,44 @@ const _IDLE_RESULT := {"idle": true, "loads": 0, "unloads": 0, "clipmap_updated"
 		if v != patch_cells:
 			patch_cells = v
 			_invalidate_config()
+## Cells per side of the map of the whole terrain that is drawn where no tile is loaded. Its spacing is exact ground when it is a
+## whole number of `cell_size` steps (4000 m of 1 m cells with 800: a sample every 5 m).
+@export_range(16, 2048) var overview_cells := 128:
+	set(value):
+		var v := clampi(value, 16, 2048)
+		if v != overview_cells:
+			overview_cells = v
+			_invalidate_config()
+## A game's own ground shader in place of `terrain.gdshader`; it includes `terrain_ground.gdshaderinc`, which says how. The
+## material layers' weights are then not kept, which halves the terrain's memory. Its own parameters go on `ground_material()`.
+@export var ground_shader: Shader:
+	set(value):
+		if value != ground_shader:
+			ground_shader = value
+			_invalidate_config()
+## For terrains side by side: the point the clipmap's rings snap to, from this terrain's west-north corner. Terrains that name the
+## same world point have the same vertices along the edge they share.
+@export var lattice_offset := Vector2.ZERO:
+	set(value):
+		if value != lattice_offset:
+			lattice_offset = value
+			_invalidate_config()
+## How far the terrain's edge hangs down, in metres, to close the gap to a neighbour drawn with other vertices. 0: not at all.
+@export_range(0.0, 50.0, 0.5, "suffix:m") var skirt_depth := 0.0:
+	set(value):
+		if value != skirt_depth:
+			skirt_depth = value
+			_invalidate_config()
+@export var cast_shadow := true:
+	set(value):
+		if value != cast_shadow:
+			cast_shadow = value
+			_invalidate_config()
+@export_flags_3d_render var render_layers := 1:
+	set(value):
+		if value != render_layers:
+			render_layers = value
+			_invalidate_config()
 ## Terrain-local XZ coordinate of the west-north corner `(0, 0)` in metres.
 @export var terrain_origin := Vector2.ZERO:
 	set(value):
@@ -79,16 +118,6 @@ const _IDLE_RESULT := {"idle": true, "loads": 0, "unloads": 0, "clipmap_updated"
 @export_range(16.0, 512.0, 8.0, "suffix:m") var collision_radius := 128.0
 ## Maximum collision `HeightMapShape3D` tiles built per frame during `step()`.
 @export_range(1, 8) var collision_budget_per_frame := 1
-## Expected vertical height bounds in metres, used for `MultiMesh.custom_aabb`.
-@export var height_range := Vector2(-200.0, 600.0):
-	set(value):
-		height_range = value
-		if _initialized and _multimesh != null:
-			var sz := terrain_size_m()
-			_multimesh.custom_aabb = AABB(
-				Vector3(terrain_origin.x, height_range.x, terrain_origin.y),
-				Vector3(sz.x, height_range.y - height_range.x, sz.y),
-			)
 ## Populate tiles off the main thread on `WorkerThreadPool` to avoid streaming hitches.
 @export var async_tile_loads := true
 ## When true, `_process` follows the active viewport camera automatically; disable to drive via `step()`.
@@ -104,14 +133,17 @@ var _scratch_w := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 var _scratch_vals := PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0])
 
 var _clipmap := Clipmap.new()
-var _mesh_instance: MultiMeshInstance3D
-var _multimesh: MultiMesh
+var _patch_mesh: ArrayMesh
+var _placed_at := Vector3(NAN, NAN, NAN)
+var _overview_task := -1   # working out the overview while the game runs (import_heights)
+var _overview_done: Dictionary = {}
 var _material: ShaderMaterial
 var _levels := 8
 var _initialized := false
 
 var _page_image: Image
 var _page_texture: ImageTexture
+var _pool_layers := 0
 var _height_array: Texture2DArray
 var _normal_hole_array: Texture2DArray
 var _weight_a_array: Texture2DArray
@@ -152,6 +184,8 @@ var _last_body_cells := PackedInt32Array()
 var _collision_settled := true
 
 var _last_cam_xz := Vector2(NAN, NAN)
+var _streamed_at := Vector2(NAN, NAN)   # where the camera was when the tiles were last looked at
+var _streamed_time := 0.0
 var _stream_settled := false
 var _scratch_unload: Array[Vector2i] = []
 # Preserve the full-precision distances and swap/pop order during budgeted teleport evictions.
@@ -184,6 +218,19 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_wait_all_pending_tasks()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_ENTER_WORLD:
+			_clipmap.set_scenario(get_world_3d().scenario)
+		NOTIFICATION_EXIT_WORLD:
+			_clipmap.set_scenario(RID())
+		NOTIFICATION_VISIBILITY_CHANGED:
+			_clipmap.set_shown(is_visible_in_tree())
+		NOTIFICATION_PREDELETE:
+			if _clipmap != null:
+				_clipmap.free_instances()
 
 
 func _process(delta: float) -> void:
@@ -235,10 +282,17 @@ func import_height_image(
 		last_error = String(decoded.get("error", "unknown error"))
 		return ERR_CANT_OPEN
 	last_error = ""
+	import_heights(decoded["heights"] as PackedFloat32Array, int(decoded["width"]), int(decoded["height"]), cell_size_m)
+	return OK
+
+
+## Takes heights in metres, row by row from the west-north corner. With `wait` false the map of the whole terrain is worked out on
+## a worker thread, and the ground shows once it is there (`is_ready()`): for a game that loads terrain while it runs.
+func import_heights(heights: PackedFloat32Array, width: int, depth: int, cell_size_m: float = 1.0, wait: bool = true) -> void:
 	_wait_all_pending_tasks()
-	_imported_w = int(decoded["width"])
-	_imported_h = int(decoded["height"])
-	_imported_heights = decoded["heights"] as PackedFloat32Array
+	_imported_w = width
+	_imported_h = depth
+	_imported_heights = heights
 	_height_fn = Callable()
 	cell_size = maxf(cell_size_m, 0.01)
 	grid_size = Vector2i(
@@ -247,8 +301,12 @@ func import_height_image(
 	)
 	reset_tiles()
 	_initialized = false
-	ensure_initialized()
-	return OK
+	_set_up(wait)
+
+
+## Whether the ground is drawn: false only while `import_heights` works without waiting.
+func is_ready() -> bool:
+	return _initialized and _overview_task < 0
 
 
 ## Registers a body near which `HeightMapShape3D` collision tiles will be maintained.
@@ -273,6 +331,10 @@ func remove_collision_body(body: Node3D) -> void:
 
 ## Initializes clipmap mesh, GPU texture arrays, page table, and overview maps. Safe to call repeatedly.
 func ensure_initialized() -> void:
+	_set_up(true)
+
+
+func _set_up(wait: bool) -> void:
 	if _initialized:
 		return
 	patch_cells = maxi(2, (patch_cells / 2) * 2)
@@ -281,27 +343,6 @@ func ensure_initialized() -> void:
 	_levels = Clipmap.required_levels(extent, cell_size, patch_cells)
 	_clipmap.configure(_levels, patch_cells, cell_size)
 
-	var max_inst := Clipmap.max_instances(_levels)
-	_multimesh = MultiMesh.new()
-	_multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	_multimesh.use_custom_data = true
-	_multimesh.mesh = Clipmap.build_patch_mesh(patch_cells)
-	_multimesh.instance_count = max_inst
-	_multimesh.visible_instance_count = 0
-	for i in max_inst:
-		_multimesh.set_instance_transform(i, Transform3D.IDENTITY)
-		_multimesh.set_instance_custom_data(i, Color(0.0, 0.0, cell_size, 0.0))
-	_multimesh.custom_aabb = AABB(
-		Vector3(terrain_origin.x, height_range.x, terrain_origin.y),
-		Vector3(size_m.x, height_range.y - height_range.x, size_m.y),
-	)
-
-	if _mesh_instance == null:
-		_mesh_instance = MultiMeshInstance3D.new()
-		_mesh_instance.name = "ClipmapMesh"
-		add_child(_mesh_instance)
-	_mesh_instance.multimesh = _multimesh
-
 	if _collision_root == null:
 		_collision_root = Node3D.new()
 		_collision_root.name = "CollisionTiles"
@@ -309,9 +350,26 @@ func ensure_initialized() -> void:
 
 	_allocate_gpu_pool()
 	_setup_material()
-	_mesh_instance.material_override = _material
+	_patch_mesh = Clipmap.build_patch_mesh(patch_cells)
+	_clipmap.create_instances(
+		_patch_mesh.get_rid(), _material.get_rid(), get_world_3d().scenario if is_inside_tree() else RID(), render_layers, cast_shadow,
+	)
 	_initialized = true
-	rebuild_overview()
+	if wait:
+		rebuild_overview()
+	else:
+		var job := _overview_job()
+		_overview_done = {}
+		var done := _overview_done
+		_overview_task = WorkerThreadPool.add_task(func() -> void:
+			for k in int(job["strips"]):
+				_overview_heights(job, k)
+			_overview_join(job)
+			for k in int(job["strips"]):
+				_overview_maps(job, k)
+			done["bounds"] = Clipmap.measure_bounds(job["heights"], int(job["n"]) - 1)
+			done["job"] = job
+		)
 
 
 ## Drops all resident GPU tiles, pending async tasks, dirty tile edits, and collision bodies cleanly.
@@ -333,6 +391,7 @@ func reset_tiles() -> void:
 		_page_image.fill(Color(0.0, 0.0, 0.0, 1.0))
 		_page_texture.update(_page_image)
 	_last_cam_xz = Vector2(NAN, NAN)
+	_streamed_at = Vector2(NAN, NAN)
 	_stream_settled = false
 	_collision_settled = _collision_bodies.is_empty()
 	_total_loads = 0
@@ -805,19 +864,184 @@ func apply_undo(undo: Dictionary) -> void:
 func rebuild_overview() -> void:
 	if not _initialized:
 		return
-	_update_overview_rect(Rect2i(0, 0, grid_size.x * tile_cells + 1, grid_size.y * tile_cells + 1))
+	_wait_overview()
+	var job := _overview_job()
+	var strips := int(job["strips"])
+	WorkerThreadPool.wait_for_group_task_completion(
+		WorkerThreadPool.add_group_task(func(k: int) -> void: _overview_heights(job, k), strips, -1, true)
+	)
+	_overview_join(job)
+	WorkerThreadPool.wait_for_group_task_completion(
+		WorkerThreadPool.add_group_task(func(k: int) -> void: _overview_maps(job, k), strips, -1, true)
+	)
+	_apply_overview(job, Clipmap.measure_bounds(job["heights"], overview_cells))
+	for coord: Vector2i in _edited_tiles:
+		_update_overview_rect(Rect2i(coord * tile_cells, Vector2i(tile_cells + 1, tile_cells + 1)))
+
+
+## Everything the overview is made from, so that worker threads touch nothing of the node.
+func _overview_job() -> Dictionary:
+	var n := overview_cells + 1
+	var strips := mini(n, 64)
+	var parts: Array = []
+	parts.resize(strips)
+	var maps: Array = []
+	maps.resize(strips)
+	return {
+		"n": n, "strips": strips, "ratio": Vector2(grid_size * tile_cells) / float(overview_cells), "max": grid_size * tile_cells,
+		"cell": cell_size, "origin": terrain_origin, "height_fn": _height_fn, "layer_fn": _layer_fn, "imported": _imported_heights,
+		"imported_w": _imported_w, "imported_h": _imported_h, "weights": ground_shader == null, "parts": parts, "maps": maps,
+		"heights": PackedFloat32Array(),
+	}
+
+
+static func _overview_heights(job: Dictionary, k: int) -> void:
+	var n: int = job["n"]
+	var strips: int = job["strips"]
+	var ratio: Vector2 = job["ratio"]
+	var most: Vector2i = job["max"]
+	var c_size: float = job["cell"]
+	var t_origin: Vector2 = job["origin"]
+	var h_fn: Callable = job["height_fn"]
+	var imp_h: PackedFloat32Array = job["imported"]
+	var imp_w: int = job["imported_w"]
+	var imp_hh: int = job["imported_h"]
+	var z0 := k * n / strips
+	var z1 := (k + 1) * n / strips
+	var out := PackedFloat32Array()
+	out.resize((z1 - z0) * n)
+	var at := 0
+	for z in range(z0, z1):
+		var gz := float(z) * ratio.y
+		var iz := mini(floori(gz), most.y - 1)
+		var fz := gz - float(iz)
+		for x in n:
+			var gx := float(x) * ratio.x
+			var ix := mini(floori(gx), most.x - 1)
+			var fx := gx - float(ix)
+			var h := _eval_source(ix, iz, most.x, most.y, c_size, t_origin, h_fn, imp_h, imp_w, imp_hh)
+			if fx > 0.0:
+				h = lerpf(h, _eval_source(ix + 1, iz, most.x, most.y, c_size, t_origin, h_fn, imp_h, imp_w, imp_hh), fx)
+			if fz > 0.0:
+				var h1 := _eval_source(ix, iz + 1, most.x, most.y, c_size, t_origin, h_fn, imp_h, imp_w, imp_hh)
+				if fx > 0.0:
+					h1 = lerpf(h1, _eval_source(ix + 1, iz + 1, most.x, most.y, c_size, t_origin, h_fn, imp_h, imp_w, imp_hh), fx)
+				h = lerpf(h, h1, fz)
+			out[at] = h
+			at += 1
+	job["parts"][k] = out
+
+
+static func _overview_join(job: Dictionary) -> void:
+	var heights := PackedFloat32Array()
+	for part: PackedFloat32Array in job["parts"]:
+		heights.append_array(part)
+	job["heights"] = heights
+
+
+## A strip's normals and, for the built-in shader, its layers' weights.
+static func _overview_maps(job: Dictionary, k: int) -> void:
+	var n: int = job["n"]
+	var strips: int = job["strips"]
+	var heights: PackedFloat32Array = job["heights"]
+	var with_weights: bool = job["weights"]
+	var l_fn: Callable = job["layer_fn"]
+	var t_origin: Vector2 = job["origin"]
+	var cell := (job["ratio"] as Vector2) * float(job["cell"])
+	var z0 := k * n / strips
+	var z1 := (k + 1) * n / strips
+	var nh := PackedByteArray()
+	nh.resize((z1 - z0) * n * 4)
+	var wa := PackedByteArray()
+	var wb := PackedByteArray()
+	if with_weights:
+		wa.resize(nh.size())
+		wb.resize(nh.size())
+	var at := 0
+	for z in range(z0, z1):
+		var up := maxi(z - 1, 0)
+		var down := mini(z + 1, n - 1)
+		for x in n:
+			var left := maxi(x - 1, 0)
+			var right := mini(x + 1, n - 1)
+			var dx := (heights[z * n + right] - heights[z * n + left]) / (cell.x * float(right - left))
+			var dz := (heights[down * n + x] - heights[up * n + x]) / (cell.y * float(down - up))
+			var normal := Vector3(-dx, 1.0, -dz).normalized()
+			nh[at] = clampi(roundi((normal.x * 0.5 + 0.5) * 255.0), 0, 255)
+			nh[at + 1] = clampi(roundi((normal.z * 0.5 + 0.5) * 255.0), 0, 255)
+			if with_weights:
+				var h := heights[z * n + x]
+				var w: PackedFloat32Array
+				if l_fn.is_valid():
+					w = l_fn.call(t_origin.x + float(x) * cell.x, t_origin.y + float(z) * cell.y, h, normal.y)
+				else:
+					w = _default_weights(h, normal.y)
+				var sum := 0.0
+				for i in mini(MAX_LAYERS, w.size()):
+					sum += maxf(w[i], 0.0)
+				for i in mini(MAX_LAYERS, w.size()):
+					var v := clampi(roundi(maxf(w[i], 0.0) / maxf(sum, 1e-5) * 255.0), 0, 255)
+					if i < 4:
+						wa[at + i] = v
+					else:
+						wb[at + i - 4] = v
+			at += 4
+	job["maps"][k] = [nh, wa, wb]
+
+
+func _apply_overview(job: Dictionary, bounds: Dictionary) -> void:
+	var n: int = job["n"]
+	var nh := PackedByteArray()
+	var wa := PackedByteArray()
+	var wb := PackedByteArray()
+	for m: Array in job["maps"]:
+		nh.append_array(m[0])
+		wa.append_array(m[1])
+		wb.append_array(m[2])
+	_overview_height_img.set_data(n, n, false, Image.FORMAT_RF, (job["heights"] as PackedFloat32Array).to_byte_array())
+	_overview_normal_img.set_data(n, n, false, Image.FORMAT_RGBA8, nh)
+	if bool(job["weights"]):
+		_overview_wa_img.set_data(n, n, false, Image.FORMAT_RGBA8, wa)
+		_overview_wb_img.set_data(n, n, false, Image.FORMAT_RGBA8, wb)
+	_upload_overview()
+	# Between two samples the ground may stand past both: by as much as they lie apart, on a slope of 45 degrees.
+	var spacing := (job["ratio"] as Vector2) * float(job["cell"])
+	_clipmap.set_bounds(bounds, spacing, maxf(maxf(spacing.x, spacing.y), 2.0))
+	_placed_at = Vector3(NAN, NAN, NAN)
+
+
+func _wait_overview() -> void:
+	if _overview_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_overview_task)
+		_overview_task = -1
+
+
+func _upload_overview() -> void:
+	_overview_height_tex.update(_overview_height_img)
+	_overview_normal_tex.update(_overview_normal_img)
+	if ground_shader == null:
+		_overview_wa_tex.update(_overview_wa_img)
+		_overview_wb_tex.update(_overview_wb_img)
+
+
+static func _default_weights(h: float, ny: float) -> PackedFloat32Array:
+	var rock := clampf((0.86 - ny) / 0.24, 0.0, 1.0)
+	var snow := clampf((h - 55.0) / 25.0, 0.0, 1.0) * (1.0 - rock * 0.7)
+	var rem := maxf(1.0 - rock - snow, 0.0)
+	var dirt := clampf((h - 25.0) / 30.0, 0.0, 1.0) * rem
+	return PackedFloat32Array([rem - dirt, dirt, 0.0, 0.0, rock, 0.0, snow, 0.0])
 
 
 ## Current draw-call, geometry, streaming, collision, and memory statistics.
 func stats() -> Dictionary:
 	var s := tile_cells + 1
-	var bytes_per_tile := s * s * 16  # 4 B height + 4 B normal/hole + 8 B weights
+	var bytes_per_tile := s * s * (8 if ground_shader != null else 16)  # 4 B height + 4 B normal/hole + 8 B weights
 	var cpu_tiles := _loaded_tiles.size() + _tile_pool.size() + _pending_tasks.size()
 	for coord: Vector2i in _edited_tiles:
 		if not _loaded_tiles.has(coord):
 			cpu_tiles += 1
-	var gpu_pool_bytes := (max_gpu_slots + 1) * bytes_per_tile
-	var overview_bytes := (OVERVIEW_CELLS + 1) * (OVERVIEW_CELLS + 1) * 16
+	var gpu_pool_bytes := _pool_layers * bytes_per_tile
+	var overview_bytes := (overview_cells + 1) * (overview_cells + 1) * (8 if ground_shader != null else 16)
 	var col_bytes := _collision_nodes.size() * s * s * 4
 	return {
 		"draw_calls": 1 if _initialized else 0,
@@ -852,6 +1076,12 @@ func _invalidate_config() -> void:
 
 func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	ensure_initialized()
+	if _overview_task >= 0:
+		if not WorkerThreadPool.is_task_completed(_overview_task):
+			return false
+		_wait_overview()
+		_apply_overview(_overview_done["job"], _overview_done["bounds"])
+		_overview_done = {}
 	var cam_local := camera_world - global_position
 	var cam_xz := Vector2(cam_local.x, cam_local.z)
 	var cam_moved := is_nan(_last_cam_xz.x) or cam_xz != _last_cam_xz
@@ -859,6 +1089,7 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 
 	if (
 		not cam_moved
+		and global_position == _placed_at
 		and _stream_settled
 		and _pending_tasks.is_empty()
 		and _collision_settled
@@ -867,29 +1098,61 @@ func _step_internal(camera_world: Vector3, dt: float) -> bool:
 	):
 		return false
 
-	var vx := 0.0
-	var vz := 0.0
-	if dt > 1e-4 and not is_nan(_last_cam_xz.x):
-		vx = (cam_xz.x - _last_cam_xz.x) / dt
-		vz = (cam_xz.y - _last_cam_xz.y) / dt
-
 	_last_cam_xz = cam_xz
 	_last_step_clipmap = false
-	if cam_moved:
+	_last_step_loads = 0
+	_last_step_unloads = 0
+	var placed_at := global_position
+	if cam_moved or placed_at != _placed_at:
 		_material.set_shader_parameter(&"camera_local_xz", cam_xz)
-		_last_step_clipmap = _clipmap.update_multimesh(_multimesh, cam_xz, terrain_origin, terrain_size_m())
+		if placed_at != _placed_at:
+			_material.set_shader_parameter(&"node_origin", placed_at)
+		_last_step_clipmap = _clipmap.update_patches(
+			cam_xz, placed_at, terrain_origin, terrain_size_m(), lattice_offset, skirt_depth, is_visible_in_tree(), placed_at != _placed_at,
+		)
+		_placed_at = placed_at
 
-	var stream_res := _step_streaming(cam_xz, vx, vz)
-	_last_step_loads = stream_res.x
-	_last_step_unloads = stream_res.y
+	_streamed_time += dt
+	if _stream_due(cam_xz):
+		var vx := 0.0
+		var vz := 0.0
+		if _streamed_time > 1e-4 and not is_nan(_streamed_at.x):
+			vx = (cam_xz.x - _streamed_at.x) / _streamed_time
+			vz = (cam_xz.y - _streamed_at.y) / _streamed_time
+		_streamed_at = cam_xz
+		_streamed_time = 0.0
+		var stream_res := _step_streaming(cam_xz, vx, vz)
+		_last_step_loads = stream_res.x
+		_last_step_unloads = stream_res.y
 	if bodies_moved or not _collision_settled or not _pending_col_tasks.is_empty():
 		update_collision(collision_budget_per_frame)
 	return true
 
 
+## Whether to look at which tiles to load and drop: after a sixteenth of a tile's way, or when there was more to do than one frame's
+## budget. While every worker is busy nothing new can start until one is done.
+func _stream_due(cam_xz: Vector2) -> bool:
+	if is_nan(_streamed_at.x) or cam_xz.distance_to(_streamed_at) >= tile_world_size() / 16.0:
+		return true
+	if _stream_settled:
+		return false
+	if _scratch_unload.is_empty() and _pending_tasks.size() >= MAX_IN_FLIGHT_TASKS and _edited_tiles.is_empty():
+		for coord: Vector2i in _pending_tasks:
+			var entry: Dictionary = _pending_tasks[coord]
+			if bool(entry["done"]) or WorkerThreadPool.is_task_completed(int(entry["task_id"])):
+				return true
+		return false
+	return true
+
+
+## The material the ground is drawn with, for a `ground_shader`'s own parameters.
+func ground_material() -> ShaderMaterial:
+	ensure_initialized()
+	return _material
+
+
 func _allocate_gpu_pool() -> void:
 	var s := tile_cells + 1
-	var layers := max_gpu_slots + 1  # slot 0 reserved for "not resident"
 	_free_slots.resize(max_gpu_slots)
 	for i in max_gpu_slots:
 		_free_slots[i] = max_gpu_slots - i
@@ -899,25 +1162,47 @@ func _allocate_gpu_pool() -> void:
 	_page_image.fill(Color(0.0, 0.0, 0.0, 1.0))
 	_page_texture = ImageTexture.create_from_image(_page_image)
 
-	_height_array = _make_empty_array(s, layers, Image.FORMAT_RF, Color(0.0, 0.0, 0.0, 1.0))
-	_normal_hole_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.5, 0.5, 0.0, 0.0))
-	_weight_a_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(1.0, 0.0, 0.0, 0.0))
-	_weight_b_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.0, 0.0, 0.0, 0.0))
+	_make_pool(1)
 
 	_scratch_height_img = Image.create_empty(s, s, false, Image.FORMAT_RF)
 	_scratch_normal_img = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	_scratch_wa_img = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 	_scratch_wb_img = Image.create_empty(s, s, false, Image.FORMAT_RGBA8)
 
-	var ov_s := OVERVIEW_CELLS + 1
+	var ov_s := overview_cells + 1
 	_overview_height_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RF)
 	_overview_normal_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RGBA8)
-	_overview_wa_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RGBA8)
-	_overview_wb_img = Image.create_empty(ov_s, ov_s, false, Image.FORMAT_RGBA8)
+	var ov_w := ov_s if ground_shader == null else 1
+	_overview_wa_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
+	_overview_wb_img = Image.create_empty(ov_w, ov_w, false, Image.FORMAT_RGBA8)
 	_overview_height_tex = ImageTexture.create_from_image(_overview_height_img)
 	_overview_normal_tex = ImageTexture.create_from_image(_overview_normal_img)
 	_overview_wa_tex = ImageTexture.create_from_image(_overview_wa_img)
 	_overview_wb_tex = ImageTexture.create_from_image(_overview_wb_img)
+
+
+## The tiles' texture arrays, with this many layers: slot 0 is "not resident". The full pool is only made when the first tile comes
+## near, so a terrain that is only seen from afar holds its overview and nothing else.
+func _make_pool(layers: int) -> void:
+	var s := tile_cells + 1
+	_pool_layers = layers
+	_height_array = _make_empty_array(s, layers, Image.FORMAT_RF, Color(0.0, 0.0, 0.0, 1.0))
+	_normal_hole_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.5, 0.5, 0.0, 0.0))
+	_weight_a_array = null
+	_weight_b_array = null
+	if ground_shader == null:
+		_weight_a_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(1.0, 0.0, 0.0, 0.0))
+		_weight_b_array = _make_empty_array(s, layers, Image.FORMAT_RGBA8, Color(0.0, 0.0, 0.0, 0.0))
+	if _material != null:
+		_bind_pool()
+
+
+func _bind_pool() -> void:
+	_material.set_shader_parameter(&"height_array", _height_array)
+	_material.set_shader_parameter(&"normal_hole_array", _normal_hole_array)
+	if _weight_a_array != null:
+		_material.set_shader_parameter(&"weight_a_array", _weight_a_array)
+		_material.set_shader_parameter(&"weight_b_array", _weight_b_array)
 
 
 static func _make_empty_array(size: int, layers: int, format: Image.Format, fill: Color) -> Texture2DArray:
@@ -933,23 +1218,28 @@ static func _make_empty_array(size: int, layers: int, format: Image.Format, fill
 
 
 func _setup_material() -> void:
-	_ensure_default_layer_textures()
-	_material = ShaderMaterial.new()
-	_material.shader = SHADER
+	var own := ground_shader != null
+	# A game's shader keeps its material, and what was set on it, when the terrain is set up again.
+	if _material == null or _material.shader != (ground_shader if own else SHADER):
+		_material = ShaderMaterial.new()
+		_material.shader = ground_shader if own else SHADER
+	_placed_at = Vector3(NAN, NAN, NAN)
+	_material.set_shader_parameter(&"lattice_offset", lattice_offset)
+	_material.set_shader_parameter(&"skirt_depth", skirt_depth)
 	_material.set_shader_parameter(&"terrain_origin", terrain_origin)
 	_material.set_shader_parameter(&"terrain_size", terrain_size_m())
 	_material.set_shader_parameter(&"grid_size", grid_size)
 	_material.set_shader_parameter(&"tile_cells", tile_cells)
 	_material.set_shader_parameter(&"patch_cells", patch_cells)
 	_material.set_shader_parameter(&"cell_size", cell_size)
-	_material.set_shader_parameter(&"overview_cells", OVERVIEW_CELLS)
+	_material.set_shader_parameter(&"overview_cells", overview_cells)
 	_material.set_shader_parameter(&"page_table", _page_texture)
-	_material.set_shader_parameter(&"height_array", _height_array)
-	_material.set_shader_parameter(&"normal_hole_array", _normal_hole_array)
-	_material.set_shader_parameter(&"weight_a_array", _weight_a_array)
-	_material.set_shader_parameter(&"weight_b_array", _weight_b_array)
+	_bind_pool()
 	_material.set_shader_parameter(&"overview_height", _overview_height_tex)
 	_material.set_shader_parameter(&"overview_normal_hole", _overview_normal_tex)
+	if own:
+		return
+	_ensure_default_layer_textures()
 	_material.set_shader_parameter(&"overview_weight_a", _overview_wa_tex)
 	_material.set_shader_parameter(&"overview_weight_b", _overview_wb_tex)
 	_material.set_shader_parameter(&"layer_albedo", _default_albedo_array)
@@ -1210,6 +1500,11 @@ func _launch_tile_task(coord: Vector2i) -> void:
 
 
 func _wait_all_pending_tasks() -> void:
+	if _overview_task >= 0:
+		_wait_overview()
+		if _initialized:
+			_apply_overview(_overview_done["job"], _overview_done["bounds"])
+		_overview_done = {}
 	for coord: Vector2i in _pending_tasks.keys():
 		var entry: Dictionary = _pending_tasks[coord]
 		if not bool(entry["done"]):
@@ -1421,17 +1716,20 @@ static func _eval_source(
 
 
 func _upload_tile(tile: Tile, slot: int) -> void:
+	if _pool_layers <= max_gpu_slots:
+		_make_pool(max_gpu_slots + 1)
 	var s := tile.samples
 	if tile.height_bytes.size() != s * s * 4:
 		tile.height_bytes = tile.heights.to_byte_array()
 	_scratch_height_img.set_data(s, s, false, Image.FORMAT_RF, tile.height_bytes)
 	_scratch_normal_img.set_data(s, s, false, Image.FORMAT_RGBA8, tile.normals_holes)
-	_scratch_wa_img.set_data(s, s, false, Image.FORMAT_RGBA8, tile.weights_a)
-	_scratch_wb_img.set_data(s, s, false, Image.FORMAT_RGBA8, tile.weights_b)
 	_height_array.update_layer(_scratch_height_img, slot)
 	_normal_hole_array.update_layer(_scratch_normal_img, slot)
-	_weight_a_array.update_layer(_scratch_wa_img, slot)
-	_weight_b_array.update_layer(_scratch_wb_img, slot)
+	if _weight_a_array != null:
+		_scratch_wa_img.set_data(s, s, false, Image.FORMAT_RGBA8, tile.weights_a)
+		_scratch_wb_img.set_data(s, s, false, Image.FORMAT_RGBA8, tile.weights_b)
+		_weight_a_array.update_layer(_scratch_wa_img, slot)
+		_weight_b_array.update_layer(_scratch_wb_img, slot)
 
 
 func _create_collision_tile(coord: Vector2i) -> void:
@@ -1721,43 +2019,43 @@ func _finalize_tiles(touched: Array[Vector2i], bounds: Rect2i, recompute_nrm: bo
 func _update_overview_rect(bounds: Rect2i) -> void:
 	var total_x := float(grid_size.x * tile_cells)
 	var total_z := float(grid_size.y * tile_cells)
-	var ox0 := clampi(floori(float(bounds.position.x) / total_x * float(OVERVIEW_CELLS)) - 1, 0, OVERVIEW_CELLS)
-	var oz0 := clampi(floori(float(bounds.position.y) / total_z * float(OVERVIEW_CELLS)) - 1, 0, OVERVIEW_CELLS)
-	var ox1 := clampi(ceili(float(bounds.end.x - 1) / total_x * float(OVERVIEW_CELLS)) + 1, 0, OVERVIEW_CELLS)
-	var oz1 := clampi(ceili(float(bounds.end.y - 1) / total_z * float(OVERVIEW_CELLS)) + 1, 0, OVERVIEW_CELLS)
+	var ox0 := clampi(floori(float(bounds.position.x) / total_x * float(overview_cells)) - 1, 0, overview_cells)
+	var oz0 := clampi(floori(float(bounds.position.y) / total_z * float(overview_cells)) - 1, 0, overview_cells)
+	var ox1 := clampi(ceili(float(bounds.end.x - 1) / total_x * float(overview_cells)) + 1, 0, overview_cells)
+	var oz1 := clampi(ceili(float(bounds.end.y - 1) / total_z * float(overview_cells)) + 1, 0, overview_cells)
 
 	for z in range(oz0, oz1 + 1):
-		var gz := float(z) * total_z / float(OVERVIEW_CELLS)
+		var gz := float(z) * total_z / float(overview_cells)
 		for x in range(ox0, ox1 + 1):
-			var gx := float(x) * total_x / float(OVERVIEW_CELLS)
+			var gx := float(x) * total_x / float(overview_cells)
 			var h := _bilerp_current_height(gx, gz)
 			_overview_height_img.set_pixel(x, z, Color(h, 0.0, 0.0, 1.0))
 
-	var step_x := (total_x * cell_size) / float(OVERVIEW_CELLS)
-	var step_z := (total_z * cell_size) / float(OVERVIEW_CELLS)
+	var step_x := (total_x * cell_size) / float(overview_cells)
+	var step_z := (total_z * cell_size) / float(overview_cells)
 	for z in range(oz0, oz1 + 1):
-		var gz := float(z) * total_z / float(OVERVIEW_CELLS)
+		var gz := float(z) * total_z / float(overview_cells)
 		var wz := global_position.z + terrain_origin.y + gz * cell_size
 		for x in range(ox0, ox1 + 1):
-			var gx := float(x) * total_x / float(OVERVIEW_CELLS)
+			var gx := float(x) * total_x / float(overview_cells)
 			var wx := global_position.x + terrain_origin.x + gx * cell_size
 			var hl := _overview_height_img.get_pixel(maxi(x - 1, 0), z).r
-			var hr := _overview_height_img.get_pixel(mini(x + 1, OVERVIEW_CELLS), z).r
+			var hr := _overview_height_img.get_pixel(mini(x + 1, overview_cells), z).r
 			var hd := _overview_height_img.get_pixel(x, maxi(z - 1, 0)).r
-			var hu := _overview_height_img.get_pixel(x, mini(z + 1, OVERVIEW_CELLS)).r
-			var dx := (hr - hl) / (step_x * (2.0 if x > 0 and x < OVERVIEW_CELLS else 1.0))
-			var dz := (hu - hd) / (step_z * (2.0 if z > 0 and z < OVERVIEW_CELLS else 1.0))
+			var hu := _overview_height_img.get_pixel(x, mini(z + 1, overview_cells)).r
+			var dx := (hr - hl) / (step_x * (2.0 if x > 0 and x < overview_cells else 1.0))
+			var dz := (hu - hd) / (step_z * (2.0 if z > 0 and z < overview_cells else 1.0))
 			var n := Vector3(-dx, 1.0, -dz).normalized()
 			var hole_a := 1.0 if is_hole(wx, wz) else 0.0
 			_overview_normal_img.set_pixel(x, z, Color(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, 0.0, hole_a))
-			var w := weights_at(wx, wz)
-			_overview_wa_img.set_pixel(x, z, Color(w[0], w[1], w[2], w[3]))
-			_overview_wb_img.set_pixel(x, z, Color(w[4], w[5], w[6], w[7]))
+			if ground_shader == null:
+				var w := weights_at(wx, wz)
+				_overview_wa_img.set_pixel(x, z, Color(w[0], w[1], w[2], w[3]))
+				_overview_wb_img.set_pixel(x, z, Color(w[4], w[5], w[6], w[7]))
 
-	_overview_height_tex.update(_overview_height_img)
-	_overview_normal_tex.update(_overview_normal_img)
-	_overview_wa_tex.update(_overview_wa_img)
-	_overview_wb_tex.update(_overview_wb_img)
+	_upload_overview()
+	_clipmap.update_bounds(_overview_height_img.get_data().to_float32_array(), ox0 - 1, oz0 - 1, ox1, oz1)
+	_placed_at = Vector3(NAN, NAN, NAN)
 
 
 func _rect_to_grid_bounds(rect: Rect2) -> Rect2i:
@@ -1885,18 +2183,7 @@ func _fill_layer_weights(wx: float, wz: float, h: float, ny: float, use_custom: 
 		for k in MAX_LAYERS:
 			_scratch_w[k] = custom[k] if k < custom.size() else 0.0
 		return
-	var rock := clampf((0.86 - ny) / 0.24, 0.0, 1.0)
-	var snow := clampf((h - 55.0) / 25.0, 0.0, 1.0) * (1.0 - rock * 0.7)
-	var rem := maxf(1.0 - rock - snow, 0.0)
-	var dirt := clampf((h - 25.0) / 30.0, 0.0, 1.0) * rem
-	_scratch_w[0] = rem - dirt
-	_scratch_w[1] = dirt
-	_scratch_w[2] = 0.0
-	_scratch_w[3] = 0.0
-	_scratch_w[4] = rock
-	_scratch_w[5] = 0.0
-	_scratch_w[6] = snow
-	_scratch_w[7] = 0.0
+	_scratch_w = _default_weights(h, ny)
 
 
 func _write_packed_weights(tile: Tile, offset: int, w: PackedFloat32Array) -> void:
