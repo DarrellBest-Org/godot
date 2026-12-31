@@ -185,3 +185,11 @@ normal's length already says how far the normals spread, and the depth frames ar
 its shadow maps, so no new atlas data is needed and old atlases can change over without a rebake. Rejected: a baked
 sky-visibility or directional-occlusion texture (reasoned, not measured: another atlas, smooth where the shade is
 sharp, and it would darken twice under a real shadow map). A second shader, not a switch: older impostors must render bit for bit as before.
+
+## 2026-12-31: .cube looks are resampled on load, not fixed in the engine
+
+Godot's tonemapper reads a 3D look at the colour itself, so 0 and 1 land on the texture's edges instead of the middles
+of its first and last entries. A 17-entry look comes out up to delta-E 2.4 wrong on a colour chart (`aaa lut-check`).
+`AaaCubeLut` resamples each look to 64 texels at the colours Godot reads, which brings that to 0.84 on stock 4.7.2.
+Alternative: scale the coordinate in the engine's three tonemap shaders, exact and simpler, but it needs our engine and
+changes every existing look. If Godot fixes this, the test fails, and the loader should then hand tables over as they are.

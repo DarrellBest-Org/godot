@@ -253,7 +253,7 @@ The README in [aaa/docs/features/README.md](aaa/docs/features/README.md) has:
 - the reference hardware and frame budget
 - the sources
 
-Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 42, geometry 43, tools 46).
+Current catalog: **85 features, overall 42 of 100** (rendering and lighting 37, post 43, geometry 43, tools 46).
 Nothing in the fork has run on Thor or in CONA's city yet. The only real-GPU numbers are walkingcorpses' RTX 3080
 runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries our engine patches (see T8).
 
@@ -302,13 +302,13 @@ runs of the pool slice (PRs 7, 10, 16, 17 and 25, all merged). `aaa/4.7` carries
 | R23 | [GPU work graphs](aaa/docs/features/R23-gpu-work-graphs.md) (new) | 0 | Engine C++ |
 | R24 | [Gaussian splats and radiance fields](aaa/docs/features/R24-gaussian-splats-and-radiance-fields.md) (new) | 18 | Add-on (compute) first |
 
-### Post, camera and image quality (average 42)
+### Post, camera and image quality (average 43)
 
 | ID | Feature | Rating | Built in |
 |---|---|---|---|
 | P1 | [Anti-aliasing](aaa/docs/features/P1-anti-aliasing.md) | 59 | Engine C++ |
 | P2 | [Upscaling and frame generation](aaa/docs/features/P2-upscaling-and-frame-generation.md) | 35 | GDExtension per vendor SDK, engine C++ hooks for motion vectors and resource access |
-| P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 66 | Add-on |
+| P3 | [Tonemapping and grading](aaa/docs/features/P3-tonemapping-and-grading.md) | 69 | Add-on |
 | P4 | [Auto exposure](aaa/docs/features/P4-auto-exposure.md) | 61 | Add-on |
 | P5 | [Depth of field](aaa/docs/features/P5-depth-of-field.md) | 65 | Add-on first |
 | P6 | [Motion blur](aaa/docs/features/P6-motion-blur.md) | 62 | Add-on |

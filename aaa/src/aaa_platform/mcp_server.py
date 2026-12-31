@@ -398,6 +398,14 @@ async def measure_motion_blur(
 
 
 @server.tool()
+async def check_lut(look: str, graded: str | None = None, limit: float = 1.0, out: str | None = None) -> dict[str, Any]:
+    """Draws a colour chart through a .cube look in Godot and holds every patch to `limit` in delta-E (CIEDE2000).
+    The reference is `graded`, a still of the folder's chart.png graded in the tool that made the look, or without one
+    the file applied outside Godot. ok is false when a patch is over, or when a look with a seeded error passes."""
+    return await _call(lambda: platform().lut_check(look, graded, limit, out), _project_lock)
+
+
+@server.tool()
 async def body_bench(
     bodies: list[str],
     counts: list[int] | None = None,

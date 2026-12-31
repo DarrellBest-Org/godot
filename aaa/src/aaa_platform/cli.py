@@ -300,6 +300,11 @@ def build_parser() -> argparse.ArgumentParser:
     dof.add_argument("--f-stop", type=float, default=1.4, help="aperture (1-32, default 1.4)")
     dof.add_argument("--points", type=int, default=256, help="points on the lens in the truth (16-1024, default 256)")
     dof.add_argument("--out", help="folder for the pictures (default: artifacts/dof)")
+    lut = commands.add_parser("lut-check", help="a .cube look in Godot against its own colours, in delta-E (P3)")
+    lut.add_argument("look", help=".cube file, as DaVinci Resolve exports it")
+    lut.add_argument("--graded", help="still of the run's chart.png with the look on, from the grading tool")
+    lut.add_argument("--limit", type=float, default=1.0, help="highest passing delta-E (CIEDE2000, default 1)")
+    lut.add_argument("--out", help="folder for the chart, pictures and report (default: artifacts/lut_check)")
     wear = commands.add_parser(
         "wear", help="bake a scene's geometry-driven wear volume (crevices, run-off, rust, sky) for its shaders"
     )
@@ -773,6 +778,7 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             args.case, args.mode, args.speed, args.shutter, args.samples, args.out
         ),
         "dof": lambda: platform.dof(args.case, args.mode, args.f_stop, args.points, args.out),
+        "lut-check": lambda: platform.lut_check(args.look, args.graded, args.limit, args.out),
         "wear": lambda: platform.wear(args.scene, args.out, args.voxel),
         "wetness": lambda: platform.wetness(args.scene, args.out),
         "splats": lambda: platform.splats(args.ply, args.out, args.min_opacity, args.source, args.author, args.licence),

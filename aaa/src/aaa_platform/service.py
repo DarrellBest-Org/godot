@@ -20,6 +20,7 @@ from aaa_platform import anim_audit as motion_audit
 from aaa_platform import (
     assets,
     blockout,
+    colour_chart,
     decals,
     depth_of_field,
     foliage,
@@ -691,6 +692,34 @@ class Platform:
         report = {"ok": True, "f_stop": f_stop, "points": points, "cases": measured, "extras": extras}
         (folder / "report.json").write_text(json.dumps(report, indent=1))
         return {**report, "folder": str(folder)}
+
+    def lut_check(
+        self, look: str, graded: str | None = None, limit: float = colour_chart.LIMIT, out: str | None = None
+    ) -> dict[str, Any]:
+        """Whether a .cube look gives the colours in Godot that it gives where it was made (P3): a colour chart drawn
+        through it (lut_check.gd), each patch within delta-E ``limit`` of the reference (colour_chart.py). That is
+        ``graded``, the chart's still from the grading tool, or without one the file read and applied outside Godot.
+        ``chart.png`` in the folder is the chart to grade. Fails too when a look with a seeded error passes."""
+        if not math.isfinite(limit) or not 0.0 < limit <= 100.0:
+            raise AaaError("bad_request", "limit is a delta-E above 0, up to 100.")
+        source = self._path(look)
+        still = self._path(graded) if graded else None
+        cube = colour_chart.read_cube(source)
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "lut_check"
+        folder.mkdir(parents=True, exist_ok=True)
+        names = [str(folder / name) for name in ("chart.png", "look.cube", "seeded_error.cube")]
+        colour_chart.chart().save(names[0])
+        if source.resolve() != Path(names[1]).resolve():
+            shutil.copyfile(source, names[1])
+        colour_chart.write_seeded_error(cube, Path(names[2]))
+        lines = self.build("res://addons/aaa_render/lut_check.gd", [str(folder), *names], rendered=True)["lines"]
+        marker = "BUILD LUT "
+        found = next((line for line in lines if line.startswith(marker)), None)
+        if found is None:
+            raise AaaError("lut_check_failed", "lut_check.gd printed no result.", tail=lines[-20:])
+        report = {**colour_chart.measure(json.loads(found[len(marker) :]), folder, still, limit), "folder": str(folder)}
+        (folder / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        return report
 
     def impostor_swap(self, model: str, impostor: str, fade: str = "off", out: str | None = None) -> dict[str, Any]:
         """POP at the model-to-impostor swap (G2): the model drawn up to a swap distance and the impostor past it,
