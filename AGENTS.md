@@ -127,7 +127,7 @@ separate designated worktree. Dated evidence and handoff records still describe 
 - Before releasing the checkout, switching issues or moving machines, push the issue branch and verify that the
   remote ref matches the handoff commit. Record the branch, verified head SHA, remaining work and any blockers
   on the issue. The next writer takes a new checkout claim only after release and verifies the handoff revision.
-- Clean up only with authorization and verified ownership or inactivity. Check that the work is merged or pushed
+- Clean up only with authorization, verified actual ownership, and verified inactivity. Check that the work is merged or pushed
   and that there is no unfinished, untracked or local-only data before removing anything. Keep earlier issue
   records and other contributors' work intact.
 
