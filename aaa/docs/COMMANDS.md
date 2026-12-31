@@ -2619,6 +2619,8 @@ and records `--perf` seconds (3) of GPU time on each side. The folder gets `shee
 
 SDFGI and probe GI get 60 frames to converge after each switch.
 
+![The sheet of a small baked room, on a software renderer](images/lighting-ab.jpg)
+
 ## Lighting reference
 
 `aaa reference res://slices/pool/pool.tscn --view view_2_sunlight` (MCP `render_lighting_reference`) measures
