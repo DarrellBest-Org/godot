@@ -8,6 +8,14 @@ and verification across branches. Link evidence for each revision from the PR. T
 a shared file and preserves the history after a merge. The [migration](https://github.com/DarrellBest-Org/godot/issues/361)
 links the original snapshot and the imported work.
 
+## 2026-12-31: the soak compares the same place, lap by lap
+`aaa soak` (T13, #461) reads growth only at the end of each lap, once exactly the tiles within the load radius are left,
+as memory along a lap moves by more than the 1 % allowed. Alternatives: the first sample against the last (says where
+the camera was), or a line fitted through all samples (needs whole laps, and hides a late step). Medians of five
+checkpoints and a Theil-Sen trend must both hold. The whole process is held to the limit as well as Godot's own count,
+which cannot see a driver's leak; so a fragmented heap can fail a soak too. The 1 % and the scene are no options, and
+only 60 minutes on a real GPU can pass.
+
 ## 2026-12-19: stock Godot 4.7.2 for milestone 1, platform code under `aaa/`
 The fork's master is 4.9-dev and CONA ships on 4.7.2 .NET. Milestone 1 changes no engine code, so it runs on the
 official 4.7.2 build and lives in `aaa/` beside the engine tree. Engine changes come later, one at a time, each

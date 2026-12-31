@@ -5,6 +5,7 @@ and raises AaaError on failure.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -27,9 +28,11 @@ from aaa_platform import (
     impostors,
     motion_blur,
     posefit,
+    process,
     recording,
     reports,
     scan,
+    soak,
     splats,
     tables,
     tilewear,
@@ -61,6 +64,7 @@ from aaa_platform.godot import (
     DEFAULT_RESOLUTION,
     Godot,
     RunManager,
+    git_revision,
     lfs_message,
     lfs_pointers,
     new_run_id,
@@ -916,14 +920,7 @@ class Platform:
             if not tiles.is_file():
                 raise AaaError("not_found", f"No manifest at {manifest}.")
         else:
-            script = self.settings.inside_project("res://slices/world/build_city.gd")
-            recipe = hashlib.sha256(script.read_bytes()).hexdigest()[:8]
-            city = self.settings.artifacts / "world_city" / f"{cells}x{cell_size:g}_{recipe}"
-            tiles = city / "manifest.json"
-            if not tiles.is_file():  # written last
-                self.godot.run_script(
-                    "res://slices/world/build_city.gd", [str(city), str(cells), str(cell_size), "1"], timeout=1800
-                )
+            tiles = self._city(cells, cell_size)
         try:
             contents = json.loads(tiles.read_text(encoding="utf-8"))
         except ValueError as error:
@@ -950,6 +947,75 @@ class Platform:
         report |= {"folder": str(folder), "log": log}
         (folder / "world_stream.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
+
+    def _city(self, cells: int, cell_size: float, texture_pixels: int = 0) -> Path:
+        """The manifest of the synthetic city, written into the artifacts the first time it is asked for."""
+        script = self.settings.inside_project("res://slices/world/build_city.gd")
+        recipe = hashlib.sha256(script.read_bytes()).hexdigest()[:8]
+        textured = f"_t{texture_pixels}" if texture_pixels else ""
+        city = self.settings.artifacts / "world_city" / f"{cells}x{cell_size:g}{textured}_{recipe}"
+        tiles = city / "manifest.json"
+        if not tiles.is_file():  # written last
+            arguments = [str(city), str(cells), str(cell_size), "1", str(texture_pixels)]
+            self.godot.run_script("res://slices/world/build_city.gd", arguments, timeout=1800)
+        return tiles
+
+    def soak(
+        self,
+        config: soak.SoakConfig | None = None,
+        *,
+        budget: str | None = None,
+        out: str | None = None,
+    ) -> dict[str, Any]:
+        """Whether memory stays bounded for an hour (T13): a fixed lap through a streamed synthetic city, again and
+        again, with the world freed and rebuilt every few laps. RAM, video memory and resident counts at the end of
+        each lap after the warm-up may grow by 1 % at most (soak.py); with ``budget``, a scene budget file, the peaks
+        are held to its memory limits too. Writes ``report.txt``, ``soak.json``, ``soak.png`` and ``samples.jsonl``. A
+        soak that crashes, hangs or is interrupted fails, and is reported with what it had measured."""
+        config = config or soak.SoakConfig()
+        config.check()
+        limits = self._path(budget) if budget else None
+        if limits is not None:
+            load_budget(limits)  # a mistake in it shows now, not in an hour
+        folder = self._path(out, write=True) if out else self.settings.artifacts / "soak" / new_run_id("soak")
+        folder.mkdir(parents=True, exist_ok=True)
+        tiles = self._city(config.scene.cells, config.scene.cell_size, config.scene.texture_pixels)
+        samples = folder / "samples.jsonl"
+        samples.unlink(missing_ok=True)
+        request_file = folder / "request.json"
+        request = config.request(json.loads(tiles.read_text(encoding="utf-8")), tiles, samples)
+        request_file.write_text(json.dumps(request, indent=1), encoding="utf-8")
+
+        def report(aborted: dict[str, Any] | None = None) -> dict[str, Any]:
+            rows = soak.read_rows(samples)
+            made = soak.analyse(rows, config, aborted=aborted, budget=limits)
+            made |= {"revision": git_revision(self.settings.project), "folder": str(folder)}
+            text = soak.render_text(made)
+            (folder / "report.txt").write_text(text, encoding="utf-8")
+            made["plot"] = str(soak.plot(rows, made, folder / "soak.png"))
+            (folder / "soak.json").write_text(json.dumps(made, indent=2), encoding="utf-8")
+            return made | {"report": text.splitlines()}
+
+        try:
+            self.godot.run_script(
+                "res://addons/aaa_world/world_soak.gd",
+                [str(request_file)],
+                timeout=config.timeout,
+                rendered=not config.headless,
+                godot_args=[] if config.headless else ["--resolution", "x".join(map(str, config.resolution))],
+                quiet_timeout=soak.QUIET_SECONDS,
+                screen=config.resolution,
+            )
+        except AaaError as error:
+            if not any(row["kind"] != "machine" for row in soak.read_rows(samples)):
+                raise  # it never got going: nothing to report on
+            return report({"code": error.code, "message": str(error), **error.details})
+        except (KeyboardInterrupt, SystemExit):
+            process.stop_running()
+            with contextlib.suppress(AaaError):  # stopped before its first sample
+                report({"code": "interrupted", "message": "The soak was interrupted."})
+            raise
+        return report()
 
     def physics_bench(
         self,

@@ -4,6 +4,7 @@ the numbers from its frames and events, and their picture. No Godot here."""
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,7 @@ SHIFT_SLACK_MS = 16.0
 
 SURFACE, INK, INK_2, GRID, AXIS = "#ffffff", "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 Series = npt.NDArray[np.float64]
-BLUE, ORANGE = "#257de0", "#f47230"
+BLUE, ORANGE, GREEN = "#257de0", "#f47230", "#0aac23"
 
 
 @dataclass(frozen=True)
@@ -273,76 +274,112 @@ def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default(size=size)
 
 
-def _ticks(top: float) -> list[float]:
-    raw = top / 4
+def _ticks(low: float, high: float) -> list[float]:
+    raw = (high - low) / 4
     power = 10 ** math.floor(math.log10(raw))
     step = next(m * power for m in (1, 2, 5, 10) if m * power >= raw)
-    return [step * i for i in range(int(top / step) + 1)]
+    return [step * i for i in range(math.ceil(low / step), int(high / step) + 1)]
+
+
+@dataclass(frozen=True)
+class Line:
+    label: str
+    colour: str
+    x: Sequence[float]
+    y: Sequence[float]  # NaN: a gap
+
+
+@dataclass(frozen=True)
+class Panel:
+    """Lines on one axis, which takes in zero. ``mark`` names a dashed line at ``level``."""
+
+    title: str
+    lines: list[Line]
+    mark: str = ""
+    level: float = 0.0
 
 
 def plot(run: dict[str, Any], flight: Flight, title: str, target: Path) -> Path:
     """Frame times, tiles and the nearest gap over the whole run, one panel each on one time axis."""
     table = np.array(run["frames"], dtype=np.float64).reshape(-1, len(run["columns"]))
-    column: dict[str, Series] = {name: table[:, index] for index, name in enumerate(run["columns"])}
+    column: dict[str, Any] = {name: table[:, index] for index, name in enumerate(run["columns"])}
     t = column["t"]
     hole = np.where(column["clear_m"] < 0, np.nan, column["clear_m"])
-    panels: list[tuple[str, list[tuple[str, str, Series]], tuple[str, float]]] = [
-        (
+    panels = [
+        Panel(
             "Main-thread time a frame (ms)",
-            [("whole frame", BLUE, column["work_ms"]), ("streamer", ORANGE, column["streamer_ms"])],
-            (f"60 fps, {FRAME_MS:.1f} ms", FRAME_MS),
+            [Line("whole frame", BLUE, t, column["work_ms"]), Line("streamer", ORANGE, t, column["streamer_ms"])],
+            f"60 fps, {FRAME_MS:.1f} ms",
+            FRAME_MS,
         ),
-        ("Tiles loaded", [("loaded", BLUE, column["loaded"])], ("", 0.0)),
-        (
+        Panel("Tiles loaded", [Line("loaded", BLUE, t, column["loaded"])]),
+        Panel(
             "Nearest tile still missing (m; no line: none missing)",
-            [("nearest", BLUE, hole)],
-            (f"view distance, {flight.view:g} m", flight.view),
+            [Line("nearest", BLUE, t, hole)],
+            f"view distance, {flight.view:g} m",
+            flight.view,
         ),
     ]
+    return draw_panels(title, panels, target)
+
+
+def draw_panels(
+    title: str, panels: list[Panel], target: Path, *, unit: str = "s", mark_at: tuple[str, float] | None = None
+) -> Path:
+    """Line panels under each other on one time axis in ``unit``. ``mark_at`` names a moment, marked in all of them."""
     width, left, right, head, tall, gap = 1400, 80, 30, 70, 230, 70
     canvas = Image.new("RGB", (width, head + len(panels) * (tall + gap)), SURFACE)
     draw = ImageDraw.Draw(canvas)
     draw.text((left, 18), title, fill=INK, font=_font(22))
-    plot_width, seconds = width - left - right, max(float(t[-1]), 1e-6)
-    for index, (name, series, (mark, level)) in enumerate(panels):
+    plot_width = width - left - right
+    length = max([1e-6, *(float(line.x[-1]) for panel in panels for line in panel.lines if len(line.x))])
+    for index, panel in enumerate(panels):
         top = head + index * (tall + gap) + 28
         base = top + tall - 28
-        draw.text((left, top - 26), name, fill=INK, font=_font(16))
-        highest = max([level, 1.0, *(float(np.nanmax(v)) for _, _, v in series if not np.isnan(v).all())]) * 1.08
+        draw.text((left, top - 26), panel.title, fill=INK, font=_font(16))
+        shown = [float(value) for line in panel.lines for value in line.y if not math.isnan(value)]
+        highest = max([panel.level or 1.0, 1e-3, *shown]) * 1.08
+        lowest = min([0.0, *shown]) * 1.08
 
-        def y(value: float, base: int = base, top: int = top, highest: float = highest) -> float:
-            return base - (base - top) * value / highest
+        def y(value: float, base: int = base, top: int = top, low: float = lowest, high: float = highest) -> float:
+            return base - (base - top) * (value - low) / (high - low)
 
-        for tick in _ticks(highest):
+        for tick in _ticks(lowest, highest):
             draw.line((left, y(tick), width - right, y(tick)), fill=GRID if tick else AXIS)
             draw.text((left - 8, y(tick)), f"{tick:g}", fill=INK_2, font=_font(13), anchor="rm")
-        for tick in _ticks(seconds):
-            x = left + plot_width * tick / seconds
-            draw.text((x, base + 6), f"{tick:g} s", fill=INK_2, font=_font(13), anchor="mt")
-        if mark:
-            for x in range(left, width - right, 10):
-                draw.line((x, y(level), min(x + 6, width - right), y(level)), fill=INK_2, width=2)
-        for _, colour, values in series:
+        for tick in _ticks(0.0, length):
+            x = left + plot_width * tick / length
+            draw.text((x, base + 6), f"{tick:g} {unit}", fill=INK_2, font=_font(13), anchor="mt")
+        if mark_at and 0.0 < mark_at[1] < length:
+            x = left + plot_width * mark_at[1] / length
+            draw.line((x, top, x, base), fill=INK_2)
+            draw.text((x + 5, base - 4), mark_at[0], fill=INK_2, font=_font(13), anchor="lb")
+        if panel.mark:
+            for start in range(left, width - right, 10):
+                dash = (start, y(panel.level), min(start + 6, width - right), y(panel.level))
+                draw.line(dash, fill=INK_2, width=2)
+        for line in panel.lines:
             pen: list[tuple[float, float]] = []
-            for x, value in zip(left + plot_width * t / seconds, values, strict=True):
-                if np.isnan(value):
+            for at, value in zip(line.x, line.y, strict=True):
+                if math.isnan(value):
                     if len(pen) > 1:
-                        draw.line(pen, fill=colour, width=2, joint="curve")
+                        draw.line(pen, fill=line.colour, width=2, joint="curve")
                     pen = []
                 else:
-                    pen.append((float(x), y(float(value))))
+                    pen.append((left + plot_width * float(at) / length, y(float(value))))
             if len(pen) > 1:
-                draw.line(pen, fill=colour, width=2, joint="curve")
-        if mark:
-            box = draw.textbbox((width - right - 4, y(level) - 5), mark, font=_font(13), anchor="rb")
+                draw.line(pen, fill=line.colour, width=2, joint="curve")
+        if panel.mark:
+            corner = (width - right - 4, y(panel.level) - 5)
+            box = draw.textbbox(corner, panel.mark, font=_font(13), anchor="rb")
             draw.rectangle(box, fill=SURFACE)
-            draw.text((width - right - 4, y(level) - 5), mark, fill=INK_2, font=_font(13), anchor="rb")
-        if len(series) > 1:
+            draw.text(corner, panel.mark, fill=INK_2, font=_font(13), anchor="rb")
+        if len(panel.lines) > 1:
             x_key = float(width - right)
-            for label, colour, _ in reversed(series):
-                x_key -= draw.textlength(label, font=_font(14))
-                draw.text((x_key, top - 24), label, fill=INK_2, font=_font(14))
-                draw.line((x_key - 26, top - 15, x_key - 6, top - 15), fill=colour, width=3)
+            for line in reversed(panel.lines):
+                x_key -= draw.textlength(line.label, font=_font(14))
+                draw.text((x_key, top - 24), line.label, fill=INK_2, font=_font(14))
+                draw.line((x_key - 26, top - 15, x_key - 6, top - 15), fill=line.colour, width=3)
                 x_key -= 44
     canvas.save(target)
     return target
