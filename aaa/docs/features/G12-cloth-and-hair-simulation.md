@@ -32,8 +32,8 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 ## Where we are
 
 - **Stock Godot 4.7.2:** SoftBody3D.
-- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), and `AaaClothMotion` moves it in the game. Hands and forearms push it. Over 60 s of running and turning made by hand from a few joint angles, none of its points was in the woman's or the man's body or suit. In recorded human movement (25.6 s each of standing, walking, running, turning and crouching) up to 5 in 100,000 were, at most 2.5 mm deep, and in the run a few were in a hand, at most 10 mm deep.
-- **Gap to 100:** Cloth that touches itself; coats, skirts and trousers; the last hair and cloth points in the body; hair that shades itself anew as it moves (now an estimate); the cost of hair and cloth motion on real hardware.
+- **Ours:** `AaaHair`, `hair.gdshader`, `cloth.gdshader` (`addons/aaa_character`): the look. `AaaHairMotion`: hair in motion. Over 60 s of running and turning at 30 frames a second, 0 (bun) to 0.003 % (ringlets) of the guide points of six styles on the woman were in the body, and 0.018 % (long) and 0.046 % (locs) on the man, at most 11 mm deep. `blender/character/sew.py` simulates cloth when a garment is made (see [COMMANDS](../COMMANDS.md#clothes-from-flat-patterns-sewpy)), and `AaaClothMotion` moves it in the game. Hands and forearms push it. `garments/coat.json` is a tailored wool coat with lapels, lining, vent and buttons, whose fronts part in a stride; one front does not yet know that it lies on the other. Over 60 s of running and turning made by hand from a few joint angles, none of its points was in the woman's or the man's body or suit. In recorded human movement (25.6 s each of standing, walking, running, turning and crouching) up to 5 in 100,000 were, at most 2.5 mm deep, and in the run a few were in a hand, at most 10 mm deep.
+- **Gap to 100:** Cloth that touches itself, as the fronts of a coat; skirts and trousers; the last hair and cloth points in the body; hair that shades itself anew as it moves (now an estimate); the cost of hair and cloth motion on real hardware.
 
 ## How it gets built
 
@@ -44,4 +44,4 @@ Next steps, in order:
 
 1. Time hair and cloth motion on a real graphics card, and get the last guide points out of the body
 2. Hair shape beside Cycles: SSIM is 0.64 on the scalp
-3. Cloth that touches itself, a coat
+3. Cloth that touches itself: the fronts of the coat

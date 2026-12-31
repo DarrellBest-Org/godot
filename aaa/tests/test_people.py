@@ -536,3 +536,33 @@ def test_skin_and_rest_efficiency_budget(atlas: Atlas, regions: Regions) -> None
     print(f"SKIN_REST_BUDGET {len(people)} people (256x256): {elapsed_ms:.0f} ms, peak={peak_bytes / 1e6:.1f} MB")
     assert elapsed_ms < 15_000.0, f"painting {len(people)} faces took {elapsed_ms:.0f} ms"
     assert peak_bytes < 150 * 1024 * 1024, f"peak memory {peak_bytes / 1e6:.1f} MB exceeds 150 MB"
+
+
+def test_makeup_shows_where_it_is_put_on(atlas: Atlas, regions: Regions) -> None:
+    import makeup
+
+    maps = person_skin.paint(atlas, regions, WHO)
+    bare = {name: image.copy() for name, image in maps.items()}
+    makeup.put_on(maps, atlas, regions, WHO)
+    assert all((maps[name] == bare[name]).all() for name in maps), "without makeup nothing changes"
+    made_up = replace(WHO, makeup=0.8)
+    makeup.put_on(maps, atlas, regions, made_up)
+    lips = regions.lips(atlas.position) > 0.9
+    was, now = _colour(bare, lips), _colour(maps, lips)
+    assert now[0] / now[1] > 1.15 * was[0] / was[1], "redder lips"
+    marks = regions.marks
+    line = near(atlas.position, marks[[37, 38, 43, 44]], 0.12) > 0.4
+    assert _colour(maps, line).mean() < 0.35 * _colour(bare, line).mean(), "a dark line along the lashes"
+    chin = near(atlas.position, marks[[8]] + [0.0, 1.0, 0.0], 1.0) > 0.3
+    assert _colour(maps, chin) == pytest.approx(_colour(bare, chin), rel=0.12), "and the skin keeps its tone"
+    again = person_skin.paint(atlas, regions, made_up)
+    makeup.put_on(again, atlas, regions, made_up)
+    assert (again["albedo"] == maps["albedo"]).all()
+
+
+def test_mascara_makes_lashes_darker_and_fuller() -> None:
+    import inspect
+
+    assert groom.widths(replace(WHO, makeup=1.0))["lashes"] > groom.LASH
+    assert "lashes" not in groom.widths(WHO)
+    assert inspect.signature(groom._lashes).parameters["mascara"].default == 0.0

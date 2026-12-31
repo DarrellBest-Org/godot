@@ -12,6 +12,13 @@ A garment is a JSON file:
 - ``fabric``: ``weight`` in kg a square metre, ``stretch`` and ``bend``.
 - ``seams``: pairs of edges that are sewn together, start to start, or start to end if a third word says ``turned``.
   ``across`` sews an edge of a pair's left piece to the same edge of its right one, as down the front of a coat.
+  ``tacked`` does so only until the garment hangs: a slit that is tacked shut falls straight, as tailors know.
+- A piece with ``laid`` is not draped but laid on the others when they hang, as a collar and pocket flaps are (laid.py).
+  Its ``lines`` are seams across it. ``buttons`` are sewn on: the piece they are ``on``, ``at`` which point of it, how
+  ``wide``, and for a row of them the ``count`` and the ``step`` from one to the next.
+- ``pads``: how thick (metres) the shoulders are padded.
+- ``moves``: settings of ``AaaClothMotion``, as ``bend``: how firmly its folds open in the game.
+- ``look``: settings of cloth.gdshader that its cloth has from the start, as ``twill``; colours are sRGB.
 
 An expression can use an edge's length: ``front.neck``.
 """
@@ -22,7 +29,7 @@ import ast
 import json
 import math
 import operator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -86,6 +93,16 @@ class Pattern:
     seams: list[tuple[tuple[str, str], tuple[str, str], bool]]  # each side: piece, edge; whether the second is turned
     about: dict[str, dict]  # what the file says of each piece
     fabric: dict[str, float]
+    buttons: list[dict] = field(default_factory=list)
+    pads: float = 0.0
+    look: dict[str, float | list[float]] = field(default_factory=dict)
+    moves: dict[str, float] = field(default_factory=dict)
+    tacked: list[int] = field(default_factory=list)  # which seams are opened again when the garment hangs
+
+    def part(self, laid: bool) -> Pattern:
+        """Only the pieces that are laid on the others, or only those others."""
+        some = {name: line for name, line in self.outlines.items() if ("laid" in self.about[name]) == laid}
+        return replace(self, outlines=some, seams=[] if laid else self.seams, tacked=[] if laid else self.tacked)
 
 
 def _outline(piece: dict, known: dict[str, float]) -> list[tuple[str, np.ndarray]]:
@@ -151,18 +168,33 @@ def draw(garment: dict, measured: dict[str, float]) -> Pattern:
         at = garment["pieces"][piece]
         return piece + (side if at.get("pair") else ""), edge + (side if at.get("mirror") else "")
 
-    seams = []
+    seams, tacked = [], []
     for one, other, *way in garment["seams"]:
-        for side in "+" if way == ["across"] else "+-":
+        across = way in (["across"], ["tacked"])
+        for side in "+" if across else "+-":
             pair = named(one, side), named(other, side), way == ["turned"]
-            if way == ["across"]:
-                pair = named(one, "+"), named(other, "-"), True  # the right one is drawn the other way round
+            if across:  # the right one is drawn the other way round
+                pair = named(one, "+"), named(other, "-"), True
             for piece, edge in pair[:2]:
                 if edge not in dict(outlines[piece]):
                     raise ValueError(f"seam {one} to {other}: {piece} has no edge {edge}")
             if pair not in seams:
+                if way == ["tacked"]:
+                    tacked.append(len(seams))
                 seams.append(pair)
-    return Pattern(garment["name"], known, outlines, seams, about, garment.get("fabric", {}))
+    return Pattern(
+        garment["name"],
+        known,
+        outlines,
+        seams,
+        about,
+        garment.get("fabric", {}),
+        garment.get("buttons", []),
+        value(garment.get("pads", 0.0), known),
+        garment.get("look", {}),
+        garment.get("moves", {}),
+        tacked,
+    )
 
 
 def load(path: str | Path, measured: dict[str, float]) -> Pattern:
@@ -183,6 +215,7 @@ class Cloth:
     edges: dict[tuple[str, str], np.ndarray]
     sewn: np.ndarray
     seam: np.ndarray  # number of each pair's seam
+    tacked: np.ndarray  # whether that seam is only tacked
 
 
 def cut(pattern: Pattern, spacing: float = 0.01) -> Cloth:
@@ -232,8 +265,9 @@ def cut(pattern: Pattern, spacing: float = 0.01) -> Cloth:
         np.concatenate(which),
         list(pattern.outlines),
         edges,
-        np.concatenate(pairs),
+        np.concatenate([np.empty((0, 2), int), *pairs]),
         np.repeat(np.arange(len(pairs)), [len(pair) for pair in pairs]),
+        np.repeat([i in pattern.tacked for i in range(len(pairs))], [len(pair) for pair in pairs]).astype(bool),
     )
 
 

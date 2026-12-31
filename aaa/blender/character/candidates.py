@@ -113,6 +113,7 @@ def main() -> None:
     parser.add_argument("person", type=Path, help="settings, as for build_head.py --person")
     parser.add_argument("out", type=Path, help="the sheet, a .jpg")
     parser.add_argument("--first", type=int, default=0, help="seed of the first face")
+    parser.add_argument("--seeds", help="only these, with commas between them, instead of counting up")
     parser.add_argument("--columns", type=int, default=10)
     parser.add_argument("--rows", type=int, default=4)
     args = parser.parse_args()
@@ -125,11 +126,15 @@ def main() -> None:
     }
     neutral = ict_face.load(args.kit, 0, 0.0)
     shapes = np.array([ict_face._vertices(path) - neutral.vertices for path in sorted(args.kit.glob("identity*.obj"))])
-    for row, line in enumerate(seeds(args.first, args.columns, args.rows)):
+    sheet = seeds(args.first, args.columns, args.rows)
+    if args.seeds:
+        some = [int(seed) for seed in args.seeds.split(",")]
+        sheet = [some[i : i + args.columns] for i in range(0, len(some), args.columns)]
+    for row, line in enumerate(sheet):
         for column, seed in enumerate(line):
             made = face(args.kit, neutral, shapes, dataclasses.replace(who, seed=seed))
             stand(made, (column * WIDTH, -row * HEIGHT), looks)
-    light_and_camera(args.columns, args.rows, args.out)
+    light_and_camera(args.columns, len(sheet), args.out)
     bpy.ops.render.render(write_still=True)
 
 

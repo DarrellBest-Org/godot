@@ -227,7 +227,7 @@ func wear(part: String, slot := &"suit") -> bool:
 	return false
 
 
-## The cloth of a part that sew.py made. Its colour is `albedo_tint` of the material on the part's mesh.
+## The cloth of a part that sew.py made, as its pattern's `look` has it. Its colour is `albedo_tint` of the material on the part's mesh.
 func _sewn(model: Node3D, part: String) -> void:
 	var cloth := ShaderMaterial.new()
 	cloth.shader = load("res://addons/aaa_character/shaders/cloth.gdshader")
@@ -236,6 +236,10 @@ func _sewn(model: Node3D, part: String) -> void:
 		"weave_height": load("res://addons/aaa_character/textures/knit_height.png"),
 		"stitches": _map(_folder.path_join(part + "_stitches.png")), "stitches_size": info.sewn[part],
 	}
+	var look: Dictionary = info.get("looks", {}).get(part, {})
+	for key: String in look:
+		var value: Variant = look[key]
+		given[key] = Color(value[0], value[1], value[2], value[3] if value.size() > 3 else 1.0) if value is Array else value
 	for key: String in given:
 		cloth.set_shader_parameter(key, given[key])
 	for mesh: MeshInstance3D in AaaWardrobe.all_in(model, "MeshInstance3D"):
@@ -250,6 +254,9 @@ func _move_cloth(model: Node3D, part: String, slot: StringName) -> void:
 	motion.skeleton = skeleton
 	motion.balls = _hands()
 	motion.finest = _show_finest
+	var how: Dictionary = info.get("moves", {}).get(part, {})
+	for key: String in how:
+		motion.set(key, how[key])
 	solid_body.gap = maxf(solid_body.gap, CLOTH)
 	solid_body.sleeve = SLEEVE
 	cloth_motion[slot] = motion

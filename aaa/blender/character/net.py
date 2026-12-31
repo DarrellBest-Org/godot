@@ -81,10 +81,12 @@ def make(
     under: tuple[np.ndarray, np.ndarray],
     place: np.ndarray,
     shoulders: float,
+    hems: np.ndarray | None = None,
 ) -> Net:
     """``spots``, ``normals`` and ``arms`` (the share of the left and the right arm in each) of the garment's places,
-    ``faces`` of its cloth without the hems, ``rim`` its open edges, ``under`` points and normals of what it is worn
-    over, ``place``: at which place each vertex is, and ``shoulders``: from what height on cloth lies on them."""
+    ``faces`` of its cloth without the hems, whose rows come after it, ``rim`` its open edges, ``under`` points and
+    normals of what it is worn over, ``place``: at which place each vertex is, ``shoulders``: from what height on
+    cloth lies on them, and ``hems``: the edge that each row of the hems hangs from, all of ``rim`` if not given."""
     graph = _graph(spots, faces)
     used = _spread(graph, np.unique(rim), SPACING)
     number = np.full(len(spots), -1)
@@ -124,11 +126,13 @@ def make(
     last = np.where(np.isfinite(near[4]), near[4], REACH)
     share = np.where(np.isfinite(near[:4]), np.maximum(1.0 - near[:4] / np.maximum(last, 1e-9), 1e-3) ** 2, 0.0)
     share = (share / np.maximum(share.sum(0), 1e-9)).T
-    # The part of a hem that is folded under goes with the edge that it hangs from.
+    # The part of a hem that is folded under goes with the edge that it hangs from: at a slit the nearest edge may be
+    # that of the other side.
     of = np.arange(len(spots))
-    sheets = faces.max() + 1
-    edge = np.unique(rim)
-    of[sheets:] = edge[cKDTree(spots[edge]).query(spots[sheets:])[1]]
+    sheets, edge = faces.max() + 1, np.unique(rim) if hems is None else hems
+    if (len(spots) - sheets) % max(len(edge), 1):
+        raise ValueError("the rows of the hems are not as long as the edge they hang from")
+    of[sheets:] = np.tile(edge, (len(spots) - sheets) // max(len(edge), 1))
     shares = order[:4].T[of] + np.minimum(share[of], 0.998)
     vertex = np.full(len(spots), -1)
     vertex[place[::-1]] = np.arange(len(place))[::-1]
@@ -140,6 +144,19 @@ def make(
         beside,
         shares[place],
     )
+
+
+def shared(goes: csr_matrix, net: Net) -> np.ndarray:
+    """``Net.shares`` of vertices that go with those of the net in these shares."""
+    count = len(net.shares)
+    points = np.floor(net.shares).astype(int)
+    of = coo_matrix(
+        ((net.shares - points).ravel(), (np.repeat(np.arange(count), 4), points.ravel())), (count, len(net.vertex))
+    )
+    rows = (goes @ of.tocsr()).toarray()
+    order = np.argsort(-rows, axis=1, kind="stable")[:, :4]
+    share = np.take_along_axis(rows, order, 1)
+    return order + np.minimum(share / np.maximum(share.sum(1, keepdims=True), 1e-9), 0.998)
 
 
 def write(path: Path, net: Net) -> None:

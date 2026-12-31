@@ -1,49 +1,61 @@
 {
   "name": "coat",
-  "fabric": {"weight": 0.46, "stretch": 0.5, "bend": 4.0},
+  "fabric": {"weight": 0.5, "stretch": 0.4, "bend": 7.0},
+  "pads": 0.009,
+  "moves": {"bend": 0.9, "stiffness": 4.0, "damping": 1.6},
+  "look": {
+    "twill": 1.0,
+    "albedo_tint": [0.56, 0.43, 0.30],
+    "fuzz_tint": [0.68, 0.58, 0.46],
+    "fuzz": 0.3,
+    "roughness": 0.9,
+    "wear": 0.03,
+    "lining": [0.20, 0.09, 0.07, 1.0],
+    "button_tint": [0.13, 0.075, 0.045]
+  },
   "sizes": {
-    "half": "max(chest / 4 + 0.05, hips / 4 + 0.05)",
-    "flare": "half + 0.07",
-    "neck_half": "neck / 6 + 0.036",
-    "front_drop": "neck / 6 + 0.05",
-    "shoulder_half": "shoulders / 2 + 0.045",
-    "stand": 0.045,
-    "slope": "0.36 * (shoulder_half - neck_half)",
-    "scye": "chest / 10 + 0.145",
-    "long": "0.54 * stature",
+    "big": "stature / 1.75",
+    "half": "max(chest / 4 + 0.037, hips / 4 + 0.03)",
+    "nip": "max(waist / 4 + 0.032, half - 0.055)",
+    "flare": "half + 0.085",
+    "neck_half": "neck / 6 + 0.034",
+    "shoulder_half": "shoulders / 2 + 0.038",
+    "slope": "0.33 * (shoulder_half - neck_half)",
+    "scye": "chest / 10 + 0.13",
+    "long": "0.57 * stature",
     "under": "long - slope - scye",
-    "sleeve_long": "0.35 * stature",
-    "cap": "0.6 * scye",
-    "cuff": 0.145,
-    "open": "0.22 * stature",
-    "vent": "0.2 * stature",
-    "drop": 0.025
+    "waist_at": "long - 0.24 * stature",
+    "turn_at": "long - 0.195 * stature",
+    "apart": "0.06 * stature",
+    "open": "turn_at - 2 * apart - 0.05",
+    "over": 0.036,
+    "beneath": 0.05,
+    "tuck": 0.012,
+    "sleeve_long": "0.325 * stature",
+    "cap": "0.62 * scye",
+    "cuff": "0.074 * stature",
+    "vent": "0.24 * stature",
+    "stand": "0.032 * big",
+    "drop": 0.012,
+    "pocket": "0.075 * big"
   },
   "fits": {
     "bicep": {
-      "between": [0.14, 0.4],
+      "between": [0.12, 0.4],
       "length": "sleeve.cap_front + sleeve.cap_back",
-      "like": "1.03 * (front.armhole + back.armhole)"
+      "like": "1.02 * (front.armhole + back.armhole)"
     }
   },
   "pieces": {
     "front": {
       "pair": true,
       "on": "chest",
-      "finish": {
-        "hem": {"hem": 0.035},
-        "closed": {"stitch": [0.006, 0.05]},
-        "open": {"stitch": [0.006, 0.05]},
-        "neck": {"stitch": [0.005]}
-      },
-      "start": [0, "long - front_drop"],
+      "stiff": 4,
+      "finish": {"hem": {"hem": 0.04}, "closed": {"plain": true}},
+      "start": [0, "turn_at"],
       "edges": [
-        [
-          "neck",
-          ["0.85 * neck_half", "long - front_drop"],
-          ["neck_half - 0.1 * front_drop", "long - 0.28 * front_drop"],
-          ["neck_half", "long"]
-        ],
+        ["roll", ["0.8 * neck_half", "long - 0.09 * big"]],
+        ["neck", ["neck_half", "long"]],
         ["shoulder", ["shoulder_half", "long - slope"]],
         [
           "armhole",
@@ -51,16 +63,18 @@
           ["shoulder_half - 0.03", "under + 0.01"],
           ["half", "under"]
         ],
-        ["side", ["flare", 0]],
+        ["side", ["half - 0.01", "under - 0.06"], ["nip", "waist_at + 0.07"], ["nip", "waist_at"]],
+        ["side_skirt", ["nip", "waist_at - 0.09"], ["flare - 0.03", "0.5 * waist_at"], ["flare", 0]],
         ["hem", ["0.4 * flare", "0 - 0.8 * drop"], ["0.2 * flare", "0 - drop"], [0, "0 - drop"]],
         ["open", [0, "open"]],
-        ["closed", [0, "long - front_drop"]]
+        ["closed", [0, "turn_at"]]
       ]
     },
     "back": {
       "pair": true,
       "on": "back",
-      "finish": {"hem": {"hem": 0.035}, "vent": {"stitch": [0.006]}, "neck": {"stitch": [0.005]}},
+      "stiff": 2.5,
+      "finish": {"hem": {"hem": 0.04}},
       "start": [0, "long - 0.02"],
       "edges": [
         ["neck", ["0.6 * neck_half", "long - 0.02"], ["neck_half - 0.0055", "long - 0.015"], ["neck_half", "long"]],
@@ -71,7 +85,8 @@
           ["shoulder_half - 0.015", "under + 0.015"],
           ["half", "under"]
         ],
-        ["side", ["flare", 0]],
+        ["side", ["half - 0.01", "under - 0.06"], ["nip", "waist_at + 0.07"], ["nip", "waist_at"]],
+        ["side_skirt", ["nip", "waist_at - 0.09"], ["flare - 0.03", "0.5 * waist_at"], ["flare", 0]],
         ["hem", [0, 0]],
         ["vent", [0, "vent"]],
         ["middle", [0, "long - 0.02"]]
@@ -80,7 +95,8 @@
     "sleeve": {
       "pair": true,
       "on": "arm",
-      "finish": {"hem": {"hem": 0.03}},
+      "stiff": 4,
+      "finish": {"hem": {"hem": 0.035}},
       "start": [0, 0],
       "edges": [
         ["cap_front", ["0.5 * bicep", 0], ["0.45 * bicep", "0 - cap"], ["bicep", "0 - cap"]],
@@ -93,26 +109,109 @@
     "collar": {
       "mirror": true,
       "on": "neck",
-      "thick": 0.0016,
       "stiff": 40,
-      "finish": {"top": {"stitch": [0.005]}, "end": {"stitch": [0.005]}},
       "start": [0, "stand"],
       "edges": [
-        ["top", ["back.neck + front.neck - 0.006", "stand"]],
+        [
+          "top",
+          ["0.5 * (back.neck + front.neck)", "stand"],
+          ["0.8 * (back.neck + front.neck)", "0.8 * stand"],
+          ["back.neck + front.neck", 0.005]
+        ],
         ["end", ["back.neck + front.neck", 0]],
         ["sewn_front", ["back.neck", 0]],
         ["sewn_back", [0, 0]]
       ]
+    },
+    "revers": {
+      "mirror": true,
+      "laid": {"along": ["collar.top", "front.roll"], "off": 0.004},
+      "finish": {"collar_out": {"stitch": [0.006]}, "lapel": {"stitch": [0.006]}, "lapel_top": {"stitch": [0.006]}},
+      "lines": [[["collar.top", 0], ["collar.top + 0.004", "0.046 * big"]]],
+      "start": [0, "0.066 * big"],
+      "edges": [
+        [
+          "collar_out",
+          ["0.4 * collar.top", "0.066 * big"],
+          ["collar.top - 0.08", "0.066 * big"],
+          ["collar.top - 0.036", "0.074 * big"]
+        ],
+        ["collar_end", ["collar.top + 0.004", "0.046 * big"]],
+        ["lapel_top", ["collar.top + 0.008", "0.1 * big"]],
+        [
+          "lapel",
+          ["collar.top + 0.1 * big", "0.098 * big"],
+          ["collar.top + front.roll - 0.1 * big", "0.032 * big"],
+          ["collar.top + front.roll", 0.016]
+        ],
+        ["foot", ["collar.top + front.roll", 0]],
+        ["root", [0, 0]]
+      ]
+    },
+    "overlap": {
+      "laid": {"on": "front+", "off": 0.005, "from": "inner"},
+      "finish": {"edge": {"stitch": [0.006]}, "hem": {"hem": 0.04}},
+      "start": ["tuck", "turn_at"],
+      "edges": [
+        ["inner", ["tuck", "0 - drop"]],
+        ["hem", ["0 - over", "0 - drop"]],
+        ["edge", ["0 - over", "turn_at - 0.03"]],
+        ["top", ["0 - over", "turn_at - 0.012"], ["0 - 0.5 * over", "turn_at - 0.002"], ["tuck", "turn_at"]]
+      ]
+    },
+    "underlap": {
+      "laid": {"on": "front-", "off": -0.004, "from": "inner"},
+      "finish": {"hem": {"hem": 0.04}},
+      "start": ["0 - tuck", "open + 0.03"],
+      "edges": [
+        ["top", ["beneath", "open - 0.02"]],
+        ["edge", ["beneath", "0 - 0.5 * drop"]],
+        ["hem", ["0 - tuck", "0 - 0.5 * drop"]],
+        ["inner", ["0 - tuck", "open + 0.03"]]
+      ]
+    },
+    "vent_under": {
+      "laid": {"on": "back-", "off": -0.004, "from": "inner"},
+      "finish": {"hem": {"hem": 0.04}},
+      "start": ["0 - tuck", "vent + 0.03"],
+      "edges": [["top", [0.045, "vent - 0.02"]], ["edge", [0.045, 0.006]], ["hem", ["0 - tuck", 0.006]], ["inner", ["0 - tuck", "vent + 0.03"]]]
+    },
+    "vent_lap": {
+      "laid": {"on": "back+", "off": 0.003, "from": "inner"},
+      "finish": {"edge": {"stitch": [0.006]}, "hem": {"hem": 0.04}},
+      "start": ["tuck", "vent + 0.035"],
+      "edges": [["inner", ["tuck", 0]], ["hem", [-0.035, 0]], ["edge", [-0.035, "vent"]], ["top", ["tuck", "vent + 0.035"]]]
+    },
+    "flap": {
+      "pair": true,
+      "laid": {"on": "front", "at": ["0.56 * half", "long - 0.305 * stature"], "off": 0.0035, "from": "top"},
+      "finish": {"side": {"stitch": [0.006]}, "bottom_": {"stitch": [0.006]}, "side_": {"stitch": [0.006]}},
+      "start": ["0 - pocket", 0],
+      "edges": [
+        ["top", ["pocket", 0.006]],
+        ["side", ["pocket", -0.045]],
+        ["bottom", ["pocket", -0.058], ["pocket - 0.004", -0.058], ["pocket - 0.016", -0.058]],
+        ["bottom_", ["0.016 - pocket", -0.062]],
+        ["bottom__", ["0.004 - pocket", -0.062], ["0 - pocket", -0.062], ["0 - pocket", -0.049]],
+        ["side_", ["0 - pocket", 0]]
+      ]
     }
   },
+  "buttons": [
+    {"on": "front+", "at": [-0.004, "turn_at - 0.022"], "step": [0, "0 - apart"], "count": 3, "wide": 0.026, "off": 0.0055},
+    {"on": "sleeve", "at": ["0 - 0.62 * cuff", "0.03 - sleeve_long"], "step": [0, 0.021], "count": 3, "wide": 0.016}
+  ],
   "seams": [
     ["front.shoulder", "back.shoulder"],
     ["front.side", "back.side"],
+    ["front.side_skirt", "back.side_skirt"],
     ["front.armhole", "sleeve.cap_front"],
     ["back.armhole", "sleeve.cap_back", "turned"],
     ["sleeve.under_front", "sleeve.under_back", "turned"],
     ["front.closed", "front.closed", "across"],
+    ["front.open", "front.open", "tacked"],
     ["back.middle", "back.middle", "across"],
+    ["back.vent", "back.vent", "tacked"],
     ["collar.sewn_front", "front.neck"],
     ["collar.sewn_back", "back.neck", "turned"]
   ]

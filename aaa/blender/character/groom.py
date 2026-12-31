@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 from skin_maps import Atlas, Noise, Regions, near, smooth
 
 POINTS = 6
+LASH = 0.00008  # metres: a bare lash is this thick at its root
 # Hairs finer than a pixel are drawn a pixel wide, where a black one is a stroke of ink: these take a share of the
 # skin's colour.
 BROW_SKIN = 0.06
@@ -355,7 +356,7 @@ def _grow_made_up(
     tint = 0.5 * np.array([0.62, 0.50, 0.38]) + 0.5 * np.sqrt(base)
     tint = tint + (np.array([0.10, 0.065, 0.045]) - tint) * smooth(0.25, 0.95, np.array(who.melanin))
     out["fuzz"] = Strands(hairdo.resample(points, 4), normal, tint * rng.uniform(0.7, 1.1, (len(root), 1)))
-    out["lashes"] = _lashes(head, np.minimum(base, 0.05), streams["lashes"])
+    out["lashes"] = _lashes(head, np.minimum(base, 0.05), streams["lashes"], who.makeup)
     return out
 
 
@@ -367,6 +368,7 @@ def widths(who: Person) -> dict[str, float]:
         "scalp": haircut.load(who.hair_style).width,
         "beard": 0.00013 if stubble else 0.00011,
         "brows": 0.00008,
+        **({"lashes": LASH * (1.0 + 0.6 * who.makeup)} if who.makeup else {}),
     }
 
 
@@ -618,8 +620,9 @@ def _grow_scanned(face: Skin, body: Skin, head: ict_face.Head, who: Person) -> d
     return out
 
 
-def _lashes(head: ict_face.Head, base: np.ndarray, rng: np.random.Generator) -> Strands:
-    """Lashes along the kit's own lash sheets: three layers on each lid, from the lid's rim to the sheet's edge."""
+def _lashes(head: ict_face.Head, base: np.ndarray, rng: np.random.Generator, mascara: float = 0.0) -> Strands:
+    """Lashes along the kit's own lash sheets: three layers on each lid, from the lid's rim to the sheet's edge.
+    ``mascara`` (0 to 1) makes them black, fuller and longer."""
     where: dict[tuple[int, int], tuple[list, list]] = {}
     for i in range(*ict_face.LASHES):
         uv = head.uvs[head.face_uvs[i]]
@@ -634,11 +637,12 @@ def _lashes(head: ict_face.Head, base: np.ndarray, rng: np.random.Generator) -> 
         low, high = uv.min(0), uv.max(0)
         surface = LinearNDInterpolator((uv - low) / (high - low), point)
         upper = sheet >= 3
-        count = 88 if upper else 44
+        count = round((88 if upper else 44) * (1.0 + 0.7 * mascara))
         u = (np.arange(count) + rng.uniform(0.1, 0.9, count)) / count
         u = 0.02 + 0.96 * u
         reach = rng.uniform(0.55, 1.0, count) * (0.90 if upper else 0.65)
         reach *= np.interp(u, [0.0, 0.18, 0.82, 1.0], [0.45, 1.0, 1.0, 0.45])  # short at the corners
+        reach += mascara * 0.5 * (1.0 - reach)
         # Lashes cross and stick together in little points.
         lean = rng.normal(0.0, 0.012, count) + 0.012 * np.sin(u * count * 0.9)
         t = np.linspace(0.0, 1.0, POINTS)
@@ -649,4 +653,8 @@ def _lashes(head: ict_face.Head, base: np.ndarray, rng: np.random.Generator) -> 
         strands.append(sheet_points[~np.isnan(sheet_points).any((1, 2))])
     points = np.concatenate(strands)
     normal = np.tile([0.0, 0.0, 1.0], (len(points), 1))
-    return Strands(points, normal, np.tile(base * 0.35, (len(points), 1)) * rng.uniform(0.7, 1.3, (len(points), 1)))
+    return Strands(
+        points,
+        normal,
+        np.tile(base * 0.35 * (1.0 - 0.8 * mascara), (len(points), 1)) * rng.uniform(0.7, 1.3, (len(points), 1)),
+    )
