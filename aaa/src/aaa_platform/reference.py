@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -77,34 +77,43 @@ def _calibration(exposures: Exposures | None) -> tuple[tuple[float, float] | Non
     return (usable[0], usable[1]), ""
 
 
+class RegionStops(NamedTuple):
+    """Rows by columns arrays, one value per region, with both frames at the same exposure."""
+
+    signed: np.ndarray  # mean stops, positive where the game is brighter
+    absolute: np.ndarray  # mean of the stops' size: errors in both directions add up instead of cancelling
+    unreadable: np.ndarray  # share of pixels black or clipped in either frame, where no difference can be read
+
+
 def _equal_exposure(
     game_luma: np.ndarray, reference_luma: np.ndarray, exposures: tuple[float, float], grid: tuple[int, int]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Each region's mean stops with both frames at the same exposure (positive: the game is brighter), and the
-    share of its pixels that are black or clipped in either frame, where the frames cannot show a difference."""
+) -> RegionStops:
+    """The lighting difference of each region, apart from how each frame was exposed."""
     game, reference = game_luma.astype(np.float64), reference_luma.astype(np.float64)
     stops = np.log2(np.maximum(game, FLOOR)) - np.log2(np.maximum(reference, FLOOR))
     stops -= math.log2(exposures[0]) - math.log2(exposures[1])
     unreadable = (np.minimum(game, reference) < FLOOR) | (np.maximum(game, reference) > WHITE)
-    return _region_means(stops, grid), _region_means(unreadable.astype(np.float64), grid)
+    return RegionStops(
+        _region_means(stops, grid),
+        _region_means(np.abs(stops), grid),
+        _region_means(unreadable.astype(np.float64), grid),
+    )
 
 
-def _acceptance(
-    regions: np.ndarray | None, out_of_range: np.ndarray | None, problem: str, framing: dict[str, Any]
-) -> dict[str, Any]:
+def _acceptance(regions: RegionStops | None, problem: str, framing: dict[str, Any]) -> dict[str, Any]:
     """Whether every region is within the limit. Anything that makes the numbers unusable gives ``unavailable``,
-    never ``pass``. ``regions`` are the unrounded stops, so 0.504 does not pass as 0.5."""
+    never ``pass``. The limit is on the unrounded signed means, so 0.504 does not pass as 0.5."""
     status, reasons = "pass", []
-    if regions is None or out_of_range is None:
+    if regions is None:
         status, reasons = "unavailable", [problem]
     if not framing["aligned"]:
         status = "unavailable"
         reasons.append("The two frames do not show the same view (framing.aligned is false).")
-    if regions is not None and out_of_range is not None and status == "pass":
-        readable = out_of_range <= MAX_OUT_OF_RANGE
-        over = readable & (np.abs(regions) > REGION_LIMIT_STOPS + 1e-6)  # the limit itself passes
+    if regions is not None and status == "pass":
+        readable = regions.unreadable <= MAX_OUT_OF_RANGE
+        over = readable & (np.abs(regions.signed) > REGION_LIMIT_STOPS + 1e-6)  # the limit itself passes
         if over.any():
-            status, reasons = "fail", [f"{int(over.sum())} of {regions.size} regions are over the limit."]
+            status, reasons = "fail", [f"{int(over.sum())} of {over.size} regions are over the limit."]
         elif not readable.all():
             status = "unavailable"
             where = ", ".join(f"({row}, {col})" for row, col in np.argwhere(~readable))
@@ -133,10 +142,11 @@ def lighting_gap(
 
     ``exposures`` (game, reference), as linear multipliers, turns the overall ratio into stops at equal
     exposure: what the lighting itself does, apart from how each frame was exposed. It also adds the grid at equal
-    exposure (``equal_exposure_cells``, its largest region in ``equal_exposure_worst``, drawn in
-    ``equal_exposure_gap.png``). ``acceptance`` says whether every one of those regions is within
-    ``REGION_LIMIT_STOPS``: ``pass``, ``fail``, or ``unavailable`` with the reasons when an exposure is missing or
-    invalid, the framing differs or a region is mostly black or clipped. The report's ``framing``
+    exposure: ``equal_exposure_cells``, its largest region in ``equal_exposure_worst``, the mean size of the
+    difference in each region in ``equal_exposure_abs_cells``, and ``equal_exposure_gap.png``. ``acceptance``
+    says whether every signed region is within ``REGION_LIMIT_STOPS``: ``pass``, ``fail``, or ``unavailable`` with
+    the reasons when an exposure is missing or invalid, the framing differs or a region is mostly black or
+    clipped. The report's ``framing``
     says whether the two frames show the same view (see ``framing_offset``); a gap measured on misaligned
     frames is partly misalignment.
     """
@@ -191,7 +201,7 @@ def lighting_gap(
         "framing": framing_offset(game, reference, size),
     }
     calibration, problem = _calibration(exposures)
-    regions = out_of_range = None
+    regions: RegionStops | None = None
     if calibration is not None:
         game_exposure, reference_exposure = calibration
         report["exposures"] = {"game": game_exposure, "reference": reference_exposure}
@@ -199,9 +209,10 @@ def lighting_gap(
         report["equal_exposure_stops"] = round(
             float(np.log2(game_median / reference_median) - np.log2(game_exposure / reference_exposure)), 2
         )
-        regions, out_of_range = _equal_exposure(game_luma, reference_luma, calibration, grid)
-        report["equal_exposure_cells"] = [[round(float(value), 3) for value in line] for line in regions]
-        row, col = (int(index) for index in np.unravel_index(np.abs(regions).argmax(), regions.shape))
+        regions = _equal_exposure(game_luma, reference_luma, calibration, grid)
+        report["equal_exposure_cells"] = [[round(float(value), 3) for value in line] for line in regions.signed]
+        report["equal_exposure_abs_cells"] = [[round(float(value), 3) for value in line] for line in regions.absolute]
+        row, col = (int(index) for index in np.unravel_index(np.abs(regions.signed).argmax(), regions.signed.shape))
         value = report["equal_exposure_cells"][row][col]
         report["equal_exposure_worst"] = {
             "row": row,
@@ -209,7 +220,7 @@ def lighting_gap(
             "stops": value,
             "game": "brighter" if value > 0 else "darker" if value < 0 else "equal",
         }
-    report["acceptance"] = _acceptance(regions, out_of_range, problem, report["framing"])
+    report["acceptance"] = _acceptance(regions, problem, report["framing"])
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         report["side_by_side"] = str(_side_by_side(game, reference, size, out / "side_by_side.png"))

@@ -214,6 +214,17 @@ def test_a_region_black_or_clipped_in_both_frames_does_not_pass(tmp_path: Path, 
     assert "(0, 1)" in report["acceptance"]["reasons"][0]
 
 
+def test_errors_that_cancel_inside_a_region_show_in_the_absolute_grid(tmp_path: Path) -> None:
+    # The top left region is half a stop and more too bright on its left and as much too dark on its right.
+    _lit(tmp_path / "game.png", np.array([[0.8, -0.8, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]))
+    _lit(tmp_path / "reference.png")
+    report = _gap(tmp_path)
+    assert report["equal_exposure_cells"][0][0] == pytest.approx(0.0, abs=0.02)
+    assert report["equal_exposure_abs_cells"][0][0] == pytest.approx(0.8, abs=0.02)
+    assert report["equal_exposure_abs_cells"][1] == [0.0, 0.0]
+    assert report["acceptance"]["status"] == "pass", "the limit is on the signed mean"
+
+
 def test_the_receipt_and_the_sheet_carry_the_equal_exposure_grid(tmp_path: Path) -> None:
     _lit(tmp_path / "game.png", np.array([[0.0, 1.0], [0.0, 0.0]]))
     _lit(tmp_path / "reference.png")

@@ -2599,6 +2599,10 @@ the game's lighting against ground truth:
      fails but over half the pixels of one are black or clipped in either frame, where a difference cannot be
      read. `reasons` says which. It never counts as a pass.
 
+   Those regions are signed means, so light that is too bright and too dark inside one region cancels.
+   `equal_exposure_abs_cells` is the mean size of the difference instead: where it is much larger than the signed value,
+   look closer or use a finer `--grid`. `acceptance` does not use it.
+
    `acceptance` covers one view and one R2 criterion, and does not change `ok` or the exit code. Regions are means, so a
    coarser `--grid` averages more away: quote the grid with the result. Both frames are tonemapped, so with two
    different exposures the correction is only close in the mid-tones; `aaa reference` gives both renders the same one.
