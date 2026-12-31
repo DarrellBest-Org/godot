@@ -1588,6 +1588,8 @@ pixel counts. Wrong rays are those, of 64 x 36 a frame, that meet panes drawn in
 | 0.6 m, two panes swapped at frame 15 (control) | Godot, then the swap | 28 | 1, at frame 15 | not judged |
 
 The pop at 0.3 m under Godot's sorting (order before, order after, change x 5): `docs/images/glass-sorting-pop.png`.
+In `slices/glass`, Godot drew the thick pane and the frosted one beside it in the wrong order, which left black blocks
+(before, after): `docs/images/glass-sorter-slice.png`.
 In script time, 50 panes took 0.45 ms a frame, 0.9 ms with one pane moving and 12 ms once at the start (cloud CPU,
 headless); the work grows with the square of the number of panes.
 
