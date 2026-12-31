@@ -517,6 +517,30 @@ def _project(settings: Settings, tmp_path: Path, body: Path) -> Platform:
 
 
 @pytest.mark.godot
+def test_clothes_put_on_and_off_many_times_leave_nothing_behind(body: Path, settings: Settings, tmp_path: Path) -> None:
+    """From files each time a part is worn it has new meshes: what is cut out of them must go with them."""
+    dressed = tmp_path / "dressed"
+    shutil.copytree(body, dressed)
+    shutil.copy(dressed / "suit.glb", dressed / "shirt.glb")  # a second part, which hides some of the first
+    about = json.loads((dressed / "body.json").read_text())
+    about["covered"]["shirt"] = []
+    about["covered_parts"] = {"shirt": {"suit": list(range(0, 4000))}}
+    (dressed / "body.json").write_text(json.dumps(about))
+    here = _project(settings, tmp_path, dressed)
+    script = "res://addons/aaa_character/wear_check.gd"
+    for folder in (str(dressed), "res://people/built"):  # from its folder, and imported
+        lines = here.build(script, [folder, "suit", "shirt", "20"])["lines"]
+        report = json.loads(next(line[len("BUILD WEAR ") :] for line in lines if line.startswith("BUILD WEAR ")))
+        files = {level["file"] for level in about["levels"]["suit"]}  # two levels can share one
+        assert report["cut"] == len(files) > 1, "the suit is cut out once for each of its meshes"
+        assert report["same"], "a level that comes back is not cut out again"
+        assert report["over_only"] == 0 and report["known"] == [0] * 20
+        late = report["objects"][4:]
+        assert max(late) - min(late) <= 2, "nothing is left behind"
+        assert max(report["memory"][-5:]) < 1.01 * max(report["memory"][4:9]), "and memory stays as it is"
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = _project(settings, tmp_path, body)
