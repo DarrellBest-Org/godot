@@ -1,6 +1,6 @@
 """AaaDepthOfField at the edges between sharp and blurred things against Blender Cycles (P5, ``aaa dof-edges``): the
 bands, the seeded halo and the verdicts on pictures made here, then the real thing in Godot and Cycles. Set
-AAA_DOF_EDGES_OUT to keep the pictures."""
+AAA_DOF_EDGES_OUT to a folder inside the game project to keep the pictures."""
 
 from __future__ import annotations
 
@@ -138,6 +138,10 @@ def test_a_picture_with_broken_pixels_is_refused(tmp_path: Path) -> None:
         (0.11, 0.02, 0.3, "fail"),
         (0.05, 0.11, 0.3, "cannot_tell"),  # Godot and Cycles show different things
         (0.05, 0.02, 0.1, "cannot_tell"),  # a halo would pass too
+        (0.0, 0.0, 1.0, "pass"),
+        (-0.01, 0.02, 0.3, "cannot_tell"),
+        (0.05, -0.01, 0.3, "cannot_tell"),
+        (0.05, 0.02, 1.01, "cannot_tell"),
         (NAN, 0.02, 0.3, "cannot_tell"),
         (0.05, NAN, 0.3, "cannot_tell"),
         (0.05, 0.02, NAN, "cannot_tell"),
@@ -167,6 +171,9 @@ def _timed(costs: list[float]) -> dict[str, Any]:
     ]
     return {
         "gpu": "NVIDIA GeForce RTX 3080",
+        "vendor": "NVIDIA",
+        "device_type": "discrete",
+        "api_version": "1.4.312",
         "software": False,
         "size": [2560, 1440],
         "cases": {"bar": rounds, "near": copy.deepcopy(rounds)},
@@ -202,6 +209,15 @@ def _set(path: list[Any], value: Any) -> Any:
     "spoil",
     [
         _set(["gpu"], "AMD Radeon RX 6800"),
+        _set(["gpu"], "NVIDIA GeForce RTX 3080 Ti"),
+        _set(["gpu"], "NVIDIA GeForce RTX 3080 Laptop GPU"),
+        _set(["gpu"], "not NVIDIA GeForce RTX 3080"),
+        _set(["gpu"], "RTX 3080"),
+        _set(["vendor"], "AMD"),
+        _set(["vendor"], ""),
+        _set(["device_type"], "virtual"),
+        _set(["device_type"], None),
+        _set(["api_version"], None),
         _set(["gpu"], None),
         _set(["software"], True),
         _set(["software"], None),
@@ -214,6 +230,8 @@ def _set(path: list[Any], value: Any) -> Any:
         _set(["cases", "near", 2, "none", "gpu_total_ms"], 0.0),
         _set(["cases", "near", 2, "effect", "gpu_frames"], 5),
         _set(["cases", "near", 2, "effect", "gpu_frames"], NAN),
+        _set(["cases", "near", 2, "effect", "gpu_frames"], 20.5),
+        _set(["cases", "near", 2, "effect", "gpu_frames"], -100),
         lambda raw: raw["cases"].pop("near"),
         lambda raw: raw["cases"]["near"].pop(),
         lambda raw: raw.pop("cases"),

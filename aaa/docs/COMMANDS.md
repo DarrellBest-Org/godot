@@ -2426,7 +2426,7 @@ blurred rim to what is behind it, which was never drawn, and the effect puts a s
 ![Edges against Cycles](images/depth-of-field-edges.jpg)
 
 `--cost` draws both cases at 2560x1440 with the effect and without, in turn, and subtracts. Only a complete recording on
-the GPU named by `--gpu` (RTX 3080) can pass or fail it. Read `cost.status`: the exit code is the worse of the two.
+the exact GPU named by `--gpu` (`NVIDIA GeForce RTX 3080`; not a Ti or a laptop's) can pass or fail it. Read `cost.status`: the exit code is the worse of the two.
 
 ## Film grade and local exposure (`AaaGrade`)
 

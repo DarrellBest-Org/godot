@@ -43,7 +43,8 @@ DEFAULT_LIMIT_FLIP = 0.1
 COST_SIZE = (2560, 1440)
 SIDES = ("effect", "none")
 DEFAULT_LIMIT_MS = 1.0
-DEFAULT_GPU = "RTX 3080"  # docs/features/README.md, "Reference hardware and frame budget"
+# The whole name its driver gives; docs/features/README.md, "Reference hardware and frame budget"
+DEFAULT_GPU = "NVIDIA GeForce RTX 3080"
 MIN_GPU_FRAMES = 20
 
 Mask = np.ndarray
@@ -159,9 +160,9 @@ def _spread(picture: FloatImage, radius: float) -> FloatImage:
 
 def judge_region(flip: Mapping[str, float], limit: float) -> dict[str, Any]:
     """The verdict on the effect at one edge, from the mean FLIP of the effect and of both controls."""
-    missing = [name for name in (OURS, ACCUMULATION, SEEDED) if not _finite(flip.get(name))]
-    if missing:
-        return {"status": CANNOT_TELL, "problems": [f"No finite FLIP for {', '.join(missing)}."]}
+    invalid = [name for name in (OURS, ACCUMULATION, SEEDED) if not _is_flip(flip.get(name))]
+    if invalid:
+        return {"status": CANNOT_TELL, "problems": [f"No FLIP from 0 to 1 for {', '.join(invalid)}."]}
     problems = []
     if flip[ACCUMULATION] > limit:
         problems.append(
@@ -246,8 +247,10 @@ def judge_cost(raw: Mapping[str, Any], config: CostConfig) -> dict[str, Any]:
     result: dict[str, Any] = {key: value for key, value in raw.items() if key != "cases"}
     result |= {"limit_ms": config.limit_ms, "reference_gpu": config.gpu}
     gpu = raw.get("gpu")
-    if not isinstance(gpu, str) or not gpu.strip() or not isinstance(raw.get("software"), bool):
-        return result | {"status": CANNOT_TELL, "reason": "The recording does not say which GPU it is from."}
+    unsaid = [key for key in ("gpu", "vendor", "device_type", "api_version") if not _is_text(raw.get(key))]
+    if unsaid or not isinstance(raw.get("software"), bool):
+        reason = f"The recording does not say which GPU it is from ({', '.join(unsaid) or 'software'})."
+        return result | {"status": CANNOT_TELL, "reason": reason}
     if raw["software"]:
         return result | {"status": CANNOT_TELL, "reason": f"{gpu} is a software renderer: no GPU was timed."}
     problem = _incomplete(raw, config.rounds)
@@ -255,8 +258,11 @@ def judge_cost(raw: Mapping[str, Any], config: CostConfig) -> dict[str, Any]:
         return result | {"status": CANNOT_TELL, "reason": problem}
     cases = {case: _case_cost(raw["cases"][case], config.limit_ms) for case in CASES}
     result["cases"] = cases
-    if config.gpu.lower() not in gpu.lower():
-        return result | {"status": CANNOT_TELL, "reason": f"Timed on {gpu}, but the bar is for {config.gpu}."}
+    if not _same_device(raw, config.gpu):
+        return result | {
+            "status": CANNOT_TELL,
+            "reason": f"Timed on {gpu} ({raw['vendor']}, {raw['device_type']}), but the bar is for {config.gpu}.",
+        }
     return result | {"status": worst_status([case["status"] for case in cases.values()])}
 
 
@@ -276,8 +282,8 @@ def _incomplete(raw: Mapping[str, Any], rounds: int) -> str | None:
                 milliseconds, frames = numbers.get("gpu_total_ms"), numbers.get("gpu_frames")
                 if not _finite(milliseconds) or milliseconds <= 0.0:
                     return f"A round of the {case} case has no GPU time for the side '{side}'."
-                if not _finite(frames) or frames < MIN_GPU_FRAMES:
-                    return f"A round of the {case} case has {frames} timed frames, fewer than {MIN_GPU_FRAMES}."
+                if not isinstance(frames, int) or isinstance(frames, bool) or frames < MIN_GPU_FRAMES:
+                    return f"A round of the {case} case has {frames} timed frames, not {MIN_GPU_FRAMES} or more."
     return None
 
 
@@ -296,6 +302,25 @@ def _case_cost(rounds: Sequence[Mapping[str, Any]], limit_ms: float) -> dict[str
     if min(costs) > limit_ms:
         return result | {"status": FAIL, "reason": f"Every round is over {limit_ms} ms."}
     return result | {"status": CANNOT_TELL, "reason": f"The rounds lie on both sides of {limit_ms} ms."}
+
+
+def _same_device(raw: Mapping[str, Any], wanted: str) -> bool:
+    """Whether the recording is from exactly that model: a 3080 Ti, a laptop's 3080 or a name that only contains the
+    wanted one is another GPU. The vendor id's name must agree with the device's, and it must be a card."""
+    name = " ".join(raw["gpu"].split()).casefold()
+    return (
+        name == " ".join(wanted.split()).casefold()
+        and name.startswith(raw["vendor"].strip().casefold() + " ")
+        and raw["device_type"] == "discrete"
+    )
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_flip(value: object) -> bool:
+    return _finite(value) and 0.0 <= value <= 1.0
 
 
 def _finite(value: object) -> TypeGuard[float]:

@@ -9,6 +9,10 @@ extends "res://slices/dof/dof_check.gd"
 const PerfRecorder := preload("res://addons/aaa_harness/perf_recorder.gd")
 const Edges := preload("res://slices/dof/dof_edges.gd")
 const SETTLE_FRAMES := 12  # frames in flight when the side changes, whose timings belong to the other one
+const DEVICE_TYPES := {
+	RenderingDevice.DEVICE_TYPE_DISCRETE_GPU: "discrete", RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU: "integrated",
+	RenderingDevice.DEVICE_TYPE_VIRTUAL_GPU: "virtual", RenderingDevice.DEVICE_TYPE_CPU: "cpu",
+}
 const SIDES := {"effect": "ours", "none": "sharp"}
 
 
@@ -53,7 +57,10 @@ func _run() -> void:
 	file.store_string(JSON.stringify({
 		"engine": Engine.get_version_info()["string"], "gpu": RenderingServer.get_video_adapter_name(),
 		"software": RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU,
-		"driver": RenderingServer.get_video_adapter_api_version(), "size": [_size.x, _size.y],
+		"vendor": RenderingServer.get_video_adapter_vendor(),
+		"device_type": DEVICE_TYPES.get(RenderingServer.get_video_adapter_type(), "other"),
+		"api_version": RenderingServer.get_video_adapter_api_version(), "driver": Array(OS.get_video_adapter_driver_info()),
+		"size": [_size.x, _size.y],
 		"preset": "high", "rings": _effect().rings, "cases": cases,
 	}, "\t"))
 	file.close()
