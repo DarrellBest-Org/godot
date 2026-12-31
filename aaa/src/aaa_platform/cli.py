@@ -36,7 +36,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from aaa_platform import __version__, physics_bench, process
+from aaa_platform import __version__, physics_bench, process, silhouette
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import (
@@ -617,6 +617,21 @@ def build_parser() -> argparse.ArgumentParser:
     seams.add_argument("--epsilon", type=float, default=1e-5, help="meters either side of the threshold")
     seams.add_argument("--threshold", type=float, default=0.98, help="lowest passing SSIM")
 
+    outline = commands.add_parser(
+        "silhouette",
+        help="hold a displaced tile's outline to R21's bar: pixels from a Blender Cycles render at two grazing angles, "
+        "GPU cost (--cost): exit 0 pass, 1 fail, 3 cannot tell",
+    )
+    outline.add_argument("--resolution", type=_resolution, default=silhouette.DEFAULT_SIZE)
+    outline.add_argument("--samples", type=int, default=silhouette.DEFAULT_SAMPLES, help="Cycles samples a pixel")
+    outline.add_argument("--limit-px", type=float, default=silhouette.DEFAULT_LIMIT_PX)
+    outline.add_argument("--cost", action="store_true", help="time the relief too (needs a GPU)")
+    outline.add_argument("--rounds", type=int, default=6, help="times each material is timed, in turn")
+    outline.add_argument("--seconds", type=float, default=2.0, help="recording a material in each round")
+    outline.add_argument("--limit-ms", type=float, default=silhouette.DEFAULT_LIMIT_MS)
+    outline.add_argument("--gpu", default=silhouette.DEFAULT_GPU, help="the GPU the limit is for (part of its name)")
+    outline.add_argument("--out", help="folder for the report (default: artifacts/silhouette)")
+
     survey = commands.add_parser("survey", help="render each spot of a manifest and compare with its real photo")
     survey.add_argument("manifest", help="JSON: spots with id, reference photo and camera (survey.py)")
     survey.add_argument("--scene", help="res:// scene to run instead of the main scene")
@@ -801,6 +816,13 @@ def dispatch(platform: Platform, args: argparse.Namespace) -> dict[str, Any]:
             cells=args.cells,
             cell_size=args.cell_size,
             rendered=args.rendered,
+            out=args.out,
+        ),
+        "silhouette": lambda: platform.silhouette(
+            size=args.resolution,
+            samples=args.samples,
+            limit_px=args.limit_px,
+            cost=silhouette.CostConfig(args.rounds, args.seconds, args.limit_ms, args.gpu) if args.cost else None,
             out=args.out,
         ),
         "physics-bench": lambda: platform.physics_bench(

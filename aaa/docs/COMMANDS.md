@@ -64,6 +64,7 @@ review), 2 usage error or missing tool.
 | `aaa stability [--view V] [--frames N] [--dolly M] [--region L,T,R,B] [--scene res://...] [--resolution WxH] [--quality Q]` | Temporal stability of a view: N consecutive frames (30, at least 3), still or moving M metres a frame. TSTAB = mean luminance SSIM of each frame against the next (1 = no flicker); POP = the worst pair's drop below the median pair (a LOD swap, light switch or hitch); `pair_ssim_p05` catches a flicker every other frame, which POP cannot. `mean_change` = mean luminance change a frame (8-bit levels), `sharpness` = mean luminance gradient of the first frame; SSIM divides by the local contrast, so TSTAB alone hides shimmer in a busy picture. `--region` (shares of the frame) repeats the three for a part of it: on a dolly the floor at the feet sets the whole frame's TSTAB, a band over the far floor shows its moire. With `--dolly`, GHOST = 1 - luminance SSIM of the last moving frame against the same pose held 30 frames (what TAA, SSR, SSAO and GI history still lagged; `ghost_side_by_side`, `ghost_heatmap`), with `ghost_floor` = 1 - SSIM of two consecutive settled frames (grain and jitter alone: GHOST near the floor means no lag); AaaAutoExposure adapts during the settle frames and is then held (stock CameraAttributes auto exposure is not touched). Use a view, not a game camera a player rig moves. Frames, per-pair SSIM and the worst pair's side by side in `artifacts/runs/<run>/stability/` |
 | `aaa sky-day [--date YYYY-MM-DD] [--day-seconds S] [--frames N] [--cover C] [--look EL BEARING] [--out DIR]` | POP of `addons/aaa_sky` over a day of `--day-seconds` (3600): 160 consecutive frames at 30 fps round sunrise, noon, sunset, moonrise, moonset and the switches of the lamp between sun and moon. `pop` is the worst burst's drop below its median pair (limit 0.02), `step` the largest jump of the picture's mean in levels of 255, which SSIM hardly sees. Needs a renderer; about 5 minutes on llvmpipe |
 | `aaa seams [--seam NAME] [--scene res://...] [--resolution WxH] [--epsilon M] [--threshold T]` | Crosses each `aaa_seam` threshold both ways; exit 1 if a pair of frames differs |
+| `aaa silhouette [--resolution WxH] [--samples N] [--limit-px PX] [--cost [--rounds N] [--seconds S] [--limit-ms MS] [--gpu NAME]] [--out DIR]` | Holds the outline of a displaced tile, as parallax mapping draws it, to R21's bar: within 2 px of a Blender Cycles render at two grazing angles. `--cost` also times the relief on the GPU. Exit 0 pass, 1 fail, 3 cannot tell. Needs a renderer and Blender; about 45 s at 1440p on llvmpipe. **Fails today**, see "Displacement" |
 | `aaa survey MANIFEST.json [--scene res://...] [--resolution WxH] [--out DIR]` | Renders each spot, compares it with its real photo (look mode), ranks the gaps that repeat across spots; writes SUMMARY.md |
 | `aaa baseline check [--run ID] [--metric ssim\|dinov2\|flip\|lpips] [--threshold T] [--scene res://...] [--quality Q] [--resolution WxH]` | A run's shots (default: a new shots-only run) vs the approved frames; writes `baseline/REVIEW.md`; exit 1 unless every view passes. The verdict is on `--metric` (default SSIM, lowest passing 0.97; DINOv2 lowest 0.99, which passes a pool view one stop darker and fails it with an object gone; FLIP highest passing 0.05, LPIPS 0.013: both pass the pool's run-to-run noise and fail the Sun at half energy in every view the sun reaches, see "Approved baselines") |
 | `aaa baseline approve RUN_ID [--view V] [--note TEXT]` | Makes a run's shots the approved frames (after looking at them) |
@@ -152,6 +153,7 @@ Tools that write the project or run its Godot take turns; each live run takes tu
 | `measure_sky_day` | service (`tests/test_sky_haze.py`) | CLI `aaa sky-day` too |
 | `measure_world_stream` | service and CLI (`tests/test_world_streaming.py`), MCP wrapper against a fake | CLI `aaa world-stream` too; see "World streaming" |
 | `measure_physics_bench` | service, CLI and MCP (`tests/test_physics_bench.py`) | CLI `aaa physics-bench` too; see "Physics benchmark" |
+| `check_silhouette` | service and CLI (`tests/test_silhouette.py`), MCP wrapper against a fake | CLI `aaa silhouette` too; see "Displacement" |
 | `audit_animation` | service and CLI (`tests/test_anim_audit.py`), MCP wrapper against a fake | CLI `aaa anim-audit` too; see "Animation audit" |
 | `measure_ghost_trail` | yes (`tests/test_ghost_trail.py`) | CLI `aaa ghost-trail` too |
 | `measure_motion_blur` | yes (`tests/test_motion_blur.py`) | CLI `aaa motion-blur` too |
@@ -1395,7 +1397,7 @@ Rules and limits:
 - `light()` replaces Godot's: Lambert and GGX at `SPECULAR` 0.5. No clearcoat, rim, anisotropy, and area lights are untested.
 - The outline and mesh edges stay flat, and collisions do not know the relief. Motion vectors are the flat mesh's.
 - Forward+ only so far; Mobile and Compatibility are untested. Curved meshes switch projection axis with a hard seam.
-- Every pixel marches twice (depth prepass and color) and loses early depth rejection. PASS-MS is unmeasured (no GPU).
+- Every pixel marches twice (depth prepass and color) and loses early depth rejection. PASS-MS is unmeasured (no GPU yet): `aaa silhouette --cost`.
 
 Check: `addons/aaa_render/pom_check.gd` and `tests/test_displacement.py` (`AAA_DISPLACEMENT_OUT=DIR` keeps the frames).
 The truth is a 2-million-triangle grid displaced by the same height function (procedural setts, 40 mm deep), lit by Godot's
@@ -1412,6 +1414,28 @@ Error at 15 degrees by step cap: 2: 9.9, 4: 3.8, 8: 2.2, 16: 1.4, 32: 1.1, 128: 
 against the surface between two cameras 0.3 m apart (15.33 by projection; the mesh reference 15.25). A 40 mm wall under a
 45 degree sun shades 38 mm of the groove's floor. In a slow drift the picture changes per frame as much as the real mesh's
 (8.92 and 8.99; normal mapping 11.3); inside the grazing fade, 3 degrees up, the error rises to 8.6 (39.1 for normal mapping).
+
+### Outline against Cycles (`aaa silhouette`)
+
+One tile of the same setts (1.28 x 1.32 m, 40 mm deep, joints on its edges) is seen from 2 m at two angles: `grazing`
+(15 degrees above it) and `low` (7 degrees). Godot draws it three ways and Blender Cycles path-traces it as a mesh built
+from the same height field. The distance is between the outlines, both ways, and its largest value is held to 2 px.
+
+| Largest distance from Cycles, 2560x1440 | 15 degrees | 7 degrees |
+|---|---|---|
+| `mesh`: the tile as real triangles (control, must pass) | 1.0 px | 1.0 px |
+| `pom`: parallax mapping | 30.0 px | 24.0 px |
+| `flat`: no relief (control, must fail) | 30.0 px | 24.0 px |
+
+Parallax mapping fails: it has exactly the flat tile's outline (`docs/images/displacement-outline.jpg`). If a control
+does not do its job, the status is `cannot_tell`. `<view>_outlines.png` enlarges the worst place, and `silhouette.json`
+holds the numbers. To test another way of making relief, add its tile to `tiles` and `MODES` in `silhouette_check.gd`;
+every mode that is not a control is judged.
+
+`--cost` times a floor of `cobble_street.tres` from the same two cameras against a `StandardMaterial3D` with the same
+maps (`relief_gpu_ms`, held to 1 ms), and against its own shader with no steps (`march_gpu_ms`, for information). It has
+its own status under `cost`, and only an RTX 3080 (`--gpu`) can pass or fail it. Read that, not the exit code, while the
+outline fails.
 
 ## Room damage
 

@@ -22,7 +22,7 @@ import anyio
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from aaa_platform import physics_bench, process
+from aaa_platform import physics_bench, process, silhouette
 from aaa_platform.anim_audit import AuditConfig
 from aaa_platform.errors import AaaError
 from aaa_platform.service import SKY_DAY, Platform
@@ -607,6 +607,30 @@ async def make_crack_texture(
     """Draws a branching plaster or concrete crack as an RGBA PNG for a Decal (any rotation fits); AaaDecalScatter
     places such decals. Default path: artifacts/decals/crack_<seed>.png."""
     return await _call(lambda: platform().crack(seed, out, size, branches))
+
+
+@server.tool()
+async def check_silhouette(
+    width: int = silhouette.DEFAULT_SIZE[0],
+    height: int = silhouette.DEFAULT_SIZE[1],
+    samples: int = silhouette.DEFAULT_SAMPLES,
+    limit_px: float = silhouette.DEFAULT_LIMIT_PX,
+    cost: bool = False,
+    rounds: int = 6,
+    seconds: float = 2.0,
+    limit_ms: float = silhouette.DEFAULT_LIMIT_MS,
+    gpu: str = silhouette.DEFAULT_GPU,
+    out: str | None = None,
+) -> dict[str, Any]:
+    """Holds the outline of a displaced tile to R21's bar: within `limit_px` pixels of the same tile path-traced in
+    Blender Cycles, at two grazing angles. A real mesh (must pass) and a flat tile (must fail) are the controls; if
+    either is wrong the status is cannot_tell. cost=true also times the relief of the cobble material against
+    `limit_ms` on `gpu`; on any other GPU that part is cannot_tell. <view>_outlines.png shows the worst place."""
+    config = silhouette.CostConfig(rounds, seconds, limit_ms, gpu) if cost else None
+    return await _call(
+        lambda: platform().silhouette(size=(width, height), samples=samples, limit_px=limit_px, cost=config, out=out),
+        _project_lock,
+    )
 
 
 @server.tool()

@@ -2,7 +2,7 @@
 
 **Rating: 18 / 100.** Goal: 100. Real geometric detail from displacement maps.
 
-**Rating basis:** No stock tessellation. Parallax occlusion mapping is built (`pom.gdshaderinc`, three materials, test scene) and measured against a 2-million-triangle displaced mesh: mean error 1.1 to 2.3 of 255 vs 14.5 to 37.2 for normal mapping, at head-on, 45 and grazing views. Silhouettes and edges stay flat, no tessellation or collision relief, and no GPU numbers, so it is capped low.
+**Rating basis:** No stock tessellation. Parallax occlusion mapping is built (`pom.gdshaderinc`, three materials, test scene) and measured against a 2-million-triangle displaced mesh: mean error 1.1 to 2.3 of 255 vs 14.5 to 37.2 for normal mapping, at head-on, 45 and grazing views. Silhouettes and edges stay flat, no tessellation or collision relief, and no GPU numbers, so it is capped low. Unchanged on 2026-12-31 (issue #485): `aaa silhouette` now measures the outline against Cycles, and parallax mapping fails it (30 and 24 px, limit 2).
 
 ## What 100 looks like
 
@@ -21,8 +21,8 @@ Each line names a metric from the [README's metric list](README.md#metrics) and 
 Hardware and presets are in [README](README.md#reference-hardware-and-frame-budget). A metric marked
 "(to build)" needs its tool added first; building it is part of the feature.
 
-- Silhouette test: displaced tile edges within 2 px of a Cycles displaced reference (`aaa compare`).
-- PASS-MS 1 ms or less at 1440p.
+- Silhouette test: displaced tile edges within 2 px of a Cycles displaced reference (`aaa silhouette`).
+- PASS-MS 1 ms or less at 1440p (`aaa silhouette --cost`).
 
 ## Evidence that proves it
 
@@ -36,8 +36,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   street, brick wall, gravel), see [COMMANDS.md](../COMMANDS.md#displacement-pomgdshaderinc). Against a mesh of 2 million
   triangles displaced by the same height field, mean error falls from 14.5-37.2 (normal mapping) to 1.1-2.3 8-bit steps
   at four angles (`tests/test_displacement.py`, llvmpipe).
-- **Gap to 100:** All of sub-features 1 and 3 (no tessellation, no subdivision). Outlines and mesh edges stay flat, so the
-  silhouette test would fail; collisions ignore the relief; PASS-MS is unmeasured (needs a GPU).
+- **Gap to 100:** All of sub-features 1 and 3 (no tessellation, no subdivision). Outlines and mesh edges stay flat, so
+  `aaa silhouette` fails: at 1440p the outline is up to 30.0 px from Cycles at 15 degrees and 24.0 px at 7, the same as
+  a flat tile, where a real mesh is within 1.0 px. Collisions ignore the relief; PASS-MS is unmeasured (needs a GPU).
 
 ## How it gets built
 
@@ -46,4 +47,4 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
 
 Next steps, in order:
 
-1. Compute tessellation prototype
+1. Compute tessellation prototype, judged by `aaa silhouette` as another mode beside `pom`
