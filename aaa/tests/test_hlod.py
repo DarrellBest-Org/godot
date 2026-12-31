@@ -51,6 +51,24 @@ def test_distances_are_to_the_surface_not_to_its_corners() -> None:
     assert hlod_bake.Surface(square(), 1000).distances(points) == pytest.approx([0.5, 1.0, 0.0], abs=1e-5)
 
 
+def test_how_the_work_is_split_over_threads_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    noise = np.random.default_rng(459)
+    surface = hlod_bake.Surface(noise.random((500, 3, 3)).astype(np.float32), 2000)
+    points = noise.random((5000, 3)).astype(np.float32)
+    results = []
+    for rows in (10**6, 100):
+        monkeypatch.setattr(hlod_bake, "ROWS", rows)
+        results.append(surface.distances(points))
+    assert results[0].tobytes() == results[1].tobytes()
+
+    def fail(rows: slice) -> None:
+        if rows.start == 20:
+            raise ValueError("in a thread")
+
+    with pytest.raises(ValueError, match="in a thread"):
+        hlod_bake.in_threads(fail, 50, 10)
+
+
 def test_a_mipmap_level_is_the_average_of_what_it_covers() -> None:
     checks = (np.indices((8, 8)).sum(axis=0) % 2).astype(np.float32)[..., None]
     levels = hlod_bake.mipmaps(checks)

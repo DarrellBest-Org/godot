@@ -113,7 +113,8 @@ def build(
     godot: Godot, cell: str, out: str | None = None, options: Options | None = None, force: bool = False
 ) -> dict[str, Any]:
     """Builds the proxy of ``cell`` at ``out`` (default res://hlod/<cell name>), or, unless ``force``, leaves an
-    up-to-date one alone (``built`` is false then). Returns the manifest, with ``built`` and ``seconds``."""
+    up-to-date one alone (``built`` is false then). Returns the manifest, with ``built``, ``seconds`` and, of those,
+    ``import_seconds``: importing what changed in the project, which any Godot run would have had to do."""
     options = options or Options()
     options.check()
     settings = godot.settings
@@ -129,11 +130,15 @@ def build(
         manifest = state.pop("manifest", None)
         if state["ok"] and manifest["cell"] == cell and manifest["settings"] == asdict(options):
             return {**manifest, "ok": True, "built": False, "seconds": round(time.monotonic() - started, 2)}
+    importing = time.monotonic()
+    godot.ensure_imported()
+    imported = round(time.monotonic() - importing, 2)
     work = settings.artifacts / "hlod" / target.name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     manifest = _build(godot, cell, prefix, target, options, work)
-    return {**manifest, "ok": True, "built": True, "seconds": round(time.monotonic() - started, 2), "work": str(work)}
+    seconds = round(time.monotonic() - started, 2)
+    return {**manifest, "ok": True, "built": True, "seconds": seconds, "import_seconds": imported, "work": str(work)}
 
 
 def check(settings: Settings, out: str) -> dict[str, Any]:

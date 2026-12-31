@@ -1529,11 +1529,13 @@ Check (`addons/aaa_world/hlod_check.gd`): `textures`, then `cell`, make a generi
 `compare` draws cell and proxy from the same five cameras, a pixel as large as at 1440p and 75 degrees. Measured 2026-12-31 on a
 4-core cloud machine and llvmpipe (picture `docs/images/hlod-cell.jpg`; no GPU time measured yet):
 
-- Generic cell: 85,650 triangles to 2,904 in 12 to 19 s (20 s on one core); largest distance 0.25 m each way, 99 % of
+- Generic cell: 85,650 triangles to 2,904 in 7 s (12 s on one core); largest distance 0.25 m each way, 99 % of
   the cell within 0.19 m. 123 to 219 draws in view to 1, 122 to 341 shadow draws to 1 or 2. From 500 m the silhouettes overlap by 0.998 to
   1.000 and the light is -0.02 to +0.06 stops off. Files: mesh 139 KB, textures 1.2 MB (three of 1064 x 1064).
 - A cell of 588 parts from the hall kit and Poly Haven props, some at 3 x size, 155 x 265 m: 1,880,616 triangles to 355,304
-  (some 178,000 before the backs of double-sided materials), 83 to 107 s, over the 60 s target. It needs `--max-atlas 4096`.
+  (some 178,000 before the backs of double-sided materials), 47 to 50 s. It needs `--max-atlas 4096`.
+- Neither time includes importing (`import_seconds` in the report): Godot first imports what changed in the project, and needs
+  some 20 s for the heavy cell's two 3.5k pictures before they can be shown.
 
 ## Lens (`AaaLens`)
 

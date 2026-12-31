@@ -7,7 +7,9 @@ the same bytes."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import os
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -28,9 +30,22 @@ MAX_SAMPLES = 4_000_000
 # Sample points whose triangles are tried for the nearest one to a point: few, then more where that was not enough.
 CANDIDATES = (4, 32, 256)
 CHUNK = 262_144
+# Rows one thread works on at a time. Every row is computed by itself, so neither this nor the cores change the result.
+ROWS = 32_768
 # A texel this many texels outside a triangle still belongs to it: thin triangles hold no texel centre, and filtering
 # reads past the edge.
 GUTTER = 2.0
+
+
+def in_threads(work: Callable[[slice], None], count: int, rows: int = ROWS) -> None:
+    """Calls ``work`` with each slice of ``rows`` out of ``count`` on all cores (numpy and the tree drop the GIL)."""
+    slices = [slice(start, min(start + rows, count)) for start in range(0, count, rows)]
+    if len(slices) < 2:
+        for some in slices:
+            work(some)
+        return
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        list(pool.map(work, slices))  # a list, so that an exception in a thread is raised here
 
 
 @dataclass(frozen=True)
@@ -154,16 +169,18 @@ class Surface:
         left = np.arange(len(points))
         for candidates in CANDIDATES if thorough else CANDIDATES[:-1]:
             k = min(candidates, len(self.owners))
-            step = max(1, CHUNK * CANDIDATES[0] // k)
             nearest = np.zeros(len(left), np.float32)
-            for start in range(0, len(left), step):
-                some = left[start : start + step]
-                away, found = self.tree.query(points[some], k=k, workers=-1)
-                nearest[start : start + step] = away.reshape(len(some), k)[:, 0]
+
+            def measure(rows: slice, left: Ints = left, k: int = k, nearest: Floats = nearest) -> None:
+                some = left[rows]
+                away, found = self.tree.query(points[some], k=k)
+                nearest[rows] = away.reshape(len(some), k)[:, 0]
                 near = self.triangles[self.owners[found.reshape(-1)]].astype(np.float64)
                 repeated = np.repeat(points[some].astype(np.float64), k, axis=0)
                 spot = np.einsum("nk,nkc->nc", closest_weights(repeated, near), near)
                 best[some] = np.linalg.norm(repeated - spot, axis=1).reshape(len(some), k).min(axis=1)
+
+            in_threads(measure, len(left), max(1, ROWS // k))
             left = left[(best[left] > enough) & (nearest <= enough + self.reach)]
         return best
 
@@ -269,8 +286,20 @@ def texels(uv: Floats, width: int, height: int) -> tuple[Ints, Ints, Floats]:
         across = spans[triangle, 0]
         x, y = low[triangle, 0] + offset % across, low[triangle, 1] + offset // across
         centre = np.stack([x + 0.5, y + 0.5], axis=1)
-        weights = closest_weights(centre, corners[triangle])
-        distance = np.linalg.norm(np.einsum("nk,nkc->nc", weights, corners[triangle]) - centre, axis=1)
+        weights, distance = np.empty((len(triangle), 3)), np.empty(len(triangle))
+
+        def measure(
+            rows: slice,
+            triangle: Ints = triangle,
+            centre: npt.NDArray[np.float64] = centre,
+            weights: npt.NDArray[np.float64] = weights,
+            distance: npt.NDArray[np.float64] = distance,
+        ) -> None:
+            mine = corners[triangle[rows]]
+            weights[rows] = closest_weights(centre[rows], mine)
+            distance[rows] = np.linalg.norm(np.einsum("nk,nkc->nc", weights[rows], mine) - centre[rows], axis=1)
+
+        in_threads(measure, len(triangle))
         keep = np.flatnonzero(distance <= GUTTER)
         flat = y[keep] * width + x[keep]
         order = np.lexsort((triangle[keep], distance[keep], flat))
@@ -283,6 +312,36 @@ def texels(uv: Floats, width: int, height: int) -> tuple[Ints, Ints, Floats]:
         first = last
     covered = np.flatnonzero(owner >= 0)
     return covered, owner[covered], weight[covered]
+
+
+@dataclass(frozen=True)
+class _Nearest:
+    """Samples of the source: where, which way they face and what they look like."""
+
+    tree: cKDTree
+    spots: Floats
+    normals: Floats
+    looks: Floats
+    texel: float
+
+    def look(self, where: Floats, normal: Floats) -> Floats:
+        """What a texel at each place, facing ``normal``, should look like."""
+        k = min(NEIGHBOURS, len(self.spots))
+        distance, found = self.tree.query(where, k=k)
+        distance, found = distance.reshape(len(where), k), found.reshape(len(where), k)
+        facing = np.einsum("nkc,nc->nk", self.normals[found], normal)
+        above = np.abs(np.einsum("nkc,nc->nk", self.spots[found] - where[:, None], normal))
+        usable = facing > 0.2
+        usable[~usable.any(axis=1)] = True  # nothing faces this way: whatever is nearest
+        beside = np.sqrt(np.maximum(distance**2 - above**2, 0.0))
+        near = np.where(usable, beside, np.inf).min(axis=1, keepdims=True)
+        here = usable & (beside <= np.maximum(near, OVERLAP * self.texel))
+        layer = np.where(here, above, np.inf).min(axis=1, keepdims=True)
+        fade = np.abs(above - layer) / LAYER_M + (beside**2 - near**2) / (0.5 * self.texel**2)
+        share = np.where(usable, np.exp(-np.clip(fade, 0.0, 60.0)), 0.0)
+        share /= share.sum(axis=1, keepdims=True)
+        out: Floats = np.einsum("nk,nkc->nc", share.astype(np.float32), self.looks[found])
+        return out
 
 
 def bake(
@@ -307,24 +366,13 @@ def bake(
         look = sample_looks(soup, looks, triangle, at, float(np.sqrt(area / count)))
         spots = _at(soup.position, triangle, at)
         tree = cKDTree(spots)
-        k = min(NEIGHBOURS, len(spots))
-        for start in range(0, len(mine), CHUNK):
-            some = mine[start : start + CHUNK]
-            normal = proxy_normal[owner[some]]
-            distance, found = tree.query(where[some], k=k, workers=-1)
-            distance, found = distance.reshape(len(some), k), found.reshape(len(some), k)
-            facing = np.einsum("nkc,nc->nk", source_normal[triangle[found]], normal)
-            above = np.abs(np.einsum("nkc,nc->nk", spots[found] - where[some][:, None], normal))
-            usable = facing > 0.2
-            usable[~usable.any(axis=1)] = True  # nothing faces this way: whatever is nearest
-            beside = np.sqrt(np.maximum(distance**2 - above**2, 0.0))
-            near = np.where(usable, beside, np.inf).min(axis=1, keepdims=True)
-            here = usable & (beside <= np.maximum(near, OVERLAP * texel))
-            layer = np.where(here, above, np.inf).min(axis=1, keepdims=True)
-            fade = np.abs(above - layer) / LAYER_M + (beside**2 - near**2) / (0.5 * texel**2)
-            share = np.where(usable, np.exp(-np.clip(fade, 0.0, 60.0)), 0.0)
-            share /= share.sum(axis=1, keepdims=True)
-            result[some] = np.einsum("nk,nkc->nc", share.astype(np.float32), look[found])
+        nearest = _Nearest(tree, spots, source_normal[triangle], look, texel)
+
+        def colour(rows: slice, mine: Ints = mine, nearest: _Nearest = nearest) -> None:
+            some = mine[rows]
+            result[some] = nearest.look(where[some], proxy_normal[owner[some]])
+
+        in_threads(colour, len(mine))
 
     flat = np.zeros((height * width, CHANNELS), np.float32)
     flat[covered] = result

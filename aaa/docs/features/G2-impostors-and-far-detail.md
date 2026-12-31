@@ -46,9 +46,9 @@ Hardware and presets are in [README](README.md#reference-hardware-and-frame-budg
   (median less worst pair) is not usable there: the camera's own move past thin leaves scores 0.03 to 0.05 with no swap.
   Light over coverage against the mesh: +0.04..+0.26 stops with the sun behind or beside the camera, +0.26..+0.45 against.
 - HLOD proxy of one cell (2026-12-31, `aaa hlod`, llvmpipe and a 4-core cloud machine): a generic 128 m cell goes from 85,650
-  triangles and 123 to 219 draws to 2,904 and 1, in about 15 s; no point of either is over 0.25 m from the other; from 500 m the
+  triangles and 123 to 219 draws to 2,904 and 1, in about 7 s; no point of either is over 0.25 m from the other; from 500 m the
   silhouettes overlap by 0.998 or more and the light is within 0.1 stops. `aaa hlod-check` tells when a source changed. A cell of 1.88 million
-  triangles took 83 to 107 s, over the 60 s target.
+  triangles takes 47 to 50 s, and some 20 s more to import its pictures.
 - **Gap to 100:** the switch from cell to proxy and its POP, rebuilding on change by itself, GPU cost, normal maps in the proxy, city scale, the backlit stand-ins' brightness.
 
 ## How it gets built
