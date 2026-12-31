@@ -8,7 +8,10 @@ begin = "#define BEGIN";
 there = "#define RELAX\n#define FROM places\n#define TO others";
 back = "#define RELAX\n#define FROM others\n#define TO places";
 end = "#define END";
+over = "#define ORDER\n#define FROM places";
 clear = "#define CLEAR";
+taut = "#define TAUT\n#define FROM places\n#define TO others";
+taut_back = "#define TAUT\n#define FROM others\n#define TO places";
 show = "#define SHOW";
 
 #[compute]
@@ -26,7 +29,9 @@ show = "#define SHOW";
 //   begin  a short step: speed, weight and wind
 //   there, back  bring the threads back to their length, from one buffer to the other (Mueller, "Position Based Dynamics", 2007)
 //   end    pushes it aside where hands are, keeps it off the body and works out its speed
+//   over   lifts the upper side of a slit off the lower one, where the body has pushed that out
 //   clear  takes out what still got into the body, wherever that is by now
+//   taut   draws cloth that hangs from the hips tight over what pushes it from inside, as its weight does: hollows are lifted
 //   show   how far each point has moved, and turned, from where the body carries it: what the cloth's vertices follow
 //
 // Cloth that hangs still is exactly as it was sewn: its weight only counts as far as the body leans, and its threads are as
@@ -41,6 +46,11 @@ const float ROOM = 0.006;  // metres between a hand and the net, which is coarse
 const float PRESSED = 0.003;  // metres that cloth keeps off the body where a hand presses it down
 const float GIVES = 12.0;  // metres a second that a hand pushes cloth at most: more than its threads pull it back
 const float OVER = 0.06;  // metres that cloth may hang over a hand and still be pushed back under it
+const float FACES = 1.5;  // how much more the way that cloth faces counts than that of the skin when it is pushed out
+const float DEEP = 0.03;  // metres that it is pushed out at most, unless it is deeper in
+const float LAP = 0.05;  // metres from each other in which the two sides of a slit feel one another
+const float SWINGS = 0.1;  // metres that cloth leaves its place at most, unless it hangs from the hips (net.py)
+const float SLIDES = 0.03;  // metres that they part
 const float FAST = 6.0;  // metres a second past the body that cloth moves at most
 
 struct Skin {
@@ -62,7 +72,7 @@ struct Knot {
 	float loose;
 	float off;
 	uint touches;
-	uint spare;
+	uint slit;  // beside a slit: where in `layers` the points of its other side begin, from bit 14 on how many, bit 31 if over them
 };
 
 layout(set = 0, binding = 0, std140) uniform Frame {
@@ -89,6 +99,7 @@ layout(set = 0, binding = 10, std430) buffer Speeds { vec4 speeds[]; };
 layout(set = 0, binding = 11, std430) buffer Nearest { uvec4 nearest[]; };
 layout(set = 0, binding = 13, std430) readonly buffer Balls { vec4 balls[]; };  // hands: where each is, where it was; in w how big
 layout(set = 0, binding = 14, std430) buffer Blocks { vec4 blocks[]; };  // the middle of each and how far it reaches
+layout(set = 0, binding = 15, std430) readonly buffer Layers { uint layers[]; };
 layout(set = 0, binding = 12, rgba32f) uniform writeonly image2D moves;  // rows: how far, how it turned, and from where
 
 layout(push_constant, std430) uniform Step { int number; int pad0; int pad1; int pad2; } step_;
@@ -122,6 +133,15 @@ float off_skin(vec3 at, uvec4 close, float when, out vec3 way, out vec3 goes) {
 	way = normalize(way + 1e-6);
 	goes /= max(all, 1e-6);
 	return off / max(all, 1e-6);
+}
+
+/** How the bones turn a point. */
+mat3 turned(uint i) {
+	mat3 by = mat3(0.0);
+	for (int k = 0; k < 4; k++) {
+		by += skins[i].weights[k] * mat3(bones[skins[i].bones[k]]);
+	}
+	return by;
 }
 
 #ifdef SKIN
@@ -174,6 +194,18 @@ void main() {
 	blocks[block] = vec4(middle, wide + 1e-5);
 }
 #endif
+
+/** How much of the cloth there hangs from the hips. */
+float hanging(uint i) {
+	return clamp((knots[i].loose - SWINGS) / 0.1, 0.0, 1.0);
+}
+
+/** Which way cloth that is `off` too deep comes out, and how far: what hangs from the hips rather the way it faces
+ * itself, or the inside of a thigh would push a coat to the side, into a crumple. */
+vec3 outwards(uint i, vec3 way, float off) {
+	vec3 by = normalize(way + FACES * hanging(i) * samples[i].normal.xyz + 1e-6);
+	return by * min(off / max(dot(by, way), 0.35), max(off, DEEP));
+}
 
 #if defined(NEAR) || defined(CLEAR)
 /** Goes over one block for points that are closer than those found so far. */
@@ -260,8 +292,8 @@ void main() {
 	nearest[i] = closest(places[i].xyz, knots[i].touches, 1.0, nearest[i]);
 	vec3 way;
 	vec3 goes;
-	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - 0.5 * min(knots[i].off, frame.more.x);
-	places[i].xyz -= way * min(off, 0.0);
+	float off = off_skin(places[i].xyz, nearest[i], 1.0, way, goes) - mix(0.5, 1.0, hanging(i)) * min(knots[i].off, frame.more.x);
+	places[i].xyz += outwards(i, way, max(-off, 0.0));
 }
 #endif
 
@@ -296,10 +328,7 @@ void main() {
 	uint trunk = uint(frame.more.z + 0.5);
 	mat3 lean = mat3(bones[trunk]);
 	if (knots[i].touches > 1u) {  // a sleeve hangs from its arm
-		lean = mat3(0.0);
-		for (int k = 0; k < 4; k++) {
-			lean += skins[i].weights[k] * mat3(bones[skins[i].bones[k]]);
-		}
+		lean = turned(i);
 	}
 	vec3 down = frame.gravity.xyz;
 	vec3 sewn = lean * vec3(0.0, -length(down), 0.0);
@@ -314,6 +343,56 @@ void main() {
 	float spring = frame.firm.x * h;
 	spring *= spring;
 	places[i] = vec4(mix(to, goal(i, late()), knots[i].loose <= 0.0 ? 1.0 : spring / (1.0 + spring)), 0.0);
+}
+#endif
+
+#if defined(RELAX) || defined(ORDER)
+/** Moves a point beside a slit so that the side which lies over the other stays there, and the two part no further than
+ * overlapping cloth hides. It goes by how they were sewn: legs carry the two sides apart and through each other. */
+vec3 in_order(uint i, vec3 at) {
+	uint slit = knots[i].slit;
+	uint count = (slit >> 14) & 0x1fffu;
+	if (count == 0u) {
+		return vec3(0.0);
+	}
+	float side = (slit >> 31) != 0u ? 1.0 : -1.0;
+	mat3 own = turned(i);
+	float all = 0.0;
+	vec3 wanted = vec3(0.0);
+	vec3 way = vec3(0.0);
+	for (uint k = 0u; k < count; k++) {
+		uint j = layers[(slit & 0x3fffu) + k];
+		vec3 sewn = skins[i].place.xyz - skins[j].place.xyz;
+		float share = 1.0 - dot(sewn, sewn) / (LAP * LAP);
+		if (share <= 0.0) {
+			continue;
+		}
+		share *= share;
+		wanted += share * (FROM[j].xyz + 0.5 * (own + turned(j)) * sewn);
+		way += share * (samples[i].normal.xyz + samples[j].normal.xyz);
+		all += share;
+	}
+	if (all < 1e-4) {
+		return vec3(0.0);
+	}
+	vec3 apart = at - wanted / all;
+	way = side * normalize(way);
+	float over = dot(apart, way);
+	vec3 slid = apart - way * min(over, 0.0);
+#ifdef ORDER
+	return -way * min(over, 0.0);  // the last word has the body: nothing is drawn back into it
+#else
+	return -(way * min(over, 0.0) + slid * max(1.0 - SLIDES / max(length(slid), 1e-6), 0.0));
+#endif
+}
+#endif
+
+#ifdef ORDER
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i < uint(frame.counts.x) && (knots[i].slit >> 31) != 0u) {  // the other side is only read
+		places[i].xyz += in_order(i, places[i].xyz);
+	}
 }
 #endif
 
@@ -347,7 +426,8 @@ void main() {
 		sum += firm * 0.5 * off * apart / now;
 		all += k < ACROSS ? 1.0 : 0.5;
 	}
-	at += 1.7 * sum / max(all, 1.0);
+	vec3 ordered = in_order(i, at);
+	at += 1.7 * sum / max(all, 1.0) + 0.5 * ordered;  // the other half is for the other side
 	vec3 left = at - carried;
 	float far = length(left);
 	at = far > knots[i].loose ? carried + left * knots[i].loose / far : at;
@@ -395,7 +475,7 @@ void main() {
 		off -= room;
 		if (off < 0.0) {
 			may = max(dot(at - start, out_), dot(goes, out_) / float(frame.counts.z)) / h;
-			at -= out_ * off;
+			at += outwards(i, out_, -off);
 			vec3 slid = at - start - goes / float(frame.counts.z);
 			slid -= out_ * dot(slid, out_);
 			at -= slid * frame.firm.z;
@@ -412,6 +492,34 @@ void main() {
 }
 #endif
 
+#ifdef TAUT
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= uint(frame.counts.x)) {
+		return;
+	}
+	vec3 at = FROM[i].xyz;
+	float hangs = hanging(i);
+	if (hangs > 0.0) {
+		vec3 off = at - samples[i].place.xyz;
+		vec3 mean = vec3(0.0);
+		float all = 0.0;
+		for (int k = 0; k < ACROSS; k++) {
+			uint j = knots[i].beside[k];
+			if (j != i) {
+				mean += FROM[j].xyz - samples[j].place.xyz;
+				all += 1.0;
+			}
+		}
+		vec3 to = mean / max(all, 1.0) - off;
+		vec3 normal = samples[i].normal.xyz;
+		float up = dot(to, normal);
+		at += hangs * (0.5 * (to - up * normal) + max(up, 0.0) * normal);
+	}
+	TO[i] = vec4(at, 0.0);
+}
+#endif
+
 #ifdef SHOW
 void main() {
 	uint i = gl_GlobalInvocationID.x;
@@ -423,7 +531,7 @@ void main() {
 	// The turn that brings the threads around it from where they were to where they are, by least squares.
 	mat3 much = mat3(1e-7);
 	vec3 sum = vec3(0.0);
-	for (int k = 0; k < ACROSS; k++) {
+	for (int k = 0; k < BESIDE; k++) {
 		uint j = knots[i].beside[k];
 		if (j == i) {
 			continue;

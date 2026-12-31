@@ -2,7 +2,7 @@
 
 **Rating: 36 / 100.** Goal: 100. Moving fabric and hair.
 
-**Rating basis:** `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. So do clothes that `sew.py` made (`AaaClothMotion`): a net of about a thousand points. The cost of both on a real graphics card is unmeasured, and cloth does not touch itself or other clothes in motion. Only a T-shirt was tried.
+**Rating basis:** `AaaHair` renders 72,000 strands with a Marschner fibre model that widens and thins them with distance. From the front, scalp hair is within 0.1 stops of Cycles. Hair moves (`AaaHairMotion`): about 200 guides on the graphics card, wind, contact with skin and clothes, still when far away. So do clothes that `sew.py` made (`AaaClothMotion`): a net of about a thousand points. The cost of both on a real graphics card is unmeasured, and cloth does not touch itself or other clothes in motion, but for the two sides of a slit, which stay in their order. A T-shirt and a knee-length coat were tried.
 
 ## What 100 looks like
 

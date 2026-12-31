@@ -1,10 +1,11 @@
 extends SceneTree
 ## Moves a skirt around a post for tests/test_cloth_motion.py to measure:
 ##
-##     godot --path game --script res://addons/aaa_character/cloth_motion_check.gd -- <skirt.json> <skirt.net>
+##     godot --path game --script res://addons/aaa_character/cloth_motion_check.gd -- <skirt.json> <skirt.net> [<another.net>]
 ##
 ## Prints "BUILD CLOTH MOTION {json}": millimetres unless it says something else. The time between frames is given, not
-## measured, so a run can be compared with the next.
+## measured, so a run can be compared with the next. With another net it only says for both how far the sides of a slit in
+## front go through each other.
 
 ## Moves the bone aside after the animation, as AaaSolidBody and the others do.
 class Aside:
@@ -30,7 +31,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 2:
+	if args.size() not in [2, 3]:
 		push_error("usage: cloth_motion_check.gd -- <skirt.json> <skirt.net>")
 		quit(1)
 		return
@@ -47,6 +48,10 @@ func _run() -> void:
 	var cloth := ShaderMaterial.new()
 	cloth.shader = load("res://addons/aaa_character/shaders/cloth.gdshader")
 	_skirt.set_surface_override_material(0, cloth)
+	if args.size() == 3:
+		print("BUILD CLOTH MOTION ", JSON.stringify({"crossed": [await _crossed(args[1], about.over, about.under), await _crossed(args[2], about.over, about.under)]}))
+		quit(0)
+		return
 	var report := {}
 	var first := await _swing(args[1])
 	report.merge(first[0])
@@ -269,6 +274,42 @@ func _swing(net: String) -> Array:
 	await _frames(300)
 	out["stops"] = _furthest(_places(), rest)
 	return [out, all]
+
+
+## How deep the side of a slit that lies over gets under the other while the post
+## shakes and turns.
+func _crossed(net: String, over: Array, under: Array) -> float:
+	if is_instance_valid(_motion):
+		_motion.free()
+	_motion = AaaClothMotion.new()
+	_motion.net = net
+	_motion.skeleton = _rig
+	_motion.body = [_post]
+	_motion.at_once = true
+	_motion.damping = 20.0  # as a coat
+	_motion.bend = 0.9
+	_skirt.add_child(_motion)
+	_motion.set_process(false)
+	await _frames(30)
+	var sewn := _carried()
+	var on: PackedInt32Array = _motion.get("_vertices")
+	var pairs := []
+	for i in sewn.size():
+		for j in sewn.size():
+			if over.has(float(on[i])) and under.has(float(on[j])) and sewn[i].distance_to(sewn[j]) < 0.012:
+				pairs.append([i, j])
+	var most := 0.0
+	for i in 120:
+		_rig.position.x = 0.1 * sin(TAU * i * STEP)
+		_rig.rotation.y = 0.6 * sin(1.5 * TAU * i * STEP)
+		await _frames(1)
+		var now := _places()
+		var carried := _carried()
+		for pair: Array in pairs:
+			var out := (carried[pair[0]] * Vector3(1.0, 0.0, 1.0)).normalized()
+			most = maxf(most, (now[pair[1]] - now[pair[0]]).dot(out))
+	_rig.transform = Transform3D.IDENTITY
+	return most * 1000.0 if pairs.size() > 5 else -1.0
 
 
 func _frames(count: int) -> void:

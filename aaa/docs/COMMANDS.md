@@ -2196,8 +2196,9 @@ measurements, so one file fits everybody:
 | `finish` | for each edge a `hem` (how wide it is folded over) or rows of `stitch` (metres from the edge) |
 | `rib`, `thick`, `stiff` | for a collar: the edge that its ribs start at, how far it stands out, how many times as stiffly it folds |
 | `fabric` | `weight` (kg a square metre), `stretch`, `bend` |
-| `laid` | a piece that is not draped but laid on the others once they hang, with a thickness of its own: `on` a piece, or folded over `along` a row of edges, as a turned collar with its lapels is (`laid.py`) |
+| `laid` | a piece that is not draped but laid on the others once they hang, with a thickness of its own: `on` a piece, or folded over `along` a row of edges, as a turned collar with its lapels is (`laid.py`). Past its edge it can lean on the other half of a pair (`leans`), as a front does that is buttoned over the other one |
 | `buttons` | which piece they are `on`, `at` which point, how `wide`, and the `count` and `step` of a row |
+| `hangs` | how much what is below the hips hangs from them (1), pushed by the legs, instead of going with them (0) as trousers do. It needs `AaaClothMotion`: without it, or beyond its `far`, legs come through |
 | `pads` | how thick the shoulders are padded (metres) |
 | `moves` | settings of its `AaaClothMotion` from the start, as `bend` and `stiffness`: thick wool keeps its shape better than a T-shirt |
 | `look` | settings of `cloth.gdshader` that it has from the start: `twill` for wool, `lining`, `button_tint`, `albedo_tint` |
@@ -2206,8 +2207,9 @@ A seam can be sewn `across` from the left piece of a pair to the right one. `tac
 and opens it again: slits that are tacked shut fall straight, as at a tailor's.
 
 `coat` is a single-breasted wool coat to the knee: notched lapels, a collar that stands and falls, one front over the other
-with three buttons, padded shoulders, a shaped waist, flap pockets, a vent and a lining. Each piece that is laid on goes with
-the cloth it is sewn to, so below the last button the fronts part when a leg steps forward.
+with three buttons, padded shoulders, a shaped waist, flap pockets, a vent and a lining. Its skirt `hangs`
+from the hips: a leg that steps forward pushes it, and the fronts slide over each other. The two sides of a slit know which of
+them lies over the other, so they do not go through each other.
 
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`).

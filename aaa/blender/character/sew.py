@@ -375,7 +375,7 @@ def finish(
     bare = np.zeros(len(spots), bool)
     for (piece, edge), row in cloth.edges.items():
         bare[place[row]] |= f"{piece.rstrip('+-')}.{edge.rstrip('+-')}" in raw
-    return hemmed(spots, normal, place, triangles, flat, bare)
+    return hemmed(spots, normal, place, triangles, flat, bare, LAID_HEM if pattern.hangs else HEM[1])
 
 
 def hemmed(
@@ -438,7 +438,7 @@ def dress(
         of = np.concatenate([np.arange(len(one.points)), np.tile(edge, len(ROWS))])
         added.append(sheets)
         goes.append(one.goes[of])
-        ends = np.stack([one.goes[edges[:, 0]] @ own, one.goes[edges[:, 1]] @ own], 1)
+        ends = np.stack([one.over[edges[:, 0]] @ own, one.over[edges[:, 1]] @ own], 1)
         shade.append(ends[np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1) < 3.0 * spacing])  # not from piece to piece
     for one in laid.buttons(whole, host):
         same = np.tile([stitches.HARD, sheet.size - stitches.HARD], (len(one.points), 1))
@@ -508,6 +508,21 @@ def between_legs(weights: np.ndarray, spots: np.ndarray, body: Body) -> np.ndarr
     out = weights.copy()
     out[low] = (1.0 - share) * weights[low] + share * mixed
     return out
+
+
+def hang(
+    weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], names: list[str], much: float
+) -> np.ndarray:
+    """Hands ``much`` of what legs hold of a garment over to the hips, with the shapes of its joints. Returns for each
+    point how much that was."""
+    legs = [i for i, name in enumerate(names) if any(part in name for part in ("Leg", "Foot", "Toe"))]
+    was = much * weights[:, legs].sum(1)
+    weights[:, names.index("Hips")] += was
+    weights[:, legs] *= 1.0 - much
+    for name, both in shapes.items():
+        if name.startswith(("left_", "right_")):
+            shapes[name] = tuple((1.0 - was)[:, None] * x for x in both)
+    return was
 
 
 def clear(garment: Garment, shapes: dict[str, tuple[np.ndarray, np.ndarray]], outer: Body) -> None:
@@ -727,8 +742,30 @@ def hung_edge(garment: Garment) -> np.ndarray:
     return garment.place[count : count + (garment.place.max() + 1 - sheets) // (len(ROWS) - 1)]
 
 
-def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Body]) -> net.Net:
-    """The net that moves the garment in the game."""
+def slits(cloth: patterns.Cloth, garment: Garment) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The places on both sides of every seam that was only tacked, the left side first: in a pattern that lies over."""
+    out = []
+    for seam in np.unique(cloth.seam[cloth.tacked]):
+        pairs = cloth.sewn[cloth.seam == seam]
+        if cloth.names[cloth.piece[pairs[0, 0]]].endswith("-"):
+            pairs = pairs[:, ::-1]
+        one, other = garment.place[pairs].T
+        out.append((one[one != other], other[one != other]))
+    return out
+
+
+def woven(
+    garment: Garment,
+    weights: np.ndarray,
+    body: Body,
+    under: Sequence[Body],
+    open_: Sequence[tuple[np.ndarray, np.ndarray]] = (),
+    hangs: np.ndarray | None = None,
+) -> net.Net:
+    """The net that moves the garment in the game. ``open_`` as from ``slits``, ``hangs`` as from ``hang``."""
+    free = np.zeros(garment.place.max() + 1)
+    if hangs is not None:
+        free[garment.place] = hangs
     spots, normals = np.zeros((2, garment.place.max() + 1, 3))
     spots[garment.place], normals[garment.place] = garment.points, garment.normals
     arms = np.zeros((len(spots), 2))
@@ -747,6 +784,8 @@ def woven(garment: Garment, weights: np.ndarray, body: Body, under: Sequence[Bod
         garment.place,
         body.joint("LeftUpperArm")[1] - 0.03,
         hung_edge(garment),
+        open_,
+        free,
     )
 
 
@@ -766,8 +805,11 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     weights, shapes = follow(garment, body)
     outer = read(folder, over[-1]) if over else body
     clear(garment, shapes, outer)
-    lap(pattern, cloth, garment, weights, shapes, outer)
-    moves = woven(garment, weights, body, [body, *(read(folder, worn) for worn in over)])
+    free = hang(weights, shapes, body.names, whole.hangs) if whole.hangs else None
+    if free is None:
+        lap(pattern, cloth, garment, weights, shapes, outer)
+    under = [body, *(read(folder, worn) for worn in over)]
+    moves = woven(garment, weights, body, under, slits(cloth, garment), free)
     chest = float(body.joint("Chest")[1])
     hidden = np.flatnonzero(covered(garment, body, moves, chest)[: body.first])
     body.info["covered"][part] = hidden.tolist()

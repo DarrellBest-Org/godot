@@ -46,29 +46,44 @@ varying vec3 rest;
 varying vec3 rest_normal;
 varying float fuzzy;  // how much of the fuzz a place has: buttons and the lining have none
 
+/** Turns a direction about an axis as long as the angle is wide. */
+vec3 turned_by(vec3 turn, vec3 way) {
+	float angle = length(turn);
+	vec3 axis = turn / max(angle, 1e-6);
+	return way * cos(angle) + cross(axis, way) * sin(angle) + axis * dot(axis, way) * (1.0 - cos(angle));
+}
+
 void vertex() {
 	rest = VERTEX;
 	rest_normal = NORMAL;
 	if (netted) {
 		int number = int(round(UV2.x * 256.0)) + int(round(UV2.y * 256.0)) * 256;
-		vec4 held = texelFetch(net_shares, ivec2(number % 2048, number / 2048), 0);
+		vec4 held;
 		vec3 moved = vec3(0.0);
 		vec3 turned = vec3(0.0);
 		float all = 0.0;
-		for (int k = 0; k < 4; k++) {
-			float share = fract(held[k]);
-			int point = int(held[k]);
+		for (int k = 0; k < 8; k++) {
+			if (k % 4 == 0) {
+				int at = number * 2 + k / 4;
+				held = texelFetch(net_shares, ivec2(at % 2048, at / 2048), 0);
+			}
+			float share = fract(held[k % 4]);
+			if (share == 0.0) {
+				break;
+			}
+			int point = int(held[k % 4]);
 			vec3 turn = texelFetch(net_moves, ivec2(point, 1), 0).xyz;
 			// Each point takes what is around it along as it turns, which makes one even surface of them.
-			moved += share * (texelFetch(net_moves, ivec2(point, 0), 0).xyz + cross(turn, VERTEX - texelFetch(net_moves, ivec2(point, 2), 0).xyz));
+			vec3 from = VERTEX - texelFetch(net_moves, ivec2(point, 2), 0).xyz;
+			moved += share * (texelFetch(net_moves, ivec2(point, 0), 0).xyz + turned_by(turn, from) - from);
 			turned += share * turn;
 			all += share;
 		}
 		VERTEX += net_share * moved / max(all, 1e-6);
 		turned *= net_share / max(all, 1e-6);
-		NORMAL = normalize(NORMAL + cross(turned, NORMAL));
-		TANGENT = normalize(TANGENT + cross(turned, TANGENT));
-		BINORMAL = normalize(BINORMAL + cross(turned, BINORMAL));
+		NORMAL = normalize(turned_by(turned, NORMAL));
+		TANGENT = normalize(turned_by(turned, TANGENT));
+		BINORMAL = normalize(turned_by(turned, BINORMAL));
 	}
 }
 

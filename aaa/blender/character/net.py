@@ -1,20 +1,22 @@
 """The net of points that moves a garment in the game (AaaClothMotion): coarser than the cloth, which follows it.
 
-sew.py writes it beside the garment as ``<part>.net``: "ACN1", then little-endian uint32 points and vertices of the
+sew.py writes it beside the garment as ``<part>.net``: "ACN2", then little-endian uint32 points and vertices of the
 garment. Per point:
 
 - the vertex it is (uint32)
 - how far it may leave the place where the body carries it, and how far it lies off what is under it (float32, metres)
-- which skin it touches (uint32: 1 trunk and legs, 2 left arm, 4 right arm)
+- which skin it touches (uint32: 1 trunk and legs, 2 left arm, 4 right arm) and, for a point beside a slit, from bit 8
+  on the number of the slit, from 1, with 16 if it is on the side that lies over the other and 32 if on the one under it
 - ``BESIDE`` neighbours (uint32), itself where there is none; from ``ACROSS`` on those that lie across a fold
 
-Per vertex, in the order of the numbers in the garment's second UVs: four float32, each a point (the whole part) and its
-share (the rest).
+Per vertex, in the order of the numbers in the garment's second UVs: ``GOES`` float32, each a point (the whole part) and
+its share (the rest), the greatest first. The cloth itself has four; what is laid over two halves goes with both.
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,14 +25,18 @@ from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
+GOES = 8  # points that a vertex goes with at most
 SPACING = 0.024  # metres between points
 BESIDE, ACROSS = 16, 9  # neighbours of a point, and which of them are across a fold
 REACH = 0.09  # metres along the cloth in which a vertex looks for its points
 LIES = 0.012  # metres off the body up to which cloth lies on it
 HELD = 0.03  # metres around what lies on the shoulders that stay with them too
 SWINGS = 0.10  # metres that cloth leaves its place at most
+PUSHED = 0.5  # metres more for cloth that hangs from the hips, which a raised thigh pushes far
 FREE = 0.45  # metres along the cloth from the shoulders at which it may
 TRUNK, LEFT, RIGHT = 1, 2, 4
+OVER, UNDER, SLIT = 16, 32, 256
+LAPS = 0.07  # metres along the cloth from a slit in which its sides know which of them lies over the other
 
 
 @dataclass
@@ -40,7 +46,7 @@ class Net:
     off: np.ndarray
     touches: np.ndarray
     beside: np.ndarray  # (points, BESIDE)
-    shares: np.ndarray  # (vertices, 4)
+    shares: np.ndarray  # (vertices, GOES)
 
 
 def _graph(spots: np.ndarray, faces: np.ndarray) -> csr_matrix:
@@ -82,11 +88,15 @@ def make(
     place: np.ndarray,
     shoulders: float,
     hems: np.ndarray | None = None,
+    slits: Sequence[tuple[np.ndarray, np.ndarray]] = (),
+    free: np.ndarray | None = None,
 ) -> Net:
     """``spots``, ``normals`` and ``arms`` (the share of the left and the right arm in each) of the garment's places,
     ``faces`` of its cloth without the hems, whose rows come after it, ``rim`` its open edges, ``under`` points and
     normals of what it is worn over, ``place``: at which place each vertex is, ``shoulders``: from what height on
-    cloth lies on them, and ``hems``: the edge that each row of the hems hangs from, all of ``rim`` if not given."""
+    cloth lies on them, ``hems``: the edge that each row of the hems hangs from, all of ``rim`` if not given, and
+    ``slits``: the edge that lies over and the one that lies under, and ``free``: how much of each place hangs from the
+    hips with legs under it."""
     graph = _graph(spots, faces)
     used = _spread(graph, np.unique(rim), SPACING)
     number = np.full(len(spots), -1)
@@ -119,6 +129,10 @@ def make(
     touches = np.full(len(used), TRUNK)
     for side, bit in enumerate((LEFT, RIGHT)):
         touches[arms[used, side] > 0.5] |= bit
+    for which, both in enumerate(slits, 1):
+        over, below = (dijkstra(graph, indices=edge, min_only=True)[used] for edge in both)
+        beside_it = (np.minimum(over, below) < LAPS) & (np.abs(over - below) > 1e-6)
+        touches[beside_it] |= which * SLIT + np.where(over < below, OVER, UNDER)[beside_it]
 
     along = dijkstra(graph, indices=used, limit=REACH)
     order = np.argsort(along, axis=0, kind="stable")[:5]
@@ -138,11 +152,11 @@ def make(
     vertex[place[::-1]] = np.arange(len(place))[::-1]
     return Net(
         vertex[used],
-        SWINGS * swings[used] ** 1.5,
+        (SWINGS + PUSHED * (0.0 if free is None else free[used])) * swings[used] ** 1.5,
         off[used],
         touches,
         beside,
-        shares[place],
+        np.pad(shares[place], ((0, 0), (0, GOES - 4))),
     )
 
 
@@ -151,10 +165,10 @@ def shared(goes: csr_matrix, net: Net) -> np.ndarray:
     count = len(net.shares)
     points = np.floor(net.shares).astype(int)
     of = coo_matrix(
-        ((net.shares - points).ravel(), (np.repeat(np.arange(count), 4), points.ravel())), (count, len(net.vertex))
+        ((net.shares - points).ravel(), (np.repeat(np.arange(count), GOES), points.ravel())), (count, len(net.vertex))
     )
     rows = (goes @ of.tocsr()).toarray()
-    order = np.argsort(-rows, axis=1, kind="stable")[:, :4]
+    order = np.argsort(-rows, axis=1, kind="stable")[:, :GOES]
     share = np.take_along_axis(rows, order, 1)
     return order + np.minimum(share / np.maximum(share.sum(1, keepdims=True), 1e-9), 0.998)
 
@@ -164,4 +178,4 @@ def write(path: Path, net: Net) -> None:
     rows["vertex"], rows["room"] = net.vertex, np.stack([net.loose, net.off], 1)
     rows["touches"] = np.column_stack([net.touches, net.beside])
     counts = struct.pack("<II", len(net.vertex), len(net.shares))
-    path.write_bytes(b"ACN1" + counts + rows.tobytes() + net.shares.astype("<f4").tobytes())
+    path.write_bytes(b"ACN2" + counts + rows.tobytes() + net.shares.astype("<f4").tobytes())

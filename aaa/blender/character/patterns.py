@@ -17,6 +17,9 @@ A garment is a JSON file:
   Its ``lines`` are seams across it. ``buttons`` are sewn on: the piece they are ``on``, ``at`` which point of it, how
   ``wide``, and for a row of them the ``count`` and the ``step`` from one to the next.
 - ``pads``: how thick (metres) the shoulders are padded.
+- ``hangs``: how much what is below the hips hangs from them (1) and is only pushed by the legs, as a coat or a skirt
+  is, instead of going with them (0) as trousers do. It needs ``AaaClothMotion``: without it, and beyond its ``far``,
+  legs come through.
 - ``moves``: settings of ``AaaClothMotion``, as ``bend``: how firmly its folds open in the game.
 - ``look``: settings of cloth.gdshader that its cloth has from the start, as ``twill``; colours are sRGB.
 
@@ -97,6 +100,7 @@ class Pattern:
     pads: float = 0.0
     look: dict[str, float | list[float]] = field(default_factory=dict)
     moves: dict[str, float] = field(default_factory=dict)
+    hangs: float = 0.0
     tacked: list[int] = field(default_factory=list)  # which seams are opened again when the garment hangs
 
     def part(self, laid: bool) -> Pattern:
@@ -193,6 +197,7 @@ def draw(garment: dict, measured: dict[str, float]) -> Pattern:
         value(garment.get("pads", 0.0), known),
         garment.get("look", {}),
         garment.get("moves", {}),
+        value(garment.get("hangs", 0.0), known),
         tacked,
     )
 

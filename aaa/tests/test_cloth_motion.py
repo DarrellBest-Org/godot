@@ -74,11 +74,11 @@ def test_the_file_says_it_all_and_the_same_each_time(tmp_path: Path) -> None:
         net.write(tmp_path / name, skirt()[3])
     data = (tmp_path / "a.net").read_bytes()
     assert data == (tmp_path / "b.net").read_bytes()
-    assert data[:4] == b"ACN1"
+    assert data[:4] == b"ACN2"
     points, vertices = struct.unpack_from("<II", data, 4)
     made = skirt()[3]
     assert (points, vertices) == (len(made.vertex), len(made.shares))
-    assert len(data) == 12 + points * (16 + 4 * net.BESIDE) + vertices * 16
+    assert len(data) == 12 + points * (16 + 4 * net.BESIDE) + vertices * 4 * net.GOES
 
 
 def test_what_a_swinging_hem_bares_is_not_hidden() -> None:
@@ -95,6 +95,72 @@ def test_what_a_swinging_hem_bares_is_not_hidden() -> None:
     assert hidden[(high > LOW + 0.05) & (high < HIGH - 0.06)].all()
     hidden = sew.covered(garment, under, still, chest=LOW + 0.1)  # type: ignore[arg-type]
     assert not hidden[high < LOW + sew.RIDES - 0.01].any(), "a hem that hardly swings still rides up with a leg"
+
+
+def slit_skirt(knows: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray, net.Net]:
+    """The skirt open in front from its hem to near its top, hanging. ``knows``: which side lies over the other."""
+    spots, normals, faces, _, post = skirt()
+    opens = np.flatnonzero(spots[::90, 1] < HIGH - 0.15) * 90
+    other = np.arange(len(spots))
+    other[opens] = len(spots) + np.arange(len(opens))
+    left = faces % 90 == 89
+    faces = np.where((left.any(1))[:, None], other[faces], faces)
+    spots, normals = np.concatenate([spots, spots[opens]]), np.concatenate([normals, normals[opens]])
+    both = [(opens, other[opens])] if knows else []
+    place, free = np.arange(len(spots)), np.ones(len(spots))
+    made = net.make(
+        spots, normals, faces, sew.rim(faces), np.zeros((len(spots), 2)), post[:2], place, HIGH - 0.02, None, both, free
+    )
+    return spots, normals, faces, made
+
+
+def test_the_sides_of_a_slit_know_which_lies_over_the_other() -> None:
+    spots, _, _, made = slit_skirt(True)
+    at, side = spots[made.vertex], made.touches - net.TRUNK
+    assert set(side) == {0, net.SLIT + net.OVER, net.SLIT + net.UNDER}
+    assert (at[side == net.SLIT + net.OVER, 0] > -1e-6).all() and (at[side == net.SLIT + net.UNDER, 0] < 1e-6).all()
+    assert np.abs(at[side > 0, 0]).max() < net.LAPS + 0.001
+    assert made.loose.max() == pytest.approx(net.SWINGS + net.PUSHED)
+    assert (slit_skirt(False)[3].touches == net.TRUNK).all()
+
+
+def test_what_hangs_from_the_hips_does_not_go_with_the_legs() -> None:
+    names = ["Hips", "LeftUpperLeg", "RightUpperLeg", "Spine"]
+    weights = np.array([[0.2, 0.5, 0.3, 0.0], [0.0, 0.0, 0.0, 1.0]])
+    shapes = {name: (np.ones((2, 3)), np.ones((2, 3))) for name in ("left_thigh", "weight")}
+    half = weights.copy()
+    assert sew.hang(half, dict(shapes), names, 0.5) == pytest.approx([0.4, 0.0])
+    assert half == pytest.approx(np.array([[0.6, 0.25, 0.15, 0.0], [0.0, 0.0, 0.0, 1.0]]))
+    assert sew.hang(weights, shapes, names, 1.0) == pytest.approx([0.8, 0.0])
+    assert weights == pytest.approx(np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]))
+    assert shapes["left_thigh"][0][:, 0] == pytest.approx([0.2, 1.0]) and (shapes["weight"][0] == 1.0).all()
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_the_sides_of_a_slit_do_not_go_through_each_other(settings: Settings, tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="cloth"\n')
+    post = skirt()[4]
+    for name, knows in (("knows", True), ("not", False)):
+        spots, normals, faces, made = slit_skirt(knows)
+        net.write(project / f"{name}.net", made)
+    under = list(range(len(skirt()[0]), len(spots)))
+    over = [90 * i for i in range(len(under))]  # as slit_skirt splits its first column
+    meshes = {
+        name: {"points": x.ravel().tolist(), "normals": n.ravel().tolist(), "triangles": f.ravel().tolist()}
+        for name, (x, n, f) in {"skirt": (spots, normals, faces), "post": post}.items()
+    }
+    meshes["post"]["wide"] = 0.035
+    (project / "skirt.json").write_text(json.dumps({"round": ROUND, "over": over, "under": under, **meshes}))
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    given = ["res://skirt.json", "res://knows.net", "res://not.net"]
+    lines = here.build("res://addons/aaa_character/cloth_motion_check.gd", given, rendered=True)["lines"]
+    knows, without = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))["crossed"]
+    assert without > 10.0, "shaken, the lower side comes through the upper one"
+    assert knows < 4.0, "unless they know which of them lies over the other"
 
 
 @pytest.mark.godot

@@ -2,7 +2,8 @@
   "name": "coat",
   "fabric": {"weight": 0.5, "stretch": 0.4, "bend": 7.0},
   "pads": 0.009,
-  "moves": {"bend": 0.9, "stiffness": 4.0, "damping": 1.6},
+  "hangs": 1.0,
+  "moves": {"friction": 0.0, "bend": 0.9, "stiffness": 4.0, "damping": 20.0, "far": 40.0},
   "look": {
     "twill": 1.0,
     "albedo_tint": [0.56, 0.43, 0.30],
@@ -149,7 +150,7 @@
       ]
     },
     "overlap": {
-      "laid": {"on": "front+", "off": 0.005, "from": "inner"},
+      "laid": {"on": "front+", "off": 0.0035, "leans": 1.0},
       "finish": {"edge": {"stitch": [0.006]}, "hem": {"hem": 0.04}},
       "start": ["tuck", "turn_at"],
       "edges": [
@@ -160,7 +161,7 @@
       ]
     },
     "underlap": {
-      "laid": {"on": "front-", "off": -0.004, "from": "inner"},
+      "laid": {"on": "front-", "off": -0.009, "from": "inner", "leans": 1.0},
       "finish": {"hem": {"hem": 0.04}},
       "start": ["0 - tuck", "open + 0.03"],
       "edges": [
@@ -171,13 +172,13 @@
       ]
     },
     "vent_under": {
-      "laid": {"on": "back-", "off": -0.005, "from": "inner"},
+      "laid": {"on": "back-", "off": -0.009, "from": "inner", "leans": 1.0},
       "finish": {"hem": {"hem": 0.04}},
       "start": ["0 - tuck", "vent + 0.03"],
       "edges": [["top", [0.045, "vent - 0.02"]], ["edge", [0.045, 0.006]], ["hem", ["0 - tuck", 0.006]], ["inner", ["0 - tuck", "vent + 0.03"]]]
     },
     "vent_lap": {
-      "laid": {"on": "back+", "off": 0.005, "from": "inner"},
+      "laid": {"on": "back+", "off": 0.0035, "leans": 1.0},
       "finish": {"edge": {"stitch": [0.006]}, "hem": {"hem": 0.04}},
       "start": ["tuck", "vent + 0.035"],
       "edges": [["inner", ["tuck", 0]], ["hem", [-0.035, 0]], ["edge", [-0.035, "vent"]], ["top", ["tuck", "vent + 0.035"]]]

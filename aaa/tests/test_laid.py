@@ -54,6 +54,17 @@ def test_an_overlap_reaches_over_the_other_front_and_goes_with_its_own() -> None
     assert host.points[goes[0].indices, 0].min() == pytest.approx(0.0, abs=1e-9), "it hangs from the edge"
 
 
+def test_an_overlap_can_lean_on_the_other_front() -> None:
+    """Buttoned over it, it goes with that one the more, the further it reaches."""
+    _, _, host = _flat()
+    across = np.array([[0.03, 0.3], [-0.5 * laid.LEANS, 0.3], [-1.5 * laid.LEANS, 0.3]])
+    points, _, goes = laid.on_cloth(host, "front+", across, np.zeros(3), 1.0)
+    assert points[:, :2] == pytest.approx(across, abs=1e-6)
+    other = np.asarray(goes[:, host.piece == host.names.index("front-")].sum(1)).ravel()
+    assert other == pytest.approx([0.0, 0.5, 1.0], abs=1e-4)
+    assert np.asarray(goes.sum(1)).ravel() == pytest.approx(1.0)
+
+
 def test_what_is_folded_over_lies_on_the_cloth_and_stays_off_it() -> None:
     x, y = np.meshgrid(np.linspace(-0.2, 0.2, 41), np.linspace(0.0, 0.3, 31))
     points = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])
@@ -151,6 +162,7 @@ def test_what_is_laid_on_moves_as_the_cloth_under_it() -> None:
     from scipy.sparse import csr_matrix
 
     shares = np.array([[0.9, 1.05, 2.03, 3.01], [1.9, 0.05, 2.03, 3.01]])
+    shares = np.pad(shares, ((0, 0), (0, net.GOES - 4)))
     of = net.Net(np.arange(4), *(np.zeros(4),) * 3, np.zeros((4, 16), int), shares)
     got = net.shared(csr_matrix([[0.5, 0.5], [1.0, 0.0]]), of)
     points, share = np.floor(got).astype(int), got % 1.0
@@ -204,7 +216,7 @@ def test_an_edge_that_is_sewn_down_starts_on_the_other_side_of_the_cloth() -> No
     on = pattern.part(True)
     on.outlines = {name: lines for name, lines in on.outlines.items() if "along" not in on.about[name]["laid"]}
     _, pieces = laid.lay(on, host, cloth, np.zeros_like(host.points), 0.01)
-    for name, side in (("overlap", 1.0), ("vent_lap", 1.0), ("underlap", -1.0), ("vent_under", -1.0)):
+    for name, side in (("flap+", 1.0), ("underlap", -1.0), ("vent_under", -1.0)):
         one = pieces[name]
         assert one.sewn_down.any()
         assert one.points[one.sewn_down, 2] * side == pytest.approx(-laid.SUNK, abs=1e-4)

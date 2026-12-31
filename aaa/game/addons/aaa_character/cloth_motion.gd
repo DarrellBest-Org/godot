@@ -8,7 +8,8 @@ extends Node
 ## sewn. The same frames give the same motion, with `at_once`.
 
 const SHADER := "res://addons/aaa_character/shaders/cloth_motion.glsl"
-const MAGIC := "ACN1"
+const GOES := 8  # points of the net that a vertex goes with at most
+const MAGIC := "ACN2"
 const BESIDE := 16  # neighbours of a point in the file
 const POINT_BYTES := 16 + BESIDE * 4
 const SPACING := 0.02  # metres between the points that stand for what is under it
@@ -20,8 +21,12 @@ const MOST_BALLS := 128
 const TRUNK := 1
 const LEFT := 2
 const RIGHT := 4
+const SWINGS := 0.1  # metres that cloth leaves its place at most, unless it hangs from the hips
+const TIGHT := 12  # times in a frame that cloth which does is drawn tight
+const OVER := 16  # in the file, beside a slit: this side lies over the other
+const SLIT := 256  # the number of the slit is counted in these
 const ARM: Array[String] = ["Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little"]  # in the names of an arm's bones
-const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls", "blocks"]
+const NAMES: Array[String] = ["frame", "skins", "shapes", "amounts", "bones", "samples", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls", "blocks", "layers"]
 const BLOCK := 16  # points for the body that the shader goes over or leaves out together
 
 ## The file with its net.
@@ -48,7 +53,7 @@ var balls: Array = []
 ## How firmly its folds open.
 @export_range(0.0, 1.0, 0.01) var bend := 0.3
 ## How soon it stops swinging.
-@export_range(0.0, 10.0, 0.01) var damping := 1.0
+@export_range(0.0, 30.0, 0.01) var damping := 1.0
 ## How much it drags over the body.
 @export_range(0.0, 1.0, 0.01) var friction := 0.2
 ## Steps a second, at least.
@@ -68,6 +73,8 @@ var _points := 0
 var _vertices: PackedInt32Array  # the garment's vertex of each point
 var _touches: PackedInt32Array
 var _knots: PackedByteArray
+var _hangs := false
+var _layers := PackedInt32Array([0])  # for each side of each slit the points of the other
 var _shares: ImageTexture
 var _moves := Texture2DRD.new()
 var _skins: PackedByteArray
@@ -153,24 +160,39 @@ func _read() -> bool:
 		return false
 	var points := file.get_32()
 	var vertices := file.get_32()
-	if file.get_length() != 12 + points * POINT_BYTES + vertices * 16:
+	if file.get_length() != 12 + points * POINT_BYTES + vertices * GOES * 4:
 		push_error("AaaClothMotion: %s is damaged" % net)
 		return false
 	var knots := StreamPeerBuffer.new()
+	var sides := {}  # of slits: their points
+	var on := PackedInt32Array()
 	for i in points:
 		_vertices.append(file.get_32())
 		var loose := file.get_float()
 		var off := file.get_float()
-		_touches.append(file.get_32())
+		_hangs = _hangs or loose > SWINGS + 0.001
+		var touches := file.get_32()
+		_touches.append(touches & (TRUNK | LEFT | RIGHT))
+		on.append(touches - _touches[i])
+		if on[i] > 0:
+			sides.get_or_add(on[i], PackedInt32Array()).append(i)
 		knots.put_data(file.get_buffer(BESIDE * 4))
 		knots.put_float(loose)
 		knots.put_float(off)
 		knots.put_u32(_touches[i])
 		knots.put_u32(0)
 	_knots = knots.data_array
+	_layers.clear()
+	for side: int in sides:
+		var other: PackedInt32Array = sides.get(side ^ (OVER | 2 * OVER), PackedInt32Array())
+		for i: int in sides[side]:  # where the others begin, how many there are, and whether it lies over them
+			_knots.encode_u32((i + 1) * (_knots.size() / points) - 4, _layers.size() | mini(other.size(), 0x1fff) << 14 | int(side & OVER > 0) << 31)
+		_layers.append_array(other)
+	if _layers.is_empty():
+		_layers.append(0)
 	var wide := 2048
-	var rows := ceili(vertices / float(wide))
-	var shares := file.get_buffer(vertices * 16)
+	var rows := ceili(vertices * GOES / 4.0 / wide)
+	var shares := file.get_buffer(vertices * GOES * 4)
 	shares.resize(wide * rows * 16)
 	_shares = ImageTexture.create_from_image(Image.create_from_data(wide, rows, false, Image.FORMAT_RGBAF, shares))
 	_points = points
@@ -580,8 +602,15 @@ func _run(gpu: Dictionary, frame: PackedByteArray, bones: PackedByteArray, amoun
 		for round in maxi(often / 2, 1):
 			passes.append_array([[&"there", points, number], [&"back", points, number]])
 		passes.append([&"end", points, number])
+		if _layers.size() > 1:
+			passes.append([&"over", points, number])
 	if samples > 0:
 		passes.append_array([[&"clear", points, 0], [&"clear", points, 0]])
+		if _hangs:
+			for round in TIGHT:  # by turns with the body, or its push would leave a crumple where a thigh begins
+				passes.append_array([[&"taut", points, 0], [&"taut_back", points, 0], [&"clear", points, 0]])
+	if _layers.size() > 1:
+		passes.append([&"over", points, steps])
 	passes.append([&"show", points, 0])
 	_dispatch(gpu, passes)
 
@@ -609,13 +638,14 @@ func _build(gpu: Dictionary, points: int) -> bool:
 	for one: String in ["places", "others", "before", "speeds", "nearest"]:
 		gpu[one] = _rd.storage_buffer_create(blank.size(), blank)
 	gpu.balls = _rd.storage_buffer_create(MOST_BALLS * 32)
+	gpu.layers = _rd.storage_buffer_create(_layers.size() * 4, _layers.to_byte_array())
 	var format := RDTextureFormat.new()
 	format.width = points
 	format.height = 3
 	format.format = RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT
 	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
 	gpu.moves = _rd.texture_create(format, RDTextureView.new())
-	for one: String in ["frame", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls"]:
+	for one: String in ["frame", "knots", "places", "others", "before", "speeds", "nearest", "moves", "balls", "layers"]:
 		gpu.owned.append(gpu[one])
 	_moves.texture_rd_rid = gpu.moves
 	return true

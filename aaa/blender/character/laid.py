@@ -4,7 +4,8 @@ pocket flaps and buttons. Each has its own thickness and goes wherever the cloth
 A piece with ``laid`` in a garment's file (patterns.py) is not draped. ``laid`` says where it goes:
 
 - ``on``: a piece, in whose own flat coordinates it is drawn, moved by ``at``. Drawn past the piece's edge it reaches
-  over the other half of a pair, but still goes with its own.
+  over the other half of a pair, but still goes with its own; ``leans`` is how much of it (0 to 1) goes with that other
+  half, ``LEANS`` past the edge and further, as a front does that is buttoned over the other one.
 - ``along``: edges that follow each other from the middle of the back. It is folded there and falls outwards: across
   is the way along those edges, and up in the drawing is how far it reaches over the cloth.
 - ``off``: how high it lies (metres; below 0 it lies under the cloth), and ``from``: its edge that is sewn down,
@@ -19,7 +20,7 @@ import build_body
 import numpy as np
 import patterns
 from scipy.ndimage import gaussian_filter1d, map_coordinates
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, diags
 from scipy.spatial import cKDTree
 
 OFF = 0.003  # metres
@@ -28,6 +29,7 @@ SUNK = 0.0015  # metres that this edge starts on the other side of the cloth: le
 STEP = 0.004  # metres between the points of what is folded over
 ROLL = 0.003  # metres that a fold stands higher than what falls from it
 SETTLES = 0.2  # how quickly stiff cloth sinks back onto what it lies on: metres down for each metre on
+LEANS = 0.04  # metres
 ROUND = 28  # corners of a button
 
 
@@ -40,6 +42,7 @@ class Laid:
     flat: np.ndarray
     triangles: np.ndarray
     goes: csr_matrix  # (points, vertices of the garment)
+    over: csr_matrix  # the same for the cloth that it lies nearest to on its own side
     sewn_down: np.ndarray  # which points are on the edge where it starts
 
 
@@ -94,19 +97,27 @@ def _up(outline: list[tuple[str, np.ndarray]], begins: str | None, flat: np.ndar
     return off * x - np.sign(off) * SUNK * (1.0 - x)
 
 
-def on_cloth(host: Host, name: str, flat: np.ndarray, up: np.ndarray) -> tuple[np.ndarray, np.ndarray, csr_matrix]:
+def on_cloth(
+    host: Host, name: str, flat: np.ndarray, up: np.ndarray, leans: float = 0.0
+) -> tuple[np.ndarray, np.ndarray, csr_matrix]:
     """Where flat points of the piece ``name`` are, ``up`` metres over the cloth, which way is up there, and what they
-    go with."""
+    go with: past its edge as much as it ``leans`` with the other half."""
     own, other = host.some({name}), host.some({_other(name)})
     at, share = within(host.flat[own], flat)
     goes = _goes(own[at], share, len(host.points))
     points, normals = goes @ host.points, goes @ host.normals
     # Only what lies past its edge is on the other half: two sleeves have the same flat coordinates.
-    past = np.flatnonzero(np.linalg.norm(goes @ host.flat - flat, axis=1) > 1e-5)
+    far = np.linalg.norm(goes @ host.flat - flat, axis=1)
+    past = np.flatnonzero(far > 1e-5)
     if len(past) and len(other):
         at, share = within(host.flat[other], flat[past])
         points[past] = (host.points[other[at]] * share[..., None]).sum(1)
         normals[past] = (host.normals[other[at]] * share[..., None]).sum(1)
+        if leans > 0.0:
+            much = leans * np.clip(far / LEANS, 0.0, 1.0)  # even: a curve would show as stripes between coarse points
+            whole, theirs = np.tile(other[:1], (len(flat), 1)), np.zeros((len(flat), 3))
+            whole[past], theirs[past] = other[at], share
+            goes = diags(1.0 - much) @ goes + diags(much) @ _goes(whole, theirs, len(host.points))
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
     return points + up[:, None] * normals, normals, goes
 
@@ -220,11 +231,13 @@ def lay(
         up = _up(outline, how.get("from"), flat, off)
         if "along" in how:
             points, goes = over_edge(host, cloth, how["along"], inwards, flat, off)
+            over = goes
         else:
             on = how["on"] + (name[-1] if name[-1] in "+-" else "")
             shift = np.array([patterns.value(x, pattern.sizes) for x in how.get("at", [0, 0])])
             shift[0] *= -1.0 if name.endswith("-") else 1.0
-            points, _, goes = on_cloth(host, on, flat + shift, up)
+            points, _, goes = on_cloth(host, on, flat + shift, up, how.get("leans", 0.0))
+            over = on_cloth(host, on, flat + shift, up)[2]
         a, b, c = points[triangles].transpose(1, 0, 2)
         facing = np.asarray(goes @ host.normals)
         if (np.cross(b - a, c - a) * facing[triangles[:, 0]]).sum() < 0.0:
@@ -234,7 +247,7 @@ def lay(
         if "along" not in how:
             normals[down] = facing[down]
         normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-        out[name] = Laid(points, normals, flat, triangles, goes, down)
+        out[name] = Laid(points, normals, flat, triangles, goes, over, down)
     return cut, out
 
 
@@ -270,9 +283,9 @@ def buttons(pattern: patterns.Pattern, host: Host) -> list[Laid]:
                 x = np.cross([0.0, 1.0, 0.0], facing[i])
                 x /= np.linalg.norm(x)
                 turned = np.stack([x, np.cross(facing[i], x), facing[i]])
-                same = csr_matrix(np.ones((len(points), 1))) @ goes[i]
+                same = (csr_matrix(np.ones((len(points), 1))) @ goes[i]).tocsr()
                 nothing = np.zeros(len(points), bool)
                 out.append(
-                    Laid(middle[i] + points @ turned, normals @ turned, points[:, :2], triangles, same.tocsr(), nothing)
+                    Laid(middle[i] + points @ turned, normals @ turned, points[:, :2], triangles, same, same, nothing)
                 )
     return out
