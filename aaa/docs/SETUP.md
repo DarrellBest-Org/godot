@@ -3,6 +3,17 @@
 Everything for the platform lives in `aaa/`. The engine source around it is not built or changed by this
 milestone: it runs on **stock Godot 4.7.2**.
 
+## Checkout and fresh-clone QA
+
+Follow the [branch-only checkout workflow](../../AGENTS.md#branch-only-checkout-workflow). Claim exclusive
+use of the existing canonical checkout and work on the issue branch. Queue if the checkout is occupied or has
+unfinished work. Hand off through the verified remote branch before another issue takes the checkout.
+
+For required fresh-clone QA, verify that an already existing, authorized checkout is a fresh, clean clone at the
+exact revision, has the required Git LFS objects, and has no prior `.godot/` import cache. Without a checkout
+that meets those conditions, record the exact QA blocker on the issue and PR. The setup commands below do not
+authorize a new worktree, duplicate clone or source copy for routine QA.
+
 ## Pinned versions
 
 | Tool | Version | Notes |
