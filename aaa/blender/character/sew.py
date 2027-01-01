@@ -718,12 +718,14 @@ def _press(
             inner = np.flatnonzero(sleeve)
             deep, out = _depth(cloth[inner], cloth, of_chest)
             room = np.full(len(inner), np.inf)
-            for points, limb, own in flesh:
+            for layer, (points, limb, own) in enumerate(flesh):
                 skin = points + limb[:, None] * (turn.apply(points - centre) + centre - points)
                 through, off = _depth(cloth[inner], skin, own)
                 left = np.where(through > 0.0, -through, _above(cloth[inner], skin, own)) - LEAST
                 # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
-                _more(most, by, inner, np.where(through > 0.0, -left, 0.0), off, mixed)
+                # It lay outside what is worn under it already, and pushed off the end of that it would get a bump.
+                if layer == 0:
+                    _more(most, by, inner, np.where(through > 0.0, -left, 0.0), off, mixed)
                 room = np.minimum(room, left)
             sunk = deep > 5e-4
             if not sunk.any():
