@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -80,3 +81,36 @@ def test_cloth_that_goes_through_itself_is_found() -> None:
     folded[points[:, 0] > 0.03, 0] -= 0.1  # one side pushed out through the other
     found = pierced.pierced(folded, threads, BODY[0] + np.array([1.0, 0.0, 0.0]), BODY[1])
     assert found["itself"] > 100 and found["inside"] == found["crossings"] == 0
+
+
+def test_a_pose_is_read_as_the_engine_draws_it(tmp_path: Path) -> None:
+    """A sleeve that only a bone and a blend shape bring into the arm, and skin that is hidden where it does."""
+    points = SLEEVE[0]
+    still = np.array([[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0]])
+    moved = still.copy()
+    moved[0, 3] = 0.02  # metres to the side by the bone; the shape adds half of 0.02
+    aside = np.zeros_like(points)
+    aside[:, 0] = 0.02
+    hidden = BODY[1][np.abs(BODY[0][BODY[1]].mean(1)[:, 1]) > 0.15]
+    for name, (spots, faces), moves in (("worn", SLEEVE, aside), ("skin", BODY, None), ("suit", BODY, None)):
+        kinds = {
+            "points": spots.astype("<f4"),
+            "faces": faces.astype("<i4"),
+            "bones": np.zeros((len(spots), 4), "<i4"),
+            "weights": np.tile([1.0, 0, 0, 0], (len(spots), 1)).astype("<f4"),
+            "moves": np.empty(0, "<f4") if moves is None else moves.astype("<f4"),
+            "drawn": (hidden if name == "skin" else faces).astype("<i4"),
+        }
+        for kind, values in kinds.items():
+            values.tofile(tmp_path / f"{name}.{kind}")
+        (tmp_path / f"{name}.mode").write_text("1")
+    plain = {"bones": still.tolist(), "shapes": []}
+    poses = {
+        "off": {"worn": {"bones": still.tolist(), "shapes": [0.0]}, "skin": plain, "suit": plain},
+        "in": {"worn": {"bones": moved.tolist(), "shapes": [0.5]}, "skin": plain, "suit": plain},
+    }
+    (tmp_path / "poses.json").write_text(json.dumps(poses))
+    off, into = (pierced.checked(tmp_path, pose) for pose in poses)
+    assert off["inside"] == off["crossings"] == off["seen_skin"] == off["seen_suit"] == 0
+    assert into["deep"] == pytest.approx(20.0, abs=0.2)
+    assert into["seen_skin"] == 0 and into["seen_suit"] == into["crossings"] > 50, "what is hidden does not count"

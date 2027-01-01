@@ -2190,7 +2190,25 @@ measurements, so one file fits everybody:
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
 Sleeves and the side of the chest are pressed flat against each other where a hanging arm swings from 25 degrees back to 30
-forward, and raised arms take that out again.
+forward, and raised arms take that out again. How far off the chest an arm hangs is worked out for each body: a broad one
+holds it further out.
+
+Whether a garment goes through the body, in eight poses of the arms as the engine draws them:
+
+```bash
+godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body dir> t_shirt <out dir>
+python pierced.py <out dir>    # JSON: a row for each pose
+```
+
+| | |
+|---|---|
+| `inside`, `deep` | points of the cloth inside the skin, and how deep the deepest is (mm, to the surface itself) |
+| `unsure`, `unsure_deep` | points where inside has no clear meaning, as beside a hole in the skin: not counted as outside |
+| `crossings`, `itself` | edges that pass a triangle of the other mesh, and of the cloth itself |
+| `seen_skin`, `seen_suit` | crossings with what is still drawn of the skin and the undershirt. This is what can show |
+
+`inside` is not 0 where an arm presses cloth against the chest: the skin under it is hidden there. It is measured apart
+from `sew.py`, with winding numbers and exact distances, so the size and the slant of the triangles do not matter.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

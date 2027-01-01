@@ -1,5 +1,5 @@
 extends SceneTree
-## Writes down where the engine has the skin of a body and what it wears, in many poses, so that `pierced.py` can say
+## Writes down where the engine has the skin of a body and what it wears, in many poses, so that `blender/character/pierced.py` can say
 ## whether one goes through the other. It takes the meshes as they are drawn: bones, blend shapes, helpers and all.
 ##
 ##   godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body folder> <worn> <out folder>

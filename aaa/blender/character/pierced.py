@@ -3,9 +3,23 @@
 `sew.py` moves cloth by the normals of the nearest triangles. That is quick and good to push with, but it says nothing
 of points far inside or beside a sharp fold, so it cannot vouch for itself. Here nothing is assumed: what is inside is
 told by the winding number of the whole surface (Jacobson et al. 2013, which also holds for one with holes), how deep
-by the exact distance to its triangles, and a crossing is an edge of one that passes a triangle of the other."""
+by the exact distance to its triangles, and a crossing is an edge of one that passes a triangle of the other.
+
+    godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body> <worn> <dir>
+    python pierced.py <dir>
+
+writes for every pose of that check how much of what is worn is in the skin, and ``seen_skin`` and ``seen_suit``: its
+crossings with what is still drawn of the skin and the undershirt. What a shirt covers is not drawn, and it may be
+pressed into that, as in an armpit."""
 
 from __future__ import annotations
+
+import argparse
+import json
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -150,3 +164,61 @@ def pierced(cloth: np.ndarray, threads: np.ndarray, skin: np.ndarray, faces: np.
         "crossings": len(crossings(cloth, threads, skin, faces)) + len(crossings(skin, faces, cloth, threads)),
         "itself": len(crossings(cloth, threads, cloth, threads, apart=False)),
     }
+
+
+@dataclass
+class Dumped:
+    """A mesh that ``through_check.gd`` wrote."""
+
+    points: np.ndarray
+    faces: np.ndarray
+    bones: np.ndarray
+    weights: np.ndarray
+    moves: np.ndarray
+    normalized: bool  # blend shapes are mixed with the mesh, not added to it
+
+    @classmethod
+    def read(cls, folder: Path, name: str) -> Dumped:
+        def values(kind: str, of: str) -> np.ndarray:
+            return np.fromfile(folder / f"{name}.{kind}", of)
+
+        points = values("points", "<f4").reshape(-1, 3).astype(float)
+        count = len(points)
+        bones, weights = values("bones", "<i4").reshape(count, -1), values("weights", "<f4").reshape(count, -1)
+        moves = values("moves", "<f4").reshape(-1, count, 3).astype(float)
+        mode = int((folder / f"{name}.mode").read_text())
+        return cls(points, values("faces", "<i4").reshape(-1, 3), bones, weights, moves, mode == 0)
+
+    def posed(self, pose: dict[str, list[float]]) -> np.ndarray:
+        """Where the engine draws it."""
+        shown, points = np.array(pose["shapes"], float), self.points
+        if len(shown):
+            points = points * (1.0 - shown.sum() if self.normalized else 1.0) + np.tensordot(shown, self.moves, 1)
+        mixed = np.einsum("nk,nkij->nij", self.weights, np.array(pose["bones"]).reshape(-1, 3, 4)[self.bones])
+        out: np.ndarray = np.einsum("nij,nj->ni", mixed[:, :, :3], points) + mixed[:, :, 3]
+        return out
+
+
+def checked(folder: Path, pose: str) -> dict[str, float]:
+    """One pose of ``through_check.gd``."""
+    now = json.loads((folder / "poses.json").read_text())[pose]
+    worn = Dumped.read(folder, "worn")
+    cloth, under = worn.posed(now["worn"]), {}
+    for name in ("skin", "suit"):
+        one = Dumped.read(folder, name)
+        under[name] = one.posed(now[name]), one.faces
+    out = pierced(cloth, worn.faces, *under["skin"])
+    for name, (points, _) in under.items():
+        drawn = np.fromfile(folder / f"{name}.drawn", "<i4").reshape(-1, 3)
+        both = crossings(cloth, worn.faces, points, drawn), crossings(points, drawn, cloth, worn.faces)
+        out[f"seen_{name}"] = sum(map(len, both))
+    return out
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path, help="what through_check.gd wrote")
+    folder = parser.parse_args().folder
+    poses = list(json.loads((folder / "poses.json").read_text()))
+    with ProcessPoolExecutor(4) as pool:
+        print(json.dumps(dict(zip(poses, pool.map(partial(checked, folder), poses), strict=True))))
