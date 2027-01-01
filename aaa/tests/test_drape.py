@@ -149,6 +149,13 @@ def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
     assert not hidden[height < 0.8 + sew.RIDES - 0.01].any(), "a step lifts the hem"
     assert not hidden[height > 1.4 - sew.EDGE + 0.01].any()
     assert hidden[(height > 0.8 + sew.RIDES + 0.01) & (height < 1.4 - sew.EDGE - 0.01)].all()
+    # The same as a sleeve: one looks further into that, at the arm, but not at what is worn under it.
+    sleeve = held[:, ::-1]
+    arm = SimpleNamespace(points=skin.points, weights=sleeve, names=skin.names)
+    for gapes in (sew.EDGE, sew.GAPES):
+        hidden = sew.covered(cloth, sleeve, arm, chest=0.0, gapes=gapes)  # type: ignore[arg-type]
+        end = np.minimum(height - 0.8, 1.4 - height)
+        assert not hidden[end < gapes - 0.01].any() and hidden[end > gapes + 0.01].all()
 
 
 def test_nothing_shows_in_the_fold_of_an_armpit() -> None:

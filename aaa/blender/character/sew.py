@@ -921,10 +921,10 @@ def lap(
             shapes[f"{side}_{name}"] = moved, mixed
 
 
-def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float) -> np.ndarray:
+def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float, gapes: float = EDGE) -> np.ndarray:
     """Which points of the skin lie well under the cloth. Edges lower than ``chest`` are hems that ride up. The end of a
     short sleeve is near the armpit, but only the arm shows in it: the side of the chest would come through the shirt
-    when the arm is raised."""
+    when the arm is raised. ``gapes``: how far into a sleeve an arm shows."""
     edges = np.unique(rim(garment.place[garment.triangles][: garment.sheet]))
     spots = np.zeros((garment.place.max() + 1, 3))
     spots[garment.place] = garment.points
@@ -936,7 +936,7 @@ def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float) -> 
     held = np.zeros(len(spots))
     held[garment.place] = weights[:, arms].sum(1)
     sleeves, limb = held[edges] > 0.5, body.weights[:, arms].sum(1) > 0.5
-    for some, whom, wide in ((edges[~sleeves], slice(None), EDGE), (edges[sleeves], limb, GAPES)):
+    for some, whom, wide in ((edges[~sleeves], slice(None), EDGE), (edges[sleeves], limb, gapes)):
         if len(some):
             under[whom] &= cKDTree(spots[some]).query(body.points[whom])[0] > wide
     low = spots[edges][spots[edges][:, 1] < chest]
@@ -965,7 +965,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
     build_body.save(folder / f"{part}.glb", part, body.rests, vertex, shapes, [("cloth", COLOUR, garment.triangles)])
     chest = float(body.joint("Chest")[1])
-    hidden = np.flatnonzero(covered(loose, weights, body, chest)[: body.first])
+    hidden = np.flatnonzero(covered(loose, weights, body, chest, GAPES)[: body.first])
     body.info["covered"][part] = hidden.tolist()
     body.info.setdefault("covered_parts", {})[part] = {
         worn: np.flatnonzero(covered(loose, weights, read(folder, worn), chest)).tolist() for worn in over
