@@ -187,7 +187,8 @@ def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:
     assert hung[inner].mean() == pytest.approx(0.006, abs=0.001), "and the cloth is as far from the skin"
 
 
-def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat() -> None:
+@pytest.mark.parametrize("aside", [0.0, -0.02], ids=["arm in the middle", "arm through the sleeve"])
+def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) -> None:
     import bending
     from scipy.spatial.transform import Rotation
 
@@ -207,6 +208,7 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat() -> None:
     chest, chest_faces = tube(0.14, 1.42, 1.15)
     sleeve, sleeve_faces = tube(0.055, -0.03, -0.2)  # from the joint, with the arm down: 2.5 cm into the chest
     arm, arm_faces = tube(0.04, -0.03, -0.25)
+    arm += [aside, 0.0, 0.0]  # 2 cm to the side is 5 mm through the sleeve
     spots = np.concatenate([chest, down.inv().apply(sleeve) + centre])
     faces = np.concatenate([chest_faces, sleeve_faces + len(chest)])
     if np.sum(np.cross(*(spots[faces[0, 1:]] - spots[faces[0, 0]])) * spots[faces[0, 0]] * [1, 0, 1]) < 0.0:
@@ -237,6 +239,10 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat() -> None:
     garment = sew.parted(garment, weights, shapes, skin)
     after = [deep(*way) for way in ways]
     assert max(before) > 0.015 and max(after) < 0.003, (before, after)
+    for there in (0.0, 0.5, 1.0):
+        cloth = (garment.points + there * shapes["left_arm_down"][0])[of_arm]
+        through = sew._depth(cloth, skin.points, arm_faces)[0].max()
+        assert through < 0.001, f"the arm comes {1000 * through:.1f} mm through the sleeve"
     assert np.allclose(garment.points + shapes["left_arm_up"][0], spots), "a raised arm leaves the cloth as it was"
     moved = garment.points + shapes["left_arm_down"][0] - spots
     assert np.abs(moved[spots[:, 0] < -0.05]).max() < 1e-6, "the other side stays as it is"

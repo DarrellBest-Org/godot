@@ -590,10 +590,14 @@ def _press(
             skin = flesh + limb[:, None] * (turn.apply(flesh - centre) + centre - flesh)
             inner = np.flatnonzero(sleeve)
             deep, out = _depth(cloth[inner], cloth, of_chest)
+            through, off = _depth(cloth[inner], skin, inside)
+            room = np.where(through > 0.0, -through, _above(cloth[inner], skin, inside)) - LEAST
+            # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
+            _more(most, by, inner, np.where(through > 0.0, -room, 0.0), off, mixed)
             sunk = deep > 5e-4
             if not sunk.any():
                 continue
-            gives = np.minimum(0.5 * deep, np.clip(_above(cloth[inner], skin, inside) - LEAST, 0.0, None))
+            gives = np.minimum(0.5 * deep, np.clip(room, 0.0, None))
             _more(most, by, inner, gives, out, mixed)
             # What the sleeve does not give, the side does, around each point that is still in it.
             beside = np.flatnonzero(chest)
