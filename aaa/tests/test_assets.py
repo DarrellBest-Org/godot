@@ -203,6 +203,19 @@ def test_a_failed_download_leaves_no_partial_file(haven: FakeHaven, tmp_path: Pa
     assert not any(path.is_file() for path in (tmp_path / "cache").rglob("*"))
 
 
+# BC5 with plain mipmaps. Godot's own normal map mode renormalises every mipmap, which makes the slopes that averaging
+# had flattened steep again. Without that mode a map becomes BC5 only if its blue is empty (docs/DECISIONS.md, #532).
+NORMAL_MAP_SETTINGS = (
+    "compress/mode=2",  # with the next two, 3D at once and not when an editor first draws the map
+    "mipmaps/generate=true",
+    "detect_3d/compress_to=0",
+    "compress/high_quality=false",
+    "compress/normal_map=2",  # Disabled
+    "compress/channel_pack=1",  # Optimized: two channels become BC5
+    "process/channel_remap/blue=9",  # Zero: StandardMaterial3D works out z from x and y
+)
+
+
 def test_the_downloads_import_settings_are_in_git() -> None:
     """A fresh clone fetches the Poly Haven files but used to import their textures as 2D (no mipmaps, no VRAM
     compression) until an editor opened a scene, so games run from a clone looked different from the author's.
@@ -230,16 +243,19 @@ def test_the_downloads_import_settings_are_in_git() -> None:
     assert len(in_3d) > len(textures) // 2, "most downloaded textures are used in 3D"
     for name in in_3d:
         assert "mipmaps/generate=true" in textures[name], name
-        if "_nor_gl_" in name:
-            assert "compress/normal_map=1" in textures[name], name
-    # Godot's default (BC1) costs these maps their match to Cycles (#530). Maps not used in 3D yet have it too, so
-    # they keep it when the editor turns them to 3D. Normal maps stay BC5, which holds two channels better at the same
-    # size, except where only high quality passes `aaa material-sheet` (docs/DECISIONS.md, 2026-12-31; #532).
+    # Godot's default (BC1) costs the other maps their match to Cycles (#530). Maps not used in 3D yet have these
+    # settings too, so they keep them when the editor turns them to 3D.
     for name, text in textures.items():
-        wanted = "_nor_gl_" not in name or name.endswith("/brown_mud_dry_nor_gl_2k.jpg.import")
-        assert ("compress/high_quality=true" in text) == wanted, (
-            f"{name}: set High Quality on every downloaded map but the normal maps, reimport and commit its .import"
-        )
+        wanted = NORMAL_MAP_SETTINGS if "_nor_gl_" in name else ("compress/high_quality=true",)
+        lacking = [setting for setting in wanted if setting not in text.splitlines()]
+        assert not lacking, f"{name}: set {', '.join(lacking)}, reimport and commit its .import (docs/DECISIONS.md)"
+
+
+def test_the_gpu_texture_encoder_is_off() -> None:
+    """It only runs where Godot draws (#532). tests/test_texture_import.py compares the imported files, which takes a
+    renderer; this does not."""
+    project = (Path(__file__).resolve().parents[1] / "game" / "project.godot").read_text(encoding="utf-8")
+    assert "textures/vram_compression/compress_with_gpu=false" in project.splitlines()
 
 
 def test_aaa_import_fetches_missing_downloads_first(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
