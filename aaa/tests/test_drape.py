@@ -61,6 +61,26 @@ def test_the_open_end_of_a_part_has_no_inside() -> None:
     assert drape.Solid(points[low], normals[low], within=points, cut=cut).distance(np.array([[0.0, -0.07, 0.0]]))[0] < 0
 
 
+def test_past_the_end_of_a_sleeve_that_is_worn_there_is_no_inside() -> None:
+    """A wide sleeve over a thin arm: cloth may pass its end, whatever the slant of the normals there says."""
+    around, rows = 64, 25
+    turn = np.arange(around) * 2.0 * np.pi / around
+    high = np.linspace(-0.06, 0.06, rows)
+    ways = np.stack([np.cos(turn), 0.0 * turn, np.sin(turn)], 1)
+    points = (0.05 * ways[None] + high[:, None, None] * np.array([0.0, 1.0, 0.0])).reshape(-1, 3)
+    slant = np.where(np.abs(high) > 0.055, np.sign(high), 0.0)[:, None, None] * np.array([0.0, -1.0, 0.0])
+    normals = (ways[None] + slant).reshape(-1, 3)
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    ends = np.zeros_like(points)
+    ends[:around, 1], ends[-around:, 1] = -1.0, 1.0
+    arm = drape.Solid(points * [0.4, 2.0, 0.4], np.tile(ways, (rows, 1)))
+    past, beside = np.array([[0.05, 0.075, 0.0]]), np.array([[0.045, 0.0, 0.0]])
+    assert arm.over(points, normals).distance(past)[0] < 0.0, "without the ends it is taken for inside"
+    worn = arm.over(points, normals, ends=ends)
+    assert worn.distance(past)[0] > 0.0
+    assert worn.distance(beside)[0] < 0.0, "within the sleeve nothing changes"
+
+
 def test_shapes_mix_between_the_poses_that_are_stored() -> None:
     one = np.ones((2, 3))
     moves = {"left_hip_half": one, "right_hip_half": one, "left_hip_front": 3.0 * one, "right_hip_front": 3.0 * one}
@@ -106,7 +126,8 @@ def test_cloth_stays_outside_what_a_raised_arm_draws_out() -> None:
     assert np.abs(shapes["left_arm_up"][0][far]).max() < 1e-4, "and is left alone elsewhere"
     plain = np.array([0.0, 0.0, 1.0])
     true = build_body.normals(cloth.points + shapes["left_arm_up"][0], triangles)
-    pit = np.linalg.norm(wall - joint + [0.0, sew.PIT[0], 0.0], axis=1) < sew.PIT[1] - 0.05
+    to, wide = sew.PITS["arm_up"]
+    pit = np.linalg.norm(wall - joint - to, axis=1) < wide - 0.05
     assert np.abs(plain + shapes["left_arm_up"][1] - true)[pit].max() < 0.01, "lit as it lies"
 
 

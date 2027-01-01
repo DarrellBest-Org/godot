@@ -17,6 +17,8 @@ FAR = 4.0  # times the size of such a group
 def winding(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> np.ndarray:
     """How often the surface goes around each point: about 1 inside, 0 outside, in between near the edge of a hole.
     Groups of triangles far away count as one little plate (Barill et al. 2018), which is right to a hundredth."""
+    if not len(points):
+        return np.empty(0)
     corners = places[faces]
     plates, middles = 0.5 * np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), corners.mean(1)
     _, group = np.unique(np.floor(middles / CELL).astype(int), axis=0, return_inverse=True)

@@ -68,6 +68,7 @@ def test_the_size_of_triangles_does_not_matter() -> None:
 def test_distance_and_winding_are_those_of_a_slow_search() -> None:
     points = np.random.default_rng(1).uniform(-0.1, 0.1, (400, 3))
     corners = BODY[0][BODY[1]]
+    assert len(pierced.winding(points[:0], *BODY)) == 0
     slow = [pierced._to_triangles(np.broadcast_to(p, (len(corners), 3)), corners).min() for p in points]
     assert np.abs(pierced.distance(points, *BODY) - slow).max() < 1e-12
     assert np.abs(pierced.winding(points, *BODY) - pierced._angles(points, corners).sum(1)).max() < 0.02

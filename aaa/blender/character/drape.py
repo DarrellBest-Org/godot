@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 
 STEP = 1.0 / 1800.0  # seconds; twice as long, and cloth this fine and stiff starts to shake
 CALM = 0.08  # seconds in which cloth that has just been joined comes to rest
+DRAG = 60.0  # a second: how strongly cloth is slowed down while it is sewn
 CELL = 0.007  # metres between the points at which the body's distance is known
 
 
@@ -37,7 +38,12 @@ class Solid:
         self.field = self._measure(points, normals, tuple(shape), cut)
 
     def _measure(
-        self, points: np.ndarray, normals: np.ndarray, shape: tuple[int, ...], cut: np.ndarray | None = None
+        self,
+        points: np.ndarray,
+        normals: np.ndarray,
+        shape: tuple[int, ...],
+        cut: np.ndarray | None = None,
+        ends: np.ndarray | None = None,
     ) -> np.ndarray:
         axes = [self.low[i] + CELL * np.arange(shape[i]) for i in range(3)]
         grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
@@ -54,16 +60,28 @@ class Solid:
         field[here] = mix * side * away[:, 0] + (1.0 - mix) * flat
         if cut is not None:
             field[here[cut[near[:, 0]]]] = 0.05
+        if ends is not None:
+            past = ((grid[here] - points[near[:, 0]]) * ends[near[:, 0]]).sum(1) > 0.001
+            field[here[past]] = away[past, 0]
         # What is left is well outside or well inside; it has the sign of the nearest cell that is known.
         known = np.isfinite(field).reshape(shape)
         field = field.reshape(shape)
         where = distance_transform_edt(~known, return_distances=False, return_indices=True)
         return np.where(known, field, np.sign(field[tuple(where)]) * 0.05)
 
-    def over(self, points: np.ndarray, normals: np.ndarray, cut: np.ndarray | None = None) -> Solid:
-        """This and what is worn on it, as one."""
+    def over(
+        self,
+        points: np.ndarray,
+        normals: np.ndarray,
+        cut: np.ndarray | None = None,
+        ends: np.ndarray | None = None,
+    ) -> Solid:
+        """This and what is worn on it, as one. ``ends``: at each point of an open edge, as at the end of a sleeve, the
+        way that leads on past it, and nothing at the others. Past it there is no inside, though the normals there
+        would say so."""
         other = Solid.__new__(Solid)
-        other.low, other.field = self.low, np.minimum(self.field, self._measure(points, normals, self.field.shape, cut))
+        own = self._measure(points, normals, self.field.shape, cut, ends)
+        other.low, other.field = self.low, np.minimum(self.field, own)
         return other
 
     def distance(self, points: np.ndarray) -> np.ndarray:
@@ -166,7 +184,7 @@ def hang(
             solid,
             gap,
             closing,
-            0.0,
+            9.81,
             size,
             sewn,
         )
@@ -236,9 +254,11 @@ def _run(points, mass, stretch, fold, solid, gap, seconds, gravity, size, sewn, 
         whole = [rest for _, _, rest in seams.rows]
     touching = np.empty((0, 2), int)
     for step in range(steps):
-        speed[:, 1] -= gravity * STEP
+        # While it is sewn its weight comes on with the seams that carry it, and slowly, or pieces that are pulled
+        # together fly up.
+        speed[:, 1] -= gravity * STEP * (1.0 if sewn is None else ((step + 1) / steps) ** 2)
         # What was not at rest springs back at first; without a firm hand that motion ends up as creases.
-        speed *= np.exp(-STEP * (12.0 if sewn is not None else 3.0 + 300.0 * np.exp(-step * STEP / CALM)))
+        speed *= np.exp(-STEP * (DRAG if sewn is not None else 3.0 + 300.0 * np.exp(-step * STEP / CALM)))
         fast = np.linalg.norm(speed, axis=1, keepdims=True)
         speed *= np.minimum(1.0, 2.0 / np.maximum(fast, 1e-9))
         before = points.copy()
@@ -251,7 +271,9 @@ def _run(points, mass, stretch, fold, solid, gap, seconds, gravity, size, sewn, 
             springs.pull(points, light)
         if step % 30 == 0:
             touching = cKDTree(points).query_pairs(1.2 * size, output_type="ndarray")
-            near = np.sort(stretch[0], 1) @ [count, 1]
+            # Points that a seam pulls together must not be kept apart too: hems crumple where the two fight.
+            tied = stretch[0] if sewn is None else np.concatenate([stretch[0], sewn])
+            near = np.sort(tied, 1) @ [count, 1]
             touching = touching[~np.isin(np.sort(touching, 1) @ [count, 1], near)]
         if len(touching):
             a, b = touching.T

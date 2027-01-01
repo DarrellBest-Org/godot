@@ -47,6 +47,8 @@ PITS = {
     "arm_front": ((0.0, -0.05, 0.05), 0.17),
 }
 WIDE = 0.02  # metres over which cloth gives way there
+CLEAR = 0.001  # metres that it is taken off a body that it was in: where more is lifted, its edge shows
+UNFOLD = 0.02  # metres over which creases are evened out there
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
 GAPES = 0.08  # the same in a sleeve: with the arm to the front one looks into it
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
@@ -178,15 +180,17 @@ def around(pattern: patterns.Pattern, cloth: patterns.Cloth, body: Body) -> np.n
 def solid(body: Body, under: list[Body]) -> drape.Solid:
     """The body from the knees up and what it wears already, as something that cloth cannot enter."""
 
-    def skin(of: Body) -> tuple[np.ndarray, np.ndarray]:
+    def skin(of: Body) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         spots, weld = np.unique(of.points.round(6), axis=0, return_inverse=True)
-        normals = build_body.normals(spots, weld.reshape(-1)[of.triangles])
+        faces = weld.reshape(-1)[of.triangles]
+        normals = build_body.normals(spots, faces)
         above = spots[:, 1] > body.joint("LeftLowerLeg")[1]
-        return spots[above], normals[above]
+        return spots[above], normals[above], -from_edge(spots, normals, rim(faces))[above]
 
-    out = drape.Solid(*skin(body))
+    out = drape.Solid(*skin(body)[:2])
     for part in under:
-        out = out.over(*skin(part))
+        points, normals, ends = skin(part)
+        out = out.over(points, normals, ends=ends)
     return out
 
 
@@ -418,6 +422,7 @@ def over_raised(
     spots[garment.place], share[garment.place] = garment.points, weights
     faces = garment.place[garment.triangles]
     links, plain = bending.links(spots, faces), build_body.normals(spots, faces)
+    hem = cKDTree(spots[np.unique(rim(faces))]).query(spots)[0]
     for side, way in (("left", 1.0), ("right", -1.0)):
         for bend in (one for one in bending.BENDS if one.name in PITS):
             name = f"{side}_{bend.name}"
@@ -437,6 +442,11 @@ def over_raised(
             # Only in the armpit: in front and on top the cloth has its own folds, and an edge would show.
             to, wide = PITS[bend.name]
             here = _ease((wide - np.linalg.norm(spots - centre - np.array(to), axis=1)) / 0.05)
+            if bend.name != "arm_front":
+                # It was draped with the arm half down. Small creases from there would stay, and the seam zigzag.
+                # Evened out up to a hem, that would draw the hem in.
+                inner = here * _ease((hem - 1.5 * UNFOLD) / UNFOLD)
+                cloth = cloth + inner[:, None] * (bending.spread(cloth, links, spots, UNFOLD) - cloth)
             for _ in range(20):
                 for under in (body, outer):
                     skin = up(under.points + under.shapes[name][0], under.weights[:, arm].sum(1))
@@ -452,9 +462,12 @@ def over_raised(
                     short = short * here
                     # One broad push that the rounds make far enough: a narrow one would show as a ridge.
                     cloth = cloth + bending.spread(short[:, None] * out, links, spots, WIDE)
-            skin = up(body.points + body.shapes[name][0], body.weights[:, arm].sum(1))
+            worn = [
+                (up(one.points + one.shapes[name][0], one.weights[:, arm].sum(1)), one.triangles)
+                for one in (body, outer)
+            ]
             # To the front, an arm lies against the chest, and what is nearest says little.
-            cloth = _come_out(was if bend.name == "arm_front" else cloth, skin, body, links, spots, centre)
+            cloth = _come_out(was if bend.name == "arm_front" else cloth, worn, links, spots, centre)
             if np.abs(cloth - was).max() < 5e-5:
                 continue
             mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))  # how the engine turns a point
@@ -472,21 +485,25 @@ def over_raised(
 
 
 def _come_out(
-    cloth: np.ndarray, skin: np.ndarray, body: Body, links: np.ndarray, spots: np.ndarray, centre: np.ndarray
-) -> np.ndarray:
-    """Moves cloth out of a body in a pose, each point to the closest skin that shows there. Skin that lies in the fold
-    between an arm and the chest is no way out."""
-    places, faces = pierced.welded(skin, body.triangles)
-    corners = places[faces]
-    out = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
-    middles = corners.mean(1)
-    near = np.linalg.norm(middles - centre, axis=1) < 0.35
-    middles, out = middles[near], out[near]
+    cloth: np.ndarray, under: list[tuple[np.ndarray, np.ndarray]], links: np.ndarray, spots: np.ndarray,
+    centre: np.ndarray,
+) -> np.ndarray:  # fmt: skip
+    """Moves cloth out of a body in a pose, each point to the closest skin that shows there, and off what is worn on
+    it: ``under`` has both, the skin first. Skin in the fold between an arm and the chest is no way out."""
+    some = np.flatnonzero(np.linalg.norm(cloth - centre, axis=1) < 0.3)
+    by, ways = [], []
+    for points, triangles in under:
+        corners = points[triangles]
+        out = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+        near = cKDTree(cloth[some]).query(corners.mean(1))[0] < 0.05
+        by.append(corners.mean(1)[near])
+        ways.append(out[near])
+    middles, out = np.concatenate(by), np.concatenate(ways)
+    places, faces = pierced.welded(*under[0])
     shows = pierced.winding(middles + 0.001 * out, places, faces) < 0.5
     middles, out = middles[shows], out[shows]
     tree = cKDTree(middles)
-    some = np.flatnonzero(np.linalg.norm(cloth - centre, axis=1) < 0.3)
     inside, asked = np.zeros(len(cloth), bool), some
     for _ in range(12):
         inside[asked] = pierced.winding(cloth[asked], places, faces) > 0.5
@@ -494,11 +511,11 @@ def _come_out(
         away, close = tree.query(cloth[some])
         over = ((cloth[some] - middles[close]) * out[close]).sum(1)
         push = np.zeros_like(cloth)
-        tight = (away < 0.015) & (over < OVER)
-        push[some[tight]] = ((OVER - over)[:, None] * out[close])[tight]
+        tight = (away < 0.015) & (over < 0.0)  # what only touches stays: moved, it would show as a patch
+        push[some[tight]] = ((CLEAR - over)[:, None] * out[close])[tight]
         if len(within):
             at = tree.query(cloth[within])[1]
-            push[within] = middles[at] + OVER * out[at] - cloth[within]
+            push[within] = middles[at] + CLEAR * out[at] - cloth[within]
         if np.abs(push).max() < 3e-4:
             break
         step = bending.spread(push, links, spots, 0.015)
