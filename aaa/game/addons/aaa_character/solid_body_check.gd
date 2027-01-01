@@ -12,6 +12,7 @@ const REST := 3  # frames until both had one that they worked out themselves
 
 var _at: Array[Dictionary] = [{}, {}]
 var _deep: Array[float] = [0.0, 0.0]
+var _unswung: Array[Quaternion] = [Quaternion.IDENTITY, Quaternion.IDENTITY]
 
 
 func _initialize() -> void:
@@ -161,7 +162,7 @@ func _beside(folder: String) -> Dictionary:
 			await process_frame
 		rig.skeleton_updated.disconnect(see)
 	out.fade = await _fades(body)
-	out.late = _late(body)
+	out.alone = _alone(body)
 	body.free()
 	return out
 
@@ -189,55 +190,131 @@ func _fades(body: AaaBody) -> Dictionary:
 	return {"near": turned[59], "far": turned[119], "back": turned[179], "step": step, "levels": count}
 
 
-## Somebody walks, and their arms swing in and out, at a level at which not every frame is worked out in full. How far (mm, and pixels where that level is nearest) a hand
-## ever is from where it would be if it were.
-func _late(body: AaaBody) -> Dictionary:
+## Whether an arm swings as far as its pose alone asks for, whatever came before: after arms that touch the trunk again or leave
+## it, a trunk that moves under arms that do not, a place of contact that goes along the arm and from bone to bone, a pose
+## that jumps, another level, a swing that fades and a body that gets another shape. For each of those: how far (mm) a hand ever
+## is from where `_longhand` has it, how far the swing moves one at most, how often a contact began or ended, and how often it
+## changed its place. For this body and for the heaviest and lightest, tallest and shortest that its sliders make of it.
+func _alone(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
+	var solid := body.solid_body
 	var hands := [rig.find_bone("LeftHand"), rig.find_bone("RightHand")]
-	var exact := AaaSolidBody.new()
-	exact.tubes = body.solid_body.tubes
-	exact.forearm = body.solid_body.forearm
-	exact._find(rig)
-	body.fixed_level = mini(3, body._levels.size())
-	for i in 30:
-		body._process(1.0 / 60.0)
-	body.solid_body.settle()
-	var late := 0.0
-	var moved := 0.0
-	for frame in 240:
-		var at := []
-		for solid: AaaSolidBody in [null, exact, body.solid_body]:
-			Crowd.stride(rig, frame / 60.0 * 5.5)
-			if frame >= 120:  # as uneven as in a recorded walk
-				_hang(rig, 9.0 + 9.0 * sin(frame * 0.21), 12.0 * sin(frame * 0.13))
-			if solid != null:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var out := {}
+	var shapes: Array[Dictionary] = [{}]
+	for weight: String in ["weight_up", "weight_down"]:
+		for height: String in ["height_up", "height_down"]:
+			shapes.append({weight: 1.0, height: 1.0})
+	for what: String in ["contact", "trunk", "along", "jumps", "levels", "fades", "shapes"]:
+		var found := {"mm": 0.0, "moved": 0.0, "touches": 0, "places": 0}
+		for shape in shapes if what != "shapes" else [{}]:
+			solid.strengths = shape
+			solid._find(rig)
+			solid.settle()
+			var last: Array[int] = []
+			for frame in 180:
+				var t := frame / 60.0
+				rig.reset_bone_poses()
+				var away := 9.0 + 9.0 * sin(frame * 0.21)
+				var ahead := 12.0 * sin(frame * 0.13)
+				match what:
+					"contact":
+						away = 16.0 + 16.0 * sin(frame * 0.37)
+					"along":
+						away = 6.0
+						ahead = 50.0 * sin(frame * 0.11)
+					"jumps":
+						if frame % 5 == 0:
+							rng.seed = frame / 5
+						else:
+							rng.seed = frame / 5 + 1000 * (frame % 5 / 3)
+						away = rng.randf_range(0.0, 30.0)
+						ahead = rng.randf_range(-50.0, 50.0)
+					"levels":
+						if frame % 7 == 0:
+							body.show_level(1 + frame / 7 % body._levels.size())
+					"fades":
+						solid.swing = absf(sin(frame * 0.09))
+					"shapes":
+						if frame % 10 == 9:
+							solid.strengths = shapes[frame / 10 % shapes.size()]
+							solid._find(rig)  # as it does before the next pose
+				if what == "trunk":
+					away = 10.0
+					ahead = 0.0
+				_hang(rig, away, ahead)
+				if what == "trunk":  # after the arms: they hold on to the collarbones, and nothing in the arms turns
+					Crowd.turn(rig, "Spine", Vector3.BACK, 20.0 * sin(t * 9.0), Vector3.UP, 25.0 * sin(t * 7.0))
+					Crowd.turn(rig, "UpperChest", Vector3.BACK, -25.0 * sin(t * 9.0), Vector3.RIGHT, 20.0 * sin(t * 11.0))
+				var before := hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin)
+				var pose := [rig.get_bone_pose_rotation(solid._arms[0].bones[0]), rig.get_bone_pose_rotation(solid._arms[1].bones[0])]
+				var place: Array[int] = []
+				var should := []
+				for arm in 2:
+					place.append(_longhand(rig, solid, arm, pose))
+				for arm in 2:
+					rig.set_bone_pose_rotation(solid._arms[arm].bones[0], pose[arm])
+				should = hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin)
+				for arm in 2:
+					rig.set_bone_pose_rotation(solid._arms[arm].bones[0], _unswung[arm])
+				solid._mind_cuts(rig, 1.0 / 60.0)
 				solid._swing(rig)
-			at.append(hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin))
-		for i in 2:
-			moved = maxf(moved, at[0][i].distance_to(at[1][i]))
-			var off: float = at[1][i].distance_to(at[2][i])
-			late = maxf(late, off)
-	# Their body gets another shape, at any of the frames until the next time that it is worked out.
-	var other := 0.0
-	for frame in 90:
-		for solid: AaaSolidBody in [exact, body.solid_body]:
-			if frame % 10 == 9:
-				solid.strengths = {"weight_up": 1.0 if frame % 20 == 9 else 0.0}
-				solid._find(rig)  # as it does before the next pose
-		var at := []
-		for solid: AaaSolidBody in [exact, body.solid_body]:
-			Crowd.stride(rig, frame / 60.0 * 5.5)
-			solid._swing(rig)
-			at.append(hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin))
-		if frame % 10 == 9:
-			for i in 2:
-				other = maxf(other, at[0][i].distance_to(at[1][i]))
-	body.solid_body.strengths = {}
-	exact.free()
-	return {
-		"other": other * 1000.0, "every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0,
-		"pixels": late * body.pixels / float(body._levels[body.fixed_level - 1].about.off),
-	}
+				for arm in 2:
+					var now := rig.get_bone_global_pose(hands[arm]).origin
+					found.mm = maxf(found.mm, 1000.0 * now.distance_to(should[arm]))
+					found.moved = maxf(found.moved, 1000.0 * now.distance_to(before[arm]))
+					if not last.is_empty() and last[arm] != place[arm]:
+						found["touches" if last[arm] < 0 or place[arm] < 0 else "places"] += 1
+				last = place
+			solid.swing = 1.0
+		out[what] = found
+	body.show_level(1)
+	solid.strengths = {}
+	rig.reset_bone_poses()
+	return out
+
+
+## The swing of one arm worked out at length, from nothing but the pose: every place along the arm against the first bone
+## of the trunk beside it, with nothing left out and nothing remembered. Puts the turned arm in `pose`, and returns where it
+## is deepest: 4 times the bone plus the place, -1 if it touches nothing.
+func _longhand(rig: Skeleton3D, solid: AaaSolidBody, arm: int, pose: Array) -> int:
+	var bones: Array = solid._arms[arm].bones
+	_unswung[arm] = pose[arm]
+	var from := rig.get_bone_global_pose(bones[0]).origin
+	var along := rig.get_bone_global_pose(bones[1]).origin - from
+	var way := along
+	var thick: float = solid.forearm[0] + solid.sleeve + solid.gap
+	var where := -1
+	for i in 2:
+		var deepest := 0.0
+		var push := Vector3.ZERO
+		for k in 4:
+			var at: float = AaaSolidBody.BESIDE[k]
+			for p in solid._trunk.size():
+				var part := solid._trunk[p]
+				var bone := rig.get_bone_global_pose(part.bone)
+				var point := bone.affine_inverse() * (from + way * at)
+				if point.y < part.low or point.y > part.high:
+					continue
+				var flat := Vector3(point.x, 0.0, point.z)
+				var row := (point.y - part.low) / (part.high - part.low) * (part.rows - 1)
+				var column := fposmod(atan2(point.x, point.z) / TAU, 1.0) * part.columns
+				var deep := AaaSolidBody._at(part.far, row, column, part.rows, part.columns) + thick - flat.length()
+				deep = minf(deep, (part.cap - point.y) * AaaSolidBody.CAP) / at
+				if deep > deepest:
+					deepest = deep
+					push = bone.basis.orthonormalized() * (flat.normalized() * deep)
+					if i == 0:
+						where = 4 * p + k
+				break
+		way = (way + push).normalized() * along.length()
+	var angle := along.angle_to(way)
+	if angle >= 1e-4:
+		var turn := Quaternion(along.cross(way).normalized(), solid.swing * angle / pow(1.0 + pow(angle / AaaSolidBody.SWING, 4.0), 0.25))
+		var above := rig.get_bone_global_pose(rig.get_bone_parent(bones[0])).basis.get_rotation_quaternion()
+		pose[arm] = above.inverse() * turn * above * pose[arm]
+	return where
 
 
 ## How far (degrees) the left arm swings out of the chest.
