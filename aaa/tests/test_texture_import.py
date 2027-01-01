@@ -37,7 +37,7 @@ def _project(folder: Path, gpu_encoder: str) -> Path:
 
 
 def _import(settings: Settings, project: Path, *, drawn: bool) -> dict[str, str]:
-    """The imported files of a fresh import, as hashes."""
+    """The imported textures of a fresh import, as hashes by full name: a source can have one per format."""
     command = [*process.display_prefix(settings.display)] if drawn else []
     command += [str(settings.require_godot()), *(["--audio-driver", "Dummy"] if drawn else ["--headless"])]
     result = process.run(
@@ -48,10 +48,10 @@ def _import(settings: Settings, project: Path, *, drawn: bool) -> dict[str, str]
     )
     assert result.returncode == 0, result.output
     files = {
-        path.name.split(".")[0]: hashlib.sha256(path.read_bytes()).hexdigest()
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
         for path in (project / ".godot" / "imported").glob("*.ctex")
     }
-    assert set(files) == {"diff", "nor_gl", "light"}, files
+    assert {name.split(".")[0] for name in files} == {"diff", "nor_gl", "light"}, files
     return files
 
 
@@ -64,4 +64,6 @@ def test_an_import_writes_the_same_files_with_and_without_a_renderer(settings: S
     assert _import(settings, _project(tmp_path / "drawn", line[0]), drawn=True) == headless
     # With Godot's default the encoder depends on the renderer: without this, the check above could not fail.
     other = _import(settings, _project(tmp_path / "default", f"{GPU_ENCODER}=true"), drawn=True)
-    assert other["nor_gl"] != headless["nor_gl"] and other["light"] != headless["light"]
+    assert set(other) == set(headless)
+    same = {name.split(".")[0] for name in headless if other[name] == headless[name]}
+    assert same.isdisjoint({"nor_gl", "light"})
