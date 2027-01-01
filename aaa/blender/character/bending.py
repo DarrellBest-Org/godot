@@ -547,7 +547,8 @@ BENDS = [
     Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),
     Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True, roof=1.2),
     Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True, roof=2.6),
-    Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),
+    # Straight ahead, from arms that are built halfway down: the engine shows this shape for all that reach forwards.
+    Bend("arm_front", "UpperArm", (0.5**0.5, 0.5**0.5, 0), -90.0, wide=4.0),
     Bend("arm_down", "UpperArm", (0, 0, 1), -45.0, wide=3.0),
     Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),
     Bend("hip_front", "UpperLeg", (1, 0, 0), -100.0, **HIP),

@@ -326,3 +326,15 @@ def test_a_seam_that_zigzags_is_straightened_and_its_ends_stay() -> None:
     assert np.abs(out[seam, 0] - 0.1).max() < 0.0005, "3 mm to each side before"
     assert np.allclose(out[seam[[0, -1]]], spots[seam[[0, -1]]])
     assert np.abs(out - spots).max() < 0.001, "what lies beside it only follows a little"
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_an_arm_to_the_front_points_ahead(side: float) -> None:
+    """What the engine shows for an arm that reaches forwards has to be made for one that does."""
+    import bending
+    from scipy.spatial.transform import Rotation
+
+    bend = next(one for one in bending.BENDS if one.name == "arm_front")
+    turn = Rotation.from_rotvec(np.radians(bend.angle) * np.array(bend.axis) * [1.0, side, side])
+    built = np.array([side * np.cos(np.radians(47.0)), -np.sin(np.radians(47.0)), 0.0])
+    assert turn.apply(built) @ [0.0, 0.0, 1.0] > np.cos(np.radians(5.0))

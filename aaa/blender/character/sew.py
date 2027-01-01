@@ -431,7 +431,7 @@ def over_raised(
                 continue
             centre = body.joint(side.capitalize() + bend.bone)
             arm = [i for i, bone in enumerate(body.names) if bone.startswith(side.capitalize()) and _of_arm(bone)]
-            turn = Rotation.from_rotvec(np.radians(way * bend.angle) * np.array(bend.axis, float))
+            turn = Rotation.from_rotvec(np.radians(bend.angle) * np.array(bend.axis, float) * [1.0, way, way])
 
             def up(points: np.ndarray, held: np.ndarray, turn: Rotation = turn, at: np.ndarray = centre) -> np.ndarray:
                 return points + held[:, None] * (turn.apply(points - at) + at - points)
