@@ -131,15 +131,21 @@ def test_cloth_stays_outside_what_a_raised_arm_draws_out() -> None:
     assert np.abs(plain + shapes["left_arm_up"][1] - true)[pit].max() < 0.01, "lit as it lies"
 
 
-def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
+def _tube(radius: float) -> tuple[np.ndarray, np.ndarray]:
     round_, high = np.meshgrid(np.linspace(0.0, 2.0 * np.pi, 48, endpoint=False), np.linspace(0.8, 1.4, 61))
     out = np.stack([np.sin(round_), np.zeros_like(high), np.cos(round_)], -1).reshape(-1, 3)
-    tube = 0.15 * out + np.array([0.0, 1.0, 0.0]) * high.reshape(-1, 1)
+    tube = radius * out + np.array([0.0, 1.0, 0.0]) * high.reshape(-1, 1)
     at = np.arange(60 * 48).reshape(60, 48)
     beside = np.roll(at, -1, 1)
     faces = np.concatenate(
         [np.stack(x, -1).reshape(-1, 3) for x in ((at, beside, at + 48), (beside, beside + 48, at + 48))]
     )
+    return tube, faces
+
+
+def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
+    tube, faces = _tube(0.15)
+    out = (tube - [0.0, 1.0, 0.0] * tube) / 0.15
     cloth = sew.Garment(tube, out, tube[:, :2], faces, np.arange(len(tube)), len(faces))
     held = np.zeros((len(tube), 2))
     held[:, 0] = 1.0
@@ -180,19 +186,22 @@ def test_nothing_shows_in_the_fold_of_an_armpit() -> None:
     assert not hidden[limb > 0.5].any(), "the arm shows in the end of the sleeve"
 
 
-def test_a_chest_near_the_underside_of_a_sleeve_is_still_covered() -> None:
-    flat, faces = _sheet(41, 0.01)
-    skin = np.column_stack([flat[:, 0] - 0.2, flat[:, 1] + 1.2, np.zeros(len(flat))])
-    count, out = len(skin), np.array([0.0, 0.0, 1.0])
-    # Its own cloth is 30 mm over it. A fold of the sleeve is nearer, 25 mm the other way, with its back to it.
-    points = np.concatenate([skin + 0.03 * out, skin - 0.025 * out])
-    triangles = np.concatenate([faces, faces + count])
-    normals = np.tile(out, (2 * count, 1))
-    cloth = sew.Garment(points, normals, points[:, :2], triangles, np.arange(2 * count), len(triangles))
-    held = np.repeat([[1.0, 0.0], [0.0, 1.0]], count, axis=0)
-    chest = SimpleNamespace(points=skin, weights=held[:count], names=["Chest", "LeftUpperArm"])
+def test_what_is_deep_in_an_armpit_is_covered() -> None:
+    """The nearest cloth there is a fold of the sleeve with its back to the chest, not the cloth over the chest."""
+    shirt, faces = _tube(0.15)
+    fold, _ = _tube(0.095)
+    points = np.concatenate([shirt, fold])
+    out = points * [1.0, 0.0, 1.0]
+    out /= np.linalg.norm(out, axis=1)[:, None]
+    triangles = np.concatenate([faces, faces + len(shirt)])
+    cloth = sew.Garment(points, out, points[:, :2], triangles, np.arange(len(points)), len(triangles))
+    held = np.repeat([[1.0, 0.0], [0.0, 1.0]], len(shirt), axis=0)
+    skin, _ = _tube(0.12)
+    chest = SimpleNamespace(points=skin, weights=held[: len(skin)], names=["Chest", "LeftUpperArm"])
     hidden = sew.covered(cloth, held, chest, chest=0.0)  # type: ignore[arg-type]
-    assert hidden[(np.abs(flat - 0.2) < 0.15).all(1)].all()
+    assert hidden[(skin[:, 1] > 0.9) & (skin[:, 1] < 1.3)].all()
+    outside = SimpleNamespace(points=_tube(0.18)[0], weights=chest.weights, names=chest.names)
+    assert not sew.covered(cloth, held, outside, chest=0.0).any(), "what is over it is not"  # type: ignore[arg-type]
 
 
 def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:

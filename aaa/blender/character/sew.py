@@ -955,14 +955,11 @@ def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float, gap
     spots = np.zeros((garment.place.max() + 1, 3))
     spots[garment.place] = garment.points
     arms = [i for i, name in enumerate(body.names) if _of_arm(name)]
-    limb, sleeve = body.weights[:, arms].sum(1) > 0.5, weights[:, arms].sum(1) > 0.5
-    # The side of the chest may lie nearer to the underside of a sleeve, which faces it, than to the cloth over it.
-    away, near = cKDTree(garment.points).query(body.points)
-    for whom, some in ((limb, np.flatnonzero(sleeve)), (~limb, np.flatnonzero(~sleeve))):
-        if len(some) and whom.any():
-            away[whom], own = cKDTree(garment.points[some]).query(body.points[whom])
-            near[whom] = some[own]
-    under = ((garment.points[near] - body.points) * garment.normals[near]).sum(1) > 0.0
+    limb = body.weights[:, arms].sum(1) > 0.5
+    away = cKDTree(garment.points).query(body.points)[0]
+    # Inside the garment, not behind the nearest cloth: in the fold of an armpit that may be the back of a sleeve.
+    sheet = garment.place[garment.triangles[: garment.sheet]]
+    under = np.abs(pierced.winding(body.points, spots, sheet)) > 0.5
     # In the fold of an armpit cloth lies on what is under it, or a little in it. An island left there would show.
     under = (under & (away < 0.15)) | (away < SNUG)
     held = np.zeros(len(spots))
