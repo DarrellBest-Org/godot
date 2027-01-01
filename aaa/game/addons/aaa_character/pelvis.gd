@@ -17,6 +17,7 @@ var resting := false
 
 var _of: Skeleton3D  # whose bones these are: hips, spine, chest and thighs
 var _bones := PackedInt32Array()
+var _built: Array[Quaternion] = []  # back from how each of them is turned at rest
 
 
 func _process_modification_with_delta(_delta: float) -> void:
@@ -26,49 +27,73 @@ func _process_modification_with_delta(_delta: float) -> void:
 	if rig == null:
 		return
 	if rig != _of or _bones[0] < 0:
-		_of = rig
-		_bones = PackedInt32Array(["Hips", "Spine", "Chest", "LeftUpperLeg", "RightUpperLeg"].map(rig.find_bone))
+		_find(rig)
 	var hips := _bones[0]
 	var spine := _bones[1]
 	var chest := _bones[2]
-	var legs: Array[int] = [_bones[3], _bones[4]]
-	if hips < 0 or spine < 0 or legs[0] < 0 or legs[1] < 0 or rig.get_bone_parent(spine) != hips:
+	var left := _bones[3]
+	var right := _bones[4]
+	if hips < 0 or spine < 0 or left < 0 or right < 0 or rig.get_bone_parent(spine) != hips:
 		return
 	var upper := chest if chest >= 0 and rig.get_bone_parent(chest) == spine else spine
-	var trunk := _turned(rig, upper)  # what the trunk has turned from how it was built
-	var up := [0.0, 0.0]
-	for k in 2:
-		var thigh := trunk.inverse() * _turned(rig, legs[k]) * Vector3.DOWN
+	var trunk := _turned(rig, upper, _built[1] if upper == spine else _built[2])  # what the trunk has turned from how it was built
+	var from_trunk := trunk.inverse()
+	var up := 0.0
+	for k: int in [3, 4]:
+		var thigh := from_trunk * _turned(rig, _bones[k], _built[k]) * Vector3.DOWN
 		# Straight to the side is not to the front: only what lies in the plane of a step counts.
-		up[k] = maxf(atan2(thigh.z, -thigh.y), 0.0) * smoothstep(0.0, 0.5, Vector2(thigh.y, thigh.z).length())
-	var pelvis := trunk.inverse() * _turned(rig, hips)
+		up = maxf(up, atan2(thigh.z, -thigh.y) * smoothstep(0.0, 0.5, Vector2(thigh.y, thigh.z).length()))
+	var pelvis := from_trunk * _turned(rig, hips, _built[0])
 	var own := -2.0 * atan2(pelvis.x, pelvis.w)
-	var roll := minf(share * maxf(up[0], up[1]), deg_to_rad(most)) - maxf(wrapf(own, -PI, PI), 0.0)
+	var roll := minf(share * up, deg_to_rad(most)) - maxf(wrapf(own, -PI, PI), 0.0)
 	if roll <= 1e-5:
 		return
-	var kept := {}
-	for bone: int in [upper, legs[0], legs[1]]:
-		kept[bone] = rig.get_bone_global_pose(bone)
+	var upper_was := rig.get_bone_global_pose(upper).basis.get_rotation_quaternion()
+	var left_was := rig.get_bone_global_pose(left)
+	var right_was := rig.get_bone_global_pose(right)
 	var turn := Quaternion(trunk * Vector3.RIGHT, -roll)
-	var middle: Vector3 = (kept[legs[0]].origin + kept[legs[1]].origin) / 2.0  # it turns on the heads of the thigh bones
+	var middle := (left_was.origin + right_was.origin) / 2.0  # it turns on the heads of the thigh bones
 	var was := rig.get_bone_global_pose(hips)
 	var back := rig.get_bone_global_pose(spine).basis.get_rotation_quaternion()
-	_put(rig, hips, turn * was.basis.get_rotation_quaternion())
 	var parent := rig.get_bone_parent(hips)
-	var origin := middle + turn * (was.origin - middle)
-	rig.set_bone_pose_position(hips, (rig.get_bone_global_pose(parent).affine_inverse() * origin) if parent >= 0 else origin)
+	var above := rig.get_bone_global_pose(parent) if parent >= 0 else Transform3D.IDENTITY
+	var hips_now := turn * was.basis.get_rotation_quaternion()
+	rig.set_bone_pose_rotation(hips, (above.basis.get_rotation_quaternion().inverse() * hips_now).normalized())
+	rig.set_bone_pose_position(hips, above.affine_inverse() * (middle + turn * (was.origin - middle)))
+	var from_hips := hips_now.inverse()
 	if upper != spine:  # the lower back rounds over more than one joint
-		_put(rig, spine, Quaternion.IDENTITY.slerp(turn, 0.5) * back)
-	for bone: int in kept:
-		_put(rig, bone, kept[bone].basis.get_rotation_quaternion())
+		var spine_now := Quaternion.IDENTITY.slerp(turn, 0.5) * back
+		rig.set_bone_pose_rotation(spine, (from_hips * spine_now).normalized())
+		rig.set_bone_pose_rotation(upper, (spine_now.inverse() * upper_was).normalized())
+	else:
+		rig.set_bone_pose_rotation(upper, (from_hips * upper_was).normalized())
+	_put(rig, left, left_was.basis.get_rotation_quaternion(), hips, from_hips)
+	_put(rig, right, right_was.basis.get_rotation_quaternion(), hips, from_hips)
 
 
-static func _turned(rig: Skeleton3D, bone: int) -> Quaternion:
-	return (rig.get_bone_global_pose(bone).basis.get_rotation_quaternion() * rig.get_bone_global_rest(bone).basis.get_rotation_quaternion().inverse()).normalized()
+## Looks everything up that does not change from frame to frame, again when the rest pose does.
+func _find(rig: Skeleton3D) -> void:
+	if is_instance_valid(_of) and _of.rest_updated.is_connected(_forget):
+		_of.rest_updated.disconnect(_forget)
+	_of = rig
+	if not rig.rest_updated.is_connected(_forget):
+		rig.rest_updated.connect(_forget)
+	_bones = PackedInt32Array(["Hips", "Spine", "Chest", "LeftUpperLeg", "RightUpperLeg"].map(rig.find_bone))
+	_built.clear()
+	for bone in _bones:
+		_built.append(rig.get_bone_global_rest(bone).basis.get_rotation_quaternion().inverse() if bone >= 0 else Quaternion.IDENTITY)
 
 
-## Gives a bone a direction in the skeleton's space.
-static func _put(rig: Skeleton3D, bone: int, way: Quaternion) -> void:
+func _forget() -> void:
+	_of = null
+
+
+static func _turned(rig: Skeleton3D, bone: int, built: Quaternion) -> Quaternion:
+	return (rig.get_bone_global_pose(bone).basis.get_rotation_quaternion() * built).normalized()
+
+
+## Gives a thigh a direction in the skeleton's space.
+static func _put(rig: Skeleton3D, bone: int, way: Quaternion, hips: int, from_hips: Quaternion) -> void:
 	var parent := rig.get_bone_parent(bone)
-	var above := rig.get_bone_global_pose(parent).basis.get_rotation_quaternion() if parent >= 0 else Quaternion.IDENTITY
-	rig.set_bone_pose_rotation(bone, (above.inverse() * way).normalized())
+	var back := from_hips if parent == hips else rig.get_bone_global_pose(parent).basis.get_rotation_quaternion().inverse()
+	rig.set_bone_pose_rotation(bone, (back * way).normalized())

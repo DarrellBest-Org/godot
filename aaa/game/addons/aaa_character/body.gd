@@ -324,7 +324,6 @@ func _process(delta: float) -> void:
 		_let_work(helper, not last, delta)
 	_let_work(solid_body, not last or not slow, delta)
 	solid_body.swing = move_toward(solid_body.swing, 0.0 if last else 1.0, delta / FADE)
-	solid_body.swing_every = 3 if _level > 2 and not far_helpers else 1
 
 
 ## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.

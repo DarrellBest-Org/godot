@@ -28,6 +28,15 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(scope="module")
+def man(body: Path) -> Path:
+    """One of 1.80 m and 80 kg. After `body`, which skips where MakeHuman's files are missing."""
+    out = body.parent / "man"
+    command = [sys.executable, str(CHARACTER / "build_body.py"), str(out), "--sex", "male", "--size", "512"]
+    subprocess.run([*command, "--measure", "stature=1.80", "weight=80"], check=True, capture_output=True, timeout=600)
+    return out
+
+
+@pytest.fixture(scope="module")
 def body(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A woman of 1.70 m and 62 kg, built twice."""
     out = tmp_path_factory.mktemp("bodies")
@@ -627,10 +636,26 @@ def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settin
     fade = found["fade"]
     assert fade["near"] == pytest.approx(fade["back"], abs=0.01) and fade["near"] > 2 and fade["levels"] > 1
     assert fade["far"] < 0.01 and fade["step"] < 1, "it goes evenly as somebody walks away, and comes back"
-    late = found["late"]
-    assert late["every"] == 3 and late["moved"] > 10, "or nothing would be left out"
-    assert late["mm"] < 0.5 and late["pixels"] < 0.2, "nobody sees that not every frame is worked out in full"
-    assert late["other"] < 0.1, "a body of another shape does not go on with the swing of the last one"
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_a_swing_depends_on_the_pose_alone(
+    sex: str, request: pytest.FixtureRequest, settings: Settings, tmp_path: Path
+) -> None:
+    """In every frame and after anything that came before, it is what a slow search of everything finds. Also for the
+    heaviest, lightest, tallest and shortest that the sliders make."""
+    one: Path = request.getfixturevalue("body" if sex == "female" else "man")
+    here = _project(settings, tmp_path, one)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(one)])["lines"]
+    beside = next(line for line in lines if line.startswith("BUILD BESIDE "))
+    alone = json.loads(beside[len("BUILD BESIDE ") :])["alone"]
+    print("ALONE", sex, alone)
+    assert set(alone) == {"contact", "trunk", "along", "jumps", "levels", "fades", "shapes"}
+    for what, found in alone.items():
+        assert found["moved"] > 10 and found["touches"] > 5, f"{what}: or there would be nothing to get wrong"
+        assert found["mm"] < 0.01, f"{what}: a hand is not where its pose puts it"
+    assert alone["trunk"]["places"] > 10, "the arm touches elsewhere, and another bone, without having moved itself"
 
 
 @pytest.mark.godot
