@@ -55,11 +55,31 @@ UNDER = 0.01  # the same for what is worn under it: further in, all that could s
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
 BACK, FORTH = -25.0, 30.0  # degrees that a hanging arm swings as somebody walks
-WALKS = (10.0, 20.0)  # degrees that it is off the chest then
+WALKS = 10.0  # degrees that it is off the chest then, at least
+# How the shoulder (collarbone) and the upper arm of a left side turn against the chest through a walk: axis times angle
+# in degrees, from how the body was built. Measured in the engine, for both sides of a slim and a broad person who walk
+# as recorded. The whole shoulder sinks and goes forward with the arm, and the arm twists.
+STRIDE = (
+    ((2.0, -9.0, -10.0), (-12.0, -19.0, -24.0)),
+    ((2.0, -7.0, -10.0), (4.0, -25.0, -25.0)),
+    ((2.0, -6.0, -9.0), (22.0, -14.0, -28.0)),
+    ((1.0, -1.0, -6.0), (7.0, 15.0, -26.0)),
+    ((2.0, -7.0, -2.0), (-17.0, -25.0, -21.0)),
+    ((1.0, -2.0, -2.0), (4.0, 7.0, -24.0)),
+)
+# The same for raised arms, with how the neck turns: the upper back straightens and the head stays level.
+LIFTED = {
+    "arm_level": ((1.0, 14.0, 4.0), (5.0, -1.0, 47.0), (5.0, 0.0, 0.0)),
+    "arm_up": ((1.0, 15.0, 10.0), (6.0, -9.0, 107.0), (11.0, 0.0, 0.0)),
+}
+ROUND = (20.0, 0.01, 0.03, 0.04)  # a sleeve's end: degrees and metres it is evened out over, how far in, and its fade
+OPENED = 0.005  # metres that it moves where it was folded: there its points are spread out again as well
+COLLAR = (0.03, 0.03)  # metres from the edge at the neck that is kept off it, and over which that ends
+OFF_NECK = 0.0025  # metres that it is kept off
 LEAST = 0.0015  # metres that a sleeve stays off the arm in it where the chest presses it
 DENT = 0.03  # metres over which it does so evenly
 REACH = 0.03  # metres around a point of the sleeve that the side of the chest gives way
-STRAIN = 0.5  # how much longer or shorter cloth may get when it is pressed flat
+STRAIN = 0.8  # how much longer or shorter cloth may get when it is pressed flat
 ROUNDS = 16  # in which sleeve and chest are moved apart
 COLOUR = (0.32, 0.36, 0.42)
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -344,6 +364,64 @@ def finish(pattern: patterns.Pattern, cloth: patterns.Cloth, hung: np.ndarray, b
     return Garment(*(np.concatenate(x) for x in (points, normals, uvs, faces, places)), len(triangles))
 
 
+def rounded(garment: Garment, body: Body) -> Garment:
+    """Opens the sharp folds in the ends of sleeves. A wide sleeve on a thin arm lays its slack into one fold, and
+    cloth as coarse as this makes a step of it, where a hem, folded double, makes a curve."""
+    total = garment.place.max() + 1
+    spots = np.zeros((total, 3))
+    spots[garment.place] = garment.points
+    faces = garment.place[garment.triangles]
+    sheet = np.unique(faces[: garment.sheet])
+    edge = np.unique(rim(faces[: garment.sheet]))
+    arms = [i for i, name in enumerate(body.names) if _of_arm(name)]
+    near = cKDTree(body.points).query(spots)[1]
+    held = body.weights[:, arms].sum(1)[near]
+    facing = build_body.normals(body.points, body.triangles)
+    links, moves = bending.links(spots, faces), np.zeros_like(spots)
+    wide, long, deep, fade = ROUND
+    for side, way in (("Left", 1.0), ("Right", -1.0)):
+        end = edge[(held[edge] > 0.5) & (way * spots[edge, 0] > 0.0)]
+        if len(end) < 8:
+            continue
+        centre = body.joint(side + "UpperArm")
+        axis = body.joint(side + "LowerArm") - centre
+        axis /= np.linalg.norm(axis)
+        away = cKDTree(spots[end]).query(spots)[0]
+        some = sheet[(away[sheet] < deep + fade + 2.0 * long) & (held[sheet] > 0.5)]
+        along = (spots[some] - centre) @ axis
+        off = spots[some] - centre - along[:, None] * axis
+        far = np.linalg.norm(off, axis=1)
+        off /= far[:, None]
+        # How far apart two points are around the arm, and along it.
+        around = np.degrees(np.arccos(np.clip(off @ off.T, -1.0, 1.0)))
+        from_end = away[some]
+        alike = np.exp(-0.5 * (around / wide) ** 2 - 0.5 * ((from_end[:, None] - from_end) / long) ** 2)
+        even = alike @ far / alike.sum(1)
+        moves[some] = ((even - far) * _ease((deep + fade - from_end) / fade))[:, None] * off
+        # No closer to the skin of the arm than it was, or than a hem is thick.
+        skin = np.flatnonzero((body.weights[:, arms].sum(1) > 0.5) & (way * body.points[:, 0] > 0.0))
+        tree = cKDTree(body.points[skin])
+        then, now = skin[tree.query(spots[some])[1]], skin[tree.query(spots[some] + moves[some])[1]]
+        was = ((spots[some] - body.points[then]) * facing[then]).sum(1)
+        over = ((spots[some] + moves[some] - body.points[now]) * facing[now]).sum(1)
+        lacks = np.maximum(np.minimum(was, 2.0 * HEM[0]) - over, 0.0)
+        moves[some] += lacks[:, None] * facing[now]
+        # Where the fold was, the points lie close together or even crossed: evened out around the arm as well.
+        moved = spots + moves
+        beside = (bending.spread(moved, links, spots, 2.0 * long) - moved)[some]
+        beside -= (beside * off).sum(1, keepdims=True) * off + (beside @ axis)[:, None] * axis
+        opened = bending.spread(np.linalg.norm(moves, axis=1, keepdims=True), links, spots, long)[some]
+        moves[some] += _ease(opened / OPENED) * _ease((deep + fade - from_end) / fade)[:, None] * beside
+        # The rows of the hem go with the cloth that they are behind.
+        others = np.setdiff1d(np.unique(faces), sheet)
+        others = others[away[others] < 0.03]
+        moves[others] = moves[some][cKDTree(spots[some]).query(spots[others])[1]]
+    turned = build_body.normals(spots + moves, faces) - build_body.normals(spots, faces)
+    normals = garment.normals + turned[garment.place]
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+    return replace(garment, points=garment.points + moves[garment.place], normals=normals)
+
+
 def follow(garment: Garment, body: Body) -> tuple[np.ndarray, dict[str, tuple[np.ndarray, np.ndarray]]]:
     """The garment's weights and shapes: those of the skin under it, evened out, as loose cloth has no fine detail."""
     spots = np.zeros((garment.place.max() + 1, 3))
@@ -488,6 +566,88 @@ def over_raised(
             part, before = here[garment.place, None], shapes[name][1]
             lit = part * (fresh - plain)[garment.place] + (1.0 - part) * (before + more[garment.place])
             shapes[name] = moves[garment.place], lit
+
+
+def off_neck(
+    garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body
+) -> Garment:
+    """Keeps a collar off the neck: in a walk, where the shoulders pull at it, by how the garment is made, and with
+    raised arms, where the neck bends back over it, by their shapes. Each side's shape does the half next to it."""
+    total = garment.place.max() + 1
+    spots, share = np.zeros((total, 3)), np.zeros((total, len(body.names)))
+    spots[garment.place], share[garment.place] = garment.points, weights
+    faces = garment.place[garment.triangles]
+    links = bending.links(spots, faces)
+    edge = np.unique(rim(garment.place[garment.triangles[: garment.sheet]]))
+    if not {"Neck", "LeftShoulder", "RightShoulder"} <= set(body.names):
+        return garment
+    neck = body.joint("Neck")
+    edge = edge[np.linalg.norm(spots[edge] - neck, axis=1) < 0.16]
+    if not len(edge):
+        return garment
+    here = _ease((sum(COLLAR) - cKDTree(spots[edge]).query(spots)[0]) / COLLAR[1])
+    places, weld = np.unique(body.points.round(6), axis=0, return_inverse=True)
+    skin = weld.reshape(-1)[body.triangles]
+    first = np.unique(weld.reshape(-1), return_index=True)[1]
+
+    def short(cloth: np.ndarray, flesh: np.ndarray, turns: dict[str, Rotation]) -> np.ndarray:
+        """What takes the collar off the neck in a pose, before it is posed."""
+        now, mixed = _posed(cloth, share, body, turns)
+        under = _posed(flesh, body.weights[first], body, turns)[0]
+        facing = build_body.normals(under, skin)
+        away, near = cKDTree(under).query(now, k=4)
+        out = facing[near].mean(1)
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+        over = ((now[:, None] - under[near]) * facing[near]).sum(2).mean(1)
+        lacks = np.where(away[:, 0] < 0.03, np.maximum(OFF_NECK - over, 0.0), 0.0) * here
+        return np.linalg.solve(mixed, (lacks[:, None] * out)[..., None])[..., 0]
+
+    def both(shoulder: Sequence[float], arm: Sequence[float]) -> dict[str, Rotation]:
+        turns = {}
+        for side, way in (("Left", 1.0), ("Right", -1.0)):
+            for bone, turn in (("Shoulder", shoulder), ("UpperArm", arm)):
+                turns[side + bone] = Rotation.from_rotvec(np.multiply(turn, [1.0, way, way]), degrees=True)
+        return turns
+
+    def moved(name: str) -> tuple[np.ndarray, np.ndarray]:
+        cloth, flesh = np.zeros_like(spots), np.zeros_like(places)
+        for side in ("left", "right"):
+            if f"{side}_{name}" in shapes:
+                cloth[garment.place] += shapes[f"{side}_{name}"][0]
+                flesh += body.shapes[f"{side}_{name}"][0][first]
+        return cloth, flesh
+
+    plain = build_body.normals(spots, faces)
+    always = np.zeros_like(spots)
+    down, down_skin = moved("arm_down")
+    for _ in range(ROUNDS):
+        pushes = [short(spots + always, places, {})]
+        pushes += [short(spots + always + 0.35 * down, places + 0.35 * down_skin, both(*one)) for one in STRIDE]
+        push = max(pushes, key=lambda one: float(np.linalg.norm(one, axis=1).max()))
+        if np.abs(push).max() < 1e-4:
+            break
+        always += bending.spread(push, links, spots, EVEN)
+    left = _ease(0.5 + spots[:, 0] / 0.08)
+    for name, (shoulder, arm, bow) in LIFTED.items():
+        if f"left_{name}" not in shapes or f"right_{name}" not in shapes:
+            continue
+        cloth, flesh = moved(name)
+        turns = {"Neck": Rotation.from_rotvec(bow, degrees=True)} | both(shoulder, arm)
+        more = np.zeros_like(spots)
+        for _ in range(ROUNDS):
+            push = short(spots + always + cloth + more, places + flesh, turns)
+            if np.abs(push).max() < 1e-4:
+                break
+            more += bending.spread(push, links, spots, EVEN)
+        for side, part in (("left", left), ("right", 1.0 - left)):
+            moves, turned = shapes[f"{side}_{name}"]
+            own = part[:, None] * more
+            new = build_body.normals(spots + always + own, faces) - build_body.normals(spots + always, faces)
+            new[np.abs(new).max(1) < 1e-2] = 0.0
+            shapes[f"{side}_{name}"] = moves + own[garment.place], turned + new[garment.place]
+    normals = garment.normals + (build_body.normals(spots + always, faces) - plain)[garment.place]
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+    return replace(garment, points=garment.points + always[garment.place], normals=normals)
 
 
 def along_seams(garment: Garment, faces: np.ndarray) -> np.ndarray:
@@ -655,31 +815,34 @@ def parted(
         layers = []
         for under in (body, outer):
             limb = under.weights[:, arm].sum(1)
-            layers.append((under, limb, under.triangles[(limb[under.triangles] > 0.6).all(1)]))
-        layers = [one for one in layers if len(one[2])]
-        touched = [_depth(spots[sleeve], under.points, own)[0] > 0.0 for under, _, own in layers]
+            own = under.triangles[(limb[under.triangles] > 0.6).all(1)]
+            used = np.unique(own)  # only these are moved
+            layers.append(
+                (under.points[used], under.shapes[name][0][used], under.weights[used], np.searchsorted(used, own))
+            )
+        layers = [one for one in layers if len(one[-1])]
+        touched = [_depth(spots[sleeve], points, own)[0] > 0.0 for points, _, _, own in layers]
         touched[0][:] = False  # out of an arm it has to come anyway
         least = hangs(body, side.capitalize())
         down = np.zeros_like(spots)
         down[garment.place] = shapes[name][0]
         always = np.zeros_like(spots)
-        walks = [max(one, least + one - WALKS[0]) for one in WALKS]
-        for off, there, last in ((walks, 0.3, False), ([least], _shown(least), True)):
+        upper = side.capitalize() + bend.bone
+        collarbone = side.capitalize() + "Shoulder"
+
+        def swung(off: float, arm: str = upper, way: float = way) -> list[dict[str, Rotation]]:
+            """An arm that swings so many degrees off the chest, the shoulder still."""
+            aside = Rotation.from_rotvec([0.0, 0.0, way * (bend.angle + off)], degrees=True)
+            return [{arm: Rotation.from_rotvec([-x, 0, 0], degrees=True) * aside} for x in np.linspace(BACK, FORTH, 6)]
+
+        walks = [_strides(side.capitalize(), *one, least) for one in STRIDE if collarbone in body.names]
+        walks += swung(max(WALKS, least))
+        for turns, there, last in ((walks, 0.35, False), (swung(least), _shown(least), True)):
             more = np.zeros_like(spots)
             for _ in range(ROUNDS):
                 cloth = spots + always + there * down + more
-                flesh = [(under.points + there * under.shapes[name][0], limb, own) for under, limb, own in layers]
-                step = _press(
-                    cloth,
-                    flesh,
-                    centre,
-                    [way * (bend.angle + one) for one in off],
-                    held,
-                    sleeve,
-                    chest,
-                    of_chest,
-                    touched,
-                )
+                flesh = [(points + there * down_, held_by, own) for points, down_, held_by, own in layers]
+                step = _press(cloth, share, flesh, body, turns, sleeve, chest, of_chest, touched)
                 if step is None:
                     break
                 # The sleeve point by point, the side in one broad dent that the next rounds make deep enough.
@@ -706,6 +869,19 @@ def parted(
     return replace(garment, points=garment.points + pressed[garment.place], normals=normals)
 
 
+def _strides(side: str, shoulder: Sequence[float], arm: Sequence[float], least: float) -> dict[str, Rotation]:
+    """A moment of a walk, one of ``STRIDE``, for a body whose arms come no closer than ``least`` degrees. Where that is
+    far, the arm lies so deep in the side of the chest that no cloth fits between them, and pressed for just that
+    angle it only crumples: then it is pressed for one that is further out."""
+    way = 1.0 if side == "Left" else -1.0
+    turn = Rotation.from_rotvec(np.multiply(arm, [1.0, way, way]), degrees=True)
+    further = Rotation.from_rotvec([0.0, 0.0, way * max(least - WALKS, 0.0)], degrees=True)
+    return {
+        side + "Shoulder": Rotation.from_rotvec(np.multiply(shoulder, [1.0, way, way]), degrees=True),
+        side + "UpperArm": further * turn,
+    }
+
+
 def calmed(moves: np.ndarray, spots: np.ndarray, faces: np.ndarray, links: csr_matrix) -> np.ndarray:
     """``moves`` evened out where they would crumple the cloth. Where a chest is broad, a sleeve between it and the arm
     is pushed both ways, and a little of it in the crease, where nobody sees it, is better than a crumpled hem."""
@@ -724,48 +900,74 @@ def calmed(moves: np.ndarray, spots: np.ndarray, faces: np.ndarray, links: csr_m
     return moves
 
 
+def _posed(
+    points: np.ndarray, weights: np.ndarray, body: Body, turns: dict[str, Rotation]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Where the engine puts points when some bones are turned, each about its joint and in the space of the body, and
+    how it turns what is there. Bones further out go with them: ``turns`` has the inner ones first."""
+    done: list[tuple[str, Rotation, np.ndarray]] = []
+    for bone, turn in turns.items():
+        at = body.joint(bone)
+        to = at
+        for other, way, off in done:
+            if _carries(other, bone):
+                to = way.apply(at) + off
+        done.append((bone, turn, to - turn.apply(at)))
+    matrices = np.tile(np.eye(3, 4), (len(body.names), 1, 1))
+    for i, name in enumerate(body.names):
+        for bone, turn, off in done:  # the last that carries it counts
+            if bone == name or _carries(bone, name):
+                matrices[i] = np.column_stack([turn.as_matrix(), off])
+    mixed = (weights @ matrices.reshape(-1, 12)).reshape(-1, 3, 4)
+    return np.einsum("nij,nj->ni", mixed[:, :, :3], points) + mixed[:, :, 3], mixed[:, :, :3]
+
+
+def _carries(bone: str, other: str) -> bool:
+    """Whether ``other`` hangs on ``bone``, of those that are turned here."""
+    if bone == "Neck":
+        return other in ("Neck", "Head")
+    side = "Left" if bone.startswith("Left") else "Right"
+    return other.startswith(side) and (_of_arm(other) or (other == side + "Shoulder" == bone))
+
+
 def _press(
-    built: np.ndarray, flesh: list[tuple[np.ndarray, np.ndarray, np.ndarray]], centre: np.ndarray, angles: list[float],
-    held: np.ndarray, sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray, near: list[np.ndarray],
+    built: np.ndarray, share: np.ndarray, flesh: list[tuple[np.ndarray, np.ndarray, np.ndarray]], body: Body,
+    poses: list[dict[str, Rotation]], sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray,
+    near: list[np.ndarray],
 ) -> np.ndarray | None:  # fmt: skip
     """How each point has to move, before the arm is turned, for the sleeve to come out of the chest. None if it is.
-    ``flesh``: what is in the sleeve, each with how much it turns with the arm and its triangles,
+    ``share``: the weights of the cloth. ``flesh``: what is in the sleeve, its points, their weights, and its triangles,
     and ``near`` which points of the sleeve it does not push."""
     most, by = np.zeros(len(built)), np.zeros_like(built)
-    for angle in angles:
-        for swing in np.linspace(BACK, FORTH, 6):
-            turn = Rotation.from_rotvec([np.radians(-swing), 0.0, 0.0]) * Rotation.from_rotvec(
-                [0, 0, np.radians(angle)]
-            )
-            mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))
-            cloth = np.einsum("nij,nj->ni", mixed, built - centre) + centre
-            inner = np.flatnonzero(sleeve)
-            deep, out = _depth(cloth[inner], cloth, of_chest)
-            room = np.full(len(inner), np.inf)
-            for layer, (points, limb, own) in enumerate(flesh):
-                skin = points + limb[:, None] * (turn.apply(points - centre) + centre - points)
-                through, off = _depth(cloth[inner], skin, own)
-                left = np.where(through > 0.0, -through, _above(cloth[inner], skin, own)) - LEAST
-                # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
-                # Not where it seemed to lie in an undershirt from the start, as at the end of its sleeve: a bump.
-                comes = (through > 0.0) & ~near[layer]
-                _more(most, by, inner, np.where(comes, -left, 0.0), off, mixed)
-                room = np.minimum(room, left)
-            sunk = deep > 5e-4
-            if not sunk.any():
-                continue
-            gives = np.minimum(0.5 * deep, np.clip(room, 0.0, None))
-            _more(most, by, inner, gives, out, mixed)
-            # What the sleeve does not give, the side does, around each point that is still in it.
-            beside = np.flatnonzero(chest)
-            tree = cKDTree(cloth[inner[sunk]] + deep[sunk, None] * out[sunk])
-            away, close = tree.query(cloth[beside], k=min(4, sunk.sum()))
-            away, close = away.reshape(len(beside), -1), close.reshape(len(beside), -1)
-            press = ((deep - gives)[sunk][close] * _ease((REACH - away) / (0.5 * REACH))).max(1)
-            # All of it one way: one that follows each fold of the cloth would crumple it.
-            into = -(out[sunk] * deep[sunk, None]).sum(0)
-            into = np.broadcast_to(into / max(np.linalg.norm(into), 1e-9), (len(beside), 3))
-            _more(most, by, beside, press, into, mixed)
+    for turns in poses:
+        cloth, mixed = _posed(built, share, body, turns)
+        inner = np.flatnonzero(sleeve)
+        deep, out = _depth(cloth[inner], cloth, of_chest)
+        room = np.full(len(inner), np.inf)
+        for layer, (points, weights, own) in enumerate(flesh):
+            skin = _posed(points, weights, body, turns)[0]
+            through, off = _depth(cloth[inner], skin, own)
+            left = np.where(through > 0.0, -through, _above(cloth[inner], skin, own)) - LEAST
+            # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
+            # Not where it seemed to lie in an undershirt from the start, as at the end of its sleeve: a bump.
+            comes = (through > 0.0) & ~near[layer]
+            _more(most, by, inner, np.where(comes, -left, 0.0), off, mixed)
+            room = np.minimum(room, left)
+        sunk = deep > 5e-4
+        if not sunk.any():
+            continue
+        gives = np.minimum(0.5 * deep, np.clip(room, 0.0, None))
+        _more(most, by, inner, gives, out, mixed)
+        # What the sleeve does not give, the side does, around each point that is still in it.
+        beside = np.flatnonzero(chest)
+        tree = cKDTree(cloth[inner[sunk]] + deep[sunk, None] * out[sunk])
+        away, close = tree.query(cloth[beside], k=min(4, sunk.sum()))
+        away, close = away.reshape(len(beside), -1), close.reshape(len(beside), -1)
+        press = ((deep - gives)[sunk][close] * _ease((REACH - away) / (0.5 * REACH))).max(1)
+        # All of it one way: one that follows each fold of the cloth would crumple it.
+        into = -(out[sunk] * deep[sunk, None]).sum(0)
+        into = np.broadcast_to(into / max(np.linalg.norm(into), 1e-9), (len(beside), 3))
+        _more(most, by, beside, press, into, mixed)
     return by if most.max() >= 5e-4 else None
 
 
@@ -979,7 +1181,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     pattern = patterns.load(name, measured(body))
     cloth, hung = sew(pattern, body, [read(folder, worn) for worn in over], spacing)
     sheet = stitches.lay(pattern)
-    garment = finish(pattern, cloth, hung, body, sheet.uvs(cloth))
+    garment = rounded(finish(pattern, cloth, hung, body, sheet.uvs(cloth)), body)
     Image.fromarray(stitches.draw(pattern, sheet)).save(folder / f"{part}_stitches.png")
     body.info.setdefault("sewn", {})[part] = round(sheet.size, 6)  # metres that the map of its stitches is wide
     weights, shapes = follow(garment, body)
@@ -989,6 +1191,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     loose = garment  # says what it covers: pressed in, it may lie under what is worn below it
     garment = parted(garment, weights, shapes, body, outer)
     over_raised(garment, weights, shapes, body, outer)
+    garment = off_neck(garment, weights, shapes, body)
     lap(pattern, cloth, garment, weights, shapes, outer)
     vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)

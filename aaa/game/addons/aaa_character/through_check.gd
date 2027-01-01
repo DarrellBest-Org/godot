@@ -6,6 +6,14 @@ extends SceneTree
 
 ## Name, what the left and right arm turn forward and then up to the side from how they hang, in degrees.
 const POSES := [["hangs", 0, 0], ["level", 0, 90], ["halfway", 0, 45], ["up", 0, 150], ["front", 90, 0], ["front_up", 150, 0], ["oblique", 50, 60], ["behind", -35, 10]]
+## Moments of a walk, where held poses say too little: the whole shoulder sinks and goes forward with the arm, which twists.
+## Name, and how the left collarbone and upper arm turn against the chest from how the body was built: axis times angle, in
+## degrees. Measured in recorded walks; `STRIDE` in `blender/character/sew.py` has the same.
+const STEPS := [
+	["step_back", Vector3(2, -9, -10), Vector3(-12, -19, -24)], ["step_mid", Vector3(2, -7, -10), Vector3(4, -25, -25)],
+	["step_front", Vector3(2, -6, -9), Vector3(22, -14, -28)], ["step_out", Vector3(1, -1, -6), Vector3(7, 15, -26)],
+	["step_far", Vector3(2, -7, -2), Vector3(-17, -25, -21)], ["step_high", Vector3(1, -2, -2), Vector3(4, 7, -24)],
+]
 
 
 func _initialize() -> void:
@@ -47,10 +55,13 @@ func _run() -> void:
 	rig.skeleton_updated.connect(func() -> void:  # the helpers have been at it; afterwards their work is taken back
 		for what: String in both:
 			now[what] = _posed(both[what], rig))
-	for pose: Array in POSES:
+	for pose: Array in POSES + STEPS:
 		for frame in 30:  # held for half a second, until the helpers have come to rest
 			for side: String in ["Left", "Right"]:
-				_point(rig, side, pose[1], pose[2])
+				if pose[1] is Vector3:
+					_step(rig, side, pose[1], pose[2])
+				else:
+					_point(rig, side, pose[1], pose[2])
 			rig.advance(1.0 / 60.0)
 			await process_frame
 		poses[pose[0]] = now.duplicate()
@@ -69,6 +80,19 @@ func _point(rig: Skeleton3D, side: String, ahead: float, aside: float) -> void:
 	var to := Vector3.DOWN.rotated(Vector3.BACK, out).rotated(Vector3.LEFT, deg_to_rad(ahead))
 	var above := rig.get_bone_global_rest(rig.get_bone_parent(arm)).basis.get_rotation_quaternion()
 	rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(along, to) * rest.basis.get_rotation_quaternion())
+
+
+func _step(rig: Skeleton3D, side: String, collarbone: Vector3, upper: Vector3) -> void:
+	var above := Quaternion.IDENTITY
+	for part: Array in [["Shoulder", collarbone], ["UpperArm", upper]]:
+		var turn: Vector3 = part[1] * (Vector3.ONE if side == "Left" else Vector3(1, -1, -1)) * (PI / 180.0)
+		var bone := rig.find_bone(side + part[0])
+		var rest := rig.get_bone_global_rest(bone).basis.get_rotation_quaternion()
+		if part[0] == "Shoulder":
+			above = rig.get_bone_global_rest(rig.get_bone_parent(bone)).basis.get_rotation_quaternion()
+		var to := Quaternion(turn.normalized(), turn.length()) * rest
+		rig.set_bone_pose_rotation(bone, above.inverse() * to)
+		above = to
 
 
 ## What the engine skins a mesh with in the pose of now: a matrix for each bind (rows of 4), and how much of each blend shape.

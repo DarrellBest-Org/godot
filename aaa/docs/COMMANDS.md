@@ -2190,10 +2190,11 @@ measurements, so one file fits everybody:
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
 Sleeves and the side of the chest are pressed flat against each other where a hanging arm swings from 25 degrees back to 30
-forward, and raised arms take that out again. How far off the chest an arm hangs is worked out for each body: a broad one
+forward and in moments of recorded walks, where the shoulder sinks and the arm twists as well. Raised arms take that out
+again. The collar is kept 2.5 mm off the neck in those walks and with the arms up, when the neck bends back over it. How far off the chest an arm hangs is worked out for each body: a broad one
 holds it further out.
 
-Whether a garment goes through the body, in eight poses of the arms as the engine draws them:
+Whether a garment goes through the body, in eight poses of the arms and six moments of a walk, as the engine draws them:
 
 ```bash
 godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body dir> t_shirt <out dir>

@@ -11,6 +11,7 @@ pytest.importorskip("scipy")
 sys.path.insert(0, str(Path(__file__).parents[1] / "blender" / "character"))
 import build_body
 import drape
+import pierced
 import sew
 
 
@@ -383,3 +384,84 @@ def test_cloth_that_is_pushed_both_ways_does_not_crumple() -> None:
     assert longest(moves) > 2.5 and longest(out) < 1.0 + sew.STRAIN + 0.01
     gentle = 0.004 * np.exp(-(((flat - 0.1) / 0.03) ** 2).sum(1))[:, None] * np.array([0.0, 0.0, 1.0])
     assert np.array_equal(sew.calmed(gentle, spots, faces, bending.links(spots, faces)), gentle), "a soft dent stays"
+
+
+def test_an_arm_goes_with_the_shoulder_that_it_hangs_on() -> None:
+    from scipy.spatial.transform import Rotation
+
+    names = ["UpperChest", "LeftShoulder", "LeftUpperArm", "LeftHand", "RightHand"]
+    points = np.array([[0.5, 1.4, 0.0], [0.5, 1.4, 0.0], [0.5, 1.4, 0.0], [0.5, 1.4, 0.0]])
+    rests, none = np.tile(np.eye(4), (5, 1, 1)), np.zeros((0, 3))
+    rests[1, :3, 3], rests[2, :3, 3] = [0.0, 1.4, 0.0], [0.2, 1.4, 0.0]
+    body = sew.Body(none, none, none, names, rests, {}, {}, 0)
+    weights = np.eye(5)[[3, 1, 4, 0]]
+    weights[3] = [0.5, 0.0, 0.5, 0.0, 0.0]
+    lifts = Rotation.from_rotvec([0.0, 0.0, 90.0], degrees=True)
+    turns = {"LeftShoulder": lifts, "LeftUpperArm": Rotation.identity()}
+    at, mixed = sew._posed(points, weights, body, turns)
+    assert at[0] == pytest.approx([0.3, 1.6, 0.0]), "the joint went up with the collarbone, the arm kept its way"
+    assert at[1] == pytest.approx([0.0, 1.9, 0.0])
+    assert at[2] == pytest.approx(points[2]), "the other side stays"
+    assert at[3] == pytest.approx([0.4, 1.5, 0.0]), "half of both"
+    assert mixed[1] == pytest.approx(lifts.as_matrix())
+
+
+def _around(radius: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A tube along y with that radius at each angle, and its triangles, facing out."""
+    count, rows = len(radius), len(high)
+    turn = np.arange(count) * 2.0 * np.pi / count
+    ring = np.stack([radius * np.sin(turn), 0.0 * turn, radius * np.cos(turn)], 1)
+    points = (ring[None] + high[:, None, None] * np.array([0.0, 1.0, 0.0])).reshape(-1, 3)
+    row, column = (x.ravel() for x in np.mgrid[: rows - 1, :count])
+    a, b = row * count + column, row * count + (column + 1) % count
+    return points, np.concatenate([np.stack([a, b, a + count], 1), np.stack([b, b + count, a + count], 1)])
+
+
+def test_a_collar_stays_off_a_neck_that_bends_back_over_it() -> None:
+    from scipy.spatial.transform import Rotation
+
+    neck, neck_faces = _around(np.full(48, 0.05), np.linspace(1.42, 1.62, 41))
+    collar, faces = _around(np.full(48, 0.053), np.linspace(1.45, 1.53, 17))
+    names = ["UpperChest", "Neck", "LeftShoulder", "LeftUpperArm", "RightShoulder", "RightUpperArm"]
+    still, none = np.zeros_like(neck), np.zeros_like(collar)
+    rests = np.tile(np.eye(4), (6, 1, 1))
+    rests[:, :3, 3] = [[0, 1.3, 0], [0, 1.46, 0], [0.02, 1.4, 0], [0.2, 1.4, 0], [-0.02, 1.4, 0], [-0.2, 1.4, 0]]
+    held = np.clip((neck[:, 1] - 1.45) / 0.03, 0.0, 1.0)
+    weights = np.stack([1.0 - held, held, *(0.0 * held,) * 4], 1)
+    shapes = {f"{side}_{name}": (still, still) for side in ("left", "right") for name in (*sew.LIFTED, "arm_down")}
+    body = sew.Body(neck, neck_faces, weights, names, rests, shapes, {}, len(neck))
+    own = {name: (none, none) for name in shapes}
+    share = np.eye(6)[np.zeros(len(collar), int)]  # it goes with the chest alone
+    lit, own_place = build_body.normals(collar, faces), np.arange(len(collar))
+    garment = sew.Garment(collar, lit, collar[:, :2], faces, own_place, len(faces))
+
+    def nearest(moves: np.ndarray, bow: tuple[float, float, float]) -> float:
+        under = sew._posed(neck, weights, body, {"Neck": Rotation.from_rotvec(bow, degrees=True)})[0]
+        out = np.where(pierced.winding(garment.points + moves, under, neck_faces) > 0.5, -1.0, 1.0)
+        return float((out * pierced.distance(garment.points + moves, under, neck_faces)).min())
+
+    bow = sew.LIFTED["arm_up"][2]
+    assert nearest(none, bow) < -0.002, "else this shows nothing"
+    garment = sew.off_neck(garment, share, own, body)
+    assert np.abs(garment.points - collar).max() < 1e-3, "at rest it was far enough"
+    assert nearest(own["left_arm_up"][0] + own["right_arm_up"][0], bow) > 0.5 * sew.OFF_NECK
+
+
+def test_a_sharp_fold_in_the_end_of_a_sleeve_opens() -> None:
+    turn = np.arange(72) * 5.0
+    slack = np.where((turn > 90.0) & (turn < 150.0), 0.075, 0.046)  # 3 cm within 5 degrees
+    sleeve, faces = _around(slack, np.linspace(-0.25, -0.02, 24))
+    arm, arm_faces = _around(np.full(72, 0.04), np.linspace(-0.4, 0.0, 41))
+    at = np.array([0.2, 1.4, 0.0])
+    names = ["UpperChest", "LeftUpperArm", "LeftLowerArm", "RightUpperArm", "RightLowerArm"]
+    rests = np.tile(np.eye(4), (5, 1, 1))
+    rests[1, :3, 3], rests[2, :3, 3], rests[3, :3, 3], rests[4, :3, 3] = at, at - [0, 0.28, 0], -at, -at - [0, 0.28, 0]
+    body = sew.Body(arm + at, arm_faces, np.eye(5)[np.ones(len(arm), int)], names, rests, {}, {}, len(arm))
+    lit, own_place = build_body.normals(sleeve, faces), np.arange(len(sleeve))
+    garment = sew.Garment(sleeve + at, lit, sleeve[:, :2], faces, own_place, len(faces))
+    done = sew.rounded(garment, body).points - at
+    far = np.hypot(done[:, 0], done[:, 2]).reshape(24, 72)
+    steps = np.abs(np.diff(far, axis=1, append=far[:, :1])).max(1)
+    assert steps[0] < 0.008 and steps[-1] < 0.008, steps
+    assert far.min() > 0.04 + sew.HEM[0], "off the arm"
+    assert done[12 * 72 : 13 * 72] == pytest.approx(sleeve[12 * 72 : 13 * 72]), "between its ends it stays"
