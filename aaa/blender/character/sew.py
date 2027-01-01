@@ -954,14 +954,20 @@ def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float, gap
     edges = np.unique(rim(garment.place[garment.triangles][: garment.sheet]))
     spots = np.zeros((garment.place.max() + 1, 3))
     spots[garment.place] = garment.points
+    arms = [i for i, name in enumerate(body.names) if _of_arm(name)]
+    limb, sleeve = body.weights[:, arms].sum(1) > 0.5, weights[:, arms].sum(1) > 0.5
+    # The side of the chest may lie nearer to the underside of a sleeve, which faces it, than to the cloth over it.
     away, near = cKDTree(garment.points).query(body.points)
+    for whom, some in ((limb, np.flatnonzero(sleeve)), (~limb, np.flatnonzero(~sleeve))):
+        if len(some) and whom.any():
+            away[whom], own = cKDTree(garment.points[some]).query(body.points[whom])
+            near[whom] = some[own]
     under = ((garment.points[near] - body.points) * garment.normals[near]).sum(1) > 0.0
     # In the fold of an armpit cloth lies on what is under it, or a little in it. An island left there would show.
     under = (under & (away < 0.15)) | (away < SNUG)
-    arms = [i for i, name in enumerate(body.names) if _of_arm(name)]
     held = np.zeros(len(spots))
     held[garment.place] = weights[:, arms].sum(1)
-    sleeves, limb = held[edges] > 0.5, body.weights[:, arms].sum(1) > 0.5
+    sleeves = held[edges] > 0.5
     for some, whom, wide in ((edges[~sleeves], slice(None), EDGE), (edges[sleeves], limb, gapes)):
         if len(some):
             under[whom] &= cKDTree(spots[some]).query(body.points[whom])[0] > wide

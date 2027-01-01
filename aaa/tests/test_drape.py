@@ -180,6 +180,21 @@ def test_nothing_shows_in_the_fold_of_an_armpit() -> None:
     assert not hidden[limb > 0.5].any(), "the arm shows in the end of the sleeve"
 
 
+def test_a_chest_near_the_underside_of_a_sleeve_is_still_covered() -> None:
+    flat, faces = _sheet(41, 0.01)
+    skin = np.column_stack([flat[:, 0] - 0.2, flat[:, 1] + 1.2, np.zeros(len(flat))])
+    count, out = len(skin), np.array([0.0, 0.0, 1.0])
+    # Its own cloth is 30 mm over it. A fold of the sleeve is nearer, 25 mm the other way, with its back to it.
+    points = np.concatenate([skin + 0.03 * out, skin - 0.025 * out])
+    triangles = np.concatenate([faces, faces + count])
+    normals = np.tile(out, (2 * count, 1))
+    cloth = sew.Garment(points, normals, points[:, :2], triangles, np.arange(2 * count), len(triangles))
+    held = np.repeat([[1.0, 0.0], [0.0, 1.0]], count, axis=0)
+    chest = SimpleNamespace(points=skin, weights=held[:count], names=["Chest", "LeftUpperArm"])
+    hidden = sew.covered(cloth, held, chest, chest=0.0)  # type: ignore[arg-type]
+    assert hidden[(np.abs(flat - 0.2) < 0.15).all(1)].all()
+
+
 def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:
     import bending
     from scipy.spatial.transform import Rotation
