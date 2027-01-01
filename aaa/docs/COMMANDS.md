@@ -2128,6 +2128,10 @@ Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they
 `bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
 an engine without that class the joints bend as before.
 
+A raised arm lifts the breast (`chest.py`): the chest muscle under it is drawn up with the arm, the breast rides half of the
+way and keeps its form, and the skin around it shares the stretch. That is in the shapes of the raised arms, and clothes
+sewn by `sew.py` go along. How far a breast rises was not found measured; half of the way is an estimate.
+
 Before those, five modifiers change what an animation left undone, by what was measured in people. `AaaBody` has one of each; `active = false` turns it off:
 
 | | What it does |
