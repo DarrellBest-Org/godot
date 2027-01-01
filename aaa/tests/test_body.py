@@ -597,7 +597,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
         assert moved[f"side 10 {side}"][0] == pytest.approx(-2.3, abs=0.3), "hanging arms let the shoulders down"
-    assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
+    assert max(one[2] for one in moved.values()) < 0.1, "the arms point where the pose points them"
     rolls = report["pelvis"]
     assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"
     assert rolls["one 40"][0] == pytest.approx(7.2, abs=0.5) and rolls["one 80"][0] == pytest.approx(14.4, abs=0.5), (
