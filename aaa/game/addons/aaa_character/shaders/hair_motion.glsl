@@ -42,6 +42,7 @@ const float RECOIL = 0.9;
 const float GRAZE = 0.004;  // metres that hair may be combed into the skin: the points that stand for it are no more exact
 const float BULGE = 0.002;  // metres that skin and cloth rise over the points that stand for them, at most: hair ends no closer
 const float EAR = 0.007;  // and the folds of an ear: for hair that swings over it from elsewhere
+const float LIFTED = 0.01;  // metres from where it was combed in an ear at which hair is out of it
 const float BESIDE = 0.014;  // metres that such a point stands for around it
 const float DEEP = 0.012;  // metres that it may be combed into the head
 const float FAST = 5.0;  // metres a second past the head that hair moves at most
@@ -551,7 +552,23 @@ void main() {
 	if (of_head) {
 		// What has hardly left its place beside the head is where it was combed.
 		vec3 combed_here = mat3(frame.hair) * laid[i].xyz;
-		places[i].xyz = mix(combed_here, places[i].xyz, smoothstep(0.001, 0.004, distance(places[i].xyz, combed_here)));
+		if (gone < LIFTED && samples[closest(combed_here, 1.0, nearest[i])[0]].normal.w > 1.5) {
+			// Out of an ear it goes straight away from the head first: guides.py keeps that way free. To a side are folds.
+			vec3 lifted = combed_here + normalize(combed_here) * gone;
+			places[i].xyz = mix(lifted, places[i].xyz, smoothstep(0.6 * LIFTED, LIFTED, gone));
+		} else {
+			places[i].xyz = mix(combed_here, places[i].xyz, smoothstep(0.001, 0.004, distance(places[i].xyz, combed_here)));
+		}
+		// Unless the neck has turned in there since.
+		uvec4 beside = closest(places[i].xyz, 1.0, nearest[i]);
+		for (int k = 0; k < TOUCH; k++) {
+			Sample other = samples[beside[k]];
+			vec3 from = places[i].xyz - other.place.xyz;
+			float above = dot(from, other.normal.xyz);
+			if (other.normal.w < 0.5 && above < BULGE && above > -DEEP && length(from - above * other.normal.xyz) < BESIDE) {
+				places[i].xyz += other.normal.xyz * (BULGE - above) * loose;
+			}
+		}
 		return;
 	}
 	// In a corner, as where a collar stands on a neck, the closest is only one side of it. And where the skin of the head

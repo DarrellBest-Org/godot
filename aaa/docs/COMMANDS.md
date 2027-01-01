@@ -1867,6 +1867,7 @@ The parts also work alone, on any mesh:
   under an `AaaHair`; `AaaBody.put_on_head` does it by itself (`body.hair_motion`). About 200 guide hairs are moved on
   the graphics card and each strand goes with the three nearest; a plait goes by its own line. `guides.py <head dir>`
   picks them into `scalp.guides` beside `scalp.hair` (build_head.py runs it; hair without that file stays still).
+  None of their loose points is in the skin of `head.glb`, ears included: what would be is moved out (`outside.py`).
   `body` lists the meshes it slides over. `wind` in metres a second and `gusts`; `stiffness`, `cling` (locks that stay
   together), `damping`, `friction`. `settle()` after a cut in a film, `refresh()` after a change of clothes (`AaaBody`
   calls it). From `seldom` metres on it moves in every second frame, from 1.8 times that in every third. Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
@@ -1875,6 +1876,14 @@ The parts also work alone, on any mesh:
   motion. Another `groom` brings its own guides. They name the groom file that they are of (its MD5), and every number
   is looked over before any is used: hair without guides, with those of another groom, damaged ones or ones from before this
   (`AHG1`; `guides.py` makes them anew) hangs as combed, and it says why. Check: `tests/test_hair_motion.py`.
+  - **Count what is inside the body.** `godot --path game --script res://addons/aaa_character/hair_count.gd -- <body> <head>
+    <poses> <out> [<garment>:<slot> ...]` plays recorded poses and writes down where guides and skin were in every frame;
+    it needs a graphics card. `hair_count.py <out> [<processes>]` then counts every loose guide point that is inside head,
+    neck or trunk, against the full mesh as it is drawn: raw counts, how deep, and which points. Nothing is left out, also
+    not what was combed in. Exits with 1 if there is any. Check: `tests/test_hair_count.py`.
+  - **Do its points stand for the whole head?** `godot --headless --path game --script
+    res://addons/aaa_character/hair_stands_check.gd -- <head.glb>` says how far ears and nose stick out over them. Loose
+    hair stays 7 mm off them, so that has to be less.
 - **Nobody has to wait for somebody who comes.** `var kit := AaaBody.prepare(folder, ["suit"])` reads a body and its clothes on another
   thread; hold on to it, and once `kit.done`, `AaaBody.from(folder)` and `wear` are quick. `body.bring_head(folder)` does as
   `put_on_head`, but gets the head and its hair ready first and says `head_brought(worked)`; until then the old head stays, and

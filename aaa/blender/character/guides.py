@@ -21,6 +21,7 @@ from pathlib import Path
 
 import groom
 import numpy as np
+import outside
 from scipy.spatial import cKDTree
 
 GUIDES = 192
@@ -31,6 +32,8 @@ ON_SCALP = 0.012  # metres off the scalp up to which hair lies on it
 FREE = 0.02  # metres further along at which it hangs free
 LIES = 0.06  # metres from the root up to which loose hair is held by what lies on it
 TIED = 0.45  # of the width of the roots: hair that all runs through so narrow a place is tied there
+OFF_SKIN = 0.0003  # metres off the skin that a guide is put where it would go through it
+THROUGH = 0.005  # metres in it at which it is not on its way past the skin but through the head
 BAND = 0.02  # metres from a band within which a lock counts as going through it
 
 Tie = tuple[np.ndarray, float]  # where hair is tied, and the size of the bun there, 0 for none: centimetres
@@ -121,10 +124,15 @@ def _tie(guides: np.ndarray) -> tuple[np.ndarray, float] | None:
 
 
 def pick(
-    points: np.ndarray, normals: np.ndarray, count: int = GUIDES, seed: int = 1, tied: Tie | None = None
+    points: np.ndarray,
+    normals: np.ndarray,
+    count: int = GUIDES,
+    seed: int = 1,
+    tied: Tie | None = None,
+    skin: outside.Skin | None = None,
 ) -> Guides:
     """``points`` (strands, k, 3) in metres and the normals of the skin at their roots. ``tied`` says where the hair is
-    tied; without it that is looked for, which finds a tail and no bun."""
+    tied; without it that is looked for, which finds a tail and no bun. The ``skin`` of the head is not gone through."""
     if not len(points):
         raise ValueError("hair without a strand has no guides")
     rng = np.random.default_rng(seed)
@@ -135,6 +143,12 @@ def pick(
     used = np.unique(lock)
     middles = np.stack([lines[lock == k].mean(0) for k in used])
     guides = _even(middles, POINTS)
+    if skin is not None:
+        # Half of a lock may fall to each side of the neck: its middle goes through, and no hair does.
+        deep = skin.above(guides.reshape(-1, 3))[0].reshape(len(guides), -1).min(1) < -THROUGH
+        for k in np.flatnonzero(deep):
+            own = lines[lock == used[k]]
+            guides[k] = own[np.linalg.norm(own - middles[k], axis=2).sum(1).argmin()]
     looks = guides[:, np.linspace(0, POINTS - 1, LOOKS).round().astype(int)].reshape(len(guides), -1)
     apart, which = np.empty((len(points), 4)), np.empty((len(points), 4), int)
     tree = cKDTree(looks)
@@ -187,18 +201,26 @@ def along_plaits(hair: groom.Strands) -> Guides:
     return Guides(lines, held, shares, runs)
 
 
-def make(path: Path, hair: groom.Strands | None = None) -> Guides:
+def make(path: Path, hair: groom.Strands | None = None, skin: outside.Skin | None = None) -> Guides:
     """Writes the guides of a groom beside it. Only from ``hair`` as it was grown is it known how plaits run and
-    where a bun is."""
+    where a bun is. With so few points they cut corners, and would through an ear: not through the ``skin`` of the head
+    (in metres), if that is given."""
     if hair is not None and hair.follows is not None:
         guides = along_plaits(hair)
     else:
         points, normals, *_ = groom.read(path)
-        guides = pick(points, normals, tied=None if hair is None else hair.tie)
+        guides = pick(points, normals, tied=None if hair is None else hair.tie, skin=skin)
+    if skin is not None:
+        guides.points = outside.bring(guides.points, skin, OFF_SKIN)
+        loose = guides.held < 1.0
+        guides.points[loose] = outside.open_up(guides.points[loose], skin, OFF_SKIN)
     write(path.with_suffix(".guides"), guides, path)
     return guides
 
 
 if __name__ == "__main__":
-    made = make(Path(sys.argv[1]) / "scalp.hair")
+    folder = Path(sys.argv[1])
+    made = make(
+        folder / "scalp.hair", skin=outside.of_head(folder / "head.glb") if (folder / "head.glb").exists() else None
+    )
     print({"guides": len(made.points), "free": round(float((made.held == 0.0).mean()), 3)})

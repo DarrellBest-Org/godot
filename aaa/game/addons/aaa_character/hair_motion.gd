@@ -13,6 +13,9 @@ const SPACING := 0.014  # metres between the points that stand for the skin
 const AROUND := 0.014  # metres around a point of the head in which it stands for what sticks out furthest: an ear has finer folds
 const FOLDED := 0.003  # metres that it sticks out there for the skin to count as folded
 const RAISED := 0.008  # and how far it is raised for that at most
+const STICKS := 0.004  # metres that folded skin may stick out over the points for it: loose hair stays 7 mm off those
+const PATCH := 0.003  # metres: one place in so much of it is looked at for that
+const EXTRA := 48  # more points for that, at most
 const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that skin and clothes have to stay as they are before they are gone over again
 const SETTLES := 12  # tenths of a second that it hangs before it is first seen
@@ -500,7 +503,11 @@ static func _sift(search: Search) -> void:
 				if built_at_rest:  # as it nearly always is: most of the vertices need no more than this
 					var there := rest * place
 					cell = Vector3i((there / SPACING).floor())
-					if mine.has(cell) or not near.has_point(there):
+					if not near.has_point(there):
+						continue
+					if own > 0.0:
+						folds.append(there)
+					if mine.has(cell):
 						continue
 				var normal := normals[v]
 				var four := [[0.0, 0], [0.0, 0], [0.0, 0], [0.0, 0]]
@@ -528,7 +535,7 @@ static func _sift(search: Search) -> void:
 					normal = (rest.basis * normal).normalized()
 				if not near.has_point(place):
 					continue
-				if own > 0.0:
+				if own > 0.0 and not built_at_rest:
 					folds.append(place)
 				cell = Vector3i((place / SPACING).floor())
 				mine[cell] = true
@@ -538,6 +545,10 @@ static func _sift(search: Search) -> void:
 				cells[cell] = [place, normal, four, own]
 	_raise(cells, folds)
 	var kept := cells.keys().filter(func(cell: Vector3i) -> bool: return not _covered(cells, cell, cells[cell]))
+	for one in _sticking_out(kept.map(func(cell: Vector3i) -> Array: return cells[cell]), folds):
+		var extra := Vector3i(kept.size(), 1 << 20, 0)  # a cell of its own, far from all
+		cells[extra] = one
+		kept.append(extra)
 	var at := PackedVector3Array(kept.map(func(cell: Vector3i) -> Vector3: return cells[cell][0]))
 	var out := StreamPeerBuffer.new()
 	for i in together(at):
@@ -564,6 +575,7 @@ static func _raise(cells: Dictionary, folds: PackedVector3Array) -> void:
 			beside[cell] = PackedVector3Array()
 		beside[cell].append(place)
 		middle += place / folds.size()
+	var folded: Array[Vector3] = []
 	for one: Array in cells.values():
 		if one[3] <= 0.0:
 			continue
@@ -577,12 +589,91 @@ static func _raise(cells: Dictionary, folds: PackedVector3Array) -> void:
 					alone = alone and (cells.get(cell + Vector3i(x, y, z), one) as Array)[3] > 0.0
 		var most := _above(around, one[0], one[1])
 		if alone and most > FOLDED:
-			one[3] = 2.0
+			folded.append(one[0])
 			var out: Vector3 = ((one[0] - middle) as Vector3).normalized()
 			if out.dot(one[1]) > -0.5:
 				one[1] = out
 				most = _above(around, one[0], out)
 		one[0] += minf(most, RAISED) * one[1]
+	# Between two of them the closest may be one beside the folds, which knows nothing of them.
+	for one: Array in cells.values():
+		if one[3] > 0.0 and folded.any(func(place: Vector3) -> bool: return place.distance_to(one[0]) < AROUND + RAISED):
+			one[3] = 2.0
+
+
+## More points, for what still sticks out over those that stand for folded skin: the rim of an ear does by a centimetre.
+static func _sticking_out(points: Array, folds: PackedVector3Array) -> Array:
+	var out := []
+	var all := {}  # the points, by where they are
+	var folded := []
+	for one: Array in points:
+		_keep(all, one)
+		if one[3] > 1.0:
+			folded.append(one)
+	if folded.is_empty():
+		return out
+	var middle := Vector3.ZERO
+	for place in folds:
+		middle += place / folds.size()
+	var patches := {}  # the place in each that is furthest from the middle of the head
+	for place in folds:
+		var patch := Vector3i((place / PATCH).floor())
+		if not patches.has(patch) or middle.distance_squared_to(place) > middle.distance_squared_to(patches[patch]):
+			patches[patch] = place
+	var left := {}  # what sticks out, and how far
+	for place: Vector3 in patches.values():
+		var off := _off(place, all)
+		if off > STICKS and folded.any(func(one: Array) -> bool: return place.distance_to(one[0]) < 2.0 * AROUND):
+			left[place] = off
+	while out.size() < EXTRA and not left.is_empty():
+		var worst: Vector3 = left.keys()[0]
+		for place: Vector3 in left:
+			if left[place] > left[worst] or (left[place] == left[worst] and middle.distance_squared_to(place) > middle.distance_squared_to(worst)):
+				worst = place
+		var beside: Array = folded[0]
+		for one: Array in folded:
+			if worst.distance_squared_to(one[0]) < worst.distance_squared_to(beside[0]):
+				beside = one
+		var one := [worst, (worst - middle).normalized(), beside[2], 2.0]
+		_keep(all, one)
+		folded.append(one)
+		out.append(one)
+		left.erase(worst)
+		for place: Vector3 in left.keys():
+			if place.distance_to(worst) < 2.0 * AROUND:
+				left[place] = _off(place, all)
+				if left[place] <= STICKS:
+					left.erase(place)
+	return out
+
+
+static func _keep(all: Dictionary, one: Array) -> void:
+	var cell := Vector3i((one[0] / AROUND).floor())
+	if not all.has(cell):
+		all[cell] = []
+	all[cell].append(one)
+
+
+## How far a place is off the skin for the shaders: `off_skin` in hair_motion.glsl. INF if no point is near it.
+static func _off(at: Vector3, points: Dictionary) -> float:
+	var near := []
+	var cell := Vector3i((at / AROUND).floor())
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for z in range(-1, 2):
+				for one: Array in points.get(cell + Vector3i(x, y, z), []):
+					near.append([at.distance_squared_to(one[0]), one])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	if near.is_empty() or near[0][0] > AROUND * AROUND:
+		return INF
+	var off := 0.0
+	var whole := 0.0
+	for one: Array in near.slice(0, 4):
+		if (one[1][1] as Vector3).dot(near[0][1][1]) >= 0.2:
+			var share: float = 1.0 / (one[0] + 1e-5)
+			off += share * (at - one[1][0]).dot(one[1][1])
+			whole += share
+	return off / whole
 
 
 static func _above(around: PackedVector3Array, at: Vector3, way: Vector3) -> float:
@@ -626,7 +717,8 @@ static func together(at: PackedVector3Array) -> PackedInt32Array:
 	return out
 
 
-## Whether something else is worn just over this, or this is the inside of a hem or a collar.
+## Whether something else is worn just over this, or this is the inside of a hem or a collar. An ear is as thin as a hem,
+## but both its sides count.
 static func _covered(cells: Dictionary, cell: Vector3i, one: Array) -> bool:
 	var with := 0
 	for x in range(-1, 2):
@@ -642,7 +734,7 @@ static func _covered(cells: Dictionary, cell: Vector3i, one: Array) -> bool:
 					var up := to.dot(one[1])
 					if up > 0.003 and up > 0.75 * to.length():
 						return true
-	return with < 0
+	return with < 0 and one[3] < 2.0
 
 
 ## Where a node is in the skeleton's space when that is at rest.

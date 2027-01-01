@@ -622,7 +622,13 @@ def comb_scalp(root: np.ndarray, normal: np.ndarray, skull: Skull, surface: Surf
 
 def outside(points: np.ndarray, surface: Surface) -> np.ndarray:
     """Which strands stay out of the head. Between guides that fall to both sides of it, a few would go through."""
-    return surface.above(points[:, 1:])[0].min(1) > -0.08
+    stays = surface.above(points[:, 1:])[0].min(1) > -0.08
+    # Nor from one side of it to the other between two of their points.
+    step = np.diff(points, axis=1)
+    strand, at = np.nonzero(np.linalg.norm(step, axis=2) > 1.0)
+    for share in (0.25, 0.5, 0.75):
+        stays[strand[surface.above(points[strand, at] + share * step[strand, at])[0] < -0.5]] = False
+    return stays
 
 
 def _loose(

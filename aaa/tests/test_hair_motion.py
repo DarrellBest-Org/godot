@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT / "blender" / "character"))
 
 import groom  # noqa: E402
 import guides  # noqa: E402
+import hairdo  # noqa: E402
+import outside  # noqa: E402
 
 from test_hair import _grow, _no_lashes  # noqa: E402, F401
 
@@ -44,6 +46,85 @@ def test_every_strand_has_guides_beside_it() -> None:
     off = np.linalg.norm(strands - made.points[which[:, 0]], axis=2).mean(1)
     assert np.percentile(off, 90) < 0.02, "the lock that it goes with runs along it"
     assert (made.runs == 0.5).all(), "all the way along"
+
+
+def _ball(radius: float, across: int = 40) -> outside.Skin:
+    round_, up = np.meshgrid(np.linspace(0.0, 2.0 * np.pi, across + 1), np.linspace(0.0, np.pi, across // 2 + 1))
+    places = radius * np.stack([np.sin(up) * np.sin(round_), np.cos(up), np.sin(up) * np.cos(round_)], 2).reshape(-1, 3)
+    at = np.arange(across // 2)[:, None] * (across + 1) + np.arange(across)
+    a, b, c, d = (at + k for k in (0, across + 1, across + 2, 1))
+    faces = np.concatenate([np.stack(t, 2).reshape(-1, 3) for t in ((a, b, c), (a, c, d))])
+    return outside.Skin(places, faces)
+
+
+def test_in_and_out_of_the_skin_are_told_apart_in_a_fold() -> None:
+    # A thin blade that stands on a floor, as an ear on a head: near its edge the closest corners face every way.
+    corners = np.array([[x, y, z] for x in (-0.001, 0.001) for y in (0.0, 0.03) for z in (0.0, 0.03)])
+    sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+    blade = outside.Skin(corners, np.array([t for a, b, c, d in sides for t in ([a, b, c], [a, c, d])]))
+    points = np.random.default_rng(1).uniform([-0.004, -0.004, -0.004], [0.004, 0.034, 0.034], (4000, 3))
+    off = blade.above(points)[0]
+    low, high = corners.min(0), corners.max(0)
+    within = ((points > low) & (points < high)).all(1)
+    assert within.sum() > 300 and np.array_equal(off < 0.0, within)
+    assert np.allclose(off[~within], np.linalg.norm(points - np.clip(points, low, high), axis=1)[~within])
+    lines = np.stack([np.linspace([-0.02, 0.0, z], [0.02, 0.02, z], 12) for z in (0.01, 0.0135, 0.02)])
+    lines[:, 6] = [0.0005, 0.011, 0.012]
+    out = outside.bring(lines, blade, 0.0003)
+    assert (blade.above(lines.reshape(-1, 3))[0] < 0.0).any() and (blade.above(out.reshape(-1, 3))[0] > 0.0).all()
+    assert np.linalg.norm(out - lines, axis=2).max() < 0.002 and np.array_equal(out[:, 0], lines[:, 0])
+
+
+def test_a_guide_gets_out_from_between_the_folds_of_an_ear() -> None:
+    # Two plates that touch crosswise: the shortest way out of one leads into the other, and back.
+    def plate(low: list[float], high: list[float]) -> tuple[np.ndarray, np.ndarray]:
+        corners = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+        sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+        return corners, np.array([t for a, b, c, d in sides for t in ([a, b, c], [a, c, d])])
+
+    (a, one), (b, other) = plate([-0.002, 0, 0], [0.0, 0.03, 0.03]), plate([0.0001, 0, 0], [0.002, 0.03, 0.03])
+    folds = outside.Skin(np.concatenate([a, b]), np.concatenate([one, other + len(a)]))
+    line = np.array([[[-0.02, 0.015, 0.015], [-0.00005, 0.015, 0.015], [0.02, 0.015, 0.015]]])
+    out = outside.bring(line, folds, 0.0003)
+    assert folds.above(line[0])[0][1] < 0.0 and (folds.above(out[0])[0] >= 0.0003 - 1e-9).all()
+    assert np.linalg.norm(out - line, axis=2).max() < 0.005
+
+
+def test_the_way_out_of_an_ear_is_free() -> None:
+    def plate(low: float, high: float) -> tuple[np.ndarray, np.ndarray]:
+        corners = np.array([[x, y, z] for x in (low, high) for y in (-0.03, 0.03) for z in (-0.03, 0.03)])
+        sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+        return corners, np.array([t for a, b, c, d in sides for t in ([a, b, c], [a, c, d])])
+
+    (a, one), (b, other) = plate(0.0, 0.08), plate(0.084, 0.086)  # a head, and over its side the fold of an ear
+    ear = outside.Skin(np.concatenate([a, b]), np.concatenate([one, other + len(a)]))
+    points = np.array([[0.081, 0.0, 0.0], [0.0875, 0.0, 0.0], [0.11, 0.0, 0.0]])
+    out = outside.open_up(points, ear, 0.0003)
+    assert 0.086 < out[0, 0] < 0.0875, "from under the fold to just over it"
+    assert np.array_equal(out[1:], points[1:]), "what has a free way stays"
+
+
+def test_guides_go_round_the_head_as_the_hair_does() -> None:
+    ball = _ball(0.1)
+    turn = np.linspace(0.1, 3.0, 16)
+    sides = np.concatenate([np.full(60, 1.0), np.full(60, -1.0)]) * np.random.default_rng(1).uniform(0.9, 1.1, 120)
+    lines = 0.104 * np.stack(
+        [np.sin(turn) * np.sin(sides[:, None]), np.tile(np.cos(turn), (120, 1)), np.sin(turn) * np.cos(sides[:, None])],
+        2,
+    )
+    normals = lines[:, 0] / np.linalg.norm(lines[:, 0], axis=1, keepdims=True)
+    through, round_ = (guides.pick(lines, normals, count=1, skin=skin).points for skin in (None, ball))
+    assert ball.above(through.reshape(-1, 3))[0].min() < -0.01, "the middle of a lock that parts goes through"
+    assert ball.above(round_.reshape(-1, 3))[0].min() > 0.0
+
+
+def test_no_hair_goes_through_the_head_between_two_of_its_points() -> None:
+    rng = np.random.default_rng(1)
+    way = rng.normal(size=(20000, 3))
+    way /= np.linalg.norm(way, axis=1, keepdims=True)
+    across = np.array([[0.0, 10.5, 0.0], [10.5, 1.0, 0.0], [-10.5, -1.0, 0.0]])
+    near = np.array([[0.0, 10.5, 0.0], [0.5, 10.5, 0.0], [1.0, 10.5, 0.0]])
+    assert hairdo.outside(np.stack([across, near]), hairdo.Surface(10.0 * way, way)).tolist() == [False, True]
 
 
 def test_hair_is_held_where_it_lies_on_the_head() -> None:
@@ -138,6 +219,8 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert without > 20 and there == 0, "nor are they seen in it, as the shader draws them"
     deep, touched = report["corner"]
     assert touched > 1000 and deep < 0.5, "in a corner it stays off both sides, not only off the closest"
+    deep, seen = report["turned_neck"]
+    assert seen > 5 and deep < 0.1, "a neck that turns into where it was combed moves it out of the way"
     assert report["stops"] < 2.0, "it comes to rest"
     assert report["finest"] == [True, False], "it goes over the finest meshes, once, and gives them back"
     assert report["same"], "the same movement moves it the same way"
@@ -298,3 +381,16 @@ def test_without_a_graphics_device_it_hangs_as_combed(settings: Settings, tmp_pa
     report = json.loads(next(line[len(MARK) :] for line in lines if line.startswith(MARK)))
     assert report == {"device": False, "drawn": True, "guided": False}
     assert not [line for line in lines if "ERROR" in line]
+
+
+@pytest.mark.godot
+def test_ears_and_nose_do_not_stick_out_over_the_points_for_them(settings: Settings, tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="stands"\n')
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    head = settings.root / "game" / "slices" / "portrait" / "head" / "head.glb"
+    lines = here.build("res://addons/aaa_character/hair_stands_check.gd", [str(head)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD HAIR STANDS "))[18:])
+    assert report["points"] > 800 and 0.0 < report["most"] < 6.0 and report["over"] == 0, report

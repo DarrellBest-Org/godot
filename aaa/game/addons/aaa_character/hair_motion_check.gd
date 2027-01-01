@@ -102,6 +102,7 @@ func _run() -> void:
 	report["beside"] = await _beside()
 	report["shaped"] = _shaped(ball)
 	report["corner"] = await _corner()
+	report["turned_neck"] = await _turned_neck()
 	_motion.queue_free()
 	await _frames(2)
 	report["gone"] = [material.get_shader_parameter("guided")]
@@ -289,6 +290,54 @@ func _corner() -> Array:
 	_stand.position = Vector3.ZERO
 	for side in sides:
 		side.free()
+	return out
+
+
+## Hair that was combed close beside a head, where the neck under it then turns up and into the place it was combed to: how
+## deep (millimetres) that leaves it in the neck, and how many points were looked at. The head stays closer to them than the
+## neck.
+func _turned_neck() -> Array:
+	const HEAD := -0.0025
+	const NECK := 0.003
+	const EDGE := -0.15  # where the one goes over into the other
+	const UP := 0.03
+	var head := AaaHead.new()
+	root.add_child(head)
+	var sides: Array[MeshInstance3D] = []
+	for of: Node in [head, root]:
+		var side := MeshInstance3D.new()
+		var shape := PlaneMesh.new()
+		shape.size = Vector2(0.4, 0.2)
+		shape.subdivide_width = 79
+		shape.subdivide_depth = 39
+		side.mesh = shape
+		side.basis = Basis(Quaternion(Vector3.UP, Vector3.BACK))
+		side.position = Vector3(0.0, EDGE + (0.1 if of == head else -0.1), HEAD)
+		of.add_child(side)
+		sides.append(side)
+	_motion.free()
+	_motion = AaaHairMotion.new()
+	_motion.body = sides
+	_motion.head = head
+	_motion.at_once = true
+	_hair.add_child(_motion)
+	_motion.set_process(false)
+	await _frames(30)
+	var combed := _places()
+	for i in 20:
+		sides[1].position = Vector3(0.0, EDGE - 0.1 + UP * (i + 1) / 20.0, lerpf(HEAD, NECK, (i + 1) / 20.0))
+		await _frames(1)
+	await _frames(30)
+	var out := [0.0, 0]
+	var now := _places()
+	for p in now.size():
+		var at := combed[p]
+		if at.y > EDGE + UP - 0.008 or at.y < EDGE + 0.008 or at.z < HEAD + 0.001 or at.z > 0.0 or absf(at.x) > 0.15:
+			continue
+		out[0] = maxf(out[0], 1000.0 * (NECK - now[p].z))
+		out[1] += 1
+	sides[1].free()
+	head.free()
 	return out
 
 
