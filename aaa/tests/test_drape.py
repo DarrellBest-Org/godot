@@ -240,8 +240,12 @@ def test_a_sleeve_lies_evenly_over_a_shoulder_when_the_arm_hangs() -> None:
     assert hung[inner].mean() == pytest.approx(0.006, abs=0.001), "and the cloth is as far from the skin"
 
 
-@pytest.mark.parametrize("aside", [0.0, -0.02], ids=["arm in the middle", "arm through the sleeve"])
-def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) -> None:
+@pytest.mark.parametrize(
+    ("aside", "broad"),
+    [(0.0, 0.14), (-0.02, 0.14), (-0.03, 0.25)],
+    ids=["arm in the middle", "arm through the sleeve", "arm in the chest"],
+)
+def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float, broad: float) -> None:
     import bending
     from scipy.spatial.transform import Rotation
 
@@ -258,7 +262,7 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) 
         a, b = row * around + column, row * around + (column + 1) % around
         return points, np.concatenate([np.stack([a, a + around, b], 1), np.stack([b, a + around, b + around], 1)])
 
-    chest, chest_faces = tube(0.14, 1.42, 1.15)
+    chest, chest_faces = tube(broad, 1.42, 1.15)
     sleeve, sleeve_faces = tube(0.055, -0.03, -0.2)  # from the joint, with the arm down: 2.5 cm into the chest
     arm, arm_faces = tube(0.04, -0.03, -0.25)
     arm += [aside, 0.0, 0.0]  # 2 cm to the side is 5 mm through the sleeve
@@ -292,17 +296,37 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) 
     before = [deep(*way) for way in ways]
     garment = sew.parted(garment, weights, shapes, skin, skin)
     after = [deep(*way) for way in ways]
-    assert max(before) > 0.015 and max(after) < 0.003, (before, after)
+    assert max(before) > 0.015
+    if broad < 0.15:  # else the arm itself is in the chest, and no sleeve fits between them
+        assert max(after) < 0.003, (before, after)
     for there in (0.0, 0.5, 1.0):
         cloth = (garment.points + there * shapes["left_arm_down"][0])[of_arm]
         through = sew._depth(cloth, skin.points, arm_faces)[0].max()
         assert through < 0.001, f"the arm comes {1000 * through:.1f} mm through the sleeve"
     assert np.allclose(garment.points + shapes["left_arm_up"][0], spots), "a raised arm leaves the cloth as it was"
+    if broad > 0.15:
+        return
     moved = garment.points + shapes["left_arm_down"][0] - spots
     assert np.abs(moved[spots[:, 0] < -0.05]).max() < 1e-6, "the other side stays as it is"
     edges = np.concatenate([chest_faces[:, [0, 1]], chest_faces[:, [1, 2]]])
     bent = np.linalg.norm(moved[edges[:, 0]] - moved[edges[:, 1]], axis=1)
     assert (bent / np.linalg.norm(chest[edges[:, 0]] - chest[edges[:, 1]], axis=1)).max() < 1.0, "one even dent"
+
+
+def test_cloth_past_the_edge_of_a_surface_is_not_in_it() -> None:
+    """Behind where a surface would go on, were it longer, is beside it: pushed away from there, a sleeve that was fine
+    on one side of an average body was driven 16 mm into the chest."""
+    flat, faces = _sheet(11, 0.01)
+    sheet = np.column_stack([flat, np.zeros(len(flat))])
+    way = np.cross(*(sheet[faces[0, 1:]] - sheet[faces[0, 0]]))
+    back = -np.sign(way[2])
+    middle = flat.mean(0)
+    points = np.array(
+        [[*middle, back * 0.005], [*middle, back * 0.02], [flat[:, 0].max() + 0.02, middle[1], back * 0.01]]
+    )
+    deep = sew._depth(points, sheet, faces)[0]
+    assert deep[:2] == pytest.approx([0.005, 0.02], abs=1e-6), "behind it, however deep"
+    assert deep[2] == 0.0, "2 cm past its edge"
 
 
 def test_an_arm_hangs_as_far_off_as_the_chest_is_wide() -> None:

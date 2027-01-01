@@ -8,7 +8,7 @@
   "sizes": {
     "half": "chest / 4 + 0.018",
     "waist_half": "waist / 4 + 0.028",
-    "hip_half": "hips / 4 + 0.008",
+    "hip_half": "hips / 4 + 0.02",
     "neck_half": "neck / 6 + 0.036",
     "front_drop": "neck / 6 + 0.07",
     "shoulder_half": "shoulders / 2 + 0.022",

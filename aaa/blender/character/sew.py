@@ -66,6 +66,8 @@ STRIDE = (
     ((1.0, -1.0, -6.0), (7.0, 15.0, -26.0)),
     ((2.0, -7.0, -2.0), (-17.0, -25.0, -21.0)),
     ((1.0, -2.0, -2.0), (4.0, 7.0, -24.0)),
+    ((1.0, -3.0, -4.0), (0.0, -6.0, -25.0)),
+    ((1.0, -2.0, -3.0), (-10.0, -1.0, -25.0)),
 )
 # The same for raised arms, with how the neck turns: the upper back straightens and the head stays level.
 LIFTED = {
@@ -81,6 +83,8 @@ DENT = 0.03  # metres over which it does so evenly
 REACH = 0.03  # metres around a point of the sleeve that the side of the chest gives way
 STRAIN = 0.8  # how much longer or shorter cloth may get when it is pressed flat
 ROUNDS = 16  # in which sleeve and chest are moved apart
+AFTER = 8  # in which the sleeve then comes out of the arm, whatever the chest does
+BESIDE = 0.012  # metres that a point behind a surface may be to the side of its closest triangle's middle
 COLOUR = (0.32, 0.36, 0.42)
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
@@ -823,6 +827,10 @@ def parted(
         layers = [one for one in layers if len(one[-1])]
         touched = [_depth(spots[sleeve], points, own)[0] > 0.0 for points, _, _, own in layers]
         touched[0][:] = False  # out of an arm it has to come anyway
+        # What covers the arm, with the cloth between it and the chest, which would bare as much of it.
+        cover = near & (held > 0.1)
+        over = [_depth(spots[cover], points, own)[0] > 0.0 for points, _, _, own in layers]
+        over[0][:] = False
         least = hangs(body, side.capitalize())
         down = np.zeros_like(spots)
         down[garment.place] = shapes[name][0]
@@ -853,6 +861,19 @@ def parted(
                 down = calmed(always + down + more / there, spots, faces, links) - always
             else:
                 always = calmed(more, spots, faces, links)
+            # An arm that lies in the chest leaves no room for a sleeve. In the chest nobody sees it, but where it
+            # lies in the arm skin shows.
+            for _ in range(AFTER):
+                flesh = [(points + there * down_, held_by, own) for points, down_, held_by, own in layers]
+                cloth = spots + always + there * down
+                step = _press(cloth, share, flesh, body, turns, cover, chest, of_chest, over, apart=False)
+                if step is None:
+                    break
+                step = np.where(cover[:, None], bending.spread(step, links, spots, 0.008), 0.0)
+                if last:
+                    down = down + step / there
+                else:
+                    always = always + step
         pressed += always
         found = {name: down}
         for raised_ in ("arm_level", "arm_up", "arm_front"):
@@ -933,11 +954,11 @@ def _carries(bone: str, other: str) -> bool:
 def _press(
     built: np.ndarray, share: np.ndarray, flesh: list[tuple[np.ndarray, np.ndarray, np.ndarray]], body: Body,
     poses: list[dict[str, Rotation]], sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray,
-    near: list[np.ndarray],
+    near: list[np.ndarray], apart: bool = True,
 ) -> np.ndarray | None:  # fmt: skip
     """How each point has to move, before the arm is turned, for the sleeve to come out of the chest. None if it is.
     ``share``: the weights of the cloth. ``flesh``: what is in the sleeve, its points, their weights, and its triangles,
-    and ``near`` which points of the sleeve it does not push."""
+    and ``near`` which points of the sleeve it does not push. Without ``apart`` it only comes out of the arm."""
     most, by = np.zeros(len(built)), np.zeros_like(built)
     for turns in poses:
         cloth, mixed = _posed(built, share, body, turns)
@@ -954,7 +975,7 @@ def _press(
             _more(most, by, inner, np.where(comes, -left, 0.0), off, mixed)
             room = np.minimum(room, left)
         sunk = deep > 5e-4
-        if not sunk.any():
+        if not apart or not sunk.any():
             continue
         gives = np.minimum(0.5 * deep, np.clip(room, 0.0, None))
         _more(most, by, inner, gives, out, mixed)
@@ -986,7 +1007,7 @@ def _above(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> np.ndar
 
 
 def _depth(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """How far behind a surface each point lies, 0 for what is in front or far from it, and the way out."""
+    """How far behind a surface each point lies, and the way out. 0 for what is in front, far off or past its edge."""
     corner = places[faces]
     normal = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
@@ -997,7 +1018,8 @@ def _depth(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> tuple[n
     way = (normal[near] * close[..., None]).sum(1)
     firm = np.linalg.norm(way, axis=1)
     way /= np.maximum(firm, 1e-9)[:, None]
-    behind = (off < 0.0) & (away[:, 0] < 0.03) & (firm > 0.6)
+    beside = away[:, 0] ** 2 - off**2 > BESIDE**2  # behind where the surface would go on, but it ends before
+    behind = (off < 0.0) & (away[:, 0] < 0.03) & (firm > 0.6) & ~beside
     return np.where(behind, -off, 0.0), way
 
 
