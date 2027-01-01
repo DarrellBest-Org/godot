@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import cKDTree
 
+
 CELL = 0.03  # metres: triangles this close together count as one for what is far from them
 FAR = 4.0  # times the size of such a group
 

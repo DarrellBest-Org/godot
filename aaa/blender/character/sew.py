@@ -19,6 +19,7 @@ import drape
 import godot_import
 import numpy as np
 import patterns
+import pierced
 import stitches
 from PIL import Image
 from scipy.sparse import coo_matrix
@@ -38,9 +39,16 @@ CRUMPLE = 0.012  # metres: narrower folds in the lap are evened out
 ROOM = 0.008  # metres: cloth that lies this near what is under it keeps its distance when a slider is moved
 SNUG = 0.02  # metres: what is this near the cloth is covered, on whichever side of it
 OVER = 0.003  # metres that cloth stays over what is under it in the armpit of a raised arm
-PIT = (0.11, 0.13)  # metres from the arm's joint down to there, and how far around
+# Metres from the arm's joint to what opens as it is raised, and how far around: below it, and for one raised to the
+# front also before it.
+PITS = {
+    "arm_level": ((0.0, -0.11, 0.0), 0.13),
+    "arm_up": ((0.0, -0.11, 0.0), 0.13),
+    "arm_front": ((0.0, -0.05, 0.05), 0.17),
+}
 WIDE = 0.02  # metres over which cloth gives way there
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
+GAPES = 0.08  # the same in a sleeve: with the arm to the front one looks into it
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
 BACK, FORTH = -25.0, 30.0  # degrees that a hanging arm swings as somebody walks
@@ -411,7 +419,7 @@ def over_raised(
     faces = garment.place[garment.triangles]
     links, plain = bending.links(spots, faces), build_body.normals(spots, faces)
     for side, way in (("left", 1.0), ("right", -1.0)):
-        for bend in (one for one in bending.BENDS if one.name in ("arm_level", "arm_up")):
+        for bend in (one for one in bending.BENDS if one.name in PITS):
             name = f"{side}_{bend.name}"
             if name not in shapes:
                 continue
@@ -427,7 +435,8 @@ def over_raised(
             moves[garment.place] = shapes[name][0]
             cloth = was = up(spots + moves, held)
             # Only in the armpit: in front and on top the cloth has its own folds, and an edge would show.
-            here = _ease((PIT[1] - np.linalg.norm(spots - centre + [0.0, PIT[0], 0.0], axis=1)) / 0.05)
+            to, wide = PITS[bend.name]
+            here = _ease((wide - np.linalg.norm(spots - centre - np.array(to), axis=1)) / 0.05)
             for _ in range(20):
                 for under in (body, outer):
                     skin = up(under.points + under.shapes[name][0], under.weights[:, arm].sum(1))
@@ -443,6 +452,9 @@ def over_raised(
                     short = short * here
                     # One broad push that the rounds make far enough: a narrow one would show as a ridge.
                     cloth = cloth + bending.spread(short[:, None] * out, links, spots, WIDE)
+            skin = up(body.points + body.shapes[name][0], body.weights[:, arm].sum(1))
+            # To the front, an arm lies against the chest, and what is nearest says little.
+            cloth = _come_out(was if bend.name == "arm_front" else cloth, skin, body, links, spots, centre)
             if np.abs(cloth - was).max() < 5e-5:
                 continue
             mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))  # how the engine turns a point
@@ -457,6 +469,42 @@ def over_raised(
             part, before = here[garment.place, None], shapes[name][1]
             lit = part * (fresh - plain)[garment.place] + (1.0 - part) * (before + more[garment.place])
             shapes[name] = moves[garment.place], lit
+
+
+def _come_out(
+    cloth: np.ndarray, skin: np.ndarray, body: Body, links: np.ndarray, spots: np.ndarray, centre: np.ndarray
+) -> np.ndarray:
+    """Moves cloth out of a body in a pose, each point to the closest skin that shows there. Skin that lies in the fold
+    between an arm and the chest is no way out."""
+    places, faces = pierced.welded(skin, body.triangles)
+    corners = places[faces]
+    out = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+    middles = corners.mean(1)
+    near = np.linalg.norm(middles - centre, axis=1) < 0.35
+    middles, out = middles[near], out[near]
+    shows = pierced.winding(middles + 0.001 * out, places, faces) < 0.5
+    middles, out = middles[shows], out[shows]
+    tree = cKDTree(middles)
+    some = np.flatnonzero(np.linalg.norm(cloth - centre, axis=1) < 0.3)
+    inside, asked = np.zeros(len(cloth), bool), some
+    for _ in range(12):
+        inside[asked] = pierced.winding(cloth[asked], places, faces) > 0.5
+        within = np.flatnonzero(inside)
+        away, close = tree.query(cloth[some])
+        over = ((cloth[some] - middles[close]) * out[close]).sum(1)
+        push = np.zeros_like(cloth)
+        tight = (away < 0.015) & (over < OVER)
+        push[some[tight]] = ((OVER - over)[:, None] * out[close])[tight]
+        if len(within):
+            at = tree.query(cloth[within])[1]
+            push[within] = middles[at] + OVER * out[at] - cloth[within]
+        if np.abs(push).max() < 3e-4:
+            break
+        step = bending.spread(push, links, spots, 0.015)
+        cloth = cloth + step
+        asked = some[np.abs(step[some]).max(1) > 1e-4]
+    return cloth
 
 
 def eased(garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body) -> None:
@@ -805,9 +853,9 @@ def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float) -> 
     held = np.zeros(len(spots))
     held[garment.place] = weights[:, arms].sum(1)
     sleeves, limb = held[edges] > 0.5, body.weights[:, arms].sum(1) > 0.5
-    for some, whom in ((edges[~sleeves], slice(None)), (edges[sleeves], limb)):
+    for some, whom, wide in ((edges[~sleeves], slice(None), EDGE), (edges[sleeves], limb, GAPES)):
         if len(some):
-            under[whom] &= cKDTree(spots[some]).query(body.points[whom])[0] > EDGE
+            under[whom] &= cKDTree(spots[some]).query(body.points[whom])[0] > wide
     low = spots[edges][spots[edges][:, 1] < chest]
     return under & (cKDTree(low).query(body.points)[0] > RIDES) if len(low) else under
 
