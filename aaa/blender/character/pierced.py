@@ -1,23 +1,22 @@
-"""Whether one mesh goes through another, measured without the code that fits clothes.
+"""Whether one mesh goes through another, measured apart from the code that fits clothes.
 
 `sew.py` moves cloth by the normals of the nearest triangles. That is quick and good to push with, but it says nothing
-about points far inside or beside a sharp fold, so it cannot vouch for itself. Here nothing is assumed: what is inside is
-told by the winding number of the whole surface (Jacobson et al. 2013, which also holds for one with holes), how deep by
-the exact distance to its triangles, and a crossing is an edge of one that passes a triangle of the other."""
+of points far inside or beside a sharp fold, so it cannot vouch for itself. Here nothing is assumed: what is inside is
+told by the winding number of the whole surface (Jacobson et al. 2013, which also holds for one with holes), how deep
+by the exact distance to its triangles, and a crossing is an edge of one that passes a triangle of the other."""
 
 from __future__ import annotations
 
 import numpy as np
 from scipy.spatial import cKDTree
 
-
 CELL = 0.03  # metres: triangles this close together count as one for what is far from them
 FAR = 4.0  # times the size of such a group
 
 
 def winding(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """How often the surface goes around each point: about 1 inside, 0 outside, in between near the edge of a hole. Groups
-    of triangles far away count as one little plate (Barill et al. 2018), which is right to about a hundredth."""
+    """How often the surface goes around each point: about 1 inside, 0 outside, in between near the edge of a hole.
+    Groups of triangles far away count as one little plate (Barill et al. 2018), which is right to a hundredth."""
     corners = places[faces]
     plates, middles = 0.5 * np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), corners.mean(1)
     _, group = np.unique(np.floor(middles / CELL).astype(int), axis=0, return_inverse=True)
@@ -51,7 +50,7 @@ def _angles(points: np.ndarray, corners: np.ndarray) -> np.ndarray:
 
 
 def distance(points: np.ndarray, places: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """How far (m) each point is from the surface: from its closest triangle, and not only from the closest middle of one."""
+    """How far (m) each point is from the surface: from its closest triangle, not from the closest middle of one."""
     corners = places[faces]
     middle = corners.mean(1)
     size = np.linalg.norm(corners - middle[:, None], axis=2).max(1)
@@ -127,21 +126,25 @@ def welded(places: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarra
 
 
 def pierced(cloth: np.ndarray, threads: np.ndarray, skin: np.ndarray, faces: np.ndarray) -> dict[str, float]:
-    """How much of a cloth is inside a body, and how deep (mm). `unsure` counts points that are near the edge of a hole
-    in the body, where inside means nothing: they are not taken for outside."""
+    """How much of a cloth is inside a body, and how deep (mm). Near the edge of a hole in the body, or of a sheet that
+    encloses nothing, inside means nothing: those points are counted as `unsure`, with how far they are from it, and
+    never taken for outside."""
     (cloth, threads), (skin, faces) = welded(cloth, threads), welded(skin, faces)
     around = winding(cloth, skin, faces)
     # A file may have its triangles the other way around: what it encloses is then less than nothing.
     volume = np.einsum("ij,ij->i", skin[faces[:, 0]], np.cross(skin[faces[:, 1]], skin[faces[:, 2]])).sum()
-    around = around if volume > 0.0 else -around
-    within = around > 0.5
-    deep = distance(cloth[within], skin, faces) if within.any() else np.zeros(1)
+    around = around if volume >= 0.0 else -around
+    within, unsure = around > 0.5, (around > 0.25) & (around <= 0.5)
+
+    def deepest(some: np.ndarray) -> float:
+        return 1000.0 * float(distance(cloth[some], skin, faces).max()) if some.any() else 0.0
+
     return {
         "points": len(cloth),
         "inside": int(within.sum()),
-        "reversed": int((around < -0.5).sum()),
-        "unsure": int(((around > 0.25) & (around <= 0.5)).sum()),
-        "deep": 1000.0 * float(deep.max()),
+        "deep": deepest(within),
+        "unsure": int(unsure.sum()),
+        "unsure_deep": deepest(unsure),
         "crossings": len(crossings(cloth, threads, skin, faces)) + len(crossings(skin, faces, cloth, threads)),
         "itself": len(crossings(cloth, threads, cloth, threads, apart=False)),
     }
