@@ -1,0 +1,13 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StayBelow"><HintPath>$(CityBin)/StayBelow.dll</HintPath></Reference>
+    <Reference Include="StayBelow.Sim"><HintPath>$(CityBin)/StayBelow.Sim.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

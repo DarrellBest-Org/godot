@@ -1,0 +1,87 @@
+{
+  "base": "96913692ab6d1f1c41f14694bb15d962d3d68d0e",
+  "engine": "ce658197e",
+  "mode": "headless CPU only",
+  "slots": 255,
+  "budget": 16,
+  "teleports_per_run": 12,
+  "exact_resident_removal_counts_match": true,
+  "runs": {
+    "A": {
+      "variant": "current",
+      "step_us": [
+        3319,
+        3293,
+        3290,
+        3288,
+        3270,
+        3281,
+        3286,
+        3308,
+        3290,
+        3273,
+        3275,
+        3281
+      ],
+      "median_us": 3287.0,
+      "max_us": 3319
+    },
+    "B": {
+      "variant": "cached_distances",
+      "step_us": [
+        2490,
+        2427,
+        2507,
+        2465,
+        2478,
+        2472,
+        2494,
+        2490,
+        2532,
+        2511,
+        2494,
+        2509
+      ],
+      "median_us": 2492.0,
+      "max_us": 2532
+    },
+    "C": {
+      "variant": "cached_distances",
+      "step_us": [
+        2546,
+        2535,
+        2490,
+        2483,
+        2513,
+        2501,
+        2478,
+        2483,
+        2494,
+        2486,
+        2502,
+        2488
+      ],
+      "median_us": 2492.0,
+      "max_us": 2546
+    },
+    "D": {
+      "variant": "current",
+      "step_us": [
+        3675,
+        3459,
+        3298,
+        3315,
+        3359,
+        3336,
+        3344,
+        3351,
+        3373,
+        3347,
+        3351,
+        3357
+      ],
+      "median_us": 3351.0,
+      "max_us": 3675
+    }
+  }
+}
