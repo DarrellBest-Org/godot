@@ -475,9 +475,11 @@ def roofed(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, r
     # Skin of the upper arm turns in the arm's own joint, what lies between goes over from one to the other.
     arms = _step(0.35, 1.0, at.even)[:, None]
     centre = roof + arms * (at.centre - roof)
-    turned = Rotation.from_rotvec(at.even[:, None] * at.turn).apply(points - centre) + centre
     along = off @ out
-    bulge = rises * _step(-0.12, -0.05, along) * _step(0.03, -0.02, along)
+    # What lies towards the neck from the roof belongs to the collarbone: turned with the arm, it would swing down.
+    with_arm = at.even * _step(-0.045, 0.02, along)
+    turned = Rotation.from_rotvec(with_arm[:, None] * at.turn).apply(points - centre) + centre
+    bulge = rises * _step(-0.18, -0.08, along) * _step(0.02, -0.05, along)
     turned += bulge[:, None] * up
     top = _step(0.0, 0.05, off @ up)[:, None]
     out_ = posed + top * (turned - posed)
@@ -543,8 +545,8 @@ BENDS = [
     Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
     # Closed, calf and thigh press each other flat; left alone, the calf bulges over the thigh.
     Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),
-    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True, roof=0.6),
-    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True, roof=1.2),
+    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True, roof=1.2),
+    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True, roof=2.6),
     Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),
     Bend("arm_down", "UpperArm", (0, 0, 1), -45.0, wide=3.0),
     Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),

@@ -614,9 +614,9 @@ def paint(
     who: person.Person,
     fat: float,
     ring: tuple[np.ndarray, np.ndarray],
-) -> tuple[body_skin.Skin, Callable[[np.ndarray], np.ndarray]]:
-    """The skin on every covered texel, and the colour it has at points around the ``ring`` (its middle and the neck's
-    direction)."""
+) -> tuple[body_skin.Skin, Callable[[np.ndarray], np.ndarray], body_skin.Painter]:
+    """The skin on every covered texel, the colour it has at points around the ``ring`` (its middle and the neck's
+    direction), and what painted it."""
     base, joints = make_human.base(), dict(joints)
     tips, before = [], []
     for side in ("Left", "Right"):
@@ -635,9 +635,10 @@ def paint(
     drawn = make_human.nails(at.size)[at.covered]
     along = body_skin.nails(points, drawn, np.array(tips), np.array(before))
     lean = float(np.clip(0.5 - 0.3 * fat, 0.0, 1.0)) * (0.75 if maker.sex == "female" else 1.0)
-    below = at["height"] < 0.001  # above the ring there is one plain colour
+    below = 100.0 * at["height"] < body_skin.CARRIED  # above that there is one plain colour
     given = (value[below] for value in (points, at.facing("normal"), drawn, along))
-    skin = body_skin.Painter(joints, who, maker.sex == "female", lean)(*given).among(below)
+    painter = body_skin.Painter(joints, who, maker.sex == "female", lean)
+    skin = painter(*given).among(below)
     middle, up = ring
 
     def angle(off: np.ndarray) -> np.ndarray:
@@ -647,7 +648,7 @@ def paint(
     off = 0.01 * points - middle
     aside = 100.0 * np.linalg.norm(off - (off @ up)[:, None] * up, axis=1)
     colour = body_skin.at_ring(skin, 100.0 * at["height"], aside, angle(off), ROUGH)
-    return skin, lambda points: colour(angle(points))
+    return skin, lambda points: colour(angle(points)), painter
 
 
 def save_skin(out: Path, at: body_maps.Texels, skin: body_skin.Skin, who: person.Person) -> None:
@@ -747,7 +748,7 @@ def build(
         skin.triangles,
         size,
     )
-    painted, colours = paint(maker, vertices, at, ground, joint, who, fat, (middle, up))
+    painted, colours, painter = paint(maker, vertices, at, ground, joint, who, fat, (middle, up))
     forms = body_maps.forms(at, relief(at["position"], at.facing("normal")) + 0.001 * painted.height)
     Image.fromarray(forms).save(out / "body_normal.png")
     save_skin(out, at, painted, who)
@@ -791,6 +792,7 @@ def build(
         "roughness": ROUGH,
         "detail": 1.0,
         "colours": colours(ring - middle).round(4).tolist(),
+        "paint": body_skin.recipe(painter, 100.0 * np.column_stack([turn.T, bone[:3, 3]])),
         "shoulders": shoulders(
             [
                 (worn[0], np.unique(worn[2][0][2])),

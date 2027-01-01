@@ -22,7 +22,7 @@ HOLD = 0.003  # how hard loose skin is held to what is under it, against how har
 FORM = 0.04  # how hard the breast keeps its form, on the same scale
 LOW = 0.16  # metres below the breast's tip to where the skin of the belly stays
 ROUNDS = 80
-TOP, LIFT, BACK, ASIDE = 150.0, 10.0, 20.0, 7.5  # how the collarbone goes with the arm, as in `collarbones.gd`
+TOP, LIFT, BACK, ASIDE = 150.0, 10.0, 15.0, 7.5  # how the collarbone goes with the arm, as in `collarbones.gd`
 
 
 @dataclass(frozen=True)

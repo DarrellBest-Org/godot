@@ -171,6 +171,54 @@ def test_it_runs_into_the_bodys_plain_skin(tmp_path: Path) -> None:
     assert np.array_equal(matte[0, 2], surface[0, 2]) and np.array_equal(flat[0, 2], normal[0, 2]), "not the face"
 
 
+def test_it_carries_the_bodys_own_skin_on(tmp_path: Path) -> None:
+    """Either side of the ring has the same pattern, and no band without one lies between them."""
+    joints = {
+        f"{side}{name}": [x * (1 if side == "Left" else -1), y, 0.0]
+        for side in ("Left", "Right")
+        for name, x, y in (
+            ("UpperArm", 0.17, 1.40),
+            ("LowerArm", 0.40, 1.2),
+            ("Hand", 0.6, 1.0),
+            ("UpperLeg", 0.1, 0.9),
+            ("LowerLeg", 0.1, 0.5),
+            ("Foot", 0.1, 0.08),
+            ("Toes", 0.1, 0.02),
+            ("MiddleProximal", 0.66, 0.94),
+            ("LittleProximal", 0.66, 0.92),
+        )
+    }
+    joints["Neck"] = [0.0, 1.5, 0.0]
+    who = {
+        "seed": 3,
+        "melanin": 0.2,
+        "redness": 0.4,
+        "freckles": 0.2,
+        "oil": 0.5,
+        "age": 30.0,
+        "hair_colour": [0.1, 0.05, 0.03],
+    }
+    place = np.column_stack([100.0 * np.eye(3), [0.0, 150.0, 0.0]]).tolist()
+    paint = {"who": who, "female": True, "lean": 0.5, "joints": joints, "place": place}
+    head, triangles = _head()
+    join = neck.Neck(_file(tmp_path, paint=paint), head)
+    join.fit(head, triangles)
+    a, h = np.meshgrid(np.linspace(-np.pi, np.pi, 300, endpoint=False), np.linspace(JOIN, JOIN + 6.0, 60))
+    position = np.stack([6.5 * np.sin(a), h, 5.8 * np.cos(a)], -1)
+    spots = np.random.default_rng(1).integers(140, 160, a.shape)  # the head's own pattern
+    albedo = np.repeat(spots[..., None], 3, -1).astype(np.uint8)
+    own = join.colour_at_ring([(albedo, position, np.ones(a.shape, bool))])
+    out = join.colour(albedo, position, own).astype(float)
+    there = 0.01 * position[0] @ join.mount[:, :3].T + join.mount[:, 3]
+    body = neck.body_skin.carried_on(paint, there)
+    assert np.abs(out[0] - 255.0 * np.exp(body.colour / 2.2)).max() < 1.0, "at the ring it is the body's"
+    uneven = out[..., 1].std(1)
+    assert uneven.min() > 0.5 * min(uneven[0], uneven[-1]), "and nowhere plain on the way to its own"
+    surface, normal = join.sheen(np.full((*a.shape, 3), 90, np.uint8), np.full((*a.shape, 3), 90, np.uint8), position)
+    assert np.abs(surface[0, :, 0] - 255.0 * body.rough).max() < 1.0 and (surface[-1] == 90).all()
+    assert (normal == 90).all(), "its pores stay"
+
+
 def test_it_shines_as_little_as_the_body(tmp_path: Path) -> None:
     head, _ = _head()
     points = np.array([[0.0, JOIN + up, 5.8] for up in (0.0, 2.0, 8.0)])

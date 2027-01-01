@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("scipy")
 sys.path.insert(0, str(Path(__file__).parents[1] / "blender" / "character"))
+import build_body
 import drape
 import sew
 
@@ -80,6 +81,33 @@ def test_a_slider_moves_cloth_out_as_far_as_what_is_under_it() -> None:
     sew.clear(cloth, shapes, under)
     assert shapes["weight_up"][0][:, 1] == pytest.approx(0.02, abs=5e-4)
     assert (shapes["left_hip_half"][0] == 0.0).all()
+
+
+def test_cloth_stays_outside_what_a_raised_arm_draws_out() -> None:
+    flat, triangles = _sheet(41, 0.01)
+    still = np.zeros((len(flat), 3))
+    wall = np.column_stack([flat[:, 0] - 0.1, flat[:, 1] + 1.0, np.zeros(len(flat))])  # faces forwards
+    joint = np.array([0.1, 1.2, 0.0])
+    names = ["Chest", "LeftUpperArm", "RightUpperArm"]
+    arm = np.ones(len(flat))  # it turns as one
+    weights = np.stack([1.0 - arm, arm, 0.0 * arm], 1)
+    rests = np.tile(np.eye(4), (3, 1, 1))
+    rests[1, :3, 3], rests[2, :3, 3] = joint, joint * [-1.0, 1.0, 1.0]
+    out = still + np.exp(-(((wall - joint) / 0.03) ** 2).sum(1))[:, None] * [0.0, 0.0, 0.01]
+    under = sew.Body(wall, triangles, weights, names, rests, {"left_arm_up": (out, still)}, {}, len(flat))
+    cloth = sew.Garment(
+        wall + np.array([0.0, 0.0, 0.004]), still, flat, triangles, np.arange(len(flat)), len(triangles)
+    )
+    shapes = {"left_arm_up": (0.3 * out, still)}
+    sew.over_raised(cloth, weights, shapes, under, under)
+    lies = cloth.points + shapes["left_arm_up"][0] - wall - out  # both turn with the arm alike
+    assert lies[:, 2].min() > 0.5 * sew.OVER, "it came 3 mm through"
+    far = np.linalg.norm(wall - joint, axis=1) > 0.12
+    assert np.abs(shapes["left_arm_up"][0][far]).max() < 1e-4, "and is left alone elsewhere"
+    plain = np.array([0.0, 0.0, 1.0])
+    true = build_body.normals(cloth.points + shapes["left_arm_up"][0], triangles)
+    pit = np.linalg.norm(wall - joint + [0.0, sew.PIT[0], 0.0], axis=1) < sew.PIT[1] - 0.05
+    assert np.abs(plain + shapes["left_arm_up"][1] - true)[pit].max() < 0.01, "lit as it lies"
 
 
 def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:

@@ -20,6 +20,8 @@ JSON file, in metres and in any axes (the head bone's, for a head that hangs fro
     shoulders  optional, what long hair falls on: "points" on the skin and clothes below the ring, a few a square
                centimetre, and the "normals" there
     colours    linear albedo of the body's skin, one for each point or a single one
+    paint      optional, how the body's skin is painted (body_skin.recipe): the neck then carries the same pattern
+               on over the ring, instead of running into one plain colour
 
 The neck above the ring is bent onto it within a few centimetres and goes on for a little below it, inside the body.
 """
@@ -30,6 +32,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import body_skin
 import ict_face
 import numpy as np
 from scipy import ndimage
@@ -96,6 +99,7 @@ class Neck:
         if not 0.0 <= self.shine <= 1.0:
             raise ValueError(f"{file}: shine must be 0 to 1")
         self._plain = 1.0 - 0.7 * float(np.clip(values.get("detail", 0.0), 0.0, 1.0))
+        self._paint = values.get("paint")
         self._facing = None
         if "normals" in values:
             facing = np.array(values["normals"], float) @ axes.T
@@ -212,6 +216,7 @@ class Neck:
         """The albedo (sRGB, 8 bits) with the neck running into the body's skin colour. ``own`` is the head's colour
         just over the ring, from ``colour_at_ring``."""
         height, angle, _ = self.place(position)
+        near, much, skin = self._carried(position)
         share = TONE + (1.0 - TONE) * smooth(COLOUR_REACH, 0.3, height)
         out = np.empty_like(albedo)
         for i, (goal, mine) in enumerate(zip(self._colours, own, strict=True)):
@@ -221,16 +226,37 @@ class Neck:
             gain = np.exp((whole + (local - whole) * smooth(COLOUR_REACH, 0.3, height)) * share)
             value = albedo[..., i] * gain ** (1.0 / 2.2)
             plain = 255.0 * goal(angle) ** (1.0 / 2.2)
-            value += MOTTLE[1] * smooth(MOTTLE[0] * self._plain, 0.0, height) * (plain - value)
+            if skin is None:
+                value += MOTTLE[1] * smooth(MOTTLE[0] * self._plain, 0.0, height) * (plain - value)
+            else:
+                value[near] += much * (255.0 * np.exp(np.minimum(skin.colour[:, i], 0.0) / 2.2) - value[near])
             out[..., i] = np.clip(np.round(value), 0, 255)
         return out
 
     def sheen(self, surface: np.ndarray, normal: np.ndarray, position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's."""
+        """The surface and normal maps (8 bits) with the neck running into skin as plain as the body's. If the file
+        says how that is painted it has pores and furrows, and the neck keeps its own up to there."""
+        near, much, skin = self._carried(position)
+        if skin is not None:
+            surface = surface.astype(np.float32)
+            body = 255.0 * np.clip(np.stack([skin.rough, skin.oil, skin.cavity], 1), 0.0, 1.0)
+            surface[near] += much[:, None] * (body - surface[near])
+            return np.round(surface).astype(np.uint8), normal
         share = smooth(SHEEN_REACH * self._plain, 0.2, self.place(position)[0])[..., None]
         plain = ((surface, np.array([self.rough, 0.0, 1.0]) * 255.0), (normal, np.array([127.5, 127.5, 255.0])))
         surface, normal = (np.round(own + share * (goal - own)).astype(np.uint8) for own, goal in plain)
         return surface, normal
+
+    def _carried(self, position: np.ndarray) -> tuple[np.ndarray, np.ndarray, body_skin.Skin | None]:
+        """Where the neck has some of the body's own skin, how much of it, and that skin: the pattern goes on over the
+        ring, and fades into the head's own where nothing tells one from the other."""
+        height = self.place(position)[0]
+        near = (height < body_skin.CARRIED) & (height > -2.0)
+        much = smooth(body_skin.CARRIED, 0.5, height[near])
+        if self._paint is None or not near.any():
+            return near, much, None
+        there = 0.01 * position[near] @ self.mount[:, :3].T + self.mount[:, 3]
+        return near, much, body_skin.carried_on(self._paint, there)
 
     def dull(self, points: np.ndarray) -> np.ndarray:
         """Share of its shine that the skin at these points loses, to reflect lights like the body."""

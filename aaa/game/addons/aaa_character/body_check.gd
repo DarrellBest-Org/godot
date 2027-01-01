@@ -58,6 +58,7 @@ func _run() -> void:
 		RenderingServer.render_loop_enabled = false  # measuring needs no picture
 		report.joints = await _joints(body)
 		report.collarbones = await _collarbones(body)
+		report.upper_back = await _upper_back(body)
 		report.pelvis = await _pelvis(body)
 		report.limits = await _limits(body)
 		report.reach = await _reach(body)
@@ -429,6 +430,8 @@ func _collarbones(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
 	var out := {}
 	body.solid_body.active = false
+	var straighten := body.collarbones.straighten
+	body.collarbones.straighten = 0.0  # `_upper_back` looks at that
 	for pose: Array in [["side", 10.0], ["side", 60.0], ["side", 90.0], ["side", 120.0], ["side", 150.0], ["front", 90.0], ["front", 150.0], ["little", 120.0], ["own", 120.0]]:
 		for side: String in ["Left", "Right"]:
 			var bone := rig.find_bone(side + "Shoulder")
@@ -454,6 +457,51 @@ func _collarbones(body: AaaBody) -> Dictionary:
 			var up := rad_to_deg(asin(line.y) - asin(was.y))
 			var back := rad_to_deg(atan2(-line.z, line.x * outward) - atan2(-was.z, was.x * outward))
 			out["%s %d %s" % [pose[0], int(pose[1]), side]] = [snappedf(up, 0.1), snappedf(back, 0.1), snappedf(rad_to_deg(seen.arm.angle_to(aim)), 0.01), snappedf(seen.joint.x * outward, 0.0001), snappedf(seen.joint.y, 0.0001)]
+		rig.reset_bone_poses()
+	body.collarbones.straighten = straighten
+	body.solid_body.active = true
+	return out
+
+
+## Raises no arm, one or both: how far (degrees) the upper back leans back then, how far the head turns, how far the arms are
+## from where the pose points them, and how far (metres) a point on the front of the chest rises. "own" is an animation that
+## straightens the back itself, by 20 degrees.
+func _upper_back(body: AaaBody) -> Dictionary:
+	var rig := body.skeleton
+	var out := {}
+	body.solid_body.active = false
+	var chest := rig.get_bone_parent(rig.find_bone("LeftShoulder"))
+	var head := rig.find_bone("Head")
+	var front := Vector3(0.0, rig.get_bone_global_rest(chest).origin.y, rig.get_bone_global_rest(chest).origin.z + 0.12)
+	for pose: Array in [["none", 10.0, 10.0], ["one", 150.0, 10.0], ["both", 150.0, 150.0], ["own", 150.0, 150.0]]:
+		if pose[0] == "own":
+			for bone: int in [rig.find_bone("Chest"), chest]:
+				var level := rig.get_bone_global_rest(bone).basis.get_rotation_quaternion()
+				rig.set_bone_pose_rotation(bone, rig.get_bone_rest(bone).basis.get_rotation_quaternion() * level.inverse() * Quaternion(Vector3.LEFT, deg_to_rad(10.0)) * level)
+		var aims := []
+		for i in 2:
+			var arm := rig.find_bone(["LeftUpperArm", "RightUpperArm"][i])
+			var aim := Vector3.DOWN.rotated(Vector3.BACK if i == 0 else Vector3.FORWARD, deg_to_rad(pose[1 + i]))
+			var above := rig.get_bone_global_pose(rig.get_bone_parent(arm)).basis.get_rotation_quaternion()
+			var built := rig.get_bone_global_rest(arm).basis.get_rotation_quaternion()
+			rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(built * Vector3.UP, aim) * built)
+			aims.append(aim)
+		var posed := [rig.get_bone_global_pose(chest), rig.get_bone_global_pose(head)]
+		var seen := {}
+		var look := func() -> void:
+			seen.chest = rig.get_bone_global_pose(chest)
+			seen.head = rig.get_bone_global_pose(head)
+			seen.arms = [rig.get_bone_global_pose(rig.find_bone("LeftUpperArm")).basis.y, rig.get_bone_global_pose(rig.find_bone("RightUpperArm")).basis.y]
+		rig.skeleton_updated.connect(look)
+		for i in 2:
+			await process_frame
+		rig.skeleton_updated.disconnect(look)
+		var lean := (seen.chest.basis.get_rotation_quaternion() * posed[0].basis.get_rotation_quaternion().inverse()) as Quaternion
+		var on_it: Vector3 = rig.get_bone_global_rest(chest).affine_inverse() * front
+		out[pose[0]] = [snappedf(-rad_to_deg(lean.get_euler().x), 0.1),
+			snappedf(rad_to_deg(seen.head.basis.get_rotation_quaternion().angle_to(posed[1].basis.get_rotation_quaternion())), 0.01),
+			snappedf(rad_to_deg(maxf(seen.arms[0].angle_to(aims[0]), seen.arms[1].angle_to(aims[1]))), 0.01),
+			snappedf((seen.chest * on_it).y - (posed[0] * on_it).y, 0.0001)]
 		rig.reset_bone_poses()
 	body.solid_body.active = true
 	return out

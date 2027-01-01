@@ -256,20 +256,30 @@ def test_its_skin_is_painted_by_place(tools: None) -> None:
     assert over < 1.3 * inside and tile[..., :2].std() > 5.0, "pores that repeat without a seam"
 
 
-def test_its_skin_is_plain_where_a_head_goes_on(tools: None) -> None:
+def test_its_skin_goes_on_unchanged_to_where_a_head_goes_on(tools: None) -> None:
     import body_skin
 
     rng = np.random.default_rng(1)
-    height, angle = rng.uniform(-6.0, 1.0, 20000), rng.uniform(-np.pi, np.pi, 20000)
-    aside = np.where(np.arange(20000) % 4 == 0, 15.0, 6.0)  # some of it on the shoulders
+    height, angle = rng.uniform(-6.0, 6.0, 20000), rng.uniform(-np.pi, np.pi, 20000)
     spotted = rng.normal(-1.0, 0.2, (20000, 3))
     skin = body_skin.Skin(spotted.copy(), *(rng.uniform(0.2, 0.9, 20000) for _ in range(4)))
-    colour = body_skin.at_ring(skin, height, aside, angle, 0.6)
-    top = height > -0.05
-    assert np.allclose(np.exp(skin.colour[top & (aside < 9.0)]), colour(angle[top & (aside < 9.0)]), atol=1e-3)
-    assert np.allclose(skin.rough[height > 0.0], 0.6) and np.allclose(skin.oil[height > 0.0], 0.0)
-    away = (height < -3.0) | (aside > 12.0) & (height < 0.0)
-    assert np.array_equal(skin.colour[away], spotted[away]), "and stays as it was farther down"
+    colour = body_skin.at_ring(skin, height, np.full(20000, 6.0), angle, 0.6)
+    assert np.array_equal(skin.colour[height < 0.5], spotted[height < 0.5]), "a plain band would show as a line"
+    top = height > body_skin.CARRIED
+    assert np.allclose(np.exp(skin.colour[top]), colour(angle[top]), atol=1e-3), "the plain head is one colour"
+    assert np.allclose(skin.rough[top], 0.6) and np.allclose(skin.oil[top], 0.0)
+
+
+def test_a_head_can_carry_its_skin_on(body: Path, tools: None) -> None:
+    """What neck.json says is enough to paint the skin at the ring as the body has it there."""
+    import body_skin
+
+    said = json.loads((body / "neck.json").read_text(encoding="utf-8"))
+    ring = np.array(said["ring"])
+    skin = body_skin.carried_on(said["paint"], ring)
+    mean = np.array(said["colours"])
+    assert np.abs(skin.colour - np.log(mean)).mean() < 0.15, "the same skin"
+    assert skin.colour[:, 1].std() > 0.02, "with its mottling, not one plain colour"
 
 
 def test_a_forearms_skin_is_shared_out_over_its_twist_bones(tools: None) -> None:
@@ -454,7 +464,7 @@ def test_a_raised_arm_leaves_no_hole_beside_the_neck(body: Path, tools: None) ->
         return np.array([off[here & (np.abs(off[:, 0] - x) < 0.008), 1].max() for x in (-0.06, -0.04, -0.02, 0.0)])
 
     sinks = top(one.points) - top(points + share * (turned - points))
-    assert sinks.max() < 0.025, "the top of the shoulder turns on the blade's roof, not 3 to 5 cm down"
+    assert sinks.max() < 0.012, "the top of the shoulder goes with the collarbone, not with the arm 3 to 5 cm down"
 
 
 @pytest.mark.parametrize("part", ["body", "suit"])
@@ -598,6 +608,12 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
         assert moved[f"side 10 {side}"][0] == pytest.approx(-2.3, abs=0.3), "hanging arms let the shoulders down"
     assert max(one[2] for one in moved.values()) < 0.1, "the arms point where the pose points them"
+    straight = report["upper_back"]
+    assert straight["none"][0] == 0.0 and straight["one"][0] == pytest.approx(5.5, abs=0.3)
+    assert straight["both"][0] == pytest.approx(11, abs=0.3), "people: 11 to 13 degrees with both arms up"
+    assert straight["both"][3] > 0.015, "and the chest goes up with it"
+    assert straight["own"][0] == pytest.approx(0.0, abs=0.1), "nothing on top of an animation that does it"
+    assert max(max(one[1:3]) for one in straight.values()) < 0.1, "head and arms point where they did"
     rolls = report["pelvis"]
     assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"
     assert rolls["one 40"][0] == pytest.approx(7.2, abs=0.5) and rolls["one 80"][0] == pytest.approx(14.4, abs=0.5), (

@@ -37,6 +37,9 @@ HOLD = 0.16  # metres above the hip joint from which cloth stays as it is when a
 CRUMPLE = 0.012  # metres: narrower folds in the lap are evened out
 ROOM = 0.008  # metres: cloth that lies this near what is under it keeps its distance when a slider is moved
 SNUG = 0.02  # metres: what is this near the cloth is covered, on whichever side of it
+OVER = 0.003  # metres that cloth stays over what is under it in the armpit of a raised arm
+PIT = (0.11, 0.13)  # metres from the arm's joint down to there, and how far around
+WIDE = 0.02  # metres over which cloth gives way there
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
@@ -395,6 +398,65 @@ def clear(garment: Garment, shapes: dict[str, tuple[np.ndarray, np.ndarray]], ou
         turned = build_body.normals(spots + moves, faces) - plain
         turned[np.abs(turned).max(1) < 1e-2] = 0.0
         shapes[name] = moves[garment.place], turned[garment.place]
+
+
+def over_raised(
+    garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body, outer: Body
+) -> None:
+    """Changes the shapes of raised arms so that the cloth stays outside what is under it. In an armpit that opens, skin
+    and undershirt are drawn out of a fold by more than the cloth that follows them, evened out, and come through."""
+    total = garment.place.max() + 1
+    spots, share = np.zeros((total, 3)), np.zeros((total, len(body.names)))
+    spots[garment.place], share[garment.place] = garment.points, weights
+    faces = garment.place[garment.triangles]
+    links, plain = bending.links(spots, faces), build_body.normals(spots, faces)
+    for side, way in (("left", 1.0), ("right", -1.0)):
+        for bend in (one for one in bending.BENDS if one.name in ("arm_level", "arm_up")):
+            name = f"{side}_{bend.name}"
+            if name not in shapes:
+                continue
+            centre = body.joint(side.capitalize() + bend.bone)
+            arm = [i for i, bone in enumerate(body.names) if bone.startswith(side.capitalize()) and _of_arm(bone)]
+            turn = Rotation.from_rotvec(np.radians(way * bend.angle) * np.array(bend.axis, float))
+
+            def up(points: np.ndarray, held: np.ndarray, turn: Rotation = turn, at: np.ndarray = centre) -> np.ndarray:
+                return points + held[:, None] * (turn.apply(points - at) + at - points)
+
+            held = share[:, arm].sum(1)
+            moves = np.zeros_like(spots)
+            moves[garment.place] = shapes[name][0]
+            cloth = was = up(spots + moves, held)
+            # Only in the armpit: in front and on top the cloth has its own folds, and an edge would show.
+            here = _ease((PIT[1] - np.linalg.norm(spots - centre + [0.0, PIT[0], 0.0], axis=1)) / 0.05)
+            for _ in range(20):
+                for under in (body, outer):
+                    skin = up(under.points + under.shapes[name][0], under.weights[:, arm].sum(1))
+                    places, weld = np.unique(skin.round(6), axis=0, return_inverse=True)
+                    facing = build_body.normals(places, weld.reshape(-1)[under.triangles])
+                    away, near = cKDTree(places).query(cloth, k=4)
+                    out = facing[near].mean(1)
+                    straight = np.linalg.norm(out, axis=1, keepdims=True)
+                    out /= np.maximum(straight, 1e-9)
+                    far = ((cloth[:, None] - places[near]) * facing[near]).sum(2).mean(1)
+                    # Where the nearest skin faces both ways is the bottom of a fold that stays shut.
+                    short = np.where((away[:, 0] < 0.03) & (straight[:, 0] > 0.5), np.maximum(OVER - far, 0.0), 0.0)
+                    short = short * here
+                    # One broad push that the rounds make far enough: a narrow one would show as a ridge.
+                    cloth = cloth + bending.spread(short[:, None] * out, links, spots, WIDE)
+            if np.abs(cloth - was).max() < 5e-5:
+                continue
+            mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))  # how the engine turns a point
+            moves += np.linalg.solve(mixed, (cloth - was)[..., None])[..., 0]
+            # Light that follows the skin is wrong in the fold of an armpit: all new there, only changed elsewhere.
+            now = build_body.normals(cloth, faces)
+            fresh, more = (
+                np.linalg.solve(mixed, x[..., None])[..., 0] for x in (now, now - build_body.normals(was, faces))
+            )
+            fresh /= np.maximum(np.linalg.norm(fresh, axis=1, keepdims=True), 1e-9)
+            more[np.abs(more).max(1) < 1e-2] = 0.0
+            part, before = here[garment.place, None], shapes[name][1]
+            lit = part * (fresh - plain)[garment.place] + (1.0 - part) * (before + more[garment.place])
+            shapes[name] = moves[garment.place], lit
 
 
 def eased(garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body) -> None:
@@ -762,6 +824,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     eased(garment, weights, shapes, body)
     loose = garment  # says what it covers: pressed in, it may lie under what is worn below it
     garment = parted(garment, weights, shapes, body)
+    over_raised(garment, weights, shapes, body, outer)
     lap(pattern, cloth, garment, weights, shapes, outer)
     vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
     vertex["tangents"] = body_maps.tangents(garment.points, garment.normals, garment.uvs, garment.triangles)
