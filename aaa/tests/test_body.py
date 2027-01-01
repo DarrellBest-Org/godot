@@ -28,6 +28,15 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(scope="module")
+def man(body: Path) -> Path:
+    """One of 1.80 m and 80 kg. After `body`, which skips where MakeHuman's files are missing."""
+    out = body.parent / "man"
+    command = [sys.executable, str(CHARACTER / "build_body.py"), str(out), "--sex", "male", "--size", "512"]
+    subprocess.run([*command, "--measure", "stature=1.80", "weight=80"], check=True, capture_output=True, timeout=600)
+    return out
+
+
+@pytest.fixture(scope="module")
 def body(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A woman of 1.70 m and 62 kg, built twice."""
     out = tmp_path_factory.mktemp("bodies")
@@ -612,6 +621,49 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
 
 
 @pytest.mark.godot
+def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(body)])["lines"]
+    found = json.loads(next(line for line in lines if line.startswith("BUILD BESIDE "))[len("BUILD BESIDE ") :])
+    print("BESIDE", found)
+    assert found["pose_deep"] > 5, "or the arms would not be in the chest to begin with"
+    assert found["deep"] < 0.4 * found["pose_deep"]
+    assert 2 < found["swing"] < found["sleeve"] < 10.4, "still an arm that hangs, a little farther out in a sleeve"
+    assert found["step"] < 1, "and it moves evenly"
+    assert found["free"] < 0.01, "arms that touch nothing are left alone"
+    assert found["off"] < 0.01, "and so are those of somebody far away"
+    assert found["chain"] < 0.4 * found["chain_off"], "also after all that a body does with a pose"
+    fade = found["fade"]
+    assert fade["near"] == pytest.approx(fade["back"], abs=0.01) and fade["near"] > 2 and fade["levels"] > 1
+    assert fade["far"] < 0.01 and fade["step"] < 1, "it goes evenly as somebody walks away, and comes back"
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_a_swing_depends_on_the_pose_alone(
+    sex: str, request: pytest.FixtureRequest, settings: Settings, tmp_path: Path
+) -> None:
+    """In every frame and after anything that came before, it is what a slow search of everything finds. Also for the
+    heaviest, lightest, tallest and shortest that the sliders make."""
+    one: Path = request.getfixturevalue("body" if sex == "female" else "man")
+    here = _project(settings, tmp_path, one)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(one)])["lines"]
+    beside = next(line for line in lines if line.startswith("BUILD BESIDE "))
+    report = json.loads(beside[len("BUILD BESIDE ") :])
+    tie = report["equal_depth"]
+    assert tie["moving"], "fixture exercises a positive correction"
+    assert tie["winners"] == [0] * 32 + [1] * 16, "equal positive depths use canonical sample order"
+    assert tie["worst"] < 1e-6, "correction is independent of both cached indices"
+    alone = report["alone"]
+    print("ALONE", sex, alone)
+    assert set(alone) == {"contact", "trunk", "along", "jumps", "levels", "fades", "shapes"}
+    for what, found in alone.items():
+        assert found["moved"] > 10 and found["touches"] > 5, f"{what}: or there would be nothing to get wrong"
+        assert found["mm"] < 0.01, f"{what}: a hand is not where its pose puts it"
+    assert alone["trunk"]["places"] > 10, "the arm touches elsewhere, and another bone, without having moved itself"
+
+
+@pytest.mark.godot
 def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = _project(settings, tmp_path, body)
     for script in ("joint_limits_reference.gd", "joint_limits_same.gd"):
@@ -624,6 +676,20 @@ def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, sett
         # below 0.041, and an arm just past its limit falls on either side of that by rounding.
         assert found["off"] < 0.05, (kind, found)
         assert found["held"] > 100 or kind == "random_10", f"{kind}: hardly any joint reached a limit"
+
+
+@pytest.mark.godot
+def test_pelvis_and_forearms_move_as_their_plain_versions(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    for script in ("pelvis_reference.gd", "forearms_reference.gd", "helpers_same.gd"):
+        shutil.copy2(Path(__file__).parent / "gdscripts" / script, tmp_path / "project" / script)
+    lines = here.build("res://helpers_same.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD HELPERS "))[len("BUILD HELPERS ") :])
+    kinds = ("small", "large", "sliders", "new rests")
+    assert set(report) == {f"{helper} {kind}" for helper in ("pelvis", "forearms") for kind in kinds}
+    for kind, found in report.items():
+        assert found["poses"] == 300 and found["changed"] > 200, f"{kind}: or there would be nothing to get wrong"
+        assert found["off"] < 0.001 and found["mm"] < 0.001, (kind, found)
 
 
 @pytest.mark.godot

@@ -16,6 +16,9 @@ const TOP := 150.0  # degrees between arm and trunk at which the collarbone has 
 ## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
 var resting := false
 
+var _of: Skeleton3D  # whose bones these are: for each side the collarbone and the upper arm
+var _bones := PackedInt32Array()
+
 
 func _process_modification_with_delta(_delta: float) -> void:
 	if resting:
@@ -23,9 +26,12 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var rig := get_skeleton()
 	if rig == null:
 		return
-	for side: String in ["Left", "Right"]:
-		var collarbone := rig.find_bone(side + "Shoulder")
-		var arm := rig.find_bone(side + "UpperArm")
+	if rig != _of or _bones[0] < 0:
+		_of = rig
+		_bones = PackedInt32Array(["LeftShoulder", "LeftUpperArm", "RightShoulder", "RightUpperArm"].map(rig.find_bone))
+	for i in 2:
+		var collarbone := _bones[2 * i]
+		var arm := _bones[2 * i + 1]
 		if collarbone >= 0 and arm >= 0 and rig.get_bone_parent(arm) == collarbone:
 			_move(rig, collarbone, arm)
 
