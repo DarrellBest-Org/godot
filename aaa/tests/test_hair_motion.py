@@ -147,6 +147,9 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["near"] == [True, 1.0] and report["half"][0] and 0.1 < report["half"][1] < 0.9
     often, second, third = report["seldom"]
     assert often == 30 and 14 <= second <= 16 and 9 <= third <= 11, "farther away it moves less often"
+    assert report["time_budget"][0] == pytest.approx([0.0, 0.056], abs=1e-6)
+    assert report["time_budget"][1] == pytest.approx([0.0, 0.0, 0.072], abs=1e-6)
+    assert report["time_budget"][2] == pytest.approx([0.0, 0.066], abs=1e-6), "individual long-frame cap still applies"
     levels = report["levels"]
     assert len(levels) >= 4 and levels[-1][1] < 0.35, "a head far away has fewer strands"
     assert all(missed == 0 for _, _, missed in levels), "no strand goes that is still seen"

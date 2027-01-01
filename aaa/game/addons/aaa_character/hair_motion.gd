@@ -105,6 +105,7 @@ static var _programs := {}  # by name: shader and pipeline
 var _rd: RenderingDevice
 var _gpu := {}
 var _rested := 0  # frames since it last moved
+var _owed := 0.0  # elapsed time deliberately deferred by a skipped draw
 
 
 func _ready() -> void:
@@ -185,6 +186,7 @@ func _rests() -> bool:
 	var every := 1 if away <= seldom else (2 if away < 1.8 * seldom else 3)
 	_rested += 1
 	if _rested < every and _delta * (_rested + 1.0) / _rested <= LONGEST + 1e-4:
+		_owed = _delta
 		return true
 	_rested = 0
 	return false
@@ -698,6 +700,7 @@ func _send() -> void:
 		_search = null
 	if not _found:  # it hangs as it was combed until then
 		_delta = 0.0
+		_owed = 0.0
 		return
 	if not _again and not _redressed and _settling <= 0 and _grown >= 1.0 and _rests():
 		(_hair.material_override as ShaderMaterial).set_shader_parameter("guide_share", share)
@@ -711,8 +714,11 @@ func _send() -> void:
 	if rounds == 0:
 		_grown = minf(_grown + _delta / GROWS, 1.0)
 	share *= smoothstep(0.0, 1.0, _grown)
-	var delta := minf(_delta, LONGEST)
+	# Keep the existing per-draw hitch cap, but do not lose time intentionally skipped by LOD.
+	# A reset/settle may discard prior motion, just as before. The compute shader substeps the entire dispatch.
+	var delta := minf(_delta, LONGEST + (_owed if not _again and rounds == 0 else 0.0))
 	_delta = 0.0
+	_owed = 0.0
 	if not _again and here.origin.distance_to(_hair_was.origin) > JUMP:
 		# As if all had stood there already.
 		var by := here * _hair_was.affine_inverse()

@@ -91,6 +91,7 @@ func _run() -> void:
 		report["seldom"].append(await _moves(30))
 	camera.position.z = 1.0
 	await _frames(2)
+	report["time_budget"] = await _time_budget(camera)
 	report["levels"] = _levels()
 	report["led"] = [_led()]
 	for share: float in [1.0, 0.1]:  # a game goes close up, and away again
@@ -287,6 +288,27 @@ func _corner() -> Array:
 	_stand.position = Vector3.ZERO
 	for side in sides:
 		side.free()
+	return out
+
+
+## LOD defers a draw, but must not discard a later individually capped frame's elapsed time.
+func _time_budget(camera: Camera3D) -> Array:
+	var was_processing := _motion.is_processing()
+	_motion.set_process(false)
+	var out := []
+	for case: Array in [[1.5, [0.016, 0.040]], [2.5, [0.016, 0.016, 0.040]], [1.5, [0.016, 0.080]]]:
+		camera.position.z = float(case[0]) * _motion.seldom
+		_motion.set("_rested", 0)
+		_motion.set("_delta", 0.0)
+		var before: float = _motion.get("_time")
+		var elapsed := []
+		for delta: float in case[1]:
+			_motion.set("_delta", float(_motion.get("_delta")) + delta)
+			await RenderingServer.frame_post_draw
+			elapsed.append(float(_motion.get("_time")) - before)
+		out.append(elapsed)
+	camera.position.z = 1.0
+	_motion.set_process(was_processing)
 	return out
 
 
