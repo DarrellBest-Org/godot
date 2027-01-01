@@ -1,0 +1,1219 @@
+{
+ "command": "aaa body-bench <woman> <man> --counts 50 --seconds 20 --no-jumps",
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "driver": "620.85.02",
+ "runs": [
+  {
+   "run": 1,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 11.789,
+     "frame_ms_no_helpers": 4.712,
+     "frame_ms_p95": 12.542,
+     "frames": 1686,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.552,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 9.835,
+     "render_cpu_ms": 0.565,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3475231,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 11.916,
+     "frame_ms_no_helpers": 4.697,
+     "frame_ms_p95": 13.777,
+     "frames": 1616,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.82,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 9.899,
+     "render_cpu_ms": 0.591,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10218082,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 11.785,
+     "frame_ms_no_helpers": 4.769,
+     "frame_ms_p95": 12.832,
+     "frames": 1680,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.601,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.652,
+     "render_cpu_ms": 0.582,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841913,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 11.93,
+     "frame_ms_no_helpers": 4.771,
+     "frame_ms_p95": 13.945,
+     "frames": 1631,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.605,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.916,
+     "render_cpu_ms": 0.596,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 2,
+   "code": "21a2648ca8",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 14.37,
+     "frame_ms_no_helpers": 5.271,
+     "frame_ms_p95": 17.677,
+     "frames": 1340,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.546,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 12.133,
+     "render_cpu_ms": 0.595,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3424078,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.182,
+     "frame_ms_no_helpers": 4.674,
+     "frame_ms_p95": 15.553,
+     "frames": 1393,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.822,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.116,
+     "render_cpu_ms": 0.582,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10241954,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 14.0,
+     "frame_ms_no_helpers": 4.757,
+     "frame_ms_p95": 15.745,
+     "frames": 1391,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.605,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.932,
+     "render_cpu_ms": 0.598,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2832518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.226,
+     "frame_ms_no_helpers": 4.736,
+     "frame_ms_p95": 16.44,
+     "frames": 1370,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.606,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.204,
+     "render_cpu_ms": 0.58,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2847913,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 3,
+   "code": "21a2648ca8",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 14.034,
+     "frame_ms_no_helpers": 4.66,
+     "frame_ms_p95": 16.313,
+     "frames": 1390,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.452,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 13.906,
+     "render_cpu_ms": 0.568,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3470508,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.06,
+     "frame_ms_no_helpers": 4.716,
+     "frame_ms_p95": 15.815,
+     "frames": 1401,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.819,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.058,
+     "render_cpu_ms": 0.573,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10241954,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.922,
+     "frame_ms_no_helpers": 4.745,
+     "frame_ms_p95": 16.42,
+     "frames": 1383,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.602,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 11.85,
+     "render_cpu_ms": 0.591,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2834277,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.08,
+     "frame_ms_no_helpers": 4.772,
+     "frame_ms_p95": 15.371,
+     "frames": 1401,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.612,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.089,
+     "render_cpu_ms": 0.582,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 4,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 11.752,
+     "frame_ms_no_helpers": 4.691,
+     "frame_ms_p95": 13.389,
+     "frames": 1667,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.456,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 9.754,
+     "render_cpu_ms": 0.567,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3477451,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 12.99,
+     "frame_ms_no_helpers": 4.761,
+     "frame_ms_p95": 16.355,
+     "frames": 1495,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.824,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 11.227,
+     "render_cpu_ms": 0.703,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10191662,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 11.787,
+     "frame_ms_no_helpers": 4.729,
+     "frame_ms_p95": 12.171,
+     "frames": 1692,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.591,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.778,
+     "render_cpu_ms": 0.587,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 11.805,
+     "frame_ms_no_helpers": 4.795,
+     "frame_ms_p95": 12.118,
+     "frames": 1690,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.611,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.862,
+     "render_cpu_ms": 0.582,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2829777,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 5,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 11.681,
+     "frame_ms_no_helpers": 4.613,
+     "frame_ms_p95": 12.015,
+     "frames": 1707,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.455,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 9.807,
+     "render_cpu_ms": 0.572,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3460433,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 11.723,
+     "frame_ms_no_helpers": 4.709,
+     "frame_ms_p95": 12.206,
+     "frames": 1698,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.825,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 9.86,
+     "render_cpu_ms": 0.565,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10184816,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 11.845,
+     "frame_ms_no_helpers": 4.804,
+     "frame_ms_p95": 12.176,
+     "frames": 1689,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.61,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.733,
+     "render_cpu_ms": 0.581,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2852413,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 11.885,
+     "frame_ms_no_helpers": 4.648,
+     "frame_ms_p95": 12.719,
+     "frames": 1672,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.574,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.76,
+     "render_cpu_ms": 0.584,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 6,
+   "code": "21a2648ca8",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 13.899,
+     "frame_ms_no_helpers": 4.632,
+     "frame_ms_p95": 14.825,
+     "frames": 1429,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.461,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 12.02,
+     "render_cpu_ms": 0.548,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3470508,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.032,
+     "frame_ms_no_helpers": 4.671,
+     "frame_ms_p95": 14.486,
+     "frames": 1420,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.822,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.213,
+     "render_cpu_ms": 0.568,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10228318,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.921,
+     "frame_ms_no_helpers": 4.724,
+     "frame_ms_p95": 15.977,
+     "frames": 1418,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.597,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 11.917,
+     "render_cpu_ms": 0.579,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2834277,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.162,
+     "frame_ms_no_helpers": 4.936,
+     "frame_ms_p95": 14.563,
+     "frames": 1408,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.633,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.161,
+     "render_cpu_ms": 0.594,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2852413,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 7,
+   "code": "21a2648ca8",
+   "disturbed": true,
+   "crowds": [
+    {
+     "frame_ms": 13.86,
+     "frame_ms_no_helpers": 4.674,
+     "frame_ms_p95": 14.44,
+     "frames": 1435,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.445,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 12.364,
+     "render_cpu_ms": 0.553,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3467939,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.227,
+     "frame_ms_no_helpers": 4.67,
+     "frame_ms_p95": 15.201,
+     "frames": 1397,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.814,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.266,
+     "render_cpu_ms": 0.571,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10184816,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.739,
+     "frame_ms_no_helpers": 4.701,
+     "frame_ms_p95": 14.353,
+     "frames": 1446,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.584,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 11.864,
+     "render_cpu_ms": 0.573,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2828277,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.396,
+     "frame_ms_no_helpers": 4.919,
+     "frame_ms_p95": 15.914,
+     "frames": 1369,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.602,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.308,
+     "render_cpu_ms": 0.612,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 8,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": true,
+   "crowds": [
+    {
+     "frame_ms": 12.493,
+     "frame_ms_no_helpers": 5.927,
+     "frame_ms_p95": 14.909,
+     "frames": 1553,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.458,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 11.976,
+     "render_cpu_ms": 0.644,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3470508,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 13.97,
+     "frame_ms_no_helpers": 5.958,
+     "frame_ms_p95": 15.552,
+     "frames": 1418,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.819,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 11.601,
+     "render_cpu_ms": 0.751,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10184816,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.939,
+     "frame_ms_no_helpers": 5.82,
+     "frame_ms_p95": 15.538,
+     "frames": 1428,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.285,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.196,
+     "render_cpu_ms": 0.763,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 13.788,
+     "frame_ms_no_helpers": 6.044,
+     "frame_ms_p95": 16.551,
+     "frames": 1416,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 0.963,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.933,
+     "render_cpu_ms": 0.769,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2847913,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 9,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 11.753,
+     "frame_ms_no_helpers": 5.124,
+     "frame_ms_p95": 13.09,
+     "frames": 1670,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.549,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 9.841,
+     "render_cpu_ms": 0.568,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3474757,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 11.769,
+     "frame_ms_no_helpers": 4.65,
+     "frame_ms_p95": 12.431,
+     "frames": 1687,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.811,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 9.826,
+     "render_cpu_ms": 0.576,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10221500,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 11.82,
+     "frame_ms_no_helpers": 4.752,
+     "frame_ms_p95": 13.085,
+     "frames": 1664,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.604,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.693,
+     "render_cpu_ms": 0.584,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 11.959,
+     "frame_ms_no_helpers": 4.78,
+     "frame_ms_p95": 12.405,
+     "frames": 1665,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.612,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.916,
+     "render_cpu_ms": 0.583,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2841518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 10,
+   "code": "21a2648ca8",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 13.877,
+     "frame_ms_no_helpers": 4.631,
+     "frame_ms_p95": 14.77,
+     "frames": 1429,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.443,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 12.036,
+     "render_cpu_ms": 0.549,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3477451,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.03,
+     "frame_ms_no_helpers": 4.645,
+     "frame_ms_p95": 14.506,
+     "frames": 1421,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.811,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.15,
+     "render_cpu_ms": 0.567,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10248772,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.741,
+     "frame_ms_no_helpers": 4.703,
+     "frame_ms_p95": 14.14,
+     "frames": 1451,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.591,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 11.846,
+     "render_cpu_ms": 0.574,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2829777,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.207,
+     "frame_ms_no_helpers": 4.749,
+     "frame_ms_p95": 14.598,
+     "frames": 1404,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.6,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.232,
+     "render_cpu_ms": 0.578,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2852413,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 11,
+   "code": "21a2648ca8",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 13.818,
+     "frame_ms_no_helpers": 4.649,
+     "frame_ms_p95": 14.481,
+     "frames": 1439,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.453,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 12.0,
+     "render_cpu_ms": 0.552,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3457015,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 14.058,
+     "frame_ms_no_helpers": 4.663,
+     "frame_ms_p95": 14.465,
+     "frames": 1418,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.812,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 12.234,
+     "render_cpu_ms": 0.577,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10248772,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 13.741,
+     "frame_ms_no_helpers": 4.732,
+     "frame_ms_p95": 14.38,
+     "frames": 1449,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.602,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 11.764,
+     "render_cpu_ms": 0.575,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2829777,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 14.007,
+     "frame_ms_no_helpers": 4.697,
+     "frame_ms_p95": 14.424,
+     "frames": 1424,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.583,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 12.097,
+     "render_cpu_ms": 0.576,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2847913,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  },
+  {
+   "run": 12,
+   "code": "master (5268fc4fac, same character add-on as e0b76d10f6)",
+   "disturbed": false,
+   "crowds": [
+    {
+     "frame_ms": 11.638,
+     "frame_ms_no_helpers": 4.641,
+     "frame_ms_p95": 12.334,
+     "frames": 1705,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.463,
+     "levels": {
+      "0": 50
+     },
+     "people": 50,
+     "poses_ms": 9.767,
+     "render_cpu_ms": 0.56,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 3467939,
+     "vertices": 3171350,
+     "video_memory_mb": 560.4,
+     "way": "full"
+    },
+    {
+     "frame_ms": 11.74,
+     "frame_ms_no_helpers": 4.681,
+     "frame_ms_p95": 12.254,
+     "frames": 1695,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.813,
+     "levels": {
+      "1": 50
+     },
+     "people": 50,
+     "poses_ms": 9.831,
+     "render_cpu_ms": 0.573,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 10248772,
+     "vertices": 2206250,
+     "video_memory_mb": 536.2,
+     "way": "finest"
+    },
+    {
+     "frame_ms": 11.666,
+     "frame_ms_no_helpers": 4.774,
+     "frame_ms_p95": 12.847,
+     "frames": 1694,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.601,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.837,
+     "render_cpu_ms": 0.583,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2832518,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels"
+    },
+    {
+     "frame_ms": 11.918,
+     "frame_ms_no_helpers": 4.727,
+     "frame_ms_p95": 12.53,
+     "frames": 1668,
+     "gpu": "NVIDIA GeForce RTX 3090",
+     "gpu_ms": 1.596,
+     "levels": {
+      "1": 1,
+      "2": 5,
+      "3": 42,
+      "4": 2
+     },
+     "people": 50,
+     "poses_ms": 9.914,
+     "render_cpu_ms": 0.596,
+     "size": [
+      1920,
+      1080
+     ],
+     "triangles": 2852413,
+     "vertices": 647487,
+     "video_memory_mb": 508.5,
+     "way": "levels, all helpers"
+    }
+   ]
+  }
+ ]
+}
