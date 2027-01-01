@@ -14,8 +14,11 @@ const WIDE := 4096
 const MOST := 16
 
 var expressions := 0
+var _tables: Tables
 var _parameters := {}
 var _materials: Array[ShaderMaterial] = []
+var _corners: Image
+var _rest: Image
 ## Three rotating buffers so mutating the next slot never triggers Copy-on-Write against ShaderMaterial.param_cache
 ## or RenderingServer's MaterialStorage::params holding the previous frame's Variant reference.
 var _packed_ring: Array[PackedVector2Array] = []
@@ -29,8 +32,44 @@ func _init() -> void:
 		_packed_ring.append(buf)
 
 
+## What is in the file: the same for everybody with this face.
+class Tables:
+	var expressions := 0
+	var parameters := {}
+
+
+static var _known := {}  # those that somebody still has, by file, as WeakRefs
+
+
 ## The rig in a file, or null (with an error) if it is missing or not one.
 static func load_file(path: String) -> AaaFaceRig:
+	var tables: Tables = _known[_key(path)].get_ref() if _known.has(_key(path)) else null
+	if tables == null:
+		tables = read(path)
+		if tables == null:
+			return null
+		keep(path, tables)
+	var rig := AaaFaceRig.new()
+	rig._tables = tables
+	rig.expressions = tables.expressions
+	rig._parameters = tables.parameters
+	return rig
+
+
+## From the main thread: as long as somebody holds on to them, `load_file` takes no time.
+static func keep(path: String, tables: Tables) -> void:
+	for other: String in _known.keys():
+		if _known[other].get_ref() == null:
+			_known.erase(other)
+	_known[_key(path)] = weakref(tables)
+
+
+static func _key(path: String) -> String:
+	return "%s %d" % [path, FileAccess.get_modified_time(path)]
+
+
+## The long part of `load_file`, which may go on on another thread.
+static func read(path: String) -> Tables:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		push_error("AaaFaceRig: cannot open %s" % path)
@@ -51,15 +90,15 @@ static func load_file(path: String) -> AaaFaceRig:
 	if body.size() != length or length == 0:
 		push_error("AaaFaceRig: %s is damaged" % path)
 		return null
-	var rig := AaaFaceRig.new()
-	rig.expressions = count
-	rig._parameters = {
+	var out := Tables.new()
+	out.expressions = count
+	out.parameters = {
 		"rig_corners": _texture(corner_rows, Image.FORMAT_RGBAF, body.slice(0, corner_bytes)),
 		"rig_rest": _texture(rows, Image.FORMAT_RGBAF, body.slice(corner_bytes, corner_bytes + rest_bytes)),
 		"rig_moves": _texture(move_rows, Image.FORMAT_RGBAH, body.slice(corner_bytes + rest_bytes)),
 		"rig_rows": rows,
 	}
-	return rig
+	return out
 
 
 static func _texture(rows: int, format: Image.Format, bytes: PackedByteArray) -> ImageTexture:
@@ -111,3 +150,16 @@ func bend_neck(movement: Transform3D) -> void:
 	for material in _materials:
 		material.set_shader_parameter("rig_neck_moved", not movement.is_equal_approx(Transform3D.IDENTITY))
 		material.set_shader_parameter("rig_neck", Projection(movement))
+
+
+## How much a triangle of the rig goes with the neck: 0 for the head, 1 for the end of the neck.
+func neck_share(triangle: int) -> float:
+	if _corners == null:
+		_corners = (_parameters.rig_corners as ImageTexture).get_image()
+		_rest = (_parameters.rig_rest as ImageTexture).get_image()
+	var corner := _corners.get_pixel(triangle % WIDE, triangle / WIDE)
+	var out := 0.0
+	for number: float in [corner.r, corner.g, corner.b]:
+		var at := roundi(number)
+		out += _rest.get_pixel(at % WIDE, at / WIDE).a / 3.0
+	return out

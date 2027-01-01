@@ -4,6 +4,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	var fixture := args[0]
 	var mode := args[1]

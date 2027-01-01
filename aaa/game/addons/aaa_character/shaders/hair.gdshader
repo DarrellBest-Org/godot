@@ -48,6 +48,19 @@ uniform float shadow_lift : hint_range(0.0, 0.1) = 0.012;
 /** How far light from the sky is passed on between strands: 0 a single strand's colour, 1 that of a head of hair. */
 uniform float sky_scatter : hint_range(0.0, 1.0) = 0.9;
 
+/** Hair that moves (AaaHairMotion): for each strand the three guides that it goes with and in the fraction their shares, and
+ * how each point of a guide has turned (a quaternion) and moved, and the skin or cloth under it: the way off that and in w how
+ * far along that way it lies. */
+uniform bool guided = false;
+uniform highp sampler2D guide_shares : filter_nearest, repeat_disable;
+uniform highp sampler2D guide_turns : filter_linear, repeat_disable;
+uniform highp sampler2D guide_shifts : filter_linear, repeat_disable;
+uniform highp sampler2D guide_grounds : filter_linear, repeat_disable;
+uniform float guide_share = 1.0;  // less for hair that is far away: 0 is as it was combed
+uniform int guide_count = 1;
+uniform int guide_points = 1;
+uniform int strand_points = 1;
+
 varying vec3 along;  // view-space direction root to tip
 varying float rise;  // 0 root, 1 tip
 varying float away;  // metres from the root
@@ -59,12 +72,62 @@ varying vec3 skin;  // view-space normal of the skin under the root
 varying vec3 outward;  // view space, off the head: the skin's near the root, the way to the open further on
 varying float led;  // 0 at the root, 1 where the strand is so far from it that the skin there says nothing of this place
 
+vec3 turned(vec4 q, vec3 v) {
+	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+/** Takes a point of a strand, and the directions there, along with its guides. */
+void follow_guides(int number, float up, inout vec3 point, inout vec3 way, inout vec3 normal, inout vec3 to_light, inout float clear) {
+	vec4 shares = texelFetch(guide_shares, ivec2(number % 2048, number / 2048), 0);
+	up = min(0.001 * floor(shares.w) + 2.0 * fract(shares.w) * up, 1.0);  // the stretch of the guide that it runs along
+	float at = (up * float(guide_points - 1) + 0.5) / float(guide_points);
+	vec3 place = vec3(0.0);
+	vec4 all = vec4(0.0);
+	vec4 ground = vec4(0.0);
+	float whole = 0.0;
+	for (int k = 0; k < 3; k++) {
+		float share = fract(shares[k]);
+		vec2 uv = vec2(at, (floor(shares[k]) + 0.5) / float(guide_count));
+		vec4 turn = textureLod(guide_turns, uv, 0.0);
+		turn /= max(length(turn), 1e-6);
+		place += share * (turned(turn, point) + textureLod(guide_shifts, uv, 0.0).xyz);
+		all += share * (dot(turn, all) < 0.0 ? -turn : turn);
+		ground += share * textureLod(guide_grounds, uv, 0.0);
+		whole += share;
+	}
+	if (whole <= 0.0) {  // a strand that no guide leads stays as it was combed
+		return;
+	}
+	place /= whole;
+	// Its guides stay off skin and clothes, but it may hang deeper than they do. Not all at one height, or a lock lies flat.
+	float over = length(ground.xyz);
+	if (over > 1e-3) {
+		float deep = (0.001 + 0.004 * fract(float(number) * 0.618034)) - (dot(ground.xyz, place) - ground.w) / over;
+		place += ground.xyz / over * max(deep, 0.0) * min(over / whole, 1.0);
+	}
+	place = mix(point, place, guide_share);
+	all = normalize(mix(vec4(0.0, 0.0, 0.0, all.w < 0.0 ? -1.0 : 1.0), all / max(length(all), 1e-6), guide_share));
+	// The light was worked out for hair as it is combed. Hair that has left its place has less over it, on the whole.
+	float gone = smoothstep(0.01, 0.06, distance(place, point));
+	clear = mix(clear, pow(clear, 0.65), gone);
+	to_light *= 1.0 - 0.5 * gone;
+	point = place;
+	way = turned(all, way);
+	normal = turned(all, normal);
+	to_light = turned(all, to_light);
+}
+
 void vertex() {
 	// UV.x: side of the ribbon, - or +, times the strands that this one was built for. UV.y: 0 root to 1 tip. UV2.x: random per strand,
 	// UV2.y: the rig triangle it stands on. NORMAL: the skin's under it. CUSTOM0: from the root here.
 	// TANGENT: the strand's direction.
 	vec3 direction = TANGENT;
 	rig_strand(UV2.y, CUSTOM0.xyz, VERTEX, direction, NORMAL);
+	vec3 to_light = CUSTOM1.xyz;
+	float clear = COLOR.a;
+	if (guided) {
+		follow_guides(VERTEX_ID / (2 * strand_points), UV.y, VERTEX, direction, NORMAL, to_light, clear);
+	}
 	vec3 centre = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	along = normalize((MODELVIEW_MATRIX * vec4(direction, 0.0)).xyz);
 	rise = UV.y;
@@ -75,7 +138,9 @@ void vertex() {
 	vec3 side = cross(along, to_eye);
 	float across = length(side);
 	side = across > 1e-4 ? side / across : vec3(1.0, 0.0, 0.0);
-	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(-centre.z, 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+	// By the distance and not the depth, as the engine picks the level of detail: the same strands are then left out by both, and
+	// turning the camera changes none. Towards the edge of a wide view they are drawn a little wider than they have to be.
+	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(length(centre), 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float wanted = width * length(MODEL_MATRIX[0].xyz);
 	float built_for = max(abs(UV.x), 1.0);
 	float drawn = max(wanted * built_for, metres_per_pixel * min_pixels);
@@ -91,7 +156,7 @@ void vertex() {
 	VERTEX = centre;
 	NORMAL = normalize((MODELVIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	skin = NORMAL;
-	open = vec4(COLOR.a, mat3(MODELVIEW_MATRIX) * CUSTOM1.xyz / length(MODEL_MATRIX[0].xyz));
+	open = vec4(clear, mat3(MODELVIEW_MATRIX) * to_light / length(MODEL_MATRIX[0].xyz));
 	led = smoothstep(0.02, 0.06, away) * smoothstep(0.0, 0.02, length(open.yzw));
 	outward = normalize(mix(skin, open.yzw / max(length(open.yzw), 1e-4), led) + 1e-4 * skin);
 	pigment = pow(COLOR.rgb, vec3(2.2)) * tint.rgb;  // kept in sRGB so 8 bits are enough for black hair

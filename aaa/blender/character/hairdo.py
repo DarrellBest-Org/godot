@@ -418,6 +418,9 @@ def even_steps(points: np.ndarray, count: int) -> np.ndarray:
     return points[pick, low] * (1.0 - share) + points[pick, low + 1] * share
 
 
+PLAIT_LINE = 48  # points along the middle of a plait
+
+
 @dataclass
 class Locks:
     """The strands of a haircut."""
@@ -426,6 +429,10 @@ class Locks:
     normals: np.ndarray  # of the skin under them; plaited hair's own outside
     roots: np.ndarray  # where on the scalp each belongs: strands of a plait start along it, not on the skin
     lock: np.ndarray  # which lock each is in
+    # Of plaits: the line of each, (locks, k, 3), and which stretch of it each strand runs along, (n, 2), 0 to 1.
+    lines: np.ndarray | None = None
+    along: np.ndarray | None = None
+    tie: tuple[np.ndarray, float] | None = None  # where hair is tied, and the size of the bun there, 0 for none
 
 
 def draws(seed: int, what: str) -> np.random.Generator:
@@ -591,19 +598,37 @@ def comb_scalp(root: np.ndarray, normal: np.ndarray, skull: Skull, surface: Surf
         mine = grows & plaited & (main == index)
         if area.plait is not None and mine.sum() > 50:
             made.append(_plaited(cut, area, root[mine], normal[mine], at, mine, skull, surface, who, f"plaits{index}"))
+    # Loose hair has no lines: -1 says so.
+    lines, along = [], []
     first = 0
     for locks in made:
+        none = np.full((len(locks.points), 2), -1.0)
+        along.append(none if locks.along is None else locks.along)
+        if locks.lines is None:
+            lines.append(np.zeros((int(locks.lock.max()) + 1, PLAIT_LINE, 3)))
+        else:
+            lines.append(resample(locks.lines, PLAIT_LINE))
         locks.lock = locks.lock + first
         first = int(locks.lock.max()) + 1
     parts = ("points", "normals", "roots", "lock")
     whole = [np.concatenate([getattr(locks, name) for locks in made]) for name in parts]
     stays = outside(whole[0], surface)
-    return Locks(*(part[stays] for part in whole))
+    out = Locks(*(part[stays] for part in whole))
+    if any(locks.along is not None for locks in made):
+        out.lines, out.along = np.concatenate(lines)[: int(out.lock.max()) + 1], np.concatenate(along)[stays]
+    out.tie = next((locks.tie for locks in made if locks.tie is not None), None)
+    return out
 
 
 def outside(points: np.ndarray, surface: Surface) -> np.ndarray:
     """Which strands stay out of the head. Between guides that fall to both sides of it, a few would go through."""
-    return surface.above(points[:, 1:])[0].min(1) > -0.08
+    stays = surface.above(points[:, 1:])[0].min(1) > -0.08
+    # Nor from one side of it to the other between two of their points.
+    step = np.diff(points, axis=1)
+    strand, at = np.nonzero(np.linalg.norm(step, axis=2) > 1.0)
+    for share in (0.25, 0.5, 0.75):
+        stays[strand[surface.above(points[strand, at] + share * step[strand, at])[0] < -0.5]] = False
+    return stays
 
 
 def _loose(
@@ -812,7 +837,9 @@ def _loose(
     stays = (clear >= 1.0) | fringe
     out = Locks(*(getattr(out, name)[stays] for name in ("points", "normals", "roots", "lock")))
     if knot is not None and cut.tie.bun:
-        return _with_bun(out, knot, cut, skull, rng("bun"))
+        out = _with_bun(out, knot, cut, skull, rng("bun"))
+    if knot is not None:
+        out.tie = knot, cut.tie.bun or 0.0
     return out
 
 
@@ -1049,6 +1076,7 @@ def _plaited(
     outside = unit(side[:, half] * a[:, half, None] + up[:, half] * (b[:, half, None] + 0.1 * plait.thick))
     base = root[chosen][of] if not plait.rows else lines[of, np.minimum((start / length[of] * 47).astype(int), 47)]
     pieces = Locks(points, outside, base, of)
+    runs = [s[:, [0, -1]] / length[of][:, None]]
 
     # The hair of each patch drawn into its plait.
     some = np.flatnonzero(patch >= 0)
@@ -1059,6 +1087,7 @@ def _plaited(
     reach = np.minimum(reach * rng.uniform(0.7, 2.4, len(some)), 4.5) if not plait.rows else np.full(1, min(2.4, reach))
     s = (feed[some] * length[line])[:, None] + np.linspace(0.0, 1.0, per)[None] * reach[:, None]
     s = np.minimum(s, length[line][:, None])
+    runs.append(s[:, [0, -1]] / length[line][:, None])
     middle, side, up = _frame(lines, length, line, s, surface)
     t = np.linspace(0.0, 1.0, per)[None, :, None]
     spin = rng.uniform(0.0, 2.0 * np.pi, len(some))[:, None, None]
@@ -1080,7 +1109,8 @@ def _plaited(
     points = lay_out(points, surface, 0.05)
     drawn = Locks(points, normal[some], root[some], line)
     parts = ("points", "normals", "roots", "lock")
-    return Locks(*(np.concatenate([getattr(pieces, name), getattr(drawn, name)]) for name in parts))
+    whole = [np.concatenate([getattr(pieces, name), getattr(drawn, name)]) for name in parts]
+    return Locks(*whole, lines, np.concatenate(runs))
 
 
 def _frame(

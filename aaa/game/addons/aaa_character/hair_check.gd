@@ -18,6 +18,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2:
 		push_error("usage: hair_check.gd -- <groom> <out dir>")
@@ -55,6 +56,7 @@ func _run() -> void:
 		viewport.add_child(hair)
 		var material := hair.material_override as ShaderMaterial
 		material.set_shader_parameter("width", 0.002)
+		hair.fit_levels()
 		material.set_shader_parameter("taper", 1.0)
 		material.set_shader_parameter("root_shade", 0.0)
 		patches.append(material)
@@ -73,6 +75,8 @@ func _run() -> void:
 	for material in patches:
 		material.set_shader_parameter("forward", 0.0)
 		material.set_shader_parameter("width", 0.0004)
+	for hair in hairs:
+		hair.fit_levels()
 	hairs[1].density = AaaHair.USUAL
 	world.environment.ambient_light_color = Color.WHITE
 	lamp.visible = false

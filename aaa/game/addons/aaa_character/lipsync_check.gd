@@ -43,6 +43,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	AaaHair.at_once = true
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and (args[0] == "bad_frames" or args[0] == "bad_curve"):
 		_run_bad_input(args[0])

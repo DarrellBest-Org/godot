@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import bpy
@@ -35,9 +36,11 @@ import folds
 import glb_tangents
 import godot_import
 import groom
+import guides
 import ict_face
 import neck
 import openness
+import outside
 import person
 import person_skin
 import scan_maps
@@ -528,14 +531,25 @@ def main(argv: list[str]) -> None:
             else:
                 Image.fromarray(image).save(out / f"{name}_{kind}.png")
 
+    scalp: groom.Strands | None = None
     strands = groom.grow(skins[0], skins[1], head, who, join)
     for name, hair in strands.items():
         if join is not None:
             stays = join.keeps(hair.held)
             skin = None if hair.skin is None else hair.skin[stays]
-            hair = groom.Strands(hair.points[stays], hair.normals[stays], hair.colours[stays], hair.held[stays], skin)
+            hair = replace(
+                hair,
+                points=hair.points[stays],
+                normals=hair.normals[stays],
+                colours=hair.colours[stays],
+                stands=hair.held[stays],
+                skin=skin,
+                follows=None if hair.follows is None else hair.follows[stays],
+            )
         parts = (ict_face.LASHES,) if name == "lashes" else (ict_face.FACE, ict_face.HEAD_AND_NECK)
         groom.write(out / f"{name}.hair", hair, rig.nearest(hair.held, parts), groom.widths(who).get(name, 0.0))
+        if name == "scalp":
+            scalp = hair
     rig.write(out / "head.rig")
 
     bpy.ops.export_scene.gltf(
@@ -549,6 +563,8 @@ def main(argv: list[str]) -> None:
         export_lights=False,
     )
     glb_tangents.settle(out / "head.glb")
+    if scalp is not None:  # against the head as it is drawn: the export splits some quads the other way
+        guides.make(out / "scalp.hair", scalp, outside.of_head(out / "head.glb"))
     rims = (head.landmarks[42:48], head.landmarks[36:42])
     teeth = np.unique([i for polygon in head.faces[slice(*ict_face.TEETH)] for i in polygon])
     sidecar = {

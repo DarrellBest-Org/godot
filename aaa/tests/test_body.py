@@ -15,6 +15,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from aaa_platform.config import Settings
+from aaa_platform.errors import AaaError
 from aaa_platform.service import Platform
 
 CHARACTER = Path(__file__).resolve().parents[1] / "blender" / "character"
@@ -583,6 +584,8 @@ def test_a_body_far_away_is_lighter(body: Path, settings: Settings, tmp_path: Pa
         assert set(now) - set(built) == {"right_knee_45"}, "it was there, and only it was taken from the lightest suit"
         assert not [shape for shape in built if "knee" in shape], "so all other shapes of the knees are compared"
         assert report["kept"] == [], "what a game set and what a pose bends stays at every level, out and back"
+        assert report["finest"] == [], "hair is laid on the finest body, and the one that is shown stays as it was"
+        assert report["layered"] == [], "also when something worn over it hides a part of the suit, while they move"
         *under, off = report["under"]
         assert under == under[::-1] and 0.2 < min(under) <= max(under) < 0.8, "a suit under a shirt stays hidden there"
         assert off == 1.0, "and shows again without it"
@@ -643,3 +646,58 @@ def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path:
     away = [jump["metres"] for jump in report["jumps"]]
     assert away == sorted(away)
     assert report["worst_switch_drop"] < 0.02, "G1's budget for POP, over the part of the picture that a person fills"
+
+
+@pytest.mark.godot
+def test_a_body_and_its_head_come_without_waiting(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    project = tmp_path / "project"
+    head = settings.root / "game" / "slices" / "portrait" / "head"
+    shutil.copytree(head, project / "head", ignore=shutil.ignore_patterns("*.import"))
+    (project / "none").mkdir()
+    here.import_assets()
+    given = [str(body), "res://head", "res://none"]
+    with pytest.raises(AaaError) as refused:  # it says that there is no head in that folder
+        here.build("res://addons/aaa_character/bring_check.gd", given)
+    error = refused.value.to_dict()["error"]
+    assert any("res://none has no head.glb and head.json" in line for line in error["errors"])
+    assert not [line for line in error["errors"] if "SCRIPT" in line], error["errors"]
+    lines = Path(error["log"]).read_text(errors="replace").splitlines()
+    report = json.loads(next(line for line in lines if line.startswith("BUILD BRING "))[len("BUILD BRING ") :])
+    assert [what for what, right in report.items() if not right] == [], report
+    assert len(report) == 12
+
+
+@pytest.mark.godot
+@pytest.mark.render
+def test_hair_lies_the_same_on_a_body_that_changes_its_level(
+    tools: None, settings: Settings, body: Path, tmp_path: Path
+) -> None:
+    import groom
+    import guides
+
+    project = tmp_path / "project"
+    shutil.copytree(settings.root / "game" / "addons" / "aaa_character", project / "addons" / "aaa_character")
+    (project / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="hair"\n')
+    shutil.copytree(body, project / "woman")
+    round_it = np.random.default_rng(3).uniform(-2.2, 2.2, 3000)  # from ear to ear, down past the shoulders
+    way = np.column_stack([np.sin(round_it), np.zeros(3000), -np.cos(round_it)])
+    points = (way * 10.0 + [0.0, 6.0, 0.0])[:, None] + np.linspace(0.0, 1.0, 16)[None, :, None] * (
+        way[:, None] * 5.0 + [0.0, -34.0, 0.0]
+    )
+    groom.write(project / "long.hair", groom.Strands(points, way, np.full((3000, 3), 0.1)), np.zeros(3000, int))
+    guides.make(project / "long.hair")
+    here = Platform(dataclasses.replace(settings, project=project, artifacts=tmp_path / "artifacts"))
+    here.import_assets()
+    lines = here.build(
+        "res://addons/aaa_character/hair_levels_check.gd", ["res://woman", "res://long.hair"], rendered=True
+    )["lines"]
+    mark = "BUILD HAIR LEVELS "
+    report = json.loads(next(line[len(mark) :] for line in lines if line.startswith(mark)))
+    for way_of_it, found in report.items():
+        assert len(found["levels"]) > 1, f"{way_of_it}: it changed its level"
+        assert found["touched"] > 1000, "it lies on the shoulders"
+        if not way_of_it.startswith("own"):
+            assert found["apart"] < 0.01, f"{way_of_it}: the level that is shown makes no difference to the hair"
+        assert found["bones"] < 0.1, "it goes by the bones as they are drawn, not as the animation had them"
+        assert max(found["deep"]) < 4.0, f"{way_of_it}: it stays out of the skin"
