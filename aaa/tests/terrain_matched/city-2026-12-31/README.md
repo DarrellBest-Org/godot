@@ -10,6 +10,8 @@ Three grounds: **steep** (tile x2z-10 and its neighbours: 223 to 952 m, two thir
 All runs are in `results.json`, slow ones too.
 
 Every timing run, alone and in the whole game, was drawn by the RTX PRO 6000: each log says `Using Device #0: NVIDIA`. The read-back of the drawn heights, the collision check and the pictures were made in software, and nothing was timed there.
+[`runs.tsv`](runs.tsv) has one row for each of the 61 timing runs, in the order of `results.json`: engine build, renderer, device and garbage collection as its log has them, and the SHA-256
+of the log and of the per-frame data. The logs themselves are kept outside the repository. Only the whole game logs its garbage collection.
 
 ## How far the drawn ground is from the true height
 
@@ -72,10 +74,10 @@ Rides of 90 s through the finished city at 22 m/s, MEDIUM, 1440p, everything on,
 | downtown | City | 10.3, 15.2 ms | 18.3, 25.9 | 25.7, 34.6 | 6, 8 | 4.8, 4.8 |
 | | ours | 11.5, 15.0 ms | 20.5, 26.0 | 28.2, 36.6 | 0, 6 | 4.9, 4.8 |
 
-- In the hills there is no difference. Downtown the machine's other work grew from 23 to 53 threads during the four rides and hides one; the card's time is the same.
+- In the hills the typical frame is the same (mean, p95 and p99). The longest frames are not settled by two rides each. Downtown the machine's other work grew from 23 to 53 threads during the four rides and hides one; the card's time is the same.
 - The longest frame of the eight rides is ours, 355 ms, once, downtown: 338 ms of it was garbage collection in .NET, a full one. Each of the four downtown rides had one full collection, two with each terrain, and only this one held a frame that long. The longest frame with City's was 73 ms. One case cannot tell whether our terrain has a part in it.
 - Main thread: ours takes 0.08 ms a frame in the hills, City's 0.03. Worker threads: 0.15 s for the ride against 0.7 s, as nothing is meshed again while you move.
-- These rides were made just before the last change, which moved the far map's textures off the main thread. Before it, taking in a tile stopped the main thread for up to 16 ms; after it, 1 to 5 ms. Placing a new tile's
+- These rides were made just before the last change (`0d06022e9f`), and have not been repeated on it. It moved the far map's textures off the main thread. Before it, taking in a tile stopped the main thread for up to 16 ms; after it, 1 to 5 ms. Placing a new tile's
   patches the first time takes up to 10 ms.
 
 ## Collision
