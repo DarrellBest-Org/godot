@@ -22,7 +22,7 @@ import patterns
 import pierced
 import stitches
 from PIL import Image
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, csr_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
@@ -422,6 +422,7 @@ def over_raised(
     spots[garment.place], share[garment.place] = garment.points, weights
     faces = garment.place[garment.triangles]
     links, plain = bending.links(spots, faces), build_body.normals(spots, faces)
+    seams = along_seams(garment, faces)
     hem = cKDTree(spots[np.unique(rim(faces))]).query(spots)[0]
     for side, way in (("left", 1.0), ("right", -1.0)):
         for bend in (one for one in bending.BENDS if one.name in PITS):
@@ -447,6 +448,7 @@ def over_raised(
                 # Evened out up to a hem, that would draw the hem in.
                 inner = here * _ease((hem - 1.5 * UNFOLD) / UNFOLD)
                 cloth = cloth + inner[:, None] * (bending.spread(cloth, links, spots, UNFOLD) - cloth)
+                cloth = cloth + inner[:, None] * straightened(cloth, seams, links)
             for _ in range(20):
                 for under in (body, outer):
                     skin = up(under.points + under.shapes[name][0], under.weights[:, arm].sum(1))
@@ -484,6 +486,31 @@ def over_raised(
             part, before = here[garment.place, None], shapes[name][1]
             lit = part * (fresh - plain)[garment.place] + (1.0 - part) * (before + more[garment.place])
             shapes[name] = moves[garment.place], lit
+
+
+def along_seams(garment: Garment, faces: np.ndarray) -> np.ndarray:
+    """Each place inside a seam with the two before and after it. Not where seams meet or end."""
+    several = np.bincount(garment.place) > 1
+    edges = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1), axis=0)
+    edges = edges[several[edges].all(1)]
+    ways = np.concatenate([edges, edges[:, ::-1]])
+    ways = ways[np.lexsort((ways[:, 1], ways[:, 0]))]
+    first, count = np.unique(ways[:, 0], return_index=True, return_counts=True)[1:]
+    first = first[count == 2]
+    return np.stack([ways[first, 0], ways[first, 1], ways[first + 1, 1]], 1)
+
+
+def straightened(cloth: np.ndarray, seams: np.ndarray, links: csr_matrix) -> np.ndarray:
+    """What moves seams out of a zigzag, and the cloth around them along. Evening out all of the cloth does not do it:
+    where seams meet, its triangles are too irregular."""
+    line, moves = cloth.copy(), np.zeros_like(cloth)
+    at, before, after = seams.T
+    for _ in range(8):
+        line[at] = 0.5 * line[at] + 0.25 * (line[before] + line[after])
+    for _ in range(6):
+        moves = links @ moves
+        moves[seams] = (line - cloth)[seams]  # where seams meet or end, nothing
+    return moves
 
 
 def _come_out(

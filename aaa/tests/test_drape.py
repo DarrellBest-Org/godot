@@ -299,3 +299,23 @@ def test_an_arm_hangs_as_far_off_as_the_chest_is_wide() -> None:
             ["Chest", "LeftUpperArm", "LeftLowerArm"], rest, {"left_arm_down": (0.0 * points, 0.0 * points)}, {}, 0,
         )  # fmt: skip
         assert least <= sew.hangs(body, "Left") <= most, wide
+
+
+def test_a_seam_that_zigzags_is_straightened_and_its_ends_stay() -> None:
+    import bending
+
+    flat, faces = _sheet(21, 0.01)
+    spots = np.column_stack([flat, np.zeros(len(flat))])
+    seam = np.flatnonzero(np.abs(flat[:, 0] - 0.1) < 1e-6)
+    # Two pieces that meet in a line: its points are there twice.
+    place = np.concatenate([np.arange(len(flat)), seam])
+    garment = sew.Garment(spots[place], 0.0 * spots[place], flat[place], faces, place, len(faces))
+    seams = sew.along_seams(garment, faces)
+    assert sorted(seams[:, 0]) == sorted(seam[1:-1]), "without its two ends"
+    bent = spots.copy()
+    bent[seam[1:-1], 0] += 0.003 * (-1.0) ** np.arange(len(seam) - 2)
+    links = bending.links(spots, faces)
+    out = bent + sew.straightened(bent, seams, links)
+    assert np.abs(out[seam, 0] - 0.1).max() < 0.0005, "3 mm to each side before"
+    assert np.allclose(out[seam[[0, -1]]], spots[seam[[0, -1]]])
+    assert np.abs(out - spots).max() < 0.001, "what lies beside it only follows a little"
