@@ -235,12 +235,13 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) 
     if np.sum(np.cross(*(spots[faces[0, 1:]] - spots[faces[0, 0]])) * spots[faces[0, 0]] * [1, 0, 1]) < 0.0:
         faces, arm_faces = faces[:, ::-1], arm_faces[:, ::-1]
     of_arm = np.arange(len(spots)) >= len(chest)
-    weights = np.stack([~of_arm, of_arm], 1).astype(float)
-    rest = np.stack([np.eye(4)] * 2)
-    rest[1, :3, 3] = centre
+    weights = np.stack([~of_arm, of_arm, 0 * of_arm], 1).astype(float)
+    rest = np.stack([np.eye(4)] * 3)
+    rest[1, :3, 3], rest[2, :3, 3] = centre, centre + down.inv().apply([0.0, -0.28, 0.0])
     still = np.zeros_like(arm)
     skin = sew.Body(
-        down.inv().apply(arm) + centre, arm_faces, np.tile([0.0, 1.0], (len(arm), 1)), ["Chest", "LeftUpperArm"],
+        down.inv().apply(arm) + centre, arm_faces, np.tile([0.0, 1.0, 0.0], (len(arm), 1)),
+        ["Chest", "LeftUpperArm", "LeftLowerArm"],
         rest, {"left_arm_down": (still, still)}, {}, len(arm),
     )  # fmt: skip
     none = np.zeros_like(spots)
@@ -257,7 +258,7 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) 
 
     ways = [(swing, off, there) for swing in (-20.0, 0.0, 25.0) for off, there in ((0.0, 1.0), (10.0, 0.4))]
     before = [deep(*way) for way in ways]
-    garment = sew.parted(garment, weights, shapes, skin)
+    garment = sew.parted(garment, weights, shapes, skin, skin)
     after = [deep(*way) for way in ways]
     assert max(before) > 0.015 and max(after) < 0.003, (before, after)
     for there in (0.0, 0.5, 1.0):
@@ -270,3 +271,31 @@ def test_a_sleeve_and_the_side_of_the_chest_press_each_other_flat(aside: float) 
     edges = np.concatenate([chest_faces[:, [0, 1]], chest_faces[:, [1, 2]]])
     bent = np.linalg.norm(moved[edges[:, 0]] - moved[edges[:, 1]], axis=1)
     assert (bent / np.linalg.norm(chest[edges[:, 0]] - chest[edges[:, 1]], axis=1)).max() < 1.0, "one even dent"
+
+
+def test_an_arm_hangs_as_far_off_as_the_chest_is_wide() -> None:
+    """What is pressed flat is what the engine lets touch: a broad chest holds the arm further out."""
+    import bending
+    from scipy.spatial.transform import Rotation
+
+    angle = next(one.angle for one in bending.BENDS if one.name == "arm_down")
+    centre, turned = np.array([0.17, 1.45, 0.0]), Rotation.from_rotvec([0.0, 0.0, np.radians(-angle)])
+    faces = []
+    for row in range(23):
+        for a in range(32):
+            one, two = row * 32 + a, row * 32 + (a + 1) % 32
+            faces += [[one, two, one + 32], [two, two + 32, one + 32]]
+    turn, level = np.meshgrid(np.arange(32) * np.pi / 16.0, np.linspace(0.0, 1.0, 24))
+    ways = np.stack([np.cos(turn), level, np.sin(turn)], 2).reshape(-1, 3)
+    for wide, least, most in ((0.11, 0.0, 0.0), (0.16, 1.0, 12.0), (0.22, 12.0, 30.0)):
+        chest = ways * [wide, 0.5, wide] + [0.0, 1.0, 0.0]
+        arm = turned.apply(ways * [0.04, 0.3, 0.04] - [0.0, 0.32, 0.0]) + centre
+        points, of_arm = np.concatenate([chest, arm]), np.repeat([0.0, 1.0], len(ways))
+        rest = np.stack([np.eye(4)] * 3)
+        rest[1, :3, 3], rest[2, :3, 3] = centre, centre + turned.apply([0.0, -0.28, 0.0])
+        out = np.array(faces)[:, ::-1]  # as seen from outside
+        body = sew.Body(
+            points, np.concatenate([out, out + len(ways)]), np.stack([1.0 - of_arm, of_arm, 0.0 * of_arm], 1),
+            ["Chest", "LeftUpperArm", "LeftLowerArm"], rest, {"left_arm_down": (0.0 * points, 0.0 * points)}, {}, 0,
+        )  # fmt: skip
+        assert least <= sew.hangs(body, "Left") <= most, wide

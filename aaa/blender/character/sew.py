@@ -467,7 +467,9 @@ def over_raised(
                 for one in (body, outer)
             ]
             # To the front, an arm lies against the chest, and what is nearest says little.
-            cloth = _come_out(was if bend.name == "arm_front" else cloth, worn, links, spots, centre)
+            # And there cloth that only touches stays: lifted off the chest, it would show as a patch.
+            front = bend.name == "arm_front"
+            cloth = _come_out(was if front else cloth, worn, links, spots, centre, 0.0 if front else CLEAR)
             if np.abs(cloth - was).max() < 5e-5:
                 continue
             mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))  # how the engine turns a point
@@ -486,10 +488,11 @@ def over_raised(
 
 def _come_out(
     cloth: np.ndarray, under: list[tuple[np.ndarray, np.ndarray]], links: np.ndarray, spots: np.ndarray,
-    centre: np.ndarray,
+    centre: np.ndarray, touch: float,
 ) -> np.ndarray:  # fmt: skip
     """Moves cloth out of a body in a pose, each point to the closest skin that shows there, and off what is worn on
-    it: ``under`` has both, the skin first. Skin in the fold between an arm and the chest is no way out."""
+    it: ``under`` has both, the skin first. Skin in the fold between an arm and the chest is no way out.
+    ``touch``: how close to the surface (m) cloth that is still outside may lie."""
     some = np.flatnonzero(np.linalg.norm(cloth - centre, axis=1) < 0.3)
     by, ways = [], []
     for points, triangles in under:
@@ -511,7 +514,7 @@ def _come_out(
         away, close = tree.query(cloth[some])
         over = ((cloth[some] - middles[close]) * out[close]).sum(1)
         push = np.zeros_like(cloth)
-        tight = (away < 0.015) & (over < 0.0)  # what only touches stays: moved, it would show as a patch
+        tight = (away < 0.015) & (over < touch)
         push[some[tight]] = ((CLEAR - over)[:, None] * out[close])[tight]
         if len(within):
             at = tree.query(cloth[within])[1]
@@ -566,14 +569,41 @@ def eased(garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndar
         shapes[name] = moves[garment.place], turned[garment.place]
 
 
+def hangs(body: Body, side: str) -> float:
+    """How far off straight down (degrees) an arm hangs, because the chest is in its way. ``AaaSolidBody`` lets no arm
+    further in. Close to the armpit they always overlap: what counts is the lower half of the upper arm."""
+    way = 1.0 if side == "Left" else -1.0
+    bend = next(one for one in bending.BENDS if one.name == "arm_down")
+    centre = body.joint(side + bend.bone)
+    far = np.linalg.norm(body.points - centre, axis=1) / np.linalg.norm(body.joint(side + "LowerArm") - centre)
+    limb = body.weights[:, [i for i, n in enumerate(body.names) if n.startswith(side) and _of_arm(n)]].sum(1)
+    upper = (limb > 0.9) & (far > 0.6) & (far < 1.1)
+    chest = body.triangles[((limb < 0.3) & (way * body.points[:, 0] > 0.0))[body.triangles].all(1)]
+    moves = body.shapes[f"{side.lower()}_{bend.name}"][0]
+    if not upper.any() or not len(chest):
+        return 0.0
+    for off in np.arange(0.0, 45.0, 1.0):
+        turn = Rotation.from_rotvec([0.0, 0.0, np.radians(way * (bend.angle + off))])
+        flesh = body.points + _shown(off) * moves
+        flesh = flesh + limb[:, None] * (turn.apply(flesh - centre) + centre - flesh)
+        if _depth(flesh[upper], flesh, chest)[0].max() < 0.005:
+            return float(off)
+    return 45.0
+
+
+def _shown(off: float) -> float:
+    """How much of the shape for an arm that hangs is there, so many degrees off straight down."""
+    return max(1.0 - off / 36.0, 0.3)
+
+
 def parted(
-    garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body
+    garment: Garment, weights: np.ndarray, shapes: dict[str, tuple[np.ndarray, np.ndarray]], body: Body, outer: Body
 ) -> Garment:
     """Presses sleeves and the sides of the chest flat against each other, so that they do not run through each other
     where a hanging arm swings between ``BACK`` and ``FORTH``. The sleeve gives way as far as the arm in it leaves
     room, and the side does the rest. An arm that walks is some way off the chest, and the shape for one that hangs
     straight down is hardly there: so what a walk takes is in the garment itself. The shapes of raised arms take it out
-    again, and that of an arm that hangs straight adds what is missing there."""
+    again, and that of a hanging arm adds what is missing there. ``outer`` is what is worn under it, or the body."""
     total = garment.place.max() + 1
     spots, share = np.zeros((total, 3)), np.zeros((total, len(body.names)))
     spots[garment.place], share[garment.place] = garment.points, weights
@@ -587,31 +617,36 @@ def parted(
             continue
         centre = body.joint(side.capitalize() + bend.bone)
         arm = [i for i, bone in enumerate(body.names) if bone.startswith(side.capitalize()) and _of_arm(bone)]
-        held, limb = share[:, arm].sum(1), body.weights[:, arm].sum(1)
+        held = share[:, arm].sum(1)
         near = np.linalg.norm(spots - centre, axis=1) < 0.5
         sleeve, chest = near & (held > 0.6), near & (held < 0.4) & (way * spots[:, 0] > 0.0)
         of_sleeve, of_chest = faces[sleeve[faces].all(1)], faces[chest[faces].all(1)]
         if not len(of_sleeve) or not len(of_chest):
             continue
-        inside = body.triangles[(limb[body.triangles] > 0.6).all(1)]
+        layers = []
+        for under in (body, outer):
+            limb = under.weights[:, arm].sum(1)
+            layers.append((under, limb, under.triangles[(limb[under.triangles] > 0.6).all(1)]))
+        layers = [one for one in layers if len(one[2])]
+        least = hangs(body, side.capitalize())
         down = np.zeros_like(spots)
         down[garment.place] = shapes[name][0]
         always = np.zeros_like(spots)
-        for off, there in ((WALKS, 0.3), ((0.0,), 1.0)):  # degrees off the chest, and how much of the shape is there
+        walks = [max(one, least + one - WALKS[0]) for one in WALKS]
+        for off, there, last in ((walks, 0.3, False), ([least], _shown(least), True)):
             more = np.zeros_like(spots)
             for _ in range(ROUNDS):
-                cloth, flesh = spots + always + there * down + more, body.points + there * body.shapes[name][0]
+                cloth = spots + always + there * down + more
+                flesh = [(under.points + there * under.shapes[name][0], limb, own) for under, limb, own in layers]
                 step = _press(
                     cloth,
                     flesh,
                     centre,
                     [way * (bend.angle + one) for one in off],
                     held,
-                    limb,
                     sleeve,
                     chest,
                     of_chest,
-                    inside,
                 )
                 if step is None:
                     break
@@ -619,10 +654,10 @@ def parted(
                 narrow = bending.spread(step, links, spots, 0.008)
                 wide = bending.spread(np.where(chest[:, None], step, 0.0), links, spots, DENT)
                 more += np.where(sleeve[:, None], narrow, wide)
-            if there < 1.0:
-                always = more
+            if last:
+                down += more / there
             else:
-                down += more
+                always = more
         pressed += always
         found = {name: down}
         for raised_ in ("arm_level", "arm_up", "arm_front"):
@@ -640,10 +675,11 @@ def parted(
 
 
 def _press(
-    built: np.ndarray, flesh: np.ndarray, centre: np.ndarray, angles: list[float], held: np.ndarray, limb: np.ndarray,
-    sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray, inside: np.ndarray,
+    built: np.ndarray, flesh: list[tuple[np.ndarray, np.ndarray, np.ndarray]], centre: np.ndarray, angles: list[float],
+    held: np.ndarray, sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray,
 ) -> np.ndarray | None:  # fmt: skip
-    """How each point has to move, before the arm is turned, for the sleeve to come out of the chest. None if it is."""
+    """How each point has to move, before the arm is turned, for the sleeve to come out of the chest. None if it is.
+    ``flesh``: what is in the sleeve, each with how much it turns with the arm and its triangles."""
     most, by = np.zeros(len(built)), np.zeros_like(built)
     for angle in angles:
         for swing in np.linspace(BACK, FORTH, 6):
@@ -652,13 +688,16 @@ def _press(
             )
             mixed = np.eye(3) + held[:, None, None] * (turn.as_matrix() - np.eye(3))
             cloth = np.einsum("nij,nj->ni", mixed, built - centre) + centre
-            skin = flesh + limb[:, None] * (turn.apply(flesh - centre) + centre - flesh)
             inner = np.flatnonzero(sleeve)
             deep, out = _depth(cloth[inner], cloth, of_chest)
-            through, off = _depth(cloth[inner], skin, inside)
-            room = np.where(through > 0.0, -through, _above(cloth[inner], skin, inside)) - LEAST
-            # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
-            _more(most, by, inner, np.where(through > 0.0, -room, 0.0), off, mixed)
+            room = np.full(len(inner), np.inf)
+            for points, limb, own in flesh:
+                skin = points + limb[:, None] * (turn.apply(points - centre) + centre - points)
+                through, off = _depth(cloth[inner], skin, own)
+                left = np.where(through > 0.0, -through, _above(cloth[inner], skin, own)) - LEAST
+                # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
+                _more(most, by, inner, np.where(through > 0.0, -left, 0.0), off, mixed)
+                room = np.minimum(room, left)
             sunk = deep > 5e-4
             if not sunk.any():
                 continue
@@ -892,7 +931,7 @@ def make(folder: Path, name: str, part: str, spacing: float = 0.01, over: Sequen
     clear(garment, shapes, outer)
     eased(garment, weights, shapes, body)
     loose = garment  # says what it covers: pressed in, it may lie under what is worn below it
-    garment = parted(garment, weights, shapes, body)
+    garment = parted(garment, weights, shapes, body, outer)
     over_raised(garment, weights, shapes, body, outer)
     lap(pattern, cloth, garment, weights, shapes, outer)
     vertex = {"points": garment.points, "normals": garment.normals, "uvs": garment.uvs, "weights": weights}
