@@ -20,6 +20,17 @@ const OLD_MAGIC := "AHR2"  # without the light: none of it is hidden
 const SHADER := "res://addons/aaa_character/shaders/hair.gdshader"
 const USUAL := 0.25  # `density` unless a game asks for more
 
+# As hair.gdshader has them. It leaves out more of the strands the thinner they get on the screen, and the levels of detail leave
+# those out of the mesh as well. So nothing is seen of a change of level.
+const WIDTH := 0.00008
+const MIN_PIXELS := 0.45
+const MIN_SHARE := 0.05
+const FADE := 1.08
+const SAFE := 1.15  # how much farther than it could be a level begins: the engine goes by distance, the shader by depth
+const SHARES: Array[float] = [0.6, 0.36, 0.22, 0.13, 0.08]  # of the strands that are built
+const STRAIGHT := 0.35  # pixels that a strand may be off when points of it are left out
+const BENDS := 0.1  # metres: the radius of the tightest bow that hair swings into
+
 ## The groom to draw.
 @export_file("*.hair") var groom := "":
 	set(value):
@@ -166,7 +177,20 @@ func _show(made: ArrayMesh) -> void:
 	points = made.get_meta(&"points") if made != null else 0
 	drawn = groom if made != null else ""
 	drawn_density = density
+	fit_levels()
 	rebuilt.emit()
+
+
+## Has to be called when the material is given another width, `min_pixels` or `min_share`: how far away which strands are
+## left out goes by that.
+func fit_levels() -> void:
+	var material := material_override as ShaderMaterial
+	var given := func(name_: StringName, usual: float) -> float:
+		var value: Variant = material.get_shader_parameter(name_) if material != null else null
+		return usual if value == null else float(value)
+	lod_bias = maxf(given.call(&"width", WIDTH) / WIDTH * MIN_PIXELS / maxf(given.call(&"min_pixels", MIN_PIXELS), 1e-3), 1e-3)
+	if given.call(&"min_share", MIN_SHARE) > MIN_SHARE or given.call(&"min_pixels", MIN_PIXELS) <= 0.0:
+		lod_bias = 1e6  # all of them are always seen
 
 
 ## Which of a groom's strands are built if a share of them is, by their numbers in the file.
@@ -295,9 +319,73 @@ static func build(path: String, share: float = USUAL, aside: AaaAside = null) ->
 	arrays[Mesh.ARRAY_CUSTOM0] = offsets
 	arrays[Mesh.ARRAY_CUSTOM1] = ways
 	arrays[Mesh.ARRAY_INDEX] = indices
+	var levels := _levels(vertices, randoms, indices, points, few, aside)
+	if aside != null and aside.stop:
+		return null
 	var format := Mesh.ARRAY_CUSTOM_RGBA_HALF << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	format |= Mesh.ARRAY_CUSTOM_RGBA8_SNORM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
 	var out := ArrayMesh.new()
-	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], levels, format)
 	out.set_meta(&"points", points)
+	return out
+
+
+## The lighter ones: fewer strands, and then fewer points of each. By the size in metres that is a pixel where each begins.
+static func _levels(vertices: PackedVector3Array, randoms: PackedVector2Array, all: PackedInt32Array, points: int, few: float, aside: AaaAside) -> Dictionary:
+	var out := {}
+	var count := vertices.size() / (2 * points)
+	# How far a strand is off when only one point in so many is drawn, for all but one in a hundred of them.
+	var strides := {1: 0.0}
+	for stride: int in [2, 4]:
+		if points < 3 * stride:
+			break
+		var off := PackedFloat32Array()
+		for s in range(0, count, maxi(count / 400, 1)):
+			var most := 0.0
+			var long := 0.0
+			for p in points - 1:
+				var from := p - p % stride
+				var to := mini(from + stride, points - 1)
+				var at := vertices[2 * (s * points + p)]
+				long += at.distance_to(vertices[2 * (s * points + p + 1)])
+				most = maxf(most, at.distance_to(Geometry3D.get_closest_point_to_segment(at, vertices[2 * (s * points + from)], vertices[2 * (s * points + to)])))
+			# However straight it was combed, it bends when it moves.
+			off.append(maxf(most, pow(long * stride / (points - 1), 2.0) / (8.0 * BENDS)))
+		off.sort()
+		strides[stride] = maxf(off[int(0.99 * (off.size() - 1))], 1e-6) / STRAIGHT
+	var least := minf(FADE * MIN_SHARE * few, 1.0)
+	var begins := []  # metres to a pixel, share of the strands
+	for share: float in SHARES + [least]:
+		if share >= least and share < 1.0:
+			begins.append([SAFE * FADE * WIDTH * few / (MIN_PIXELS * share), share])
+	for stride: int in strides:
+		if stride > 1:
+			begins.append([strides[stride], 1.0])
+	begins.sort()
+	for i in range(begins.size() - 2, -1, -1):  # two that begin at nearly the same place are one
+		if begins[i + 1][0] < 1.1 * begins[i][0]:
+			begins[i + 1][1] = minf(begins[i][1], begins[i + 1][1])
+			begins.remove_at(i)
+	for one: Array in begins:
+		var share := 1.0
+		for other: Array in begins:
+			share = minf(share, other[1]) if other[0] <= one[0] else share
+		var stride := 1
+		for other: int in strides:
+			stride = other if strides[other] <= one[0] else stride
+		var indices := PackedInt32Array()
+		for s in count:
+			if aside != null and aside.stop:
+				return {}
+			if randoms[2 * s * points].x >= share:
+				continue
+			if stride == 1:
+				indices.append_array(all.slice(s * (points - 1) * 6, (s + 1) * (points - 1) * 6))
+				continue
+			for p in range(0, points - 1, stride):
+				var v := (s * points + p) * 2
+				var w := (s * points + mini(p + stride, points - 1)) * 2
+				indices.append_array(PackedInt32Array([v, v + 1, w, v + 1, w + 1, w]))
+		if not indices.is_empty():
+			out[one[0]] = indices
 	return out

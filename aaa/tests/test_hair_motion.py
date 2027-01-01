@@ -145,6 +145,11 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     assert report["drawn"] < 0.1, "strands are drawn where their guides are, whatever the size of the head"
     assert report["jump"] < 5.0, "somebody put elsewhere does not drag it across the world"
     assert report["near"] == [True, 1.0] and report["half"][0] and 0.1 < report["half"][1] < 0.9
+    often, second, third = report["seldom"]
+    assert often == 30 and 14 <= second <= 16 and 9 <= third <= 11, "farther away it moves less often"
+    levels = report["levels"]
+    assert len(levels) >= 4 and levels[-1][1] < 0.35, "a head far away has fewer strands"
+    assert all(missed == 0 for _, _, missed in levels), "no strand goes that is still seen"
     assert report["shaped"] < 1.0, "a body slider moves what it lies on, also where clothes hide a part of the skin"
     assert max(report["led"]) < 10.0, "a strand goes with the guides beside it, however many strands are built"
     beside = report["beside"]

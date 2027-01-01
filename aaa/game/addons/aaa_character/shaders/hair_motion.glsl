@@ -41,7 +41,7 @@ const float LEAST = 0.001;  // metres off the skin that loose hair stays, howeve
 const float RECOIL = 0.9;
 const float GRAZE = 0.004;  // metres that hair may be combed into the skin: the points that stand for it are no more exact
 const float BULGE = 0.002;  // metres that skin and cloth rise over the points that stand for them, at most: hair ends no closer
-const float EAR = 0.004;  // and the folds of an ear: for hair that swings over it from elsewhere
+const float EAR = 0.007;  // and the folds of an ear: for hair that swings over it from elsewhere
 const float BESIDE = 0.014;  // metres that such a point stands for around it
 const float DEEP = 0.012;  // metres that it may be combed into the head
 const float FAST = 5.0;  // metres a second past the head that hair moves at most
@@ -50,7 +50,7 @@ const float OVER = 0.06;  // metres from skin or cloth at which the hairs around
 const float CLOSE = 0.02;  // metres over which locks cling to each other
 
 struct Skin {
-	vec4 place;  // in the shape the body was built in; in w 1 for the head's own
+	vec4 place;  // in the shape the body was built in; in w 1 for the head's own, 2 where that is folded
 	vec4 normal;
 	uvec4 bones;
 	vec4 weights;
@@ -541,13 +541,17 @@ void main() {
 	float least = 0.5 * room(places[i].w, gone);
 	if (of_head) {
 		least = least < 0.0 ? least : min(2.0 * least, BULGE);  // as close as it was combed
-		least = mix(least, max(least, EAR), smoothstep(0.002, 0.008, gone));
+		bool folded = samples[closest(places[i].xyz, 1.0, nearest[i])[0]].normal.w > 1.5;
+		least = mix(least, max(least, folded ? EAR : BULGE), smoothstep(0.001, 0.005, gone));
 	} else {
 		least = max(least, BULGE);
 	}
 	float loose = 1.0 - laid[i].w;
 	places[i].xyz -= way * min(off - least, 0.0) * loose;
 	if (of_head) {
+		// What has hardly left its place beside the head is where it was combed.
+		vec3 combed_here = mat3(frame.hair) * laid[i].xyz;
+		places[i].xyz = mix(combed_here, places[i].xyz, smoothstep(0.001, 0.004, distance(places[i].xyz, combed_here)));
 		return;
 	}
 	// In a corner, as where a collar stands on a neck, the closest is only one side of it. And where the skin of the head

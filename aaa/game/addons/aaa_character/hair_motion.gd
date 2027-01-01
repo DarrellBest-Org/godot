@@ -10,6 +10,9 @@ extends Node
 const SHADER := "res://addons/aaa_character/shaders/hair_motion.glsl"
 const MAGIC := "AHG2"
 const SPACING := 0.014  # metres between the points that stand for the skin
+const AROUND := 0.014  # metres around a point of the head in which it stands for what sticks out furthest: an ear has finer folds
+const FOLDED := 0.003  # metres that it sticks out there for the skin to count as folded
+const RAISED := 0.008  # and how far it is raised for that at most
 const LONGEST := 0.05  # seconds: a frame that takes longer counts as this much
 const WAIT := 250  # milliseconds that skin and clothes have to stay as they are before they are gone over again
 const SETTLES := 12  # tenths of a second that it hangs before it is first seen
@@ -52,6 +55,9 @@ var finest := Callable()
 ## Metres from the camera, with a field of view of 75 degrees, at which it stands still again: a head is then a few
 ## dozen pixels high. It goes over into that bit by bit. 0 for never.
 @export_range(0.0, 100.0, 0.5) var far := 15.0
+## The same metres, from which on it moves in every second frame, and in every third from nearly twice as far. It goes with the
+## head in all of them. 0 for never.
+@export_range(0.0, 100.0, 0.5) var seldom := 5.0
 ## Reads its guides and goes over the skin and clothes at once and not on another thread, some tenths of a second in which the game stands still: for
 ## films and tests, which have to be the same each time.
 @export var at_once := false
@@ -98,6 +104,7 @@ static var _root: Window  # with it the shaders go
 static var _programs := {}  # by name: shader and pipeline
 var _rd: RenderingDevice
 var _gpu := {}
+var _rested := 0  # frames since it last moved
 
 
 func _ready() -> void:
@@ -116,6 +123,7 @@ func _ready() -> void:
 	_hair.rebuilt.connect(_dealt_again)
 	if skeleton != null:
 		_drawn = AaaDrawnPoses.new(skeleton)
+	_rested = 0 if at_once else get_instance_id() % 3  # not all of a crowd in the same frame
 	RenderingServer.frame_pre_draw.connect(_send)
 
 
@@ -160,10 +168,26 @@ func settle() -> void:
 
 ## How much of it is seen from here: 1 near, 0 from `far` on.
 func _seen() -> float:
+	return 1.0 if far <= 0.0 else smoothstep(far, 0.7 * far, _away())
+
+
+## Metres to the camera, as if that had a field of view of 75 degrees.
+func _away() -> float:
 	var camera := get_viewport().get_camera_3d()
-	if camera == null or far <= 0.0:
-		return 1.0
-	return smoothstep(far, 0.7 * far, camera.global_position.distance_to(_hair.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5)))
+	if camera == null:
+		return 0.0
+	return camera.global_position.distance_to(_hair.global_position) * tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(37.5))
+
+
+## Whether it leaves this frame out, and moves for both in the next. Never for longer than it can make up for at once.
+func _rests() -> bool:
+	var away := _away() if seldom > 0.0 else 0.0
+	var every := 1 if away <= seldom else (2 if away < 1.8 * seldom else 3)
+	_rested += 1
+	if _rested < every and _delta * (_rested + 1.0) / _rested <= LONGEST + 1e-4:
+		return true
+	_rested = 0
+	return false
 
 
 ## Has to be called when the skin or the clothes under the hair have changed. `AaaBody` does it.
@@ -428,6 +452,7 @@ func _take(search: Search) -> void:
 ## The long part: some tenths of a second for a body and its clothes.
 static func _sift(search: Search) -> void:
 	var cells := {}
+	var folds := PackedVector3Array()  # the whole skin of the head
 	var near := search.near
 	for mesh in search.meshes:
 		var bound: Array[int] = mesh.bound
@@ -501,12 +526,15 @@ static func _sift(search: Search) -> void:
 					normal = (rest.basis * normal).normalized()
 				if not near.has_point(place):
 					continue
+				if own > 0.0:
+					folds.append(place)
 				cell = Vector3i((place / SPACING).floor())
 				mine[cell] = true
 				# Of skin and cloth, or two clothes, in one place the outer one counts.
 				if cells.has(cell) and cells[cell][0].dot(cells[cell][1]) >= place.dot(cells[cell][1]) - 0.002:
 					continue
 				cells[cell] = [place, normal, four, own]
+	_raise(cells, folds)
 	var kept := cells.keys().filter(func(cell: Vector3i) -> bool: return not _covered(cells, cell, cells[cell]))
 	var at := PackedVector3Array(kept.map(func(cell: Vector3i) -> Vector3: return cells[cell][0]))
 	var out := StreamPeerBuffer.new()
@@ -519,6 +547,50 @@ static func _sift(search: Search) -> void:
 		for k in 4:
 			out.put_float(one[2][k][0])
 	search.skin = out.data_array
+
+
+## Moves the points that stand for the head out to the furthest of what is around them. Where the skin is folded, as in an
+## ear, out is away from the head: its folds face every way.
+static func _raise(cells: Dictionary, folds: PackedVector3Array) -> void:
+	if folds.is_empty():
+		return
+	var beside := {}
+	var middle := Vector3.ZERO
+	for place in folds:
+		var cell := Vector3i((place / SPACING).floor())
+		if not beside.has(cell):
+			beside[cell] = PackedVector3Array()
+		beside[cell].append(place)
+		middle += place / folds.size()
+	for one: Array in cells.values():
+		if one[3] <= 0.0:
+			continue
+		var around := PackedVector3Array()
+		var alone := true  # a jaw over a neck is no ear: what is pushed far off the one goes into the other
+		var cell := Vector3i((one[0] / SPACING).floor())
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				for z in range(-1, 2):
+					around.append_array(beside.get(cell + Vector3i(x, y, z), PackedVector3Array()))
+					alone = alone and (cells.get(cell + Vector3i(x, y, z), one) as Array)[3] > 0.0
+		var most := _above(around, one[0], one[1])
+		if alone and most > FOLDED:
+			one[3] = 2.0
+			var out: Vector3 = ((one[0] - middle) as Vector3).normalized()
+			if out.dot(one[1]) > -0.5:
+				one[1] = out
+				most = _above(around, one[0], out)
+		one[0] += minf(most, RAISED) * one[1]
+
+
+static func _above(around: PackedVector3Array, at: Vector3, way: Vector3) -> float:
+	var out := 0.0
+	for place in around:
+		var to := place - at
+		var up := to.dot(way)
+		if up > out and up < 1.25 * RAISED and (to - up * way).length() < AROUND:
+			out = up
+	return out
 
 
 ## Puts points that lie together next to each other, `BLOCK` at a time: the shaders leave out whole blocks that are far away.
@@ -626,6 +698,9 @@ func _send() -> void:
 		_search = null
 	if not _found:  # it hangs as it was combed until then
 		_delta = 0.0
+		return
+	if not _again and not _redressed and _settling <= 0 and _grown >= 1.0 and _rests():
+		(_hair.material_override as ShaderMaterial).set_shader_parameter("guide_share", share)
 		return
 	var here := _hair.global_transform.orthonormalized()
 	var now := _posed()

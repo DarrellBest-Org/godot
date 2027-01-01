@@ -85,6 +85,13 @@ func _run() -> void:
 	camera.position.z = 1.0
 	await _frames(2)
 	report["back"] = [material.get_shader_parameter("guided")]
+	report["seldom"] = []
+	for away: float in [0.9, 1.5, 2.5]:
+		camera.position.z = away * _motion.seldom
+		report["seldom"].append(await _moves(30))
+	camera.position.z = 1.0
+	await _frames(2)
+	report["levels"] = _levels()
 	report["led"] = [_led()]
 	for share: float in [1.0, 0.1]:  # a game goes close up, and away again
 		_hair.density = share
@@ -280,6 +287,50 @@ func _corner() -> Array:
 	_stand.position = Vector3.ZERO
 	for side in sides:
 		side.free()
+	return out
+
+
+## In how many of so many frames it moves, in a wind that is never still.
+func _moves(count: int) -> int:
+	_motion.wind = Vector3(5.0, 0.0, 0.0)
+	_motion.gusts = 1.0
+	var out := 0
+	var was := _places()
+	for i in count:
+		_motion.set("_delta", float(_motion.get("_delta")) + STEP)
+		await RenderingServer.frame_post_draw
+		var now := _places()
+		out += int(now != was)
+		was = now
+	_motion.wind = Vector3.ZERO
+	return out
+
+
+## For each level of detail: the size of a pixel in millimetres where it begins, the share of the strands that it has, and how
+## many of those that it has not hair.gdshader would still draw there.
+func _levels() -> Array:
+	var material := _hair.material_override as ShaderMaterial
+	var all := RenderingServer.mesh_get_surface(_hair.mesh.get_rid(), 0)
+	var arrays := _hair.mesh.surface_get_arrays(0)
+	var randoms: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var few := absf((arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array)[0].x)
+	var width: float = material.get_shader_parameter("width") if material.get_shader_parameter("width") != null else AaaHair.WIDTH
+	var per := 2 * _hair.points
+	var strands := randoms.size() / per
+	var out := []
+	for level: Dictionary in all.get("lods", []):
+		var bytes: PackedByteArray = level.index_data
+		var there := {}
+		var size := 2 if randoms.size() <= 65536 else 4
+		for i in bytes.size() / size:
+			there[(bytes.decode_u16(2 * i) if size == 2 else bytes.decode_u32(4 * i)) / per] = true
+		var pixel: float = level.edge_length * _hair.lod_bias
+		var drawn := maxf(width * few, pixel * AaaHair.MIN_PIXELS)
+		var share := maxf(width * few / drawn, minf(AaaHair.MIN_SHARE * few, 1.0))
+		var missed := 0
+		for s in strands:
+			missed += int(not there.has(s) and randoms[s * per].x < share * AaaHair.FADE)
+		out.append([pixel * 1000.0, float(there.size()) / strands, missed])
 	return out
 
 

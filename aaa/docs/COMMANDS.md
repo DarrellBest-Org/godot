@@ -1860,7 +1860,8 @@ The parts also work alone, on any mesh:
   metre strands and stubble are coarser. **For a close-up ask for all of it:** `body.put_on_head(folder, 1.0)`, or `hair_density = 1.0` on
   an `AaaHead`, also later. It is built on another thread; what was drawn before
   stays until then, and one mesh does for all who have the same hair. For films and tests set `AaaHair.at_once = true`: the frame waits. That is up to 2.6 million triangles, drawn
-  again for shadows, and 160 MB a head against 40; brows and lashes are always whole. `shadow_share` is how many strands cast shadows (light goes through real hair) and
+  again for shadows, and 160 MB a head against 40; brows and lashes are always whole. Farther away the engine draws lighter versions of the mesh, which leave out what the shader would not show there anyway;
+  after a change of the material's `width`, `min_pixels` or `min_share` call `fit_levels()`. `shadow_share` is how many strands cast shadows (light goes through real hair) and
   `sky_scatter` how much sky light they pass on.
 - `AaaHairMotion` + `hair_motion.glsl`: hair that swings, hangs, blows in the wind and slides over skin and clothes. Add it
   under an `AaaHair`; `AaaBody.put_on_head` does it by itself (`body.hair_motion`). About 200 guide hairs are moved on
@@ -1868,7 +1869,7 @@ The parts also work alone, on any mesh:
   picks them into `scalp.guides` beside `scalp.hair` (build_head.py runs it; hair without that file stays still).
   `body` lists the meshes it slides over. `wind` in metres a second and `gusts`; `stiffness`, `cling` (locks that stay
   together), `damping`, `friction`. `settle()` after a cut in a film, `refresh()` after a change of clothes (`AaaBody`
-  calls it). Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
+  calls it). From `seldom` metres on it moves in every second frame, from 1.8 times that in every third. Beyond `far` metres it stands still and costs nothing. Forward+ and Mobile; without a `RenderingDevice` it
   stays as it was combed. What it lies on is worked out on another thread, some tenths of a second in which the hair hangs as
   combed; then it goes over into motion. For films and tests set `at_once`: the frame waits, and the same frames give the same
   motion. Another `groom` brings its own guides. They name the groom file that they are of (its MD5), and every number
