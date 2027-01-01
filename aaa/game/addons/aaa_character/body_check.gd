@@ -67,6 +67,8 @@ func _run() -> void:
 		report.led = await _led(body)
 		report.cut = await _cut(body)
 		report.apart = _apart(body)
+		var ring := body.neck_ring()
+		report.necks = [ring.size(), AaaBody.neck_gap(ring, ring), AaaBody.neck_gap(ring, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.003)) * ring)]
 		report.level = _spread(body.skeleton)
 		RenderingServer.render_loop_enabled = true
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")
@@ -442,6 +444,7 @@ func _collarbones(body: AaaBody) -> Dictionary:
 			var look := func() -> void:
 				seen.line = rig.get_bone_global_pose(bone).basis.get_rotation_quaternion() * Vector3.UP
 				seen.arm = rig.get_bone_global_pose(arm).basis.get_rotation_quaternion() * Vector3.UP
+				seen.joint = rig.get_bone_global_pose(arm).origin - rig.get_bone_global_rest(arm).origin
 			rig.skeleton_updated.connect(look)
 			for i in 2:
 				await process_frame
@@ -450,7 +453,7 @@ func _collarbones(body: AaaBody) -> Dictionary:
 			var line: Vector3 = seen.line
 			var up := rad_to_deg(asin(line.y) - asin(was.y))
 			var back := rad_to_deg(atan2(-line.z, line.x * outward) - atan2(-was.z, was.x * outward))
-			out["%s %d %s" % [pose[0], int(pose[1]), side]] = [snappedf(up, 0.1), snappedf(back, 0.1), snappedf(rad_to_deg(seen.arm.angle_to(aim)), 0.01)]
+			out["%s %d %s" % [pose[0], int(pose[1]), side]] = [snappedf(up, 0.1), snappedf(back, 0.1), snappedf(rad_to_deg(seen.arm.angle_to(aim)), 0.01), snappedf(seen.joint.x * outward, 0.0001), snappedf(seen.joint.y, 0.0001)]
 		rig.reset_bone_poses()
 	body.solid_body.active = true
 	return out

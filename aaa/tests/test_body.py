@@ -437,6 +437,26 @@ def test_a_limb_without_a_cross_section_is_refused(tools: None) -> None:
         anatomy.lowered(away, np.array([[0, 1, 2]]), np.ones(3), np.zeros(3), joints, 1.4, 0.2)
 
 
+def test_a_raised_arm_leaves_no_hole_beside_the_neck(body: Path, tools: None) -> None:
+    import sew
+    from scipy.spatial.transform import Rotation
+
+    one = sew.read(body, "body")
+    centre = one.joint("LeftUpperArm")
+    arm = [i for i, name in enumerate(one.names) if name.startswith("Left") and sew._of_arm(name)]
+    share = one.weights[:, arm].sum(1)[:, None]
+    points = one.points + one.shapes["left_arm_up"][0]
+    turned = Rotation.from_rotvec([0.0, 0.0, np.pi / 2.0]).apply(points - centre) + centre
+
+    def top(skin: np.ndarray) -> np.ndarray:
+        off = skin - centre
+        here = (np.abs(off[:, 2]) < 0.08) & (one.points[:, 1] > centre[1] - 0.2)
+        return np.array([off[here & (np.abs(off[:, 0] - x) < 0.008), 1].max() for x in (-0.06, -0.04, -0.02, 0.0)])
+
+    sinks = top(one.points) - top(points + share * (turned - points))
+    assert sinks.max() < 0.025, "the top of the shoulder turns on the blade's roof, not 3 to 5 cm down"
+
+
 @pytest.mark.parametrize("part", ["body", "suit"])
 def test_every_level_raises_its_arms_as_the_full_one(body: Path, tools: None, part: str) -> None:
     import bending
@@ -559,6 +579,7 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert report["dressed"] and set(report["bones"]["lacks"]) == {"LeftEye", "RightEye", "Jaw"}
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"
+    assert report["necks"] == [128, 0.0, pytest.approx(0.003, abs=1e-6)], "a head for another neck is noticed"
     if report["joints"]:  # an engine with PoseDriver3D
         assert report["joints"]["drivers"] == 12 and report["joints"]["poses"] == 36
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"
@@ -566,6 +587,9 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     moved = report["collarbones"]
     for side in ("Left", "Right"):
         up, back = zip(*(moved[f"side {angle} {side}"][:2] for angle in (60, 90, 120, 150)), strict=True)
+        out, high = zip(*(moved[f"side {angle} {side}"][3:5] for angle in (60, 90, 120, 150)), strict=True)
+        assert min(out) > 0.0 and out[3] > 0.015, "the joint goes outwards, not in to the neck"
+        assert list(high) == sorted(high) and 0.03 < high[3] < 0.07, "and up"
         assert list(up) == sorted(up) and up[3] == pytest.approx(10, abs=1), "about 10 degrees over the whole way"
         assert 5 < up[2] < 9 and 13 < back[2] < 21, "people: 6 up and 16 back at 120, over three directions of the arm"
         assert back[1] - moved[f"front 90 {side}"][1] == pytest.approx(15, abs=2), "less far for an arm to the front"

@@ -2100,6 +2100,9 @@ body.put_on_head("res://people/anna/head")           # it bends with the neck by
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
 
+A head fits the neck it was built with. **Build the head again whenever its body is built with other measures or newer tools**: one that
+is over 1 mm off shows a slit at the throat, and `put_on_head` warns about it.
+
 The full body stays what everything is made from and measured on. A game shows lighter versions, which `build_body.py` makes
 with it (`thinner.py`) from the same measurements:
 
@@ -2131,7 +2134,7 @@ Before those, five modifiers change what an animation left undone, by what was m
 |---|---|
 | `body.joint_limits` | `AaaJointLimits` keeps every joint within what people can do: a wrist folds to 72 degrees at most, a knee does not bend back, a fingertip does not come out at the back of the hand, a leg goes back by 36 degrees and an arm by 60. The bones of the back share one limit (85 degrees forwards, 50 turned), and so do neck and head. Walks, runs, turns and crouches recorded from people come through unchanged. The angles and where they come from are in the script |
 | `body.pelvis` | `AaaPelvis` rolls the pelvis along with a raised thigh, 18% of the way from the first degree on, and rounds the lower back, so that buttock and thigh move as one. Legs and chest keep the direction of the pose, and it only adds what an animation does not roll the pelvis by itself |
-| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. It lets them down by up to 3 (`drop`) as the arms hang. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
+| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 15 back over the whole way. The shoulder blade turns up by 50 (`blade`) and swings the arm's joint outwards and up, or raised arms would pull the shoulders in to the neck. It lets them down by up to 3 (`drop`) as the arms hang. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
 | `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things. An engine with `LimbCollisionSolver3D` (`aaa/4.7`) does the work itself, about 30 times faster; `solid_body_check.gd` compares the two |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 

@@ -87,6 +87,7 @@ class Neck:
         def to_kit(points: list[list[float]]) -> np.ndarray:
             return (np.array(points, float) - place["eyes"]) @ axes.T / scale + eyes
 
+        self.given = np.array(values["ring"], float)
         ring, below = to_kit(values["ring"]), to_kit(values["below"])
         if len(ring) < 8 or ring.shape != below.shape:
             raise ValueError(f"{file}: ring and below must be the same number of points, 8 or more")

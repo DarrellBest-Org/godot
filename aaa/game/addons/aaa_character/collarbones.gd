@@ -5,17 +5,23 @@ extends SkeletonModifier3D
 ## collarbones itself counts. Works on Godot's humanoid bone names, before `PoseDriver3D`.
 ##
 ## The angles are averages measured in people: 6 degrees up and 16 back with the arm at 120 (pins in the bones, Ludewig et
-## al. 2009, doi:10.2106/JBJS.G.01483), about 10 and 20 over the whole way (McClure et al. 2001, doi:10.1067/mse.2001.112954).
+## al. 2009, doi:10.2106/JBJS.G.01483), about 10 up over the whole way, where the shoulder blade has turned by 50 (McClure et al.
+## 2001, doi:10.1067/mse.2001.112954). The blade has no bone of its own here. What it does to the arm is that the joint, which
+## hangs under the end of the collarbone, swings outwards and up: without that, raised arms pull the shoulders in to the neck.
 
 const TOP := 150.0  # degrees between arm and trunk at which the collarbone has gone all the way
 
 @export_range(0.0, 45.0, 0.1, "degrees") var lift := 10.0
-@export_range(0.0, 45.0, 0.1, "degrees") var back := 20.0
+@export_range(0.0, 45.0, 0.1, "degrees") var back := 15.0
 ## How far they go down from where the body was built, by when the arms hang straight down.
 @export_range(0.0, 20.0, 0.1, "degrees") var drop := 3.0
 ## Halfway up, an arm raised to the side draws the collarbone back further than one raised to the front: half of the
 ## difference.
 @export_range(0.0, 20.0, 0.1, "degrees") var side_and_front := 7.5
+## How far the shoulder blade turns up under the end of the collarbone.
+@export_range(0.0, 60.0, 0.1, "degrees") var blade := 50.0
+## How far under that end the arm's joint is.
+@export_range(0.0, 0.1, 0.001, "suffix:m") var below := 0.035
 ## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
 var resting := false
 
@@ -69,3 +75,6 @@ func _move(rig: Skeleton3D, collarbone: int, arm: int) -> void:
 	var moved := level.inverse() * turn * level * now
 	rig.set_bone_pose_rotation(collarbone, moved)
 	rig.set_bone_pose_rotation(arm, moved.inverse() * arm_now)
+	var by := deg_to_rad(blade * way)
+	var swung := turn * Vector3(outward * sin(by), 1.0 - cos(by), 0.0) * below
+	rig.set_bone_pose_position(arm, rig.get_bone_pose_position(arm) + (level * moved).inverse() * swung)

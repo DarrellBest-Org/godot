@@ -34,6 +34,7 @@ class Bend:
     face: float = 0.0
     shin: bool = False  # the front of the lower part runs on straight to the end of the bend, where it makes a corner
     taut: bool = False  # the skin on the outside is stretched straight between both parts, as under a raised arm
+    roof: float = 0.0  # the top turns on the shoulder blade's roof, and the muscle there rises by so many centimetres
     eased: float = 0.0  # over how many centimetres loose skin inside the bend rounds the notch there
     crease: bool = False  # leave the inside as skinning puts it: both parts run into each other along one clean line
     level: bool = False  # both parts run on straight to the corner on the outside, without the step a straight limb has
@@ -462,6 +463,28 @@ def _back(at: Joint, vectors: np.ndarray) -> np.ndarray:
     return np.linalg.solve(_blend(at), vectors[..., None])[..., 0]
 
 
+def roofed(points: np.ndarray, posed: np.ndarray, at: Joint, near: csr_matrix, rises: float) -> np.ndarray:
+    """The top of a shoulder under a raised arm. It lies on the roof of the shoulder blade, right under the skin, and
+    not on the arm's joint, which is deeper: turned in that one, the skin beside the neck goes down and inwards, and
+    leaves a hole between neck and arm. The muscle from the neck to that roof rises by ``rises`` metres."""
+    up, out = np.array([0.0, 1.0, 0.0]), np.array([np.sign(at.centre[0]), 0.0, 0.0])
+    off = points - at.centre
+    over = (np.abs(off[:, 0]) < 0.015) & (np.abs(off[:, 2]) < 0.03)
+    roof = at.centre + (off[over] @ up).max(initial=0.05) * up - 0.015 * up - 0.01 * out
+    # Skin of the upper arm turns in the arm's own joint, what lies between goes over from one to the other.
+    arms = _step(0.35, 1.0, at.even)[:, None]
+    centre = roof + arms * (at.centre - roof)
+    turned = Rotation.from_rotvec(at.even[:, None] * at.turn).apply(points - centre) + centre
+    along = off @ out
+    bulge = rises * _step(-0.12, -0.05, along) * _step(0.03, -0.02, along)
+    turned += bulge[:, None] * up
+    top = _step(0.0, 0.05, off @ up)[:, None]
+    out_ = posed + top * (turned - posed)
+    # Skin pushed together between the two lies in a shallow dent, not in a fold with an edge.
+    here = _step(0.09, 0.04, np.abs(along)) * top[:, 0]
+    return out_ + here[:, None] * (spread(out_, near, points, 0.018) - out_)
+
+
 def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndarray:
     """Where the skin is when the joint is bent."""
     out = arc(levelled(points, at) if bend.level else points, at, at.even)
@@ -471,6 +494,8 @@ def bent(bend: Bend, at: Joint, points: np.ndarray, near: csr_matrix) -> np.ndar
         out += spread(shin(out, at) - out, near, points, 0.004)
     if bend.taut:
         out = stretched(points, out, at)
+    if bend.roof:
+        out += spread(roofed(points, out, at, near, 0.01 * bend.roof) - out, near, points, 0.008)
     if bend.settles:
         out = settled(points, out, at, 0.01 * bend.settles, near)
     if bend.crease:
@@ -516,8 +541,8 @@ BENDS = [
     Bend("knee_90", "LowerLeg", (1, 0, 0), 90.0, **KNEE),
     # Closed, calf and thigh press each other flat; left alone, the calf bulges over the thigh.
     Bend("knee_140", "LowerLeg", (1, 0, 0), 140.0, **KNEE, reach=30.0, gives=4.0),
-    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True),
-    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True),
+    Bend("arm_level", "UpperArm", (0, 0, 1), 45.0, wide=4.0, taut=True, roof=0.6),
+    Bend("arm_up", "UpperArm", (0, 0, 1), 90.0, wide=4.0, taut=True, roof=1.2),
     Bend("arm_front", "UpperArm", (0, 1, 0), -90.0, wide=4.0),
     Bend("arm_down", "UpperArm", (0, 0, 1), -45.0, wide=3.0),
     Bend("hip_half", "UpperLeg", (1, 0, 0), -45.0, **HIP),

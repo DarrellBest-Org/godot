@@ -4,6 +4,7 @@ extends Node3D
 
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
+const NECK_GAP := 0.001  # metres that the end of a head's neck may be off the body's before it shows as a slit
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
 
 var skeleton: Skeleton3D
@@ -292,6 +293,9 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	if new.mount == Transform3D.IDENTITY and not new.rebuild():
 		new.free()
 		return false
+	var gap := neck_gap(new.ring, neck_ring())
+	if gap > NECK_GAP:
+		push_warning("AaaBody: the head in %s was built for another neck, up to %.1f mm off this one. Build it again with %s" % [folder, 1000.0 * gap, _folder.path_join("neck.json")])
 	new.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone("Head")) * new.mount
 	if not wardrobe.wear(&"head", new, _without_head(), &"Head"):
 		new.free()
@@ -300,6 +304,29 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	if not skeleton.skeleton_updated.is_connected(_bend_neck):
 		skeleton.skeleton_updated.connect(_bend_neck)
 	return true
+
+
+## How far apart, in metres, the ends of two necks are where they differ most; 0 if there is nothing to compare.
+static func neck_gap(one: PackedVector3Array, other: PackedVector3Array) -> float:
+	var most := 0.0
+	if one.size() == other.size():
+		for i in one.size():
+			most = maxf(most, one[i].distance_to(other[i]))
+	return most
+
+
+static func points_of(lists: Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for at: Array in lists:
+		out.append(Vector3(at[0], at[1], at[2]))
+	return out
+
+
+## Where this body's neck ends, in the head bone's space.
+func neck_ring() -> PackedVector3Array:
+	var path := _folder.path_join("neck.json")
+	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	return points_of(about.get("ring", [])) if about is Dictionary else PackedVector3Array()
 
 
 func _without_head() -> Array[PackedByteArray]:
