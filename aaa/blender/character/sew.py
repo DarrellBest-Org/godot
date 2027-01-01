@@ -51,6 +51,7 @@ CLEAR = 0.001  # metres that it is taken off a body that it was in: where more i
 UNFOLD = 0.02  # metres over which creases are evened out there
 EDGE = 0.035  # metres from the edge of a garment within which what is under it stays, since it may show there
 GAPES = 0.08  # the same in a sleeve: with the arm to the front one looks into it
+UNDER = 0.01  # the same for what is worn under it: further in, all that could show of it is a patch that comes through
 RIDES = 0.1  # the same at the hips, where a leg that steps forward lifts the hem
 LOOSE = 0.75  # how much of the neck's movement clothes do not follow
 BACK, FORTH = -25.0, 30.0  # degrees that a hanging arm swings as somebody walks
@@ -946,7 +947,7 @@ def lap(
             shapes[f"{side}_{name}"] = moved, mixed
 
 
-def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float, gapes: float = EDGE) -> np.ndarray:
+def covered(garment: Garment, weights: np.ndarray, body: Body, chest: float, gapes: float = UNDER) -> np.ndarray:
     """Which points of the skin lie well under the cloth. Edges lower than ``chest`` are hems that ride up. The end of a
     short sleeve is near the armpit, but only the arm shows in it: the side of the chest would come through the shirt
     when the arm is raised. ``gapes``: how far into a sleeve an arm shows."""

@@ -152,7 +152,7 @@ def test_what_a_hem_bares_when_it_rides_up_is_not_hidden() -> None:
     # The same as a sleeve: one looks further into that, at the arm, but not at what is worn under it.
     sleeve = held[:, ::-1]
     arm = SimpleNamespace(points=skin.points, weights=sleeve, names=skin.names)
-    for gapes in (sew.EDGE, sew.GAPES):
+    for gapes in (sew.UNDER, sew.GAPES):
         hidden = sew.covered(cloth, sleeve, arm, chest=0.0, gapes=gapes)  # type: ignore[arg-type]
         end = np.minimum(height - 0.8, 1.4 - height)
         assert not hidden[end < gapes - 0.01].any() and hidden[end > gapes + 0.01].all()
@@ -174,7 +174,7 @@ def test_nothing_shows_in_the_fold_of_an_armpit() -> None:
     under = spots + np.stack([0 * a, 0 * a, 2 * sunk - 0.002], 1)  # comes through the cloth in the middle
     limb = (a > 0.075).astype(float)
     skin = SimpleNamespace(points=under, weights=np.stack([1.0 - limb, limb], 1), names=["Chest", "LeftUpperArm"])
-    hidden = sew.covered(cloth, held, skin, chest=1.0)  # type: ignore[arg-type]
+    hidden = sew.covered(cloth, held, skin, chest=1.0, gapes=sew.EDGE)  # type: ignore[arg-type]
     inside = np.abs(b) < 0.06
     assert hidden[inside & (a > -0.06) & (limb < 0.5)].all(), "the side of the chest, up to the sleeve"
     assert not hidden[limb > 0.5].any(), "the arm shows in the end of the sleeve"
