@@ -22,6 +22,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	for arm in _arms:
 		_share(rig, arm)
 
+
 ## Looks everything up that does not change from frame to frame, again when the rest pose does.
 func _find(rig: Skeleton3D) -> void:
 	if is_instance_valid(_of) and _of.rest_updated.is_connected(_forget):

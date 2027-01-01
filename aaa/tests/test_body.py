@@ -679,6 +679,20 @@ def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, sett
 
 
 @pytest.mark.godot
+def test_pelvis_and_forearms_move_as_their_plain_versions(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    for script in ("pelvis_reference.gd", "forearms_reference.gd", "helpers_same.gd"):
+        shutil.copy2(Path(__file__).parent / "gdscripts" / script, tmp_path / "project" / script)
+    lines = here.build("res://helpers_same.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD HELPERS "))[len("BUILD HELPERS ") :])
+    kinds = ("small", "large", "sliders", "new rests")
+    assert set(report) == {f"{helper} {kind}" for helper in ("pelvis", "forearms") for kind in kinds}
+    for kind, found in report.items():
+        assert found["poses"] == 300 and found["changed"] > 200, f"{kind}: or there would be nothing to get wrong"
+        assert found["off"] < 0.001 and found["mm"] < 0.001, (kind, found)
+
+
+@pytest.mark.godot
 @pytest.mark.render
 def test_a_crowd_of_bodies_is_measured(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = Platform(dataclasses.replace(settings, artifacts=tmp_path, read_paths=(*settings.read_paths, body)))
