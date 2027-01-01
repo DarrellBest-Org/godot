@@ -4,7 +4,6 @@ extends SceneTree
 ##
 ##   godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body folder> <worn> <out folder>
 
-const Crowd := preload("res://addons/aaa_character/body_crowd.gd")
 ## Name, what the left and right arm turn forward and then up to the side from how they hang, in degrees.
 const POSES := [["hangs", 0, 0], ["level", 0, 90], ["halfway", 0, 45], ["up", 0, 150], ["front", 90, 0], ["front_up", 150, 0], ["oblique", 50, 60], ["behind", -35, 10]]
 
@@ -51,14 +50,25 @@ func _run() -> void:
 	for pose: Array in POSES:
 		for frame in 30:  # held for half a second, until the helpers have come to rest
 			for side: String in ["Left", "Right"]:
-				var one := 1.0 if side == "Left" else -1.0
-				Crowd.turn(rig, side + "UpperArm", Vector3.BACK, one * (float(pose[2]) - 38.0), Vector3.RIGHT, -float(pose[1]))
+				_point(rig, side, pose[1], pose[2])
 			rig.advance(1.0 / 60.0)
 			await process_frame
 		poses[pose[0]] = now.duplicate()
 	FileAccess.open(args[2].path_join("poses.json"), FileAccess.WRITE).store_string(JSON.stringify(poses))
 	print("BUILD THROUGH ", JSON.stringify(poses.keys()))
 	quit(0)
+
+
+## The shortest way from how an arm is built. Arms of people who reach out hardly turn about themselves more than that:
+## 4 to 12 degrees in the recorded movements of tests/data/motion_matching, where arms go up to 70 degrees forward.
+func _point(rig: Skeleton3D, side: String, ahead: float, aside: float) -> void:
+	var arm := rig.find_bone(side + "UpperArm")
+	var rest := rig.get_bone_global_rest(arm)
+	var along := (rig.get_bone_global_rest(rig.find_bone(side + "LowerArm")).origin - rest.origin).normalized()
+	var out := deg_to_rad(aside if side == "Left" else -aside)
+	var to := Vector3.DOWN.rotated(Vector3.BACK, out).rotated(Vector3.LEFT, deg_to_rad(ahead))
+	var above := rig.get_bone_global_rest(rig.get_bone_parent(arm)).basis.get_rotation_quaternion()
+	rig.set_bone_pose_rotation(arm, above.inverse() * Quaternion(along, to) * rest.basis.get_rotation_quaternion())
 
 
 ## What the engine skins a mesh with in the pose of now: a matrix for each bind (rows of 4), and how much of each blend shape.
