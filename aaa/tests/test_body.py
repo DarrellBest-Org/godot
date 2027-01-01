@@ -819,7 +819,12 @@ def test_a_swing_depends_on_the_pose_alone(
     here = _project(settings, tmp_path, one)
     lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(one)])["lines"]
     beside = next(line for line in lines if line.startswith("BUILD BESIDE "))
-    alone = json.loads(beside[len("BUILD BESIDE ") :])["alone"]
+    report = json.loads(beside[len("BUILD BESIDE ") :])
+    tie = report["equal_depth"]
+    assert tie["moving"], "fixture exercises a positive correction"
+    assert tie["winners"] == [0] * 32 + [1] * 16, "equal positive depths use canonical sample order"
+    assert tie["worst"] < 1e-6, "correction is independent of both cached indices"
+    alone = report["alone"]
     print("ALONE", sex, alone)
     assert set(alone) == {"contact", "trunk", "along", "jumps", "levels", "fades", "shapes"}
     for what, found in alone.items():

@@ -25,8 +25,58 @@ func _run() -> void:
 	for every: int in [1, 2] if report.engine else []:
 		report["every_%d" % every] = await _compare(OS.get_cmdline_user_args()[0], every)
 	print("BUILD SOLID ", JSON.stringify(report))
-	print("BUILD BESIDE ", JSON.stringify(await _beside(OS.get_cmdline_user_args()[0])))
+	var beside := await _beside(OS.get_cmdline_user_args()[0])
+	beside["equal_depth"] = _equal_depth()
+	print("BUILD BESIDE ", JSON.stringify(beside))
 	quit()
+
+
+## Two artificial, disjoint trunk samples have different push directions and exactly equal cap-limited
+## positive depths. The offset is constructed from the same BESIDE sample coordinate used by _needed().
+func _equal_depth() -> Dictionary:
+	var rig := Skeleton3D.new()
+	root.add_child(rig)
+	for label: String in ["Above", "Upper", "Lower"]:
+		rig.add_bone(label)
+	rig.set_bone_parent(1, 0)
+	rig.set_bone_parent(2, 1)
+	rig.set_bone_rest(2, Transform3D(Basis.IDENTITY, Vector3.UP))
+	rig.reset_bone_poses()
+	var solid := AaaSolidBody.new()
+	var arm := AaaSolidBody.Hanging.new(1, 2, 0)
+	var from := rig.get_bone_global_pose(1).origin
+	var along := rig.get_bone_global_pose(2).origin - from
+	for k in 2:
+		var part := AaaSolidBody.Trunk.new({
+			"bone": 0, "low": -0.04, "high": 0.04, "ends": false,
+			"most": 0.25, "far": PackedFloat32Array([0.25, 0.25, 0.25, 0.25]),
+			"rim": PackedFloat32Array([0.25]), "rows": 2, "columns": 2,
+		})
+		var place := from + along * AaaSolidBody.BESIDE[k]
+		var offset := Vector3(0.125, 0.0, 0.0) if k == 0 else Vector3(0.0, 0.0, 0.125)
+		part.back = Transform3D(Basis.IDENTITY, offset - place)
+		part.turn = Basis.IDENTITY
+		solid._trunk.append(part)
+	var worst := 0.0
+	var winners := []
+	var moving := false
+	for margin: float in [0.0, -0.00001, 0.00001]:
+		solid._trunk[0].cap = AaaSolidBody.BESIDE[0] * 0.0625 / AaaSolidBody.CAP
+		solid._trunk[1].cap = AaaSolidBody.BESIDE[1] * (0.0625 + margin) / AaaSolidBody.CAP
+		arm.first = 0
+		arm.then = 0
+		var canonical := solid._needed(rig, arm, 0.0)
+		moving = moving or 1.0 - absf(canonical.dot(Quaternion.IDENTITY)) > 1e-5
+		for first in 4:
+			for then in 4:
+				arm.first = first
+				arm.then = then
+				var turned := solid._needed(rig, arm, 0.0)
+				worst = maxf(worst, 1.0 - absf(turned.dot(canonical)))
+				winners.append(arm.first)
+	solid.free()
+	rig.free()
+	return {"moving": moving, "worst": worst, "winners": winners}
 
 
 func _compare(folder: String, every: int) -> Dictionary:

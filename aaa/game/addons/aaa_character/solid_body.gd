@@ -338,9 +338,11 @@ func _needed(rig: Skeleton3D, arm: Hanging, thick: float) -> Quaternion:
 		var most := Vector3.ZERO  # how far the elbow has to go, as the tube has it
 		var by: Trunk = null
 		var longest := 0.0
+		var winner := -1  # canonical sample order when positive depths tie
 		var first := arm.first if i == 0 else arm.then
 		for n in 4:
 			var k := (first + n) & 3
+			var earlier := winner >= 0 and k < winner
 			var at := BESIDE[k]
 			var place := from + way * at
 			for part in _trunk:
@@ -350,10 +352,12 @@ func _needed(rig: Skeleton3D, arm: Hanging, thick: float) -> Quaternion:
 					continue
 				var away := sqrt(point.x * point.x + point.z * point.z)
 				var row := (level - part.low) * part.per
-				if part.rim[mini(int(row), part.rows - 2)] + thick - away > longest * at:
+				# An earlier sample may win an exact tie; do not prune it with a rounded rim bound.
+				if earlier or part.rim[mini(int(row), part.rows - 2)] + thick - away > longest * at:
 					var column := fposmod(atan2(point.x, point.z) / TAU, 1.0) * part.columns
 					var deep := minf(_at(part.far, row, column, part.rows, part.columns) + thick - away, (part.cap - level) * CAP) / at
-					if deep > longest:
+					if deep > longest or (earlier and deep == longest):
+						winner = k
 						longest = deep
 						by = part
 						if i == 0:
