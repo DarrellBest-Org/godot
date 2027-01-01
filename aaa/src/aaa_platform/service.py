@@ -643,8 +643,7 @@ class Platform:
         materials = material_sheet.read_sheet(self._path(sheet).resolve(), project)
         folder = self._path(out, write=True) if out else self.settings.artifacts / "material_sheet"
         request = material_sheet.request(materials, project, panel)
-        for old in folder.glob("*.png"):  # an earlier run's panels must not pass for this one's
-            old.unlink()
+        material_sheet.clear(folder, material_sheet.panel_files(materials))
         scene = self._material_script("material_sheet", folder, request, "scene.json")
         rendered = self.blender.run_script(
             material_sheet.BLENDER_SCRIPT, [str((folder / "request.json").resolve()), str(samples)]
@@ -672,6 +671,7 @@ class Platform:
                 "maps": maps[0],
                 "detail": maps[-1],
             }
+            material_sheet.clear(folder / "cost", material_sheet.COST_FILES)
             # The timestamps come from --gpu-profile; vsync would leave the GPU idling at a lower clock.
             timed = self._material_script(
                 "material_layers_cost", folder / "cost", request, "cost.json", ["--gpu-profile", "--disable-vsync"]
@@ -680,7 +680,7 @@ class Platform:
             report["cost"] = material_sheet.judge_cost(timed, changes, cost)
             statuses.append(report["cost"]["status"])
         report = {"ok": True, "status": material_sheet.worst_status(statuses), **report, "folder": str(folder)}
-        (folder / "material_sheet.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        (folder / material_sheet.REPORT).write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
     def _material_script(

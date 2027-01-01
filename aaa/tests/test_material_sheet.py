@@ -210,6 +210,16 @@ def test_a_complete_run_on_the_named_card_gets_a_verdict() -> None:
         ("layers", None),
         ("rounds", []),
         ("rounds", None),
+        ("rounds", {"0": {}, "1": {}}),
+        ("rounds", [None, None]),
+        ("rounds", [[], "base"]),
+        ("rounds", [{"base": 1.0, "layered": 1.4}] * 2),
+        ("rounds", [{"base": [1.0], "layered": "1.4"}] * 2),
+        ("layers", 5),
+        ("size", 2560),
+        ("gpu", ["NVIDIA GeForce RTX 3080"]),
+        ("device_type", {}),
+        ("driver_info", {"name": "nvidia", "version": "580.95"}),
     ],
 )
 def test_another_card_or_an_incomplete_run_is_never_a_verdict(key: str, value: Any) -> None:
@@ -247,6 +257,61 @@ def test_bad_requests_are_refused_before_anything_is_drawn() -> None:
     for changed in ({"rounds": 0}, {"seconds": float("nan")}, {"limit_ms": 0.0}, {"gpu": " "}):
         with pytest.raises(AaaError):
             material_sheet.CostConfig(**changed).check()  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("part", ["sheet", "cost"])
+def test_a_run_clears_its_own_old_pictures_and_no_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str
+) -> None:
+    project = _project(tmp_path / "game", ["a"])
+    sheet = _sheet(project, [{"id": "a"}])
+    (project / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+    monkeypatch.setenv("AAA_PROJECT", str(project))
+    platform = Platform(Settings.load())
+    out = tmp_path / "out"
+    (out / "cost").mkdir(parents=True)
+    others = [out / "holiday.png", out / "a_noon_sheet.png", out / "cost" / "holiday.png"]
+    old = [out / "cost" / name for name in material_sheet.COST_FILES]
+    for path in [*others, *old]:
+        _save(path, _picture(5))
+    _draw(out, "a")  # an earlier run's panels, all of them good enough to pass
+
+    def script(name: str, args: list[str], **_: Any) -> dict[str, Any]:  # writes its JSON but not its pictures
+        wanted = "scene.json" if name.endswith("material_sheet.gd") else "cost.json"
+        (Path(args[0]).parent / wanted).write_text(json.dumps(_cost()), encoding="utf-8")
+        return {"log": ""}
+
+    def cycles(*_: Any, **__: Any) -> dict[str, Any]:
+        if part == "cost":
+            _draw(out, "a")
+        return {"lines": ["REFERENCE {}"]}
+
+    monkeypatch.setattr(type(platform.settings), "require_blender", lambda _: Path("blender"))
+    monkeypatch.setattr(platform.godot, "run_script", script)
+    monkeypatch.setattr(platform.blender, "run_script", cycles)
+    with pytest.raises(AaaError) as error:
+        platform.material_sheet(str(sheet), out=str(out), cost=CONFIG if part == "cost" else None)
+    assert error.value.code == "no_image", "stale pictures must not be scored"
+    assert all(path.is_file() for path in others)
+
+
+@pytest.mark.godot
+@pytest.mark.render
+@pytest.mark.parametrize("name", ["material_sheet", "material_layers_cost"])
+def test_a_picture_that_cannot_be_written_fails_the_script(settings: Settings, tmp_path: Path, name: str) -> None:
+    project = settings.require_project().resolve()
+    sheet = settings.inside_project(material_sheet.DEFAULT_SHEET)
+    request = material_sheet.request(material_sheet.read_sheet(sheet, project)[:1], project, 64)
+    (maps,) = request["materials"].values()
+    request |= {"out": str(tmp_path), "maps": maps, "detail": maps, "width": 64, "height": 64, "rounds": 0}
+    first = "brown_mud_dry_oblique_sheet.png" if name == "material_sheet" else "base.png"
+    (tmp_path / first).mkdir()  # a folder in the way
+    (tmp_path / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    script = f"res://addons/aaa_render/{name}.gd"
+    with pytest.raises(AaaError) as error:
+        Platform(settings).godot.run_script(script, [str(tmp_path / "request.json")], rendered=True)
+    assert error.value.code == "script_failed" and "cannot write" in str(error.value.details)
+    assert not (tmp_path / "scene.json").exists() and not (tmp_path / "cost.json").exists()
 
 
 @pytest.mark.godot
