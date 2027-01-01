@@ -93,6 +93,7 @@ func _run() -> void:
 	await _frames(2)
 	report["time_budget"] = await _time_budget(camera)
 	report["levels"] = _levels()
+	report["edge"] = await _edge(camera)
 	report["led"] = [_led()]
 	for share: float in [1.0, 0.1]:  # a game goes close up, and away again
 		_hair.density = share
@@ -354,6 +355,61 @@ func _levels() -> Array:
 			missed += int(not there.has(s) and randoms[s * per].x < share * AaaHair.FADE)
 		out.append([pixel * 1000.0, float(there.size()) / strands, missed])
 	return out
+
+
+## At the edge of a very wide view, where a thing is much farther away than it is deep: for each level of detail, a little beyond
+## where it begins, the share of the triangles that are still drawn, how much the picture differs from that with all of them, as a
+## share of what the hair darkens, and how many pixels that is. First as it is, then for a game that wants coarser meshes, then with more
+## pixels than are shown.
+func _edge(camera: Camera3D) -> Array:
+	var was := camera.transform
+	var fov := camera.fov
+	var full := 1e6
+	camera.fov = 120.0
+	camera.cull_mask = 1  # not the ball
+	var size := (_hair.global_transform * _hair.custom_aabb).size.length()
+	var middle: Vector3 = _hair.global_transform * _hair.custom_aabb.get_center()
+	var all := RenderingServer.mesh_get_surface(_hair.mesh.get_rid(), 0)
+	var out := []
+	for how: Array in [[1.0, 1.0], [4.0, 1.0], [1.0, 1.5]]:
+		root.mesh_lod_threshold = how[0]
+		root.scaling_3d_scale = how[1]
+		_hair.fit_levels()
+		var fitted := _hair.lod_bias
+		for level: Dictionary in all.get("lods", []):
+			var pixel: float = level.edge_length * SIZE * fitted / how[0]
+			# The engine goes by what is nearest of the box that it keeps round the hair.
+			var far := 1.02 * pixel * root.size.y / (2.0 * tan(deg_to_rad(60.0))) + 0.5 * size
+			camera.position = middle + Vector3(0.0, 0.0, far)
+			camera.rotation = Vector3(0.0, deg_to_rad(60.0), 0.0)
+			var seen := []
+			for bias: float in [full, fitted]:
+				_hair.lod_bias = bias
+				for i in 3:
+					await RenderingServer.frame_post_draw
+				seen.append([_picture(), root.get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_PRIMITIVES_IN_FRAME)])
+			var whole: PackedByteArray = seen[0][0]
+			var light: PackedByteArray = seen[1][0]
+			var covers := 0
+			var other := 0
+			for i in whole.size():
+				covers += absi(whole[i] - whole[0])
+				other += absi(whole[i] - light[i])
+			out.append([how[0], how[1], float(seen[1][1]) / seen[0][1], float(other) / maxi(covers, 1), covers / maxf(whole[0], 1.0)])
+	root.mesh_lod_threshold = 1.0
+	root.scaling_3d_scale = 1.0
+	_hair.fit_levels()
+	camera.transform = was
+	camera.fov = fov
+	camera.cull_mask = 0xFFFFF
+	await _frames(2)
+	return out
+
+
+func _picture() -> PackedByteArray:
+	var picture := root.get_texture().get_image()
+	picture.convert(Image.FORMAT_L8)
+	return picture.get_data()
 
 
 ## How far the strands that are built are rooted from the guide that they mostly go with: 19 of 20 are nearer.

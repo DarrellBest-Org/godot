@@ -153,6 +153,18 @@ def test_hair_swings_and_keeps_out_of_what_is_under_it(settings: Settings, tmp_p
     levels = report["levels"]
     assert len(levels) >= 4 and levels[-1][1] < 0.35, "a head far away has fewer strands"
     assert all(missed == 0 for _, _, missed in levels), "no strand goes that is still seen"
+    assert {(coarse, sharp) for coarse, sharp, *_ in report["edge"]} == {(1.0, 1.0), (4.0, 1.0), (1.0, 1.5)}
+    shares = [share for _, share, _ in levels]
+    whole_strands = 0
+    for *_, drawn, differs, pixels in report["edge"]:
+        assert pixels > 20 and drawn < 0.9, "or there would be nothing to miss"
+        if (
+            min(abs(drawn - share) for share in shares) < 1e-3
+        ):  # only strands are left out, and no points of those that stay
+            whole_strands += 1
+            assert differs < 1e-4, "nor at the edge of a wide view, where a thing is farther away than it is deep"
+        assert differs < 0.06
+    assert whole_strands >= 6
     assert report["shaped"] < 1.0, "a body slider moves what it lies on, also where clothes hide a part of the skin"
     assert max(report["led"]) < 10.0, "a strand goes with the guides beside it, however many strands are built"
     beside = report["beside"]

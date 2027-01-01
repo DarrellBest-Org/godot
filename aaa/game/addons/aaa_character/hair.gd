@@ -26,7 +26,7 @@ const WIDTH := 0.00008
 const MIN_PIXELS := 0.45
 const MIN_SHARE := 0.05
 const FADE := 1.08
-const SAFE := 1.15  # how much farther than it could be a level begins: the engine goes by distance, the shader by depth
+const SAFE := 1.15  # how much farther than it could be a level begins: the engine goes by the nearest of it, and it swings
 const SHARES: Array[float] = [0.6, 0.36, 0.22, 0.13, 0.08]  # of the strands that are built
 const STRAIGHT := 0.35  # pixels that a strand may be off when points of it are left out
 const BENDS := 0.1  # metres: the radius of the tightest bow that hair swings into
@@ -77,6 +77,8 @@ static var _built := {}  # those that somebody still has, as WeakRefs
 func _enter_tree() -> void:
 	if _left:
 		rebuild()
+	elif mesh != null:
+		fit_levels()  # it may be another viewport
 
 
 func _exit_tree() -> void:
@@ -181,8 +183,8 @@ func _show(made: ArrayMesh) -> void:
 	rebuilt.emit()
 
 
-## Has to be called when the material is given another width, `min_pixels` or `min_share`: how far away which strands are
-## left out goes by that.
+## Has to be called when the material is given another width, `min_pixels` or `min_share`, or the viewport another
+## `mesh_lod_threshold` or a `scaling_3d_scale` over 1: how far away which strands are left out goes by that.
 func fit_levels() -> void:
 	var material := material_override as ShaderMaterial
 	var given := func(name_: StringName, usual: float) -> float:
@@ -191,6 +193,9 @@ func fit_levels() -> void:
 	lod_bias = maxf(given.call(&"width", WIDTH) / WIDTH * MIN_PIXELS / maxf(given.call(&"min_pixels", MIN_PIXELS), 1e-3), 1e-3)
 	if given.call(&"min_share", MIN_SHARE) > MIN_SHARE or given.call(&"min_pixels", MIN_PIXELS) <= 0.0:
 		lod_bias = 1e6  # all of them are always seen
+	elif is_inside_tree():  # a game that wants coarser meshes, or draws more pixels than it shows, sees the same strands all the same
+		var view := get_viewport()
+		lod_bias *= maxf(view.mesh_lod_threshold, 1.0) * maxf(view.scaling_3d_scale, 1.0)
 
 
 ## Which of a groom's strands are built if a share of them is, by their numbers in the file.

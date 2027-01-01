@@ -138,7 +138,9 @@ void vertex() {
 	vec3 side = cross(along, to_eye);
 	float across = length(side);
 	side = across > 1e-4 ? side / across : vec3(1.0, 0.0, 0.0);
-	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(-centre.z, 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+	// By the distance and not the depth, as the engine picks the level of detail: the same strands are then left out by both, and
+	// turning the camera changes none. Towards the edge of a wide view they are drawn a little wider than they have to be.
+	float metres_per_pixel = 2.0 * (orthogonal ? 1.0 : max(length(centre), 1e-4)) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float wanted = width * length(MODEL_MATRIX[0].xyz);
 	float built_for = max(abs(UV.x), 1.0);
 	float drawn = max(wanted * built_for, metres_per_pixel * min_pixels);
