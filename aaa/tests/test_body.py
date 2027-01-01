@@ -598,7 +598,12 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert report["dressed"] and set(report["bones"]["lacks"]) == {"LeftEye", "RightEye", "Jaw"}
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"
-    assert report["necks"] == [128, 0.0, pytest.approx(0.003, abs=1e-6)], "a head for another neck is noticed"
+    points, same, moved, fewer, old, bare = report["necks"]
+    assert points == 128 and same == "", "a head built for this neck"
+    assert "3.0 mm" in moved and "127 points and this one 128" in fewer, (
+        "one for another neck is noticed, whatever differs"
+    )
+    assert "does not say" in old and "no neck.json" in bare, "and what is not known is not taken for a fit"
     if report["joints"]:  # an engine with PoseDriver3D
         assert report["joints"]["drivers"] == 12 and report["joints"]["poses"] == 36
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"

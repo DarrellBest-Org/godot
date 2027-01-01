@@ -69,7 +69,9 @@ func _run() -> void:
 		report.cut = await _cut(body)
 		report.apart = _apart(body)
 		var ring := body.neck_ring()
-		report.necks = [ring.size(), AaaBody.neck_gap(ring, ring), AaaBody.neck_gap(ring, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.003)) * ring)]
+		var none := PackedVector3Array()
+		var moved := Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.003)) * ring
+		report.necks = [ring.size(), AaaBody.neck_fault(ring, ring), AaaBody.neck_fault(moved, ring), AaaBody.neck_fault(ring.slice(1), ring), AaaBody.neck_fault(none, ring), AaaBody.neck_fault(ring, none)]
 		report.level = _spread(body.skeleton)
 		RenderingServer.render_loop_enabled = true
 		await _shoot(body, arguments[0].path_join("%s_spread.png" % name), "front")

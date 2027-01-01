@@ -293,9 +293,9 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	if new.mount == Transform3D.IDENTITY and not new.rebuild():
 		new.free()
 		return false
-	var gap := neck_gap(new.ring, neck_ring())
-	if gap > NECK_GAP:
-		push_warning("AaaBody: the head in %s was built for another neck, up to %.1f mm off this one. Build it again with %s" % [folder, 1000.0 * gap, _folder.path_join("neck.json")])
+	var unfit := neck_fault(new.ring, neck_ring())
+	if not unfit.is_empty():
+		push_warning("AaaBody: the head in %s %s. Build it again with %s" % [folder, unfit, _folder.path_join("neck.json")])
 	new.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone("Head")) * new.mount
 	if not wardrobe.wear(&"head", new, _without_head(), &"Head"):
 		new.free()
@@ -306,13 +306,20 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	return true
 
 
-## How far apart, in metres, the ends of two necks are where they differ most; 0 if there is nothing to compare.
-static func neck_gap(one: PackedVector3Array, other: PackedVector3Array) -> float:
+## What is wrong with a head for this neck, as the rest of "the head ...", or "" if it ends where the neck does. Both rings have
+## the same points in the same order when a head was built for the body. One without a ring is from before they were
+## written down (December 2026): whether it fits is then not known, and that is said too.
+static func neck_fault(of_head: PackedVector3Array, of_body: PackedVector3Array) -> String:
+	if of_body.is_empty():
+		return "cannot be compared with this body, which has no neck.json with a ring"
+	if of_head.is_empty():
+		return "does not say what neck it was built for, as those built before December 2026"
+	if of_head.size() != of_body.size():
+		return "was built for another neck: its end has %d points and this one %d" % [of_head.size(), of_body.size()]
 	var most := 0.0
-	if one.size() == other.size():
-		for i in one.size():
-			most = maxf(most, one[i].distance_to(other[i]))
-	return most
+	for i in of_head.size():
+		most = maxf(most, of_head[i].distance_to(of_body[i]))
+	return "was built for another neck, up to %.1f mm off this one" % (1000.0 * most) if most > NECK_GAP else ""
 
 
 static func points_of(lists: Array) -> PackedVector3Array:
