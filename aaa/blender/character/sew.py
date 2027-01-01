@@ -655,6 +655,8 @@ def parted(
             limb = under.weights[:, arm].sum(1)
             layers.append((under, limb, under.triangles[(limb[under.triangles] > 0.6).all(1)]))
         layers = [one for one in layers if len(one[2])]
+        touched = [_depth(spots[sleeve], under.points, own)[0] > 0.0 for under, _, own in layers]
+        touched[0][:] = False  # out of an arm it has to come anyway
         least = hangs(body, side.capitalize())
         down = np.zeros_like(spots)
         down[garment.place] = shapes[name][0]
@@ -674,6 +676,7 @@ def parted(
                     sleeve,
                     chest,
                     of_chest,
+                    touched,
                 )
                 if step is None:
                     break
@@ -703,10 +706,11 @@ def parted(
 
 def _press(
     built: np.ndarray, flesh: list[tuple[np.ndarray, np.ndarray, np.ndarray]], centre: np.ndarray, angles: list[float],
-    held: np.ndarray, sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray,
+    held: np.ndarray, sleeve: np.ndarray, chest: np.ndarray, of_chest: np.ndarray, near: list[np.ndarray],
 ) -> np.ndarray | None:  # fmt: skip
     """How each point has to move, before the arm is turned, for the sleeve to come out of the chest. None if it is.
-    ``flesh``: what is in the sleeve, each with how much it turns with the arm and its triangles."""
+    ``flesh``: what is in the sleeve, each with how much it turns with the arm and its triangles,
+    and ``near`` which points of the sleeve it does not push."""
     most, by = np.zeros(len(built)), np.zeros_like(built)
     for angle in angles:
         for swing in np.linspace(BACK, FORTH, 6):
@@ -723,9 +727,9 @@ def _press(
                 through, off = _depth(cloth[inner], skin, own)
                 left = np.where(through > 0.0, -through, _above(cloth[inner], skin, own)) - LEAST
                 # A sleeve that lies in the arm comes out of it, even if the chest has to give way for that.
-                # It lay outside what is worn under it already, and pushed off the end of that it would get a bump.
-                if layer == 0:
-                    _more(most, by, inner, np.where(through > 0.0, -left, 0.0), off, mixed)
+                # Not where it seemed to lie in an undershirt from the start, as at the end of its sleeve: a bump.
+                comes = (through > 0.0) & ~near[layer]
+                _more(most, by, inner, np.where(comes, -left, 0.0), off, mixed)
                 room = np.minimum(room, left)
             sunk = deep > 5e-4
             if not sunk.any():
