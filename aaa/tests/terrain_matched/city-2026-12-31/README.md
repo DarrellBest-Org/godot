@@ -9,6 +9,8 @@ Three grounds: **steep** (tile x2z-10 and its neighbours: 223 to 952 m, two thir
 
 All runs are in `results.json`, slow ones too.
 
+Every timing run, alone and in the whole game, was drawn by the RTX PRO 6000: each log says `Using Device #0: NVIDIA`. The read-back of the drawn heights, the collision check and the pictures were made in software, and nothing was timed there.
+
 ## How far the drawn ground is from the true height
 
 The drawn height was read back from above for 1.6 km round the camera, at six places on each ground, and compared with the 1 m triangles both terrains
@@ -71,6 +73,7 @@ Rides of 90 s through the finished city at 22 m/s, MEDIUM, 1440p, everything on,
 | | ours | 11.5, 15.0 ms | 20.5, 26.0 | 28.2, 36.6 | 0, 6 | 4.9, 4.8 |
 
 - In the hills there is no difference. Downtown the machine's other work grew from 23 to 53 threads during the four rides and hides one; the card's time is the same.
+- The longest frame of the eight rides is ours, 355 ms, once, downtown: 338 ms of it was garbage collection in .NET, a full one. Each of the four downtown rides had one full collection, two with each terrain, and only this one held a frame that long. The longest frame with City's was 73 ms. One case cannot tell whether our terrain has a part in it.
 - Main thread: ours takes 0.08 ms a frame in the hills, City's 0.03. Worker threads: 0.15 s for the ride against 0.7 s, as nothing is meshed again while you move.
 - These rides were made just before the last change, which moved the far map's textures off the main thread. Before it, taking in a tile stopped the main thread for up to 16 ms; after it, 1 to 5 ms. Placing a new tile's
   patches the first time takes up to 10 ms.
