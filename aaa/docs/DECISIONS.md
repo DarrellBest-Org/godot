@@ -40,6 +40,10 @@ so an editor and the headless `aaa import` wrote different files. Now they are t
 better encoder is worth 0.005 at most in any mean, at any of the three sizes. Price: an editor compresses HDR textures on the CPU too, 14 s for the
 pool's lightmap after a bake on 4 cores, as every `aaa import` already did.
 
+Checked on the whole project: a headless and a drawn first import gave the same 349 textures, lightmap and HDR panorama
+included. Scenes (`.scn`) differ between any two imports, headless ones too. Twelve maps of the ground plants, the leaf litter and one wall
+still waited for an editor to draw them before they became 3D textures; now they are from the start.
+
 Rejected:
 
 - `aaa import` with a renderer where there is one: the files would depend on the machine.

@@ -206,6 +206,9 @@ def test_a_failed_download_leaves_no_partial_file(haven: FakeHaven, tmp_path: Pa
 # BC5 with plain mipmaps. Godot's own normal map mode renormalises every mipmap, which makes the slopes that averaging
 # had flattened steep again. Without that mode a map becomes BC5 only if its blue is empty (docs/DECISIONS.md, #532).
 NORMAL_MAP_SETTINGS = (
+    "compress/mode=2",  # with the next two, 3D at once and not when an editor first draws the map
+    "mipmaps/generate=true",
+    "detect_3d/compress_to=0",
     "compress/high_quality=false",
     "compress/normal_map=2",  # Disabled
     "compress/channel_pack=1",  # Optimized: two channels become BC5
@@ -248,9 +251,9 @@ def test_the_downloads_import_settings_are_in_git() -> None:
         assert not lacking, f"{name}: set {', '.join(lacking)}, reimport and commit its .import (docs/DECISIONS.md)"
 
 
-def test_textures_are_encoded_the_same_with_and_without_a_gpu() -> None:
-    """Godot encodes BC5 with another, more exact encoder when it can draw, so an editor and the headless `aaa import`
-    used to write different normal maps (#532)."""
+def test_the_gpu_texture_encoder_is_off() -> None:
+    """It only runs where Godot draws (#532). tests/test_texture_import.py compares the imported files, which takes a
+    renderer; this does not."""
     project = (Path(__file__).resolve().parents[1] / "game" / "project.godot").read_text(encoding="utf-8")
     assert "textures/vram_compression/compress_with_gpu=false" in project.splitlines()
 
