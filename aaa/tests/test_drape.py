@@ -338,3 +338,24 @@ def test_an_arm_to_the_front_points_ahead(side: float) -> None:
     turn = Rotation.from_rotvec(np.radians(bend.angle) * np.array(bend.axis) * [1.0, side, side])
     built = np.array([side * np.cos(np.radians(47.0)), -np.sin(np.radians(47.0)), 0.0])
     assert turn.apply(built) @ [0.0, 0.0, 1.0] > np.cos(np.radians(5.0))
+
+
+def test_cloth_that_is_pushed_both_ways_does_not_crumple() -> None:
+    import bending
+
+    flat, faces = _sheet(21, 0.01)
+    spots = np.column_stack([flat, np.zeros(len(flat))])
+    near = np.linalg.norm(flat - 0.1, axis=1) < 0.03
+    moves = np.zeros_like(spots)
+    moves[near, 2] = np.random.default_rng(0).choice([-0.015, 0.015], near.sum())
+    out = sew.calmed(moves, spots, faces, bending.links(spots, faces))
+
+    def longest(by: np.ndarray) -> float:
+        a, b = (spots + by)[faces[:, 0]], (spots + by)[faces[:, 1]]
+        return float(
+            (np.linalg.norm(a - b, axis=1) / np.linalg.norm(spots[faces[:, 0]] - spots[faces[:, 1]], axis=1)).max()
+        )
+
+    assert longest(moves) > 2.5 and longest(out) < 1.0 + sew.STRAIN + 0.01
+    gentle = 0.004 * np.exp(-(((flat - 0.1) / 0.03) ** 2).sum(1))[:, None] * np.array([0.0, 0.0, 1.0])
+    assert np.array_equal(sew.calmed(gentle, spots, faces, bending.links(spots, faces)), gentle), "a soft dent stays"

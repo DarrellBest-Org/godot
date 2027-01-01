@@ -58,6 +58,7 @@ WALKS = (10.0, 20.0)  # degrees that it is off the chest then
 LEAST = 0.0015  # metres that a sleeve stays off the arm in it where the chest presses it
 DENT = 0.03  # metres over which it does so evenly
 REACH = 0.03  # metres around a point of the sleeve that the side of the chest gives way
+STRAIN = 0.5  # how much longer or shorter cloth may get when it is pressed flat
 ROUNDS = 16  # in which sleeve and chest are moved apart
 COLOUR = (0.32, 0.36, 0.42)
 WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
@@ -685,9 +686,9 @@ def parted(
                 wide = bending.spread(np.where(chest[:, None], step, 0.0), links, spots, DENT)
                 more += np.where(sleeve[:, None], narrow, wide)
             if last:
-                down += more / there
+                down = calmed(always + down + more / there, spots, faces, links) - always
             else:
-                always = more
+                always = calmed(more, spots, faces, links)
         pressed += always
         found = {name: down}
         for raised_ in ("arm_level", "arm_up", "arm_front"):
@@ -702,6 +703,24 @@ def parted(
     normals = garment.normals + turned
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
     return replace(garment, points=garment.points + pressed[garment.place], normals=normals)
+
+
+def calmed(moves: np.ndarray, spots: np.ndarray, faces: np.ndarray, links: csr_matrix) -> np.ndarray:
+    """``moves`` evened out where they would crumple the cloth. Where a chest is broad, a sleeve between it and the arm
+    is pushed both ways, and a little of it in the crease, where nobody sees it, is better than a crumpled hem."""
+    edges = np.unique(np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1), axis=0)
+    a, b = edges[np.linalg.norm(spots[edges[:, 0]] - spots[edges[:, 1]], axis=1) > 1e-3].T
+    built = np.linalg.norm(spots[a] - spots[b], axis=1)
+    for _ in range(200):
+        long = np.linalg.norm(spots[a] + moves[a] - spots[b] - moves[b], axis=1) / built
+        bad = (long > 1.0 + STRAIN) | (long < 1.0 - STRAIN)
+        if not bad.any():
+            break
+        here = np.zeros(len(spots))
+        here[a[bad]] = here[b[bad]] = 1.0
+        here = np.maximum(here, links @ here)
+        moves = moves + 0.5 * here[:, None] * (links @ moves - moves)
+    return moves
 
 
 def _press(
