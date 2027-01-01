@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -25,6 +27,15 @@ SKIN = ("body_albedo.jpg", "body_normal.png", "body_surface.jpg", "pore_normal.p
 @pytest.fixture
 def tools(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(CHARACTER))
+
+
+@pytest.fixture(scope="module")
+def man(body: Path) -> Path:
+    """One of 1.80 m and 80 kg. After `body`, which skips where MakeHuman's files are missing."""
+    out = body.parent / "man"
+    command = [sys.executable, str(CHARACTER / "build_body.py"), str(out), "--sex", "male", "--size", "512"]
+    subprocess.run([*command, "--measure", "stature=1.80", "weight=80"], check=True, capture_output=True, timeout=600)
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -254,20 +265,30 @@ def test_its_skin_is_painted_by_place(tools: None) -> None:
     assert over < 1.3 * inside and tile[..., :2].std() > 5.0, "pores that repeat without a seam"
 
 
-def test_its_skin_is_plain_where_a_head_goes_on(tools: None) -> None:
+def test_its_skin_goes_on_unchanged_to_where_a_head_goes_on(tools: None) -> None:
     import body_skin
 
     rng = np.random.default_rng(1)
-    height, angle = rng.uniform(-6.0, 1.0, 20000), rng.uniform(-np.pi, np.pi, 20000)
-    aside = np.where(np.arange(20000) % 4 == 0, 15.0, 6.0)  # some of it on the shoulders
+    height, angle = rng.uniform(-6.0, 6.0, 20000), rng.uniform(-np.pi, np.pi, 20000)
     spotted = rng.normal(-1.0, 0.2, (20000, 3))
     skin = body_skin.Skin(spotted.copy(), *(rng.uniform(0.2, 0.9, 20000) for _ in range(4)))
-    colour = body_skin.at_ring(skin, height, aside, angle, 0.6)
-    top = height > -0.05
-    assert np.allclose(np.exp(skin.colour[top & (aside < 9.0)]), colour(angle[top & (aside < 9.0)]), atol=1e-3)
-    assert np.allclose(skin.rough[height > 0.0], 0.6) and np.allclose(skin.oil[height > 0.0], 0.0)
-    away = (height < -3.0) | (aside > 12.0) & (height < 0.0)
-    assert np.array_equal(skin.colour[away], spotted[away]), "and stays as it was farther down"
+    colour = body_skin.at_ring(skin, height, np.full(20000, 6.0), angle, 0.6)
+    assert np.array_equal(skin.colour[height < 0.5], spotted[height < 0.5]), "a plain band would show as a line"
+    top = height > body_skin.CARRIED
+    assert np.allclose(np.exp(skin.colour[top]), colour(angle[top]), atol=1e-3), "the plain head is one colour"
+    assert np.allclose(skin.rough[top], 0.6) and np.allclose(skin.oil[top], 0.0)
+
+
+def test_a_head_can_carry_its_skin_on(body: Path, tools: None) -> None:
+    """What neck.json says is enough to paint the skin at the ring as the body has it there."""
+    import body_skin
+
+    said = json.loads((body / "neck.json").read_text(encoding="utf-8"))
+    ring = np.array(said["ring"])
+    skin = body_skin.carried_on(said["paint"], ring)
+    mean = np.array(said["colours"])
+    assert np.abs(skin.colour - np.log(mean)).mean() < 0.15, "the same skin"
+    assert skin.colour[:, 1].std() > 0.02, "with its mottling, not one plain colour"
 
 
 def test_a_forearms_skin_is_shared_out_over_its_twist_bones(tools: None) -> None:
@@ -337,6 +358,148 @@ def test_the_outside_of_a_hip_runs_on_into_the_thigh(tools: None) -> None:
     assert not moves[8::32].any(), "nor does the middle move"
     arms = anatomy.flanked(points, faces, np.where(points[:, 0] > 0.0, 1.0, 0.0), hip, knee)
     assert not arms[points[:, 0] < 0.0].any(), "what belongs to an arm stays"
+
+
+# Muscle, weight and height of a usual and a strong, heavy, tall body, and then the ends of all three together: from
+# 1.22 m and 18 kg to 2.45 m and 251 kg, far past the people of the survey.
+USUAL = ([0.4, 0.4, 0.5], [0.8, 0.5, 0.7])
+ENDS = tuple([float(x) for x in f"{i:03b}"] for i in range(8))
+
+
+@functools.cache
+def _built(sex: str) -> tuple[Any, list[np.ndarray]]:
+    """What builds bodies of a sex, and the usual ones and the ends."""
+    import build_body
+
+    maker = build_body.Maker(sex)
+    return maker, [maker.body(np.concatenate([one, np.zeros(len(build_body.PAIRS))])) for one in (*USUAL, *ENDS)]
+
+
+def _shoulders(maker: Any, points: np.ndarray) -> list[float]:
+    """How much higher each shoulder is than people as tall have it."""
+    import anatomy
+
+    points = points - [0.0, points[maker.skin, 1].min(), 0.0]
+    near = points[maker.skin]
+    usual = maker.survey.given(stature=float(near[:, 1].max()))
+    out = []
+    for way in (1.0, -1.0):
+        at = np.abs(near[:, 0] - way * 0.5 * usual["shoulder_breadth"]) < 0.012
+        out.append(near[at, 1].max() + anatomy.ROOF - anatomy.RAISED - usual["shoulder_height"])
+    return out
+
+
+def _hands(maker: Any, points: np.ndarray) -> list[tuple[float, float, float]]:
+    """How much more than usual each hand measures across and around, and its wrist around."""
+    import anatomy
+
+    found = maker.tape(points, maker.survey)
+    usual = maker.survey.given(**{name: found[name] for name in ("stature", "weight", "hand")})
+    joints, out = dict(zip(maker.rig.names, maker.rig.heads @ points, strict=True)), []
+
+    def around(share: np.ndarray, at: np.ndarray, along: np.ndarray, across: np.ndarray) -> tuple[float, float]:
+        across = across - along * (across @ along) / (along @ along)
+        frame = np.stack([along, across, np.cross(along, across)])
+        frame /= np.linalg.norm(frame, axis=1)[:, None]
+        corners = maker.triangles[(share[maker.triangles] > 0.5).all(1)]
+        return anatomy._girth(points, corners[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), at, frame)
+
+    for (fore, hand, thumb), side in zip(maker.hands, ("Left", "Right"), strict=True):
+        wrist = joints[side + "Hand"]
+        knuckles = [joints[side + name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
+        along, across = np.mean(knuckles, axis=0) - wrist, knuckles[0] - knuckles[3]
+        breadth, girth = around(hand - thumb, wrist + 0.97 * along, along, across)
+        arm = wrist - joints[side + "LowerArm"]
+        ring = around(fore + hand, wrist - 0.01 * arm / np.linalg.norm(arm), arm, across)[1]
+        out.append((breadth - usual["hand_breadth"], girth - usual["hand_girth"], ring - usual["wrist"]))
+    return out
+
+
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_shoulders_are_as_high_as_in_people(tools: None, sex: str) -> None:
+    maker, bodies = _built(sex)
+    for i, (build, points) in enumerate(zip((*USUAL, *ENDS), bodies, strict=True)):
+        most = 0.012 if i < len(USUAL) else 0.014
+        assert _shoulders(maker, points) == pytest.approx([0.0, 0.0], abs=most), f"{sex} {build}"
+
+
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_hands_and_wrists_are_as_wide_as_in_people(tools: None, sex: str) -> None:
+    import build_body
+
+    maker, bodies = _built(sex)
+    cases = dict(zip(map(str, (*USUAL, *ENDS)), bodies, strict=True))
+    for name, size in (("small hands", -1.0), ("large hands", 1.0)):
+        own = np.zeros(len(build_body.PAIRS))
+        own[list(build_body.PAIRS).index("hands")] = size
+        cases[name] = maker.body(np.concatenate([[0.5, 0.5, 0.5], own]))
+    for name, points in cases.items():
+        for breadth, girth, wrist in _hands(maker, points):
+            assert abs(breadth) < 0.001 and abs(girth) < 0.008 and abs(wrist) < 0.001, f"{sex} {name}"
+
+
+def test_a_limb_without_a_cross_section_is_refused(tools: None) -> None:
+    import anatomy
+
+    frame, sides = np.eye(3), np.array([[0, 1], [2, 3], [4, 5]])
+    ring = np.array([[0.0, 0.0], [0.02, 0.0], [0.0, 0.03]])
+    around = np.stack([np.tile([-0.01, 0.01], 3), *np.repeat(ring, 2, axis=0).T], 1)
+    breadth, girth = anatomy._girth(around, sides, np.zeros(3), frame)
+    assert breadth == pytest.approx(0.02) and girth == pytest.approx(0.05 + np.hypot(0.02, 0.03))
+    for name, points in {"beside it": around + np.array([1.0, 0.0, 0.0]), "a line": around * [1.0, 1.0, 0.0]}.items():
+        with pytest.raises(ValueError, match="no cross-section"):
+            anatomy._girth(points, sides, np.zeros(3), frame)
+            pytest.fail(name)
+    away = np.array([[0.5, 1.4, 0.0], [0.6, 1.4, 0.0], [0.5, 1.5, 0.0]])
+    joints = np.array([0.02, 1.4, 0.0]), np.array([0.15, 1.4, 0.0])
+    with pytest.raises(ValueError, match="no skin"):
+        anatomy.lowered(away, np.array([[0, 1, 2]]), np.ones(3), np.zeros(3), joints, 1.4, 0.2)
+
+
+def test_a_raised_arm_leaves_no_hole_beside_the_neck(body: Path, tools: None) -> None:
+    import sew
+    from scipy.spatial.transform import Rotation
+
+    one = sew.read(body, "body")
+    centre = one.joint("LeftUpperArm")
+    arm = [i for i, name in enumerate(one.names) if name.startswith("Left") and sew._of_arm(name)]
+    share = one.weights[:, arm].sum(1)[:, None]
+    points = one.points + one.shapes["left_arm_up"][0]
+    turned = Rotation.from_rotvec([0.0, 0.0, np.pi / 2.0]).apply(points - centre) + centre
+
+    def top(skin: np.ndarray) -> np.ndarray:
+        off = skin - centre
+        here = (np.abs(off[:, 2]) < 0.08) & (one.points[:, 1] > centre[1] - 0.2)
+        return np.array([off[here & (np.abs(off[:, 0] - x) < 0.008), 1].max() for x in (-0.06, -0.04, -0.02, 0.0)])
+
+    sinks = top(one.points) - top(points + share * (turned - points))
+    assert sinks.max() < 0.012, "the top of the shoulder goes with the collarbone, not with the arm 3 to 5 cm down"
+
+
+@pytest.mark.parametrize("part", ["body", "suit"])
+def test_every_level_raises_its_arms_as_the_full_one(body: Path, tools: None, part: str) -> None:
+    import bending
+    import sew
+    from scipy.spatial import cKDTree
+    from scipy.spatial.transform import Rotation
+
+    def raised(file: str, bend: bending.Bend) -> tuple[np.ndarray, np.ndarray]:
+        one = sew.read(body, file)
+        centre = one.joint("LeftUpperArm")
+        arm = [i for i, name in enumerate(one.names) if name.startswith("Left") and sew._of_arm(name)]
+        share = one.weights[:, arm].sum(1)[:, None]
+        points = one.points + one.shapes[f"left_{bend.name}"][0]
+        turned = Rotation.from_rotvec(np.radians(bend.angle) * np.array(bend.axis)).apply(points - centre) + centre
+        near = np.linalg.norm(one.points - centre, axis=1) < 0.25
+        return (points + share * (turned - points)), near
+
+    files = [level["file"] for level in json.loads((body / "body.json").read_text())["levels"][part]]
+    for bend in (one for one in bending.BENDS if one.name in ("arm_level", "arm_up", "arm_front", "arm_down")):
+        full = cKDTree(raised(part, bend)[0])
+        for file, most in zip(files, (0.004, 0.004, 0.006, 0.012), strict=True):
+            points, near = raised(file, bend)
+            assert near.sum() > 20
+            assert full.query(points[near])[0].max() < most, f"{file} {bend.name}"
 
 
 def test_a_thigh_is_straight_in_front_and_full_behind(tools: None) -> None:
@@ -435,6 +598,12 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     assert report["dressed"] and set(report["bones"]["lacks"]) == {"LeftEye", "RightEye", "Jaw"}
     assert report["ring"][0] > 20 and report["ring"][1] > 0.999, "a turned head opens no slit"
     assert report["collar"] < 0.03, "no scrap of the suit is left on the neck"
+    points, same, moved, fewer, old, bare = report["necks"]
+    assert points == 128 and same == "", "a head built for this neck"
+    assert "3.0 mm" in moved and "127 points and this one 128" in fewer, (
+        "one for another neck is noticed, whatever differs"
+    )
+    assert "does not say" in old and "no neck.json" in bare, "and what is not known is not taken for a fit"
     if report["joints"]:  # an engine with PoseDriver3D
         assert report["joints"]["drivers"] == 12 and report["joints"]["poses"] == 36
         assert report["joints"]["meshes"] == 2, "the suit bends with the skin"
@@ -442,13 +611,23 @@ def test_a_built_body_works_in_godot(body: Path, settings: Settings, tmp_path: P
     moved = report["collarbones"]
     for side in ("Left", "Right"):
         up, back = zip(*(moved[f"side {angle} {side}"][:2] for angle in (60, 90, 120, 150)), strict=True)
+        out, high = zip(*(moved[f"side {angle} {side}"][3:5] for angle in (60, 90, 120, 150)), strict=True)
+        assert min(out) > 0.0 and out[3] > 0.015, "the joint goes outwards, not in to the neck"
+        assert list(high) == sorted(high) and 0.03 < high[3] < 0.07, "and up"
         assert list(up) == sorted(up) and up[3] == pytest.approx(10, abs=1), "about 10 degrees over the whole way"
         assert 5 < up[2] < 9 and 13 < back[2] < 21, "people: 6 up and 16 back at 120, over three directions of the arm"
         assert back[1] - moved[f"front 90 {side}"][1] == pytest.approx(15, abs=2), "less far for an arm to the front"
         assert moved[f"little 120 {side}"][0] == pytest.approx(up[2] - 2.9, abs=0.3), "only what the animation leaves"
         assert moved[f"own 120 {side}"][0] == 0.0, "nothing on top of an animation that lifts them enough itself"
         assert moved[f"own 120 {side}"][1] == pytest.approx(back[2], abs=1)
-    assert max(off for _, _, off in moved.values()) < 0.1, "the arms point where the pose points them"
+        assert moved[f"side 10 {side}"][0] == pytest.approx(-2.3, abs=0.3), "hanging arms let the shoulders down"
+    assert max(one[2] for one in moved.values()) < 0.1, "the arms point where the pose points them"
+    straight = report["upper_back"]
+    assert straight["none"][0] == 0.0 and straight["one"][0] == pytest.approx(5.5, abs=0.3)
+    assert straight["both"][0] == pytest.approx(11, abs=0.3), "people: 11 to 13 degrees with both arms up"
+    assert straight["both"][3] > 0.015, "and the chest goes up with it"
+    assert straight["own"][0] == pytest.approx(0.0, abs=0.1), "nothing on top of an animation that does it"
+    assert max(max(one[1:3]) for one in straight.values()) < 0.1, "head and arms point where they did"
     rolls = report["pelvis"]
     assert rolls["stand 0"][0] == rolls["behind -20"][0] == 0.0, "only a raised thigh takes the pelvis along"
     assert rolls["one 40"][0] == pytest.approx(7.2, abs=0.5) and rolls["one 80"][0] == pytest.approx(14.4, abs=0.5), (
@@ -612,6 +791,49 @@ def test_the_engine_holds_arms_as_the_script_does(body: Path, settings: Settings
 
 
 @pytest.mark.godot
+def test_a_hanging_upper_arm_stays_beside_the_chest(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(body)])["lines"]
+    found = json.loads(next(line for line in lines if line.startswith("BUILD BESIDE "))[len("BUILD BESIDE ") :])
+    print("BESIDE", found)
+    assert found["pose_deep"] > 5, "or the arms would not be in the chest to begin with"
+    assert found["deep"] < 0.4 * found["pose_deep"]
+    assert 2 < found["swing"] < found["sleeve"] < 10.4, "still an arm that hangs, a little farther out in a sleeve"
+    assert found["step"] < 1, "and it moves evenly"
+    assert found["free"] < 0.01, "arms that touch nothing are left alone"
+    assert found["off"] < 0.01, "and so are those of somebody far away"
+    assert found["chain"] < 0.4 * found["chain_off"], "also after all that a body does with a pose"
+    fade = found["fade"]
+    assert fade["near"] == pytest.approx(fade["back"], abs=0.01) and fade["near"] > 2 and fade["levels"] > 1
+    assert fade["far"] < 0.01 and fade["step"] < 1, "it goes evenly as somebody walks away, and comes back"
+
+
+@pytest.mark.godot
+@pytest.mark.parametrize("sex", ["female", "male"])
+def test_a_swing_depends_on_the_pose_alone(
+    sex: str, request: pytest.FixtureRequest, settings: Settings, tmp_path: Path
+) -> None:
+    """In every frame and after anything that came before, it is what a slow search of everything finds. Also for the
+    heaviest, lightest, tallest and shortest that the sliders make."""
+    one: Path = request.getfixturevalue("body" if sex == "female" else "man")
+    here = _project(settings, tmp_path, one)
+    lines = here.build("res://addons/aaa_character/solid_body_check.gd", [str(one)])["lines"]
+    beside = next(line for line in lines if line.startswith("BUILD BESIDE "))
+    report = json.loads(beside[len("BUILD BESIDE ") :])
+    tie = report["equal_depth"]
+    assert tie["moving"], "fixture exercises a positive correction"
+    assert tie["winners"] == [0] * 32 + [1] * 16, "equal positive depths use canonical sample order"
+    assert tie["worst"] < 1e-6, "correction is independent of both cached indices"
+    alone = report["alone"]
+    print("ALONE", sex, alone)
+    assert set(alone) == {"contact", "trunk", "along", "jumps", "levels", "fades", "shapes"}
+    for what, found in alone.items():
+        assert found["moved"] > 10 and found["touches"] > 5, f"{what}: or there would be nothing to get wrong"
+        assert found["mm"] < 0.01, f"{what}: a hand is not where its pose puts it"
+    assert alone["trunk"]["places"] > 10, "the arm touches elsewhere, and another bone, without having moved itself"
+
+
+@pytest.mark.godot
 def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, settings: Settings, tmp_path: Path) -> None:
     here = _project(settings, tmp_path, body)
     for script in ("joint_limits_reference.gd", "joint_limits_same.gd"):
@@ -624,6 +846,20 @@ def test_joints_far_from_their_limits_are_skipped_and_no_others(body: Path, sett
         # below 0.041, and an arm just past its limit falls on either side of that by rounding.
         assert found["off"] < 0.05, (kind, found)
         assert found["held"] > 100 or kind == "random_10", f"{kind}: hardly any joint reached a limit"
+
+
+@pytest.mark.godot
+def test_pelvis_and_forearms_move_as_their_plain_versions(body: Path, settings: Settings, tmp_path: Path) -> None:
+    here = _project(settings, tmp_path, body)
+    for script in ("pelvis_reference.gd", "forearms_reference.gd", "helpers_same.gd"):
+        shutil.copy2(Path(__file__).parent / "gdscripts" / script, tmp_path / "project" / script)
+    lines = here.build("res://helpers_same.gd", [str(body)])["lines"]
+    report = json.loads(next(line for line in lines if line.startswith("BUILD HELPERS "))[len("BUILD HELPERS ") :])
+    kinds = ("small", "large", "sliders", "new rests")
+    assert set(report) == {f"{helper} {kind}" for helper in ("pelvis", "forearms") for kind in kinds}
+    for kind, found in report.items():
+        assert found["poses"] == 300 and found["changed"] > 200, f"{kind}: or there would be nothing to get wrong"
+        assert found["off"] < 0.001 and found["mm"] < 0.001, (kind, found)
 
 
 @pytest.mark.godot

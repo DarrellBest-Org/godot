@@ -25,6 +25,8 @@ CHUNK = 400_000  # points painted at a time
 WORKERS = 4
 TILE = 512  # texels of the tile
 TILE_SIZE = 2.4  # and its size where the map has its usual scale
+CARRIED = 3.5  # over the ring of a neck a head has the body's own skin up to here, less and less of it
+WHO = ("seed", "melanin", "redness", "freckles", "oil", "age", "hair_colour")  # what the painter asks of a person
 # Log of colour against skin of the same tone.
 NAIL, MOON, EDGE = np.array([0.02, 0.0, 0.03]), np.array([0.08, 0.20, 0.26]), np.array([0.20, 0.42, 0.46])
 
@@ -410,9 +412,10 @@ def tile(seed: int) -> np.ndarray:
 def at_ring(
     skin: Skin, height: np.ndarray, aside: np.ndarray, angle: np.ndarray, rough: float, turns: int = 128
 ) -> Callable[[np.ndarray], np.ndarray]:
-    """Runs the skin into one even colour at the ring where a head goes on, which the head's own neck runs into as well.
-    The points' ``height`` over the ring, distance from the neck's axis and ``angle`` around it. Returns that colour
-    (linear) by angle."""
+    """The mean colour (linear) of the skin by angle around the ring where a head goes on. Skin is not changed up to
+    there: a head's neck carries the same pattern on (``carried_on``), and a band without any would show as a line.
+    Over ``CARRIED`` above the ring it runs into that one colour, for the plain head that goes with the body. The
+    points' ``height`` over the ring, distance from the neck's axis and ``angle`` around it."""
     band = (height > -2.5) & (height < 0.1) & (aside < 9.0)
     part = ((angle[band] / (2.0 * np.pi) + 0.5) * turns).astype(int) % turns
     count = np.bincount(part, minlength=turns).astype(float)
@@ -424,10 +427,31 @@ def at_ring(
     def colour(angle: np.ndarray) -> np.ndarray:
         return np.stack([np.interp(angle, even, ring[:, i], period=2.0 * np.pi) for i in range(3)], 1)
 
-    share = (smooth(-1.4, -0.1, height) * np.maximum(smooth(12.0, 8.0, aside), height > 0.0)).astype(np.float32)
+    share = smooth(0.5, CARRIED, height).astype(np.float32)
     skin.colour += share[:, None] * (colour(angle) - skin.colour)
     skin.height *= 1.0 - share
     skin.rough += share * (rough - skin.rough)
     skin.oil *= 1.0 - share
     skin.cavity += share * (1.0 - skin.cavity)
     return lambda angle: np.exp(colour(angle))
+
+
+def recipe(painter: Painter, place: np.ndarray) -> dict:
+    """What ``carried_on`` needs, for a JSON file. ``place`` (3 x 4) takes the file's points to the painter's."""
+    return {
+        "who": {name: getattr(painter.who, name) for name in WHO},
+        "female": painter.female,
+        "lean": round(painter.lean, 4),
+        "joints": {name: (0.01 * at).round(5).tolist() for name, at in painter.joints.items()},
+        "place": place.round(7).tolist(),
+    }
+
+
+def carried_on(recipe: dict, points: np.ndarray) -> Skin:
+    """The skin of a body at points beyond its edge, in the space of the file that the recipe is in."""
+    place = np.array(recipe["place"], float)
+    joints = {name: np.array(at, float) for name, at in recipe["joints"].items()}
+    painter = Painter(joints, Person(**recipe["who"]), recipe["female"], recipe["lean"])
+    at = points @ place[:, :3].T + place[:, 3]
+    none = np.zeros(len(at), np.float32)
+    return painter(at, np.tile([0.0, 0.0, 1.0], (len(at), 1)), none, none)

@@ -72,6 +72,9 @@ var resting := false
 
 var _of: Skeleton3D  # whose joints these are
 var _hinges: Array[Joint] = []
+var _hinge_bones := PackedInt32Array()  # what is read of each of them in every frame, side by side: that takes half as long
+var _hinge_rests: Array[Quaternion] = []
+var _hinge_free := PackedFloat32Array()
 var _hips: Array[Joint] = []
 var _shoulders: Array[Joint] = []
 var _rows: Array[Row] = []
@@ -110,10 +113,10 @@ func _process_modification_with_delta(_delta: float) -> void:
 		return
 	if rig != _of:
 		_find(rig)
-	for joint in _hinges:
-		var pose := rig.get_bone_pose_rotation(joint.bone)
-		if absf(joint.rest.dot(pose)) < joint.free:
-			_hold(rig, joint, pose)
+	for i in _hinge_bones.size():
+		var pose := rig.get_bone_pose_rotation(_hinge_bones[i])
+		if absf(_hinge_rests[i].dot(pose)) < _hinge_free[i]:
+			_hold(rig, _hinges[i], pose)
 	for row in _rows:
 		_share(rig, row)
 	for joint in _hips:
@@ -131,6 +134,9 @@ func _find(rig: Skeleton3D) -> void:
 	if not rig.rest_updated.is_connected(_forget):
 		rig.rest_updated.connect(_forget)
 	_hinges.clear()
+	_hinge_bones.clear()
+	_hinge_rests.clear()
+	_hinge_free.clear()
 	_hips.clear()
 	_shoulders.clear()
 	_rows.clear()
@@ -196,6 +202,9 @@ func _add_hinge(rig: Skeleton3D, name: String, limits: Array, axis: Vector3, str
 		joint.built = before.signed_angle_to(Vector3.UP, joint.axis)
 	joint.set_free(minf(_room(joint.built, limits[1], limits[2], limits[5]), _room(0.0, limits[3], limits[4], 0.1)))
 	_hinges.append(joint)
+	_hinge_bones.append(joint.bone)
+	_hinge_rests.append(joint.rest)
+	_hinge_free.append(joint.free)
 
 
 ## How far (radians) an angle can change either way before `_within` holds it.

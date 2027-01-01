@@ -73,6 +73,8 @@ var neck_movement := Transform3D.IDENTITY:
 			_rig.bend_neck(value)
 ## Where this head goes on the body it was built for, in the space its neck was measured in; the identity for others.
 var mount := Transform3D.IDENTITY
+## Where the neck of that body ended, in the same space; empty for other heads and those of older builds.
+var ring: PackedVector3Array = []
 
 var _rig: AaaFaceRig
 var _names: PackedStringArray = []
@@ -207,6 +209,7 @@ func rebuild() -> bool:
 	_eye_measures = measures["eyes"]
 	_eyes.clear()
 	mount = Transform3D.IDENTITY
+	ring = AaaBody.points_of(measures.get("ring", []))
 	if measures.has("mount"):
 		var axes: Array = measures["mount"]
 		mount = Transform3D(_vector(axes[0]), _vector(axes[1]), _vector(axes[2]), _vector(axes[3]))

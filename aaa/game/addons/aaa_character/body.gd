@@ -4,6 +4,7 @@ extends Node3D
 
 const STAY := 1.1  # how much larger or smaller somebody must get before the last change of level is undone
 const FADE := 0.25  # seconds in which `solid_body` and the others let go of somebody far away
+const NECK_GAP := 0.001  # metres that the end of a head's neck may be off the body's before it shows as a slit
 const PORE_TILES := 78.0  # times that the small tile of pores repeats over the body's maps
 
 var skeleton: Skeleton3D
@@ -292,6 +293,9 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	if new.mount == Transform3D.IDENTITY and not new.rebuild():
 		new.free()
 		return false
+	var unfit := neck_fault(new.ring, neck_ring())
+	if not unfit.is_empty():
+		push_warning("AaaBody: the head in %s %s. Build it again with %s" % [folder, unfit, _folder.path_join("neck.json")])
 	new.transform = AaaBodySliders.built_rest(skeleton, skeleton.find_bone("Head")) * new.mount
 	if not wardrobe.wear(&"head", new, _without_head(), &"Head"):
 		new.free()
@@ -300,6 +304,36 @@ func put_on_head(folder: String, hair_density := AaaHair.USUAL) -> bool:
 	if not skeleton.skeleton_updated.is_connected(_bend_neck):
 		skeleton.skeleton_updated.connect(_bend_neck)
 	return true
+
+
+## What is wrong with a head for this neck, as the rest of "the head ...", or "" if it ends where the neck does. Both rings have
+## the same points in the same order when a head was built for the body. One without a ring is from before they were
+## written down (December 2026): whether it fits is then not known, and that is said too.
+static func neck_fault(of_head: PackedVector3Array, of_body: PackedVector3Array) -> String:
+	if of_body.is_empty():
+		return "cannot be compared with this body, which has no neck.json with a ring"
+	if of_head.is_empty():
+		return "does not say what neck it was built for, as those built before December 2026"
+	if of_head.size() != of_body.size():
+		return "was built for another neck: its end has %d points and this one %d" % [of_head.size(), of_body.size()]
+	var most := 0.0
+	for i in of_head.size():
+		most = maxf(most, of_head[i].distance_to(of_body[i]))
+	return "was built for another neck, up to %.1f mm off this one" % (1000.0 * most) if most > NECK_GAP else ""
+
+
+static func points_of(lists: Array) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for at: Array in lists:
+		out.append(Vector3(at[0], at[1], at[2]))
+	return out
+
+
+## Where this body's neck ends, in the head bone's space.
+func neck_ring() -> PackedVector3Array:
+	var path := _folder.path_join("neck.json")
+	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	return points_of(about.get("ring", [])) if about is Dictionary else PackedVector3Array()
 
 
 func _without_head() -> Array[PackedByteArray]:
@@ -323,6 +357,7 @@ func _process(delta: float) -> void:
 	for helper: SkeletonModifier3D in [joint_limits, pelvis, collarbones, forearms]:
 		_let_work(helper, not last, delta)
 	_let_work(solid_body, not last or not slow, delta)
+	solid_body.swing = move_toward(solid_body.swing, 0.0 if last else 1.0, delta / FADE)
 
 
 ## Lets one of the modifiers rest or work. It lets go slowly, or an arm would jump.

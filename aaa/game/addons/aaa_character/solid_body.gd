@@ -1,7 +1,8 @@
 class_name AaaSolidBody
 extends SkeletonModifier3D
 ## Keeps the arms out of the trunk, the head and the legs, where an animation made for somebody else, or two that are mixed,
-## would push them in. Forearm and hand come to lie on the body: elbow, wrist and the hand's direction change as little as
+## would push them in. An upper arm that hangs in the side of the chest swings out at the shoulder, with the whole arm, just
+## as far as that takes. Then forearm and hand come to lie on the body: elbow, wrist and the hand's direction change as little as
 ## that takes. An arm that touches nothing is left exactly as it is. It remembers on which side of a leg a hand is, so a hand
 ## that the animation leads through a leg slides over it, and it gives way a moment before it touches. `AaaBody` has one,
 ## from the outline that `build_body.py` measured (`tubes`, `forearm`, `hands`). Before `AaaForearms` and `PoseDriver3D`.
@@ -15,6 +16,10 @@ const HOME := 0.12  # seconds in which most of the way back to the animation is 
 const AHEAD := 0.08  # seconds that an arm looks ahead, and takes to give way
 const CUT := 0.3  # metres that a hand moves in one frame only when the animation jumps
 const ROOM := 0.05  # metres that a push moves an arm at most before what is near it is looked for again
+const TRUNK: Array[String] = ["Spine", "Chest", "UpperChest"]  # what an upper arm is kept out of
+const BESIDE: Array[float] = [0.5, 0.65, 0.8, 0.95]  # where along the upper arm; above that lies the armpit, where they always touch
+const SWING := 0.18  # the most (radians) that an upper arm swings away from the trunk: 10 degrees, still an arm that hangs
+const NEARLY := 0.04  # metres from the trunk at which an arm is watched in every frame
 const START := 150.0  # and how fast (metres a second, every second) it speeds up only then: twice a boxer's punch
 
 ## For each bone the tube of skin around it: `low` and `high` along the bone, whether it `ends` there, and `far`, how far
@@ -44,6 +49,8 @@ var worn: Array = []:
 		_of = null
 ## Room (metres) that stays between the arms and the body, for clothes that its tubes do not know.
 @export_range(-0.02, 0.05, 0.001, "suffix:m") var gap := 0.002
+## How much farther (metres) than its skin the upper arm reaches, for a loose sleeve.
+@export_range(0.0, 0.05, 0.001, "suffix:m") var sleeve := 0.0
 ## How fast (metres a second) an arm goes back to where the animation has it, and slides over the body on its way there.
 ## 0 for at once: each frame then stands for itself, without a memory.
 @export_range(0.0, 10.0, 0.1, "suffix:m/s") var quickest := 1.0
@@ -59,6 +66,8 @@ var in_engine := ClassDB.class_exists("LimbCollisionSolver3D"):
 		in_engine = value and ClassDB.class_exists("LimbCollisionSolver3D")
 		_of = null
 		_limbs_of = null
+## How much of the way out of the chest an upper arm swings. `AaaBody` fades it out for somebody far away.
+var swing := 1.0
 ## Set by `AaaBody` for somebody far away: it does nothing then, and `active` and `influence` stay as they were set.
 var resting := false
 
@@ -71,6 +80,9 @@ var _turn := 0  # which of `every` frames this is
 var _since := 0.0  # seconds since an arm was last worked out
 var _of: Skeleton3D
 var _solids: Array[Dictionary] = []
+var _bent: Array[Quaternion] = []  # how shoulders and elbows were bent in the last two frames, before any of this
+var _hanging: Array[Hanging] = []  # the upper arms
+var _trunk: Array[Trunk] = []  # those of them that an upper arm is kept out of
 var _arms: Array[Dictionary] = []
 
 
@@ -94,6 +106,8 @@ func settle() -> void:
 func _find(rig: Skeleton3D) -> void:
 	_of = rig
 	_solids.clear()
+	_trunk.clear()
+	_hanging.clear()
 	var before := _arms
 	_arms = []
 	for bone: String in tubes:
@@ -149,6 +163,8 @@ func _find(rig: Skeleton3D) -> void:
 			"bone": at, "low": float(tube.low), "high": high, "ends": bool(tube.ends), "round": "Leg" in bone,
 			"far": far, "rows": tube.far.size(), "columns": columns, "most": most + (0.03 if not bent.is_empty() else 0.0),
 		})
+		if bone in TRUNK:
+			_trunk.append(Trunk.new(_solids[-1]))
 	for k in 2:
 		var side: String = ["Left", "Right"][k]
 		var bones := ["UpperArm", "LowerArm", "Hand"].map(func(n: String) -> int: return rig.find_bone(side + n))
@@ -162,6 +178,7 @@ func _find(rig: Skeleton3D) -> void:
 		if before.size() > _arms.size():  # the same arm on a body of another shape
 			arm.merge(before[_arms.size()])
 		_arms.append(arm)
+		_hanging.append(Hanging.new(bones[0], bones[1], rig.get_bone_parent(bones[0])))
 	_tell(rig)
 
 
@@ -197,6 +214,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	if rig != _of:
 		_find(rig)
+	_mind_cuts(rig, delta)
+	_swing(rig)
 	if _solver != null:
 		_solver.margin = gap
 		_solver.return_speed = quickest
@@ -214,6 +233,150 @@ func _process_modification_with_delta(delta: float) -> void:
 	for arm in _arms:
 		_clear(rig, arm, _since)
 	_since = 0.0
+
+
+## Starts anew when the animation jumps. That has to be seen before the upper arms are swung: with the swing, a jump can look
+## like a very fast movement, and a hand is then thrown on by it. This runs for everybody in every frame, so it only reads how
+## shoulder and elbow are bent, which does not make the skeleton work out its bones, and looks closer when that changes fast.
+func _mind_cuts(rig: Skeleton3D, delta: float) -> void:
+	if delta <= 0.0 or swing <= 0.0:
+		return
+	var known := _bent.size() == 4 * _arms.size()
+	if not known:
+		_bent.resize(4 * _arms.size())
+	var most := minf(CUT, START * delta * delta)  # metres
+	var little := most * most / 24.0  # a hand is at most 0.85 metres from the shoulder: turned by less, it moves half of that
+	var cut := false
+	for a in _arms.size():
+		var bones: Array = _arms[a].bones
+		var upper := rig.get_bone_pose_rotation(bones[0])
+		var lower := rig.get_bone_pose_rotation(bones[1])
+		var i := 4 * a  # how both were a frame ago, and the frame before that
+		if known and (1.0 - absf(upper.dot(_bent[i])) > little or 1.0 - absf(lower.dot(_bent[i + 1])) > little):
+			var arm := rig.get_bone_rest(bones[1]).origin
+			var fore := rig.get_bone_rest(bones[2]).origin
+			var before := _bent[i] * (arm + _bent[i + 1] * fore)
+			var step := upper * (arm + lower * fore) - before
+			var went := before - _bent[i + 2] * (arm + _bent[i + 3] * fore)
+			if step.length() > CUT or (step - went).length() > most:
+				cut = true
+		_bent[i + 2] = _bent[i] if known and not cut else upper
+		_bent[i + 3] = _bent[i + 1] if known and not cut else lower
+		_bent[i] = upper
+		_bent[i + 1] = lower
+	if cut:
+		settle()
+
+
+## An upper arm, as its swing needs it.
+class Hanging:
+	var upper: int
+	var lower: int
+	var above: int
+	var first := 0  # at which of the four places it last touched the trunk, and after it was swung out of there
+	var then := 0
+	var turn := Quaternion.IDENTITY
+
+	func _init(upper_: int, lower_: int, above_: int) -> void:
+		upper = upper_
+		lower = lower_
+		above = above_
+
+
+## A tube of the trunk, with nothing to look up by name: this runs for everybody in every frame.
+class Trunk:
+	var bone: int
+	var low: float
+	var high: float
+	var cap: float  # above which height its end lets a point be only so deep, or INF
+	var most: float
+	var far: PackedFloat32Array
+	var rim: PackedFloat32Array
+	var per: float  # rows in a metre
+	var rows: int
+	var columns: int
+	var back: Transform3D
+	var turn: Basis
+
+	func _init(solid: Dictionary) -> void:
+		bone = solid.bone
+		low = solid.low
+		high = solid.high
+		cap = high if solid.ends else INF
+		most = solid.most
+		far = solid.far
+		rim = solid.rim
+		rows = solid.rows
+		columns = solid.columns
+		per = (rows - 1) / (high - low)
+
+
+## Swings the upper arms out of the trunk. How far depends on nothing but the pose, and changes as evenly.
+func _swing(rig: Skeleton3D) -> void:
+	if swing <= 0.0 or _trunk.is_empty():
+		return
+	for part in _trunk:
+		var pose := rig.get_bone_global_pose(part.bone)
+		part.back = pose.affine_inverse()
+		part.turn = pose.basis.orthonormalized()
+	var thick := forearm[0] + sleeve + gap
+	for arm in _hanging:
+		arm.turn = _needed(rig, arm, thick)
+	# Both at the end: the skeleton goes over its bones after each change.
+	for arm in _hanging:
+		if arm.turn != Quaternion.IDENTITY:
+			rig.set_bone_pose_rotation(arm.upper, arm.turn * rig.get_bone_pose_rotation(arm.upper))
+
+
+## How far an upper arm has to swing, as the bone above it has it. It looks along the whole arm in every frame, and first where
+## the arm touched the trunk the last time: what is surely less deep than that need not be looked up. That saves time and changes nothing.
+func _needed(rig: Skeleton3D, arm: Hanging, thick: float) -> Quaternion:
+	var from := rig.get_bone_global_pose(arm.upper).origin
+	var along := rig.get_bone_global_pose(arm.lower).origin - from
+	var way := along
+	for i in 2:
+		var most := Vector3.ZERO  # how far the elbow has to go, as the tube has it
+		var by: Trunk = null
+		var longest := 0.0
+		var winner := -1  # canonical sample order when positive depths tie
+		var first := arm.first if i == 0 else arm.then
+		for n in 4:
+			var k := (first + n) & 3
+			var earlier := winner >= 0 and k < winner
+			var at := BESIDE[k]
+			var place := from + way * at
+			for part in _trunk:
+				var point := part.back * place
+				var level := point.y
+				if level < part.low or level > part.high:
+					continue
+				var away := sqrt(point.x * point.x + point.z * point.z)
+				var row := (level - part.low) * part.per
+				# An earlier sample may win an exact tie; do not prune it with a rounded rim bound.
+				if earlier or part.rim[mini(int(row), part.rows - 2)] + thick - away > longest * at:
+					var column := fposmod(atan2(point.x, point.z) / TAU, 1.0) * part.columns
+					var deep := minf(_at(part.far, row, column, part.rows, part.columns) + thick - away, (part.cap - level) * CAP) / at
+					if deep > longest or (earlier and deep == longest):
+						winner = k
+						longest = deep
+						by = part
+						if i == 0:
+							arm.first = k
+						else:
+							arm.then = k
+						most = Vector3(point.x, 0.0, point.z) * (deep / away) if away > 1e-4 else Vector3.BACK * deep
+				break
+		if by == null:
+			break
+		way = (way + by.turn * most).normalized() * along.length()
+	if way == along:
+		return Quaternion.IDENTITY
+	var angle := along.angle_to(way)
+	if angle < 1e-4:
+		return Quaternion.IDENTITY
+	var turn := Quaternion(along.cross(way).normalized(), swing * angle / pow(1.0 + pow(angle / SWING, 4.0), 0.25))
+	var parent := rig.get_bone_global_pose(arm.above).basis.get_rotation_quaternion()
+	return (parent.inverse() * turn * parent).normalized()
 
 
 func _place(rig: Skeleton3D, delta := 1.0) -> void:

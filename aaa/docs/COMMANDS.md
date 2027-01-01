@@ -2078,11 +2078,12 @@ The models themselves are not in this repository.
 Make a whole body from measurements (numpy and scipy, no Blender; one to two minutes). What you leave out is what people with the given
 measurements have on average, from a survey of 6,068 people (ANSUR II; `tape.py` lists the measurements). The mesh and its
 shapes start from [MakeHuman's](https://github.com/makehumancommunity/mpfb2) (CC0), fetched at a fixed commit into
-`~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine and adds what that mesh
-lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones, shoulder blades, spine, tendons and muscles, clearer on lean
+`~/.cache/aaa/makehuman` (or `AAA_MAKEHUMAN_CACHE`). `anatomy.py` makes the skin four times as fine, lowers the drawn-up
+shoulders to where the survey has them, makes hands and wrists as wide as it has them, and adds what that mesh lacks: kneecaps, elbows, ankles, wrists, knuckles, collarbones,
+shoulder blades, spine, tendons and muscles, clearer on lean
 and strong people, softer on heavy ones. `body_normal.png` holds what is finer than the mesh.
 `body_skin.py` paints the skin for the same person as the head: pale, creased palms and soles, redder joints, veins, freckles and
-moles, nails, and a small tile of pores. It ends at the neck in one even colour that the head's neck runs into. `--size` is the
+moles, nails, and a small tile of pores. `neck.json` says how it is painted, and a head's neck carries the same pattern on over the join: a plain band there would show as a line. `--size` is the
 width of its maps (4096 texels unless given). Put `AaaSkinScatter` on the Compositor, or the skin looks flat. Same inputs give
 the same files:
 
@@ -2098,6 +2099,9 @@ body.wear("suit")                                    # the shirt (or --suit vest
 body.put_on_head("res://people/anna/head")           # it bends with the neck by itself; add 1.0 for every hair in a close-up
 body.sliders.set_sliders({"height": 0.5, "weight": -0.3})
 ```
+
+A head fits the neck it was built with. **Build the head again whenever its body is built with other measures or newer tools**: one that
+is over 1 mm off shows a slit at the throat, and `put_on_head` warns about it.
 
 The full body stays what everything is made from and measured on. A game shows lighter versions, which `build_body.py` makes
 with it (`thinner.py`) from the same measurements:
@@ -2124,13 +2128,17 @@ Shoulders, elbows, wrists, hips, knees and ankles keep their thickness when they
 `bending.py` works out 36 blend shapes, and `AaaBody` gives each joint a `PoseDriver3D` (engine `aaa/4.7`) that shows them. In
 an engine without that class the joints bend as before.
 
+A raised arm lifts the breast (`chest.py`): the chest muscle under it is drawn up with the arm, the breast rides half of the
+way and keeps its form, and the skin around it shares the stretch. That is in the shapes of the raised arms, and clothes
+sewn by `sew.py` go along. How far a breast rises was not found measured; half of the way is an estimate.
+
 Before those, five modifiers change what an animation left undone, by what was measured in people. `AaaBody` has one of each; `active = false` turns it off:
 
 | | What it does |
 |---|---|
 | `body.joint_limits` | `AaaJointLimits` keeps every joint within what people can do: a wrist folds to 72 degrees at most, a knee does not bend back, a fingertip does not come out at the back of the hand, a leg goes back by 36 degrees and an arm by 60. The bones of the back share one limit (85 degrees forwards, 50 turned), and so do neck and head. Walks, runs, turns and crouches recorded from people come through unchanged. The angles and where they come from are in the script |
 | `body.pelvis` | `AaaPelvis` rolls the pelvis along with a raised thigh, 18% of the way from the first degree on, and rounds the lower back, so that buttock and thigh move as one. Legs and chest keep the direction of the pose, and it only adds what an animation does not roll the pelvis by itself |
-| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 20 back over the whole way. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
+| `body.collarbones` | `AaaCollarbones` lifts the shoulders with the arms, by what was measured in people: about 10 degrees up and 15 back over the whole way. The shoulder blade turns up by 50 (`blade`) and swings the arm's joint outwards and up, or raised arms would pull the shoulders in to the neck. It lets them down by up to 3 (`drop`) as the arms hang. The upper back straightens with both arms, by 11 degrees all the way up (`straighten`; people: 11 to 13), and carries the chest up; the head stays level. The arms keep pointing where the pose points them, and it only adds what an animation does not lift the collarbones by itself |
 | `body.solid_body` | `AaaSolidBody` keeps forearms and hands, to the fingertips, out of the trunk, the head and the legs, and moves them no more than that takes; the wrist bends too, up to the 54 degrees of daily life. The outline is measured on the skin, follows the sliders and knows the body's own clothes; `gap` leaves room for others. A hand that an animation leads through a leg slides over it instead, and goes back at up to `quickest` (1 m/s). Call `settle()` when a pose has nothing to do with the last one. It does not know the other arm, other people or things. An engine with `LimbCollisionSolver3D` (`aaa/4.7`) does the work itself, about 30 times faster; `solid_body_check.gd` compares the two |
 | `body.forearms` | `AaaForearms` shares out the turn of a hand along the forearm over three twist bones (`LeftLowerArmTwist1` to `3`), as the two bones in it do, so that neither wrist nor elbow is wrung out |
 
@@ -2153,6 +2161,7 @@ draws bodies.
 ```bash
 cd aaa/blender/character
 python sew.py <body dir> t_shirt --over suit     # over the shorts and shirt that were built with the body
+python sew.py <body dir> t_shirt_fitted --over suit  # cut to the waist, narrower shoulders, short sleeves
 ```
 
 ```gdscript
@@ -2180,6 +2189,27 @@ measurements, so one file fits everybody:
 
 The garment has the body's bones, sliders and joint shapes. For raised thighs it gets shapes of its own: the legs rise under
 the cloth in the simulation and push it onto the lap (engine `aaa/4.7` with `PoseDriver3D`). It does not swing yet.
+Sleeves and the side of the chest are pressed flat against each other where a hanging arm swings from 25 degrees back to 30
+forward and in moments of recorded walks, where the shoulder sinks and the arm twists as well. Raised arms take that out
+again. The collar is kept 2.5 mm off the neck in those walks and with the arms up, when the neck bends back over it. How far off the chest an arm hangs is worked out for each body: a broad one
+holds it further out.
+
+Whether a garment goes through the body, in eight poses of the arms and six moments of a walk, as the engine draws them:
+
+```bash
+godot --headless --path <project> --script res://addons/aaa_character/through_check.gd -- <body dir> t_shirt <out dir>
+python pierced.py <out dir>    # JSON: a row for each pose
+```
+
+| | |
+|---|---|
+| `inside`, `deep` | points of the cloth inside the skin, and how deep the deepest is (mm, to the surface itself) |
+| `unsure`, `unsure_deep` | points where inside has no clear meaning, as beside a hole in the skin: not counted as outside |
+| `crossings`, `itself` | edges that pass a triangle of the other mesh, and of the cloth itself |
+| `seen_skin`, `seen_suit` | crossings with what is still drawn of the skin and the undershirt. This is what can show |
+
+`inside` is not 0 where an arm presses cloth against the chest: the skin under it is hidden there. It is measured apart
+from `sew.py`, with winding numbers and exact distances, so the size and the slant of the triangles do not matter.
 
 A new scan needs 68 face landmarks (Multi-PIE order) in its own space: `landmarks.json` shows the format.
 

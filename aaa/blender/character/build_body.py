@@ -162,6 +162,24 @@ class Maker:
         self.links = np.concatenate([sides, sides[:, ::-1]])
         arms = [any(part in name for part in ARM) for name in self.rig.names]
         self.trunk = 1.0 - self.rig.weights[:, arms].sum(1)
+        self.hands = []  # the shares of the forearm, the hand and the thumb, for each side
+        self.girdles = []  # for each side how much of a vertex goes with the collarbone, and how much with the arm
+        for side in ("Left", "Right"):
+            collar = self.rig.names.index(side + "Shoulder")
+            arm = [i for i in bending.below(self.rig.names, self.rig.parents, side + "Shoulder") if i != collar]
+            share = self.rig.weights[:, arm].sum(1)
+            marks = ((self.rig.heads[arm] > 0.0).any(0) | (self.rig.tails[arm] > 0.0).any(0)) & ~np.isin(
+                np.arange(len(share)), self.skin
+            )  # the points that say where the joints are
+            self.girdles.append((np.where(marks, 0.0, self.rig.weights[:, collar]), np.where(marks, 1.0, share)))
+            shares = []
+            for root in ("LowerArm", "Hand", "ThumbProximal"):
+                held = bending.below(self.rig.names, self.rig.parents, side + root)
+                held = held if root != "LowerArm" else [self.rig.names.index(side + root)]
+                own = (self.rig.heads[held] > 0.0).any(0) | (self.rig.tails[held] > 0.0).any(0)
+                own &= ~np.isin(np.arange(len(share)), self.skin)
+                shares.append(np.where(own & (root != "LowerArm"), 1.0, self.rig.weights[:, held].sum(1)))
+            self.hands.append(tuple(shares))
 
     def smooth(self, plain: np.ndarray, fat: float, muscle: float) -> tuple[np.ndarray, np.ndarray, Callable]:
         """The body's vertices and normals before our anatomy is put on them, and what puts it on."""
@@ -212,7 +230,25 @@ class Maker:
         hip, knee = joints["LeftUpperLeg"], joints["LeftLowerLeg"]
         moves += anatomy.flanked(out, self.triangles, self.trunk * shown, hip, knee)
         out = out + moves
-        return out - [0.0, out[self.skin, 1].min(), 0.0]
+        out -= [0.0, out[self.skin, 1].min(), 0.0]
+        joints = dict(zip(self.rig.names, self.rig.heads @ out, strict=True))
+        usual = self.survey.given(stature=float(out[self.skin, 1].max()))
+        lower = np.zeros_like(out)
+        for side, (collar, arm) in zip(("Left", "Right"), self.girdles, strict=True):
+            ends = joints[side + "Shoulder"], joints[side + "UpperArm"]
+            high, far = usual["shoulder_height"] + anatomy.RAISED - anatomy.ROOF, 0.5 * usual["shoulder_breadth"]
+            lower += anatomy.lowered(out, self.triangles, collar, arm, ends, high, far)
+        out = out + lower
+        a, b, c = (out[self.triangles[:, i]] for i in range(3))
+        heavy = float(abs((a * np.cross(b, c)).sum() / 6.0)) * tape.DENSITY
+        joints = dict(zip(self.rig.names, self.rig.heads @ out, strict=True))
+        reach = float(np.linalg.norm(out[self.tape.hand] - joints["LeftHand"], axis=1).max())
+        usual = self.survey.given(stature=float(out[self.skin, 1].max()), weight=heavy, hand=reach)
+        wanted = usual["hand_breadth"], usual["hand_girth"], usual["wrist"]
+        for side, shares in zip(("Left", "Right"), self.hands, strict=True):
+            own = {name[len(side) :]: at for name, at in joints.items() if name.startswith(side)}
+            out = out + anatomy.handed(out, self.triangles, shares, own, wanted)
+        return out
 
     def fit(self, wanted: dict[str, float], start: np.ndarray | None = None) -> tuple[np.ndarray, dict[str, float]]:
         """The settings of the body that comes closest, and what it measures."""
@@ -578,9 +614,9 @@ def paint(
     who: person.Person,
     fat: float,
     ring: tuple[np.ndarray, np.ndarray],
-) -> tuple[body_skin.Skin, Callable[[np.ndarray], np.ndarray]]:
-    """The skin on every covered texel, and the colour it has at points around the ``ring`` (its middle and the neck's
-    direction)."""
+) -> tuple[body_skin.Skin, Callable[[np.ndarray], np.ndarray], body_skin.Painter]:
+    """The skin on every covered texel, the colour it has at points around the ``ring`` (its middle and the neck's
+    direction), and what painted it."""
     base, joints = make_human.base(), dict(joints)
     tips, before = [], []
     for side in ("Left", "Right"):
@@ -599,9 +635,10 @@ def paint(
     drawn = make_human.nails(at.size)[at.covered]
     along = body_skin.nails(points, drawn, np.array(tips), np.array(before))
     lean = float(np.clip(0.5 - 0.3 * fat, 0.0, 1.0)) * (0.75 if maker.sex == "female" else 1.0)
-    below = at["height"] < 0.001  # above the ring there is one plain colour
+    below = 100.0 * at["height"] < body_skin.CARRIED  # above that there is one plain colour
     given = (value[below] for value in (points, at.facing("normal"), drawn, along))
-    skin = body_skin.Painter(joints, who, maker.sex == "female", lean)(*given).among(below)
+    painter = body_skin.Painter(joints, who, maker.sex == "female", lean)
+    skin = painter(*given).among(below)
     middle, up = ring
 
     def angle(off: np.ndarray) -> np.ndarray:
@@ -611,7 +648,7 @@ def paint(
     off = 0.01 * points - middle
     aside = 100.0 * np.linalg.norm(off - (off @ up)[:, None] * up, axis=1)
     colour = body_skin.at_ring(skin, 100.0 * at["height"], aside, angle(off), ROUGH)
-    return skin, lambda points: colour(angle(points))
+    return skin, lambda points: colour(angle(points)), painter
 
 
 def save_skin(out: Path, at: body_maps.Texels, skin: body_skin.Skin, who: person.Person) -> None:
@@ -711,7 +748,7 @@ def build(
         skin.triangles,
         size,
     )
-    painted, colours = paint(maker, vertices, at, ground, joint, who, fat, (middle, up))
+    painted, colours, painter = paint(maker, vertices, at, ground, joint, who, fat, (middle, up))
     forms = body_maps.forms(at, relief(at["position"], at.facing("normal")) + 0.001 * painted.height)
     Image.fromarray(forms).save(out / "body_normal.png")
     save_skin(out, at, painted, who)
@@ -755,6 +792,7 @@ def build(
         "roughness": ROUGH,
         "detail": 1.0,
         "colours": colours(ring - middle).round(4).tolist(),
+        "paint": body_skin.recipe(painter, 100.0 * np.column_stack([turn.T, bone[:3, 3]])),
         "shoulders": shoulders(
             [
                 (worn[0], np.unique(worn[2][0][2])),

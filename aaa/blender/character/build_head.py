@@ -579,6 +579,7 @@ def main(argv: list[str]) -> None:
         sidecar["skin_profile"] = person_skin.scatter_profile(who)
     if join is not None:
         sidecar["mount"] = join.mount.T.round(6).tolist()
+        sidecar["ring"] = join.given.round(6).tolist()  # the game compares it with that of the body it goes on
     (out / "head.json").write_text(json.dumps(sidecar, indent=1) + "\n", encoding="utf-8")
     triangles = {
         o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in bpy.data.objects if o.type == "MESH"

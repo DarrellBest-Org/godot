@@ -12,7 +12,7 @@ from itertools import pairwise
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 
 
 class Finer:
@@ -132,9 +132,11 @@ class _Side:
         facing: np.ndarray | None = None,
         sharp: float = 2.0,
         fade: float = 0.0,
+        fall: float = 0.0,
     ) -> None:
         """Raises (or sinks) the skin by some millimetres within some centimetres of a point or a line of points.
-        ``fade`` is the share of a line over which it rises at its start: a tendon comes out of a muscle."""
+        ``fade`` is the share of a line over which it rises at its start: a tendon comes out of a muscle. ``fall`` is
+        the share over which it sinks at its end."""
         line = self.follow(line)
         size *= 0.01 * self.scale
         low, high = np.min(line, 0) - 2.8 * size, np.max(line, 0) + 2.8 * size
@@ -153,6 +155,8 @@ class _Side:
         amount = np.exp(-((near / size) ** sharp))
         if fade:
             amount *= _smooth(0.0, fade, along)
+        if fall:
+            amount *= _smooth(0.0, fall, 1.0 - along)
         if facing is not None:
             amount *= _smooth(-0.1, 0.5, self.normals[here] @ _unit(facing))
         self.raised[here] += 0.001 * height * self.scale * amount
@@ -256,15 +260,17 @@ def _trunk(s: _Side, who: Build) -> None:
     start = s.on(inside * [0.0, 1.0, 1.0] + 2.0 * cm * out, FRONT + 0.2 * UP)
     way = tip - start
     line = [start, *(start + t * way + by * cm * FRONT for t, by in ((0.3, 1.0), (0.55, 0.0), (0.8, -0.8)))]
-    s.add(6.0 * bone, 0.95, *line, tip, facing=FRONT + UP)
+    # It gets flat outwards and goes over into the roof of the shoulder: a ridge up to there ends in a horn.
+    s.add(6.0 * bone, 0.95, *line, tip, facing=FRONT + UP, fall=0.5)
     s.add(-5.0 * bone, 2.0, *(p + (2.4 * UP - 1.2 * FRONT) * cm for p in line[1:3]), facing=UP + 0.6 * FRONT)
     s.add(-2.0 * bone, 1.7, *(p - 2.6 * cm * UP for p in line[2:]), facing=FRONT)
     s.add(-2.6 * bone, 1.2, start - 2.0 * cm * out + 0.8 * cm * UP, facing=FRONT + UP)  # both halves meet here
-    s.add(2.6 * bone, 1.4, tip, facing=UP + 0.5 * out)
+    s.add(1.6 * bone, 2.0, tip, facing=UP + 0.5 * out)
     # Shoulder blade: its ridge, inner edge and lower tip.
     root = s.on(chest + 7.0 * cm * out + 0.55 * (neck - chest), -FRONT)
     low = s.on(chest + 8.5 * cm * out + 0.0 * (neck - chest), -FRONT)
-    s.add(2.8 * bone, 1.2, root, s.on(shoulder - 3.0 * cm * out, 0.6 * UP - FRONT), facing=-FRONT + 0.4 * UP)
+    s.add(2.8 * bone, 1.2, root, s.on(shoulder - 3.0 * cm * out, 0.6 * UP - FRONT), facing=-FRONT + 0.4 * UP,
+          fall=0.4)  # fmt: skip
     s.add(3.2 * bone, 1.8, root, low, facing=-FRONT)
     s.add(-2.4 * bone, 1.8, root - 2.8 * cm * out, low - 2.6 * cm * out, facing=-FRONT)
     s.add(2.6 * bone, 2.0, low, facing=-FRONT)
@@ -340,6 +346,119 @@ def laid(
     moves = np.interp(high, steps, less) * ahead_of + np.interp(high, steps, more) * (1.0 - ahead_of)
     moves *= np.clip(share, 0.0, 1.0) * ((high > 0.0) & (high < 1.0))
     return -moves[:, None] * ahead
+
+
+def _girth(vertices: np.ndarray, sides: np.ndarray, at: np.ndarray, frame: np.ndarray) -> tuple[float, float]:
+    """The breadth, along ``frame[1]``, and the girth of a limb that is cut at a point across ``frame[0]``."""
+    a, b = ((vertices[sides[:, i]] - at) @ frame.T for i in range(2))
+    cut = (a[:, 0] < 0.0) != (b[:, 0] < 0.0)
+    a, b = a[cut], b[cut]
+    points = (a + (a[:, :1] / (a[:, :1] - b[:, :1])) * (b - a))[:, 1:]
+    # No points, or all of them on one line: a tape has nothing to go around.
+    if len(points) < 3 or np.linalg.svd(points - points.mean(0), compute_uv=False)[-1] < 1e-6:
+        raise ValueError(f"a limb has no cross-section where it is measured ({len(points)} points)")
+    return float(np.ptp(points[:, 0])), float(ConvexHull(points).area)
+
+
+def handed(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    shares: tuple[np.ndarray, np.ndarray, np.ndarray],
+    joints: dict[str, np.ndarray],
+    wanted: tuple[float, float, float],
+) -> np.ndarray:
+    """How far each vertex moves to give a hand and its wrist a person's width. MakeHuman's hands are as long as they
+    should be, but broad, a woman's by a centimetre, on thin wrists. ``shares`` are how much of each vertex goes with
+    the forearm, with the hand and its fingers, and with the thumb past its knuckle; ``joints`` are one side's, and
+    ``wanted`` the breadth and the girth of the hand and the girth of the wrist."""
+    fore, hand, thumb = shares
+    wrist, elbow = joints["Hand"], joints["LowerArm"]
+    knuckles = [joints[name + "Proximal"] for name in ("Index", "Middle", "Ring", "Little")]
+    along = _unit(np.mean(knuckles, axis=0) - wrist)
+    long = float((np.mean(knuckles, axis=0) - wrist) @ along)
+    across = knuckles[0] - knuckles[3]
+    across = _unit(across - along * (across @ along))
+    frame = np.stack([along, across, np.cross(along, across)])
+    out = vertices.copy()
+
+    # The wrist gets rounder all around, fading out up the forearm and into the palm.
+    sides = triangles[((fore + hand)[triangles] > 0.5).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    way = _unit(wrist - elbow)
+    first = np.cross(way, across)
+    ring = np.stack([way, _unit(np.cross(first, way)), _unit(first)])
+    more = wanted[2] / _girth(out, sides, wrist - 0.01 * way, ring)[1] - 1.0
+    high = (out - wrist) @ way
+    near = _smooth(-0.55 * float(np.linalg.norm(wrist - elbow)), -0.01, high) * (1.0 - _smooth(0.0, 0.7 * long, high))
+    off = out - wrist - high[:, None] * way
+    out += (np.clip(fore + hand - thumb, 0.0, 1.0) * near * more)[:, None] * off
+
+    # The hand gets narrower towards the knuckles, and the fingers with it.
+    sides = triangles[((hand - thumb)[triangles] > 0.5).all(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    at = wrist + 0.97 * long * along
+    breadth, girth = _girth(out, sides, at, frame)
+    narrow = wanted[0] / breadth
+    # A flat ring's girth is about twice its breadth and twice a share of its thickness: what is left is the thickness.
+    thin = float(np.clip((wanted[1] - 1.64 * wanted[0]) / (girth - 1.64 * breadth), 0.8, 1.25))
+    place = (out - wrist) @ frame.T
+    part = _smooth(0.0, 0.85 * long, place[:, 0])
+    moves = (part * (narrow - 1.0) * place[:, 1])[:, None] * frame[1] + (part * (thin - 1.0) * place[:, 2])[
+        :, None
+    ] * frame[2]
+    # The thumb keeps its length: it goes along with its knuckle and gets as much thinner as the hand.
+    root, tip = joints["ThumbProximal"], joints["ThumbDistal"]
+    spot = frame @ (root - wrist)
+    share = float(_smooth(0.0, 0.85 * long, spot[:1])[0])
+    carried = share * ((narrow - 1.0) * spot[1] * frame[1] + (thin - 1.0) * spot[2] * frame[2])
+    axis = _unit(tip - root)
+    beside = out - root - ((out - root) @ axis)[:, None] * axis
+    slim = 0.5 * (narrow + thin) - 1.0
+    moves += thumb[:, None] * (carried + slim * beside - moves)
+    return out + np.clip(hand, 0.0, 1.0)[:, None] * moves - vertices
+
+
+RAISED = 0.008  # metres that the shoulders are higher with the arms as this body holds them than with hanging arms
+ROOF = 0.010  # metres that `relief` puts on the skin there
+
+
+def lowered(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    collar: np.ndarray,
+    arm: np.ndarray,
+    joints: tuple[np.ndarray, np.ndarray],
+    height: float,
+    far: float,
+) -> np.ndarray:
+    """How far each vertex moves to put the roof of a shoulder, ``far`` metres from the middle, at a height. MakeHuman's
+    are drawn up by several centimetres, so that the outline runs level from the neck and then falls off a corner. The
+    collarbone turns down around its inner end and takes the arm with it, which keeps its direction. ``collar`` and
+    ``arm`` are how much of each vertex goes with them, and ``joints`` where they begin."""
+    inside, shoulder = joints
+    far *= np.sign(shoulder[0])
+    sides = triangles[((collar + arm)[triangles] > 0.0).any(1)][:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+
+    def moved(angle: float) -> np.ndarray:
+        cos, sin = np.cos(angle), np.sin(angle) * np.sign(shoulder[0])
+        turn = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]]) - np.eye(3)
+        return collar[:, None] * ((vertices - inside) @ turn.T) + arm[:, None] * (turn @ (shoulder - inside))
+
+    def over(angle: float) -> float:
+        a, b = ((vertices + moved(angle))[sides[:, i]] for i in range(2))
+        cut = (a[:, 0] < far) != (b[:, 0] < far)
+        a, b = a[cut], b[cut]
+        if not len(a):
+            raise ValueError(f"a shoulder has no skin {abs(far):.3f} m from the middle")
+        return float((a[:, 1] + (far - a[:, 0]) / (b[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])).max()) - height
+
+    low, high = 0.0, np.radians(25.0)
+    if over(low) <= 0.0:
+        return np.zeros_like(vertices)
+    for _ in range(4):  # nearly a straight line: a few steps of it are exact to a tenth of a millimetre
+        angle = high - over(high) * (high - low) / (over(high) - over(low))
+        low, high = high, float(np.clip(angle, 0.0, np.radians(25.0)))
+        if abs(high - low) < 1e-5:
+            break
+    return moved(high)
 
 
 def flanked(
