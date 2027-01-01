@@ -189,7 +189,7 @@ func _fades(body: AaaBody) -> Dictionary:
 	return {"near": turned[59], "far": turned[119], "back": turned[179], "step": step, "levels": count}
 
 
-## Somebody walks at a level at which not every frame is worked out. How far (mm, and pixels where that level is nearest) a hand
+## Somebody walks, and their arms swing in and out, at a level at which not every frame is worked out in full. How far (mm, and pixels where that level is nearest) a hand
 ## ever is from where it would be if it were.
 func _late(body: AaaBody) -> Dictionary:
 	var rig := body.skeleton
@@ -203,22 +203,20 @@ func _late(body: AaaBody) -> Dictionary:
 		body._process(1.0 / 60.0)
 	body.solid_body.settle()
 	var late := 0.0
-	var first := 0.0
 	var moved := 0.0
 	for frame in 240:
 		var at := []
 		for solid: AaaSolidBody in [null, exact, body.solid_body]:
 			Crowd.stride(rig, frame / 60.0 * 5.5)
+			if frame >= 120:  # as uneven as in a recorded walk
+				_hang(rig, 9.0 + 9.0 * sin(frame * 0.21), 12.0 * sin(frame * 0.13))
 			if solid != null:
 				solid._swing(rig)
 			at.append(hands.map(func(hand: int) -> Vector3: return rig.get_bone_global_pose(hand).origin))
 		for i in 2:
 			moved = maxf(moved, at[0][i].distance_to(at[1][i]))
 			var off: float = at[1][i].distance_to(at[2][i])
-			if frame < 6:  # it does not know yet how fast it changes
-				first = maxf(first, off)
-			else:
-				late = maxf(late, off)
+			late = maxf(late, off)
 	# Their body gets another shape, at any of the frames until the next time that it is worked out.
 	var other := 0.0
 	for frame in 90:
@@ -237,7 +235,7 @@ func _late(body: AaaBody) -> Dictionary:
 	body.solid_body.strengths = {}
 	exact.free()
 	return {
-		"other": other * 1000.0, "every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0, "first": first * 1000.0,
+		"other": other * 1000.0, "every": body.solid_body.swing_every, "moved": moved * 1000.0, "mm": late * 1000.0,
 		"pixels": late * body.pixels / float(body._levels[body.fixed_level - 1].about.off),
 	}
 
